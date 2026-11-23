@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "examples/*", "xtask"]
 # 학습용 코드는 코딩 표준 적용 대상이 아니다 (docs/CODING_STANDARD.md).
-exclude = ["learning"]
+exclude = ["learning", "spikes"]
 
 [workspace.package]
 version = "0.1.0"

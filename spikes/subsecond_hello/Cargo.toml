@@ -1,0 +1,12 @@
+[package]
+name = "subsecond_hello"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+dioxus-devtools = "=0.7.10"
+engine = { path = "../../crates/engine", features = ["render"] }
+subsecond = "=0.7.10"
