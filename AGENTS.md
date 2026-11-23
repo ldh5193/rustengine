@@ -4,7 +4,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 
 ## 반드시 지킬 것
 
-1. 작업을 끝내기 전에 **`cargo xtask check`를 통과**시킨다. 통과하지 못한 코드는 커밋하지 않는다.
+1. 작업을 끝내기 전에 **`cargo xtask check`를 통과**시킨다. 통과하지 못한 코드는 커밋하지 않는다. 클론 후 `git config core.hooksPath .githooks`로 pre-commit 훅을 켠다 (검사 실패 시 커밋 거부).
 2. lint 예외는 `#[expect(lint, reason = "...")]`로만, 이유를 적는다. `#[allow]` 금지.
 3. 매 프레임 경로에서 INFO 이상 로그 금지, 계측은 `profile_scope!`만.
 4. 엔진 코드에서 `unwrap`/`expect`/`panic!`/`println!` 금지 (lint가 막음). 로그는 `tracing`, 불변식은 `engine_check!`, 이상 상황은 `engine_ensure!`.

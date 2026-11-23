@@ -1,0 +1,7 @@
+#!/bin/sh
+# 코딩 표준 §1, §12: 모든 커밋은 `cargo xtask check`를 통과해야 한다.
+# 설치: git config core.hooksPath .githooks
+if ! git diff --cached --quiet -- '*.rs' '*.toml' 'xtask/*'; then
+    echo "pre-commit: cargo xtask check 실행 중..."
+    cargo xtask check || { echo "pre-commit: 검사 실패 — 커밋을 중단합니다"; exit 1; }
+fi
