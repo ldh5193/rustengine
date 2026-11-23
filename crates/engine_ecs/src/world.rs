@@ -93,8 +93,13 @@ impl World {
         entity
     }
 
-    /// 엔티티를 삭제한다. 이미 없으면 `false`.
+    /// 엔티티 하나만 삭제한다. 이미 없으면 `false`.
+    /// 부모의 자식 목록에서 빠지고, 자식들은 루트가 된다. 자손까지 지우려면 [`World::despawn_recursive`].
     pub fn despawn(&mut self, entity: Entity) -> bool {
+        if !self.contains(entity) {
+            return false;
+        }
+        self.detach_before_despawn(entity);
         let Some(location) = self.entities.location(entity) else {
             return false;
         };

@@ -403,6 +403,7 @@ dependencies = [
  "engine_platform",
  "engine_reflect",
  "engine_render",
+ "engine_scene",
  "engine_time",
  "engine_window",
  "tracing",
@@ -436,6 +437,9 @@ name = "engine_ecs"
 version = "0.1.0"
 dependencies = [
  "engine_diag",
+ "engine_macros",
+ "engine_reflect",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -470,6 +474,21 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "wgpu",
+]
+
+[[package]]
+name = "engine_scene"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_diag",
+ "engine_ecs",
+ "engine_platform",
+ "engine_reflect",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

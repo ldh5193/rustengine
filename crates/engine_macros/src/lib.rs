@@ -153,7 +153,12 @@ fn field_set(
             continue;
         }
         set.infos.push(quote! {
-            #r::FieldInfo { name: #name_str, type_name: #type_str, docs: #doc }
+            #r::FieldInfo {
+                name: #name_str,
+                type_name: #type_str,
+                docs: #doc,
+                type_info: <#ty as #r::Reflect>::type_info,
+            }
         });
         set.to_value.push(if named {
             quote!((::std::string::String::from(#name_str), #r::Reflect::to_value(#get)))

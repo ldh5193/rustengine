@@ -21,6 +21,7 @@ engine_macros = { path = "crates/engine_macros" }
 engine_platform = { path = "crates/engine_platform" }
 engine_reflect = { path = "crates/engine_reflect" }
 engine_render = { path = "crates/engine_render" }
+engine_scene = { path = "crates/engine_scene" }
 engine_time = { path = "crates/engine_time" }
 engine_window = { path = "crates/engine_window" }
 

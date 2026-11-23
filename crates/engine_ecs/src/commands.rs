@@ -35,10 +35,10 @@ impl Commands {
         });
     }
 
-    /// 엔티티를 삭제한다. 이미 없으면 무시.
+    /// 엔티티와 자손을 삭제한다. 이미 없으면 무시.
     pub fn despawn(&mut self, entity: Entity) {
         self.add(move |world| {
-            world.despawn(entity);
+            world.despawn_recursive(entity);
         });
     }
 

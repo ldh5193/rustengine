@@ -17,30 +17,34 @@ pub use engine_ecs as ecs;
 pub use engine_reflect as reflect;
 #[cfg(feature = "render")]
 pub use engine_render as render;
+pub use engine_scene as scene;
 pub use engine_time as time;
 #[cfg(feature = "window")]
 pub use engine_window as window;
 
 use std::io::Write;
 
-use engine_app::{App, AppArgs, ClockMode, Plugin};
+use engine_app::{App, AppArgs, ClockMode, Plugin, Rng};
 use engine_diag::LogConfig;
 use engine_time::Time;
 
 /// 자주 쓰는 타입 모음. `use engine::prelude::*;`
 pub mod prelude {
     pub use crate::DefaultPlugins;
-    pub use engine_app::{App, AppArgs, AppExit, Plugin, Stage, request_exit};
+    pub use engine_app::{App, AppArgs, AppExit, Plugin, Rng, Stage, request_exit};
     pub use engine_diag::{engine_check, engine_check_no_entry, engine_debug_check, engine_ensure};
-    pub use engine_ecs::{Commands, Component, Entity, With, Without, World};
+    pub use engine_ecs::{
+        ChildOf, Children, Commands, Component, Entity, Name, With, Without, World,
+    };
     pub use engine_reflect::Reflect;
     #[cfg(feature = "render")]
     pub use engine_render::ClearColor;
+    pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     pub use engine_time::Time;
     pub use tracing::{debug, error, info, trace, warn};
 }
 
-/// 시드 리소스 (`--seed`). M1 이후 `Rng` 리소스가 이 값으로 초기화된다.
+/// 시드 리소스 (`--seed`). 같은 값으로 `Rng` 리소스도 초기화된다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seed(pub u64);
 
@@ -105,7 +109,9 @@ impl Plugin for DefaultPlugins {
 
         app.insert_resource(args.clone())
             .insert_resource(Seed(args.seed))
-            .set_frame_limit(args.frames);
+            .insert_resource(Rng::new(args.seed))
+            .set_frame_limit(args.frames)
+            .add_plugins(engine_scene::ScenePlugin);
 
         let headless = args.headless || !cfg!(feature = "window");
         if headless && !args.headless {

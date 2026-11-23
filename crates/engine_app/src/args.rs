@@ -7,6 +7,7 @@
 //! --log <FILTER>        로그 필터 (예: "debug", "info,engine_app=trace")
 //! --log-dir <DIR>       JSON 로그 디렉터리 (기본 saved/logs)
 //! --crash-dir <DIR>     크래시 리포트 디렉터리 (기본 saved/crashes)
+//! --export-schema <P>   시작 시 컴포넌트 스키마를 JSON으로 내보냄 (예: .engine/schema.json)
 //! ```
 //! 엔진이 모르는 인자는 [`AppArgs::rest`]에 남겨 게임이 직접 해석한다.
 
@@ -27,6 +28,8 @@ pub struct AppArgs {
     pub log_dir: PathBuf,
     /// 크래시 리포트 디렉터리.
     pub crash_dir: PathBuf,
+    /// 스키마를 내보낼 경로.
+    pub export_schema: Option<PathBuf>,
     /// 엔진이 해석하지 않은 나머지 인자.
     pub rest: Vec<String>,
 }
@@ -40,6 +43,7 @@ impl Default for AppArgs {
             log_filter: None,
             log_dir: PathBuf::from("saved/logs"),
             crash_dir: PathBuf::from("saved/crashes"),
+            export_schema: None,
             rest: Vec::new(),
         }
     }
@@ -90,6 +94,9 @@ impl AppArgs {
                 "--log" => out.log_filter = Some(value("--log")?),
                 "--log-dir" => out.log_dir = PathBuf::from(value("--log-dir")?),
                 "--crash-dir" => out.crash_dir = PathBuf::from(value("--crash-dir")?),
+                "--export-schema" => {
+                    out.export_schema = Some(PathBuf::from(value("--export-schema")?));
+                }
                 _ => out.rest.push(arg),
             }
         }

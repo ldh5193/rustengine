@@ -116,7 +116,7 @@ impl<T: Reflect> Reflect for Vec<T> {
             name: "Vec",
             type_path: type_name::<Self>(),
             docs: "",
-            kind: TypeKind::List(type_name::<T>()),
+            kind: TypeKind::List(T::type_info),
         }
     }
     fn to_value(&self) -> Value {
@@ -140,7 +140,7 @@ impl<T: Reflect, const N: usize> Reflect for [T; N] {
             name: "array",
             type_path: type_name::<Self>(),
             docs: "",
-            kind: TypeKind::List(type_name::<T>()),
+            kind: TypeKind::List(T::type_info),
         }
     }
     fn to_value(&self) -> Value {
@@ -161,7 +161,7 @@ impl<T: Reflect> Reflect for Option<T> {
             name: "Option",
             type_path: type_name::<Self>(),
             docs: "",
-            kind: TypeKind::Option(type_name::<T>()),
+            kind: TypeKind::Option(T::type_info),
         }
     }
     fn to_value(&self) -> Value {

@@ -15,8 +15,14 @@ const MAX_INLINE: usize = 80;
 /// 값을 RON 텍스트로 쓴다.
 #[must_use]
 pub fn to_string(value: &Value) -> String {
+    to_string_at(value, 0)
+}
+
+/// 이미 `indent`칸 들여쓴 위치에 이어 쓸 값을 RON 텍스트로 쓴다 (80칸 규칙에 들여쓰기 포함).
+#[must_use]
+pub fn to_string_at(value: &Value, indent: usize) -> String {
     let mut out = String::new();
-    write_value(&mut out, value, 0);
+    write_value(&mut out, value, indent);
     out
 }
 

@@ -198,3 +198,38 @@ fn resources_insert_get_replace_remove() {
     assert_eq!(world.remove_resource::<Score>(), Some(Score(5)));
     assert!(!world.contains_resource::<Score>());
 }
+
+#[test]
+fn hierarchy_keeps_both_sides_consistent() {
+    use crate::{HierarchyError, Name};
+    let mut world = World::new();
+    let root = world.spawn(Name::new("Root"));
+    let a = world.spawn(Name::new("A"));
+    let b = world.spawn(Name::new("B"));
+    world.set_parent(a, root).unwrap();
+    world.set_parent(b, a).unwrap();
+    assert_eq!(world.children(root), &[a]);
+    assert_eq!(world.parent(b), Some(a));
+
+    assert_eq!(
+        world.set_parent(root, b),
+        Err(HierarchyError::Cycle {
+            child: root,
+            parent: b
+        })
+    );
+    assert_eq!(world.set_parent(a, a), Err(HierarchyError::SelfParent(a)));
+
+    world.set_parent(b, root).unwrap(); // 옮기기
+    assert_eq!(world.children(a), []);
+    assert_eq!(world.children(root), &[a, b]);
+
+    world.despawn(a); // 하나만 삭제 → 부모 목록에서 빠짐
+    assert_eq!(world.children(root), &[b]);
+
+    let c = world.spawn(Name::new("C"));
+    world.set_parent(c, b).unwrap();
+    world.despawn_recursive(root);
+    assert!(!world.contains(b) && !world.contains(c), "자손까지 삭제");
+    assert_eq!(world.entity_count(), 0);
+}

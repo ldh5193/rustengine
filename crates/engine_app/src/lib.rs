@@ -17,6 +17,7 @@
 //! M0의 시스템은 `FnMut(&mut World)`이다. M1에서 `Query`/`Res` 매개변수를 받는 시스템으로 바뀐다.
 
 mod args;
+mod rng;
 
 use std::any::type_name;
 use std::time::{Duration, Instant};
@@ -25,6 +26,7 @@ pub use args::{AppArgs, ArgsError};
 use engine_diag::engine_check_no_entry;
 use engine_ecs::{Resource, World};
 use engine_time::Time;
+pub use rng::Rng;
 
 /// 프레임 안의 실행 단계. 선언 순서대로 실행된다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

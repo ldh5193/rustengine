@@ -32,6 +32,15 @@ pub mod fs {
         File::create(path)
     }
 
+    /// 텍스트 파일을 통째로 읽는다.
+    /// (임시: M4부터 에셋은 비동기 `AssetReader`로 읽는다. 웹·Android에는 동기 파일 읽기가 없다.)
+    ///
+    /// # Errors
+    /// 파일을 읽을 수 없거나 UTF-8이 아니면 I/O 에러.
+    pub fn read_text(path: &Path) -> io::Result<String> {
+        fs::read_to_string(path)
+    }
+
     /// 부모 디렉터리를 만든 뒤 바이트를 파일에 통째로 쓴다.
     ///
     /// # Errors

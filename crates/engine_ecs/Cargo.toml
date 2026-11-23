@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 engine_diag.workspace = true
+engine_macros.workspace = true
+engine_reflect.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true
