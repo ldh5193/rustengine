@@ -31,7 +31,7 @@ pub mod prelude {
     pub use crate::DefaultPlugins;
     pub use engine_app::{App, AppArgs, AppExit, Plugin, Stage, request_exit};
     pub use engine_diag::{engine_check, engine_check_no_entry, engine_debug_check, engine_ensure};
-    pub use engine_ecs::World;
+    pub use engine_ecs::{Commands, Component, Entity, With, Without, World};
     #[cfg(feature = "render")]
     pub use engine_render::ClearColor;
     pub use engine_time::Time;
