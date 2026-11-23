@@ -14,5 +14,9 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[features]
+# 프로파일링 계측(profile_scope!)을 켠다. 기본 빌드에서는 계측 코드가 아예 생성되지 않는다.
+profiling = []
+
 [lints]
 workspace = true

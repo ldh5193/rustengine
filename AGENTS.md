@@ -6,10 +6,11 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 
 1. 작업을 끝내기 전에 **`cargo xtask check`를 통과**시킨다. 통과하지 못한 코드는 커밋하지 않는다.
 2. lint 예외는 `#[expect(lint, reason = "...")]`로만, 이유를 적는다. `#[allow]` 금지.
-3. 엔진 코드에서 `unwrap`/`expect`/`panic!`/`println!` 금지 (lint가 막음). 로그는 `tracing`, 불변식은 `engine_check!`, 이상 상황은 `engine_ensure!`.
-4. `std::fs`, `std::thread::spawn`, 플랫폼 `cfg`는 `engine_platform`에서만. `wgpu`는 `engine_render`에서만 (`cargo xtask policy`가 검사).
-5. 공개 항목에는 문서 주석. 새 기능에는 테스트.
-6. 브랜치는 `main` 기준 `feat/…`·`fix/…`·`docs/…`, 커밋 메시지는 Conventional Commits.
+3. 매 프레임 경로에서 INFO 이상 로그 금지, 계측은 `profile_scope!`만.
+4. 엔진 코드에서 `unwrap`/`expect`/`panic!`/`println!` 금지 (lint가 막음). 로그는 `tracing`, 불변식은 `engine_check!`, 이상 상황은 `engine_ensure!`.
+5. `std::fs`, `std::thread::spawn`, 플랫폼 `cfg`는 `engine_platform`에서만. `wgpu`는 `engine_render`에서만 (`cargo xtask policy`가 검사).
+6. 공개 항목에는 문서 주석. 새 기능에는 테스트.
+7. 브랜치는 `main` 기준 `feat/…`·`fix/…`·`docs/…`, 커밋 메시지는 Conventional Commits.
 
 ## 명령
 
@@ -17,6 +18,9 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 |---|---|
 | 전체 검사 (CI와 동일) | `cargo xtask check` |
 | 정책 검사만 / 스모크만 | `cargo xtask policy` / `cargo xtask smoke` |
+| 경량성 예산 (릴리스 크기·의존성·프레임 비용) | `cargo xtask budget` |
+| 창·GPU 없는 빌드 예제 | `cargo run -p server -- --frames 300` |
+| 프로파일링 계측 켜기 | `--features profiling` (기본 빌드에서는 계측 코드 없음) |
 | 예제 실행 (창) | `cargo run -p hello` |
 | 헤드리스 N프레임 | `cargo run -p hello -- --headless --frames 120` |
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
@@ -47,7 +51,8 @@ crates/
   engine_window     winit 창 + 이벤트 루프 러너
   engine_render     wgpu (M0: 화면 지우기)
   engine_platform   OS 의존 코드 (파일 출력, 시계)
-examples/hello      M0 예제
+examples/hello      M0 예제 (창 + 렌더)
+examples/server     창·렌더 기능 없이 빌드하는 예제
 xtask               cargo xtask (검사 도구)
 docs/               설계, 코딩 표준, 커리큘럼
 learning/           학습용 코드 (코딩 표준 적용 제외)

@@ -4,6 +4,7 @@
 //! cargo xtask check    포맷 → clippy → 테스트 → 의존성(cargo-deny) → 정책 → 헤드리스 스모크
 //! cargo xtask policy   정책 검사만
 //! cargo xtask smoke    헤드리스 스모크 테스트만
+//! cargo xtask budget   경량성 예산 (릴리스 크기·의존성 수) + 프레임 비용 측정
 //! ```
 //! 코딩 표준(`docs/CODING_STANDARD.md`)의 규칙 중 rustfmt·clippy가 못 잡는 것을 여기서 강제한다.
 
@@ -13,6 +14,7 @@
     reason = "CLI 도구: 표준 출력이 곧 사용자 인터페이스"
 )]
 
+mod budget;
 mod policy;
 
 use std::path::{Path, PathBuf};
@@ -28,8 +30,9 @@ fn main() -> Result<()> {
         "check" => check(&root),
         "policy" => step("policy", || policy::check(&root)),
         "smoke" => step("smoke", || smoke(&root)),
+        "budget" => step("budget", || budget::check(&root)),
         _ => {
-            eprintln!("사용법: cargo xtask <check|policy|smoke>");
+            eprintln!("사용법: cargo xtask <check|policy|smoke|budget>");
             bail!("알 수 없는 명령: `{task}`")
         }
     }
@@ -59,6 +62,20 @@ fn check(root: &Path) -> Result<()> {
             ],
         )
     })?;
+    step("clippy (all features)", || {
+        cargo(
+            root,
+            &[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--all-features",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )
+    })?;
     step("test", || cargo(root, &["test", "--workspace", "--quiet"]))?;
     step("deny", || {
         cargo(root, &["deny", "--log-level", "error", "check"])
@@ -80,7 +97,7 @@ fn step(name: &str, f: impl FnOnce() -> Result<()>) -> Result<()> {
     Ok(())
 }
 
-fn cargo(root: &Path, args: &[&str]) -> Result<()> {
+pub(crate) fn cargo(root: &Path, args: &[&str]) -> Result<()> {
     let status = Command::new(env!("CARGO"))
         .args(args)
         .current_dir(root)

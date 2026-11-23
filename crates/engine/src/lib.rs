@@ -14,17 +14,17 @@
 pub use engine_app as app;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
+#[cfg(feature = "render")]
 pub use engine_render as render;
 pub use engine_time as time;
+#[cfg(feature = "window")]
 pub use engine_window as window;
 
 use std::io::Write;
 
 use engine_app::{App, AppArgs, ClockMode, Plugin};
 use engine_diag::LogConfig;
-use engine_render::RenderPlugin;
 use engine_time::Time;
-use engine_window::{WindowPlugin, WindowSettings};
 
 /// 자주 쓰는 타입 모음. `use engine::prelude::*;`
 pub mod prelude {
@@ -32,6 +32,7 @@ pub mod prelude {
     pub use engine_app::{App, AppArgs, AppExit, Plugin, Stage, request_exit};
     pub use engine_diag::{engine_check, engine_check_no_entry, engine_debug_check, engine_ensure};
     pub use engine_ecs::World;
+    #[cfg(feature = "render")]
     pub use engine_render::ClearColor;
     pub use engine_time::Time;
     pub use tracing::{debug, error, info, trace, warn};
@@ -50,7 +51,7 @@ pub struct Seed(pub u64);
 #[derive(Debug, Clone)]
 pub struct DefaultPlugins {
     args: AppArgs,
-    window: WindowSettings,
+    title: String,
 }
 
 impl DefaultPlugins {
@@ -59,14 +60,14 @@ impl DefaultPlugins {
     pub fn new(args: AppArgs) -> Self {
         Self {
             args,
-            window: WindowSettings::default(),
+            title: "rustengine".to_owned(),
         }
     }
 
     /// 창 제목을 바꾼다.
     #[must_use]
     pub fn title(mut self, title: impl Into<String>) -> Self {
-        self.window.title = title.into();
+        self.title = title.into();
         self
     }
 }
@@ -104,14 +105,37 @@ impl Plugin for DefaultPlugins {
             .insert_resource(Seed(args.seed))
             .set_frame_limit(args.frames);
 
-        if args.headless {
+        let headless = args.headless || !cfg!(feature = "window");
+        if headless && !args.headless {
+            tracing::info!("이 빌드에는 창 기능(`window` feature)이 없어 헤드리스로 실행합니다");
+        }
+        if headless {
             app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP));
         } else {
-            app.set_clock(ClockMode::Real)
-                .add_plugins(WindowPlugin {
-                    settings: self.window.clone(),
-                })
-                .add_plugins(RenderPlugin);
+            self.add_presentation(app);
         }
     }
+}
+
+impl DefaultPlugins {
+    /// 창 모드 전용 플러그인 (창, 렌더). 해당 기능이 빠진 빌드에서는 코드 자체가 없다.
+    #[cfg(feature = "window")]
+    fn add_presentation(&self, app: &mut App) {
+        app.set_clock(ClockMode::Real)
+            .add_plugins(engine_window::WindowPlugin {
+                settings: engine_window::WindowSettings {
+                    title: self.title.clone(),
+                    ..Default::default()
+                },
+            });
+        #[cfg(feature = "render")]
+        app.add_plugins(engine_render::RenderPlugin);
+    }
+
+    #[cfg(not(feature = "window"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "window 기능이 있는 빌드와 같은 시그니처 유지"
+    )]
+    fn add_presentation(&self, _app: &mut App) {}
 }

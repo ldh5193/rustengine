@@ -150,9 +150,19 @@ impl Visit for FieldVisitor {
     }
 }
 
+static JSON: OnceLock<Mutex<BufWriter<OutputFile>>> = OnceLock::new();
+
+/// 버퍼에 남은 JSON 로그를 파일로 내보낸다. 정상 종료(`App::run`)와 크래시 훅이 호출한다.
+pub fn flush_logs() {
+    if let Some(json) = JSON.get() {
+        let mut file = json.lock().unwrap_or_else(PoisonError::into_inner);
+        // flush 실패를 알릴 곳이 없다 (로그 시스템 자체의 실패).
+        let _ = file.flush();
+    }
+}
+
 struct EngineLayer {
     ring: Arc<LogRing>,
-    json: Option<Mutex<BufWriter<OutputFile>>>,
     start: Instant,
 }
 
@@ -169,12 +179,17 @@ impl<S: Subscriber> Layer<S> for EngineLayer {
             message: visitor.message,
             fields: visitor.fields,
         };
-        if let Some(json) = &self.json
+        if let Some(json) = JSON.get()
             && let Ok(line) = serde_json::to_string(&record)
         {
             let mut file = json.lock().unwrap_or_else(PoisonError::into_inner);
-            // 로그 쓰기 실패를 다시 로그로 남길 수는 없다 (재귀). 크래시 직전에도 남도록 매 줄 flush.
-            let _ = writeln!(file, "{line}").and_then(|()| file.flush());
+            // 로그 쓰기 실패를 다시 로그로 남길 수는 없다 (재귀).
+            let _ = writeln!(file, "{line}");
+            // 매 줄 flush는 줄당 수 µs의 시스템 호출 비용이 든다. 경고 이상만 즉시 내보내고,
+            // 나머지는 버퍼에 모았다가 종료·크래시 때 flush_logs()로 내보낸다.
+            if *meta.level() <= tracing::Level::WARN {
+                let _ = file.flush();
+            }
         }
         self.ring.push(record);
     }
@@ -191,12 +206,11 @@ pub fn init_logging(config: &LogConfig) -> Result<(), DiagError> {
         .or_else(|_| EnvFilter::try_new(&config.filter))
         .map_err(|e| DiagError::Filter(e.to_string()))?;
 
-    let json = match &config.json_path {
-        Some(path) => Some(Mutex::new(BufWriter::new(
-            engine_platform::fs::create_output_file(path)?,
-        ))),
-        None => None,
-    };
+    if let Some(path) = &config.json_path {
+        let file = BufWriter::new(engine_platform::fs::create_output_file(path)?);
+        JSON.set(Mutex::new(file))
+            .map_err(|_| DiagError::AlreadyInitialized)?;
+    }
 
     let ring = Arc::new(LogRing {
         records: Mutex::new(VecDeque::with_capacity(config.ring_capacity)),
@@ -218,7 +232,6 @@ pub fn init_logging(config: &LogConfig) -> Result<(), DiagError> {
         .with(console)
         .with(EngineLayer {
             ring,
-            json,
             start: Instant::now(),
         })
         .try_init()

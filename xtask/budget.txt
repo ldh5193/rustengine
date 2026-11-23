@@ -1,0 +1,9 @@
+# 경량성 예산 (설계 §4.15, P14). `cargo xtask budget`이 검사한다.
+# 예산을 올리려면 커밋 메시지에 이유를 적는다. 기준 플랫폼: Windows x64 릴리스 빌드.
+#
+# 항목                 예산      M0 측정값
+exe.server.mb        = 2.0     # 1.2
+exe.hello.mb         = 10.0    # 7.3
+deps.server          = 50      # 39  (창·렌더 없는 코어 전체)
+deps.hello           = 130     # 110 (wgpu·winit 포함)
+deps.engine_app      = 45      # 36

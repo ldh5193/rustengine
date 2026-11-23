@@ -59,6 +59,7 @@ pub fn install_crash_handler(dir: PathBuf) {
                 .collect(),
             recent_logs: crate::recent_logs(RECENT_LOGS_IN_REPORT),
         };
+        crate::log::flush_logs();
         let path = dir.join(format!("crash-{}.json", report.unix_ms));
         let written = serde_json::to_vec_pretty(&report)
             .map_err(std::io::Error::other)
@@ -76,6 +77,7 @@ pub fn install_crash_handler(dir: PathBuf) {
                 "크래시 리포트 저장 실패"
             ),
         }
+        crate::log::flush_logs();
         previous(info);
     }));
 }

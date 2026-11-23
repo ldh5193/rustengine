@@ -137,7 +137,7 @@ impl SystemEntry {
     }
 
     fn run(&mut self, world: &mut World) {
-        let _span = tracing::trace_span!("system", name = self.name).entered();
+        engine_diag::profile_scope!(self.name);
         (self.run)(world);
     }
 }
@@ -265,7 +265,7 @@ impl App {
         time.advance(delta);
         let frame = time.frame();
         engine_diag::set_frame(frame);
-        let _frame_span = tracing::trace_span!("frame", frame).entered();
+        engine_diag::profile_scope!("frame", frame);
 
         if !self.startup.is_empty() {
             for system in &mut std::mem::take(&mut self.startup) {
@@ -288,10 +288,15 @@ impl App {
     }
 
     fn run_stage(&mut self, stage: Stage) {
-        let _span = tracing::trace_span!("stage", ?stage).entered();
+        engine_diag::profile_scope!("stage", ?stage);
         for system in &mut self.stages[stage.index()] {
             system.run(&mut self.world);
         }
+    }
+
+    /// 스테이지에 등록된 시스템 이름 (실행 순서대로). 진단 도구·원격 명령(M2)이 쓴다.
+    pub fn system_names(&self, stage: Stage) -> impl Iterator<Item = &'static str> + '_ {
+        self.stages[stage.index()].iter().map(|s| s.name)
     }
 
     /// 종료해야 하면 종료 상태를 돌려준다 (종료 요청 또는 프레임 제한 도달).
@@ -310,7 +315,9 @@ impl App {
     #[must_use = "종료 코드를 프로세스에 돌려줘야 CI·도구가 실패를 알 수 있다"]
     pub fn run(mut self) -> AppExit {
         let runner = self.runner.take().unwrap_or_else(|| Box::new(run_headless));
-        runner(self)
+        let exit = runner(self);
+        engine_diag::flush_logs();
+        exit
     }
 }
 
@@ -354,6 +361,7 @@ mod tests {
             app.world().resource::<Trace>().unwrap().0,
             ["startup", "first", "fixed", "fixed", "update", "last"]
         );
+        assert_eq!(app.system_names(Stage::Update).count(), 1);
     }
 
     #[test]

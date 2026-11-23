@@ -8,10 +8,14 @@ pub mod check;
 pub mod crash;
 pub mod frame;
 pub mod log;
+pub mod profile;
+
+#[doc(hidden)]
+pub use tracing as __tracing;
 
 pub use crash::install_crash_handler;
 pub use frame::{frame, set_frame};
-pub use log::{LogConfig, LogRecord, init_logging, recent_logs};
+pub use log::{LogConfig, LogRecord, flush_logs, init_logging, recent_logs};
 
 /// 진단 계층 에러.
 #[derive(Debug, thiserror::Error)]

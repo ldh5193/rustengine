@@ -1,9 +1,10 @@
-# rustengine 아키텍처 설계 — v0.5
+# rustengine 아키텍처 설계 — v0.6
 
 > 상태: **확정 (2026-11-23)** — 이후 변경은 버전을 올리고 변경 사유를 기록
 > 전제: ① 2D·3D 모두 지원 ② 학습용으로 직접 만든 뒤 실사용으로 전환 ③ ECS 기반
 > ④ **디버깅·개발 도구는 초반부터 핵심 기능** ⑤ **사람과 AI 에이전트가 똑같이 조작·디버깅 가능**
 >
+> v0.6 변경 (2026-11-24): 경량성 원칙 P14와 예산(§4.15), 프로파일링 설계(§4.16), 창·렌더를 Cargo feature로 분리, 마일스톤에 통계·프로파일러 반영
 > v0.5 변경: 전 플랫폼(§4.11), 멀티플레이(§4.12), 혼합 정밀도(§4.13), ECS 관계 기반 계층(§4.14), 엄격한 코딩 표준(`docs/CODING_STANDARD.md`), 마일스톤에 네트워크 추가
 > v0.4.3 변경: 미결정 사항 점검 — 시점별 목록 추가 (§9)
 > v0.4.2 변경: Luau API 2층화 — 비헤이비어 층(기본) + 시스템 층(고급) (§4.9)
@@ -31,6 +32,7 @@
 | P11 | **승격 사다리** — Luau 스크립트와 Rust 시스템은 같은 ECS API 모양(`Query`, `Res`, `Commands`)을 쓴다. 무거운 코드는 자동 변환이 아니라 AI 보조 이식 + 차등 테스트로 한 칸 올린다 | 블루프린트 → C++ 이식 흐름을 공식화하되, 자동 변환기(Nativization, HipHop PHP)가 실패한 "두 경로 불일치" 문제를 피함 |
 | P12 | **데이터 모양이 바뀌면 메모리를 고치지 않고 저장 → 재시작 → 복원** | UE Reinstancing / Hot Reload의 BP 손상 사고를 구조적으로 피함. 라이브 코딩, 차등 테스트, 크래시 리포트가 같은 스냅샷 기능을 재사용 |
 | P13 | **이중 언어 게임 프레임워크** — 게임 프레임워크는 Rust로 한 번 작성하고, 리플렉션으로 Luau에 자동 노출한다. 게임 코드는 Rust와 Luau를 한 게임 안에서 섞어 쓴다. "Luau에서만 되는 기능"은 없고, "Rust에서만 되는 기능"은 엔진 내부 확장(렌더 패스, 병렬 시스템 등)으로 한정 | UE의 C++ + `BlueprintCallable` 구조와 같지만, 노출을 손으로 표시하지 않고 리플렉션이 자동으로 함. §4.9.1 참조 |
+| P14 | **가벼움은 숫자로 지킨다** — 크기·의존성·프레임 비용·메모리·빌드 시간을 측정하고 예산으로 강제. 기능은 Cargo feature로 빼고 빌드할 수 있어야 하며, 쓰지 않는 기능과 꺼진 계측은 비용 0 | "가볍게 만들자"는 다짐은 기능이 늘면 무너진다. 예산을 넘는 순간 CI가 알려 줌. §4.15 참조 |
 
 ---
 
@@ -465,6 +467,50 @@ port.difftest  : 같은 RON 월드 스냅샷에서 Luau 버전과 Rust 버전을
 
 ---
 
+### 4.15 경량성 — 측정으로 지킨다 (P14, 2026-11-24)
+
+"가볍다"를 6가지 숫자로 정의하고, 그중 결정적인 것은 `cargo xtask budget`이 예산으로 강제한다 (`xtask/budget.txt`, CI Windows 잡).
+
+| 지표 | M0 측정값 (Windows x64 릴리스) | 지키는 방법 |
+|---|---|---|
+| 실행 파일 크기 | 서버형 **1.2MB** / 창+렌더 7.3MB | 예산 강제 (2MB / 10MB) |
+| 의존 크레이트 수 | 서버형 **39** / 창+렌더 110 / `engine_app` 36 | 예산 강제 (50 / 130 / 45) + `cargo-deny` |
+| 프레임당 엔진 비용 | 헤드리스 **50~155ns** (시스템 0~4개) | `budget`이 보고 (기기마다 흔들려 판정 안 함) |
+| 메모리 | 헤드리스 **8.9MB** / 창 모드 119~167MB (대부분 GPU 드라이버) | M2 `stats.memory`, 엔진 할당만 따로 집계 |
+| 시작 시간 | 창 생성 18ms, GPU 초기화 ~500ms (드라이버) | 시작 구간 프로파일 |
+| 증분 빌드 | 게임 코드 수정 1.2초, 엔진 코어 수정 2.1초 | 크레이트 분리 유지, 의존성 최적화 빌드 |
+
+**무게를 만드는 원인과 대응**
+
+| 원인 | 대응 |
+|---|---|
+| 기능이 전부 한 덩어리로 링크됨 | **기능 = Cargo feature.** `engine`은 `window`·`render`를 끄면 wgpu·winit이 빌드에서 통째로 빠짐 (M0 적용). 이후 `audio`, `net`, `script`, `devtools`, `physics`도 같은 방식 |
+| 개발 도구가 출시 빌드에 남음 | `devtools`(egui, 원격 서버, MCP)는 출시 빌드 기본 제외 |
+| 계측 비용 | `profile_scope!`는 `profiling` 기능이 없으면 코드가 생성되지 않음 (§4.16) |
+| 로그 비용 | 로그 한 줄 ≈ 8µs (측정). 매 프레임 INFO 로그 금지, JSON 파일은 버퍼링 후 WARN 이상만 즉시 flush |
+| 쓰지 않는 기능의 런타임 비용 | 비어 있는 스테이지·플러그인은 비용 0에 가깝게 (M0: 빈 프레임 ~50ns) |
+| 의존성 비대 | 새 크레이트는 `default-features = false`로 시작, 예산 초과 시 이유를 커밋에 기록 |
+
+### 4.16 프로파일링 — Unreal Insights 대응 (2026-11-24)
+
+원칙: **계측 지점과 데이터 형식은 처음부터 엔진에 넣고, 타임라인 뷰어는 직접 만들지 않는다** (Tracy, Perfetto 사용). 모든 캡처 데이터에는 프레임 번호가 붙는다.
+
+| 층 | UE | rustengine | 시점 |
+|---|---|---|---|
+| 계측 지점 | `TRACE_CPUPROFILER_EVENT_SCOPE` | `profile_scope!("이름")` — 기본 빌드에서 비용 0. 프레임·스테이지·시스템은 엔진이 자동 계측 | **M0 완료** |
+| 상시 통계 | `stat unit`, `stat fps` | `FrameStats` 리소스 (프레임·게임·렌더 CPU 시간, 고정 틱 횟수) + `stats.frame` 명령 (사람·AI 공용) | M2 |
+| CPU 타임라인 | Insights Timing | `--features profiling` + Tracy 레이어(`tracing-tracy`) — 실행 중 실시간 연결 | M2 |
+| 파일 캡처 | `.utrace` | `profile.capture <N프레임>` → Chrome Trace / Perfetto JSON. AI 에이전트가 파일을 읽어 병목 분석 | M2 |
+| GPU 타이밍 | `stat gpu`, ProfileGPU | wgpu 타임스탬프 쿼리를 패스마다 → 같은 타임라인에 GPU 트랙 | M3 |
+| 화면 오버레이 | `stat` 오버레이 | egui 통계 패널 + 프레임 그래프 | M3 |
+| 메모리 | Memory Insights, LLM 태그 | `profiling` 빌드에서 할당 추적 전역 할당자 (태그별 바이트·횟수), `stats.memory` | M2 (집계) / M11 (태그) |
+| 회귀 감시 | — | `cargo xtask budget` + 헤드리스 벤치 시나리오 | **M0 완료** (크기·의존성), 벤치는 M2 |
+| 멀티스레드 | Insights 스레드 트랙 | 잡 시스템 워커마다 트랙 (tracing 스팬이 스레드별로 기록됨) | M11 |
+
+계측 규칙 (코딩 표준 §8): 시스템은 자동 계측되므로 따로 표시하지 않는다. 시스템 내부의 비싼 구간(경로 탐색, 대량 생성 등)만 `profile_scope!`로 감싼다.
+
+---
+
 ## 5. 개발 도구 계층 — 사람과 AI 모두를 위한
 
 ### 5.1 구조
@@ -588,7 +634,7 @@ fn player_falls_to_ground() {
 | 직렬화 / JSON | `serde`, `serde_json` | 동일 |
 | WebSocket | `tungstenite` | 동일 |
 | MCP | 공식 Rust SDK(`rmcp`) | 동일 |
-| 프로파일링 | `tracing-tracy` | 동일 |
+| 프로파일링 | `profile_scope!`(직접) + `tracing-tracy` → Tracy 뷰어, 캡처는 Perfetto 형식 | 동일 |
 | 물리 | 2D 직접 간단히 → `rapier` | `rapier2d`/`rapier3d` |
 | 오디오 / 디버그 UI | `kira` / `egui` | 동일 |
 | 스크립팅 | `mlua` (Luau) | 동일 |
@@ -644,8 +690,8 @@ rustengine/
 |---|---|---|
 | **M0** 기반 + 관찰성 ✅ | **코딩 표준 강제 장치(lints, rustfmt, cargo-deny, `cargo xtask check`, CI: Windows·Linux·macOS)**, 워크스페이스, App, 게임 루프, winit 창, wgpu 화면 지우기, **구조화 로그(콘솔/JSON/링버퍼), 프레임 번호, 크래시 리포트, `--headless`/`--frames`**, AGENTS.md | 창 모드·헤드리스 모드 모두 실행되고, 로그가 JSON으로 남음 |
 | **M1** ECS + 리플렉션 + 씬 포맷 | ECS, `derive(Component, Reflect)`, 타입 레지스트리, `Name`, `world.snapshot`, **RON 씬 저장/로드, 스키마 내보내기, `rengine asset check/show/diff`** | 씬을 저장 → 텍스트로 수정 → 다시 로드한 결과가 일치. 엔진 없이 CLI로 검증·diff |
-| **M2** 명령 + 원격 제어 | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
-| **M3** 2D 렌더 + 사람용 도구 | Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
+| **M2** 명령 + 원격 제어 | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), **`FrameStats`·Tracy 연결·`profile.capture`·할당 집계**, JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
+| **M3** 2D 렌더 + 사람용 도구 | Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
 | M4 | 에셋 시스템: UID, `.meta` 사이드카, 임포트 캐시, 핫 리로드, `rengine asset mv`, `TestApp` 시나리오 테스트 | 텍스처 이름을 바꿔도 씬 참조가 유지됨 |
 | M5 | (사전: Luau wasm 스파이크) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
 | M6 | **첫 2D 게임** + 명령 기록 재생으로 버그 재현 + `port.skeleton`/`port.difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 |

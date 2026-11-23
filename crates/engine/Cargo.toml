@@ -11,10 +11,17 @@ engine_app.workspace = true
 engine_diag.workspace = true
 engine_ecs.workspace = true
 engine_platform.workspace = true
-engine_render.workspace = true
+engine_render = { workspace = true, optional = true }
 engine_time.workspace = true
-engine_window.workspace = true
+engine_window = { workspace = true, optional = true }
 tracing.workspace = true
+
+[features]
+# 창·렌더를 빼면 wgpu·winit이 빌드에서 통째로 빠진다 (데디케이티드 서버, CI 도구).
+default = ["render"]
+window = ["dep:engine_window"]
+render = ["window", "dep:engine_render"]
+profiling = ["engine_diag/profiling"]
 
 [lints]
 workspace = true
