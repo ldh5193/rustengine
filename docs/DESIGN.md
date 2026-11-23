@@ -642,7 +642,7 @@ rustengine/
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| **M0** 기반 + 관찰성 | **코딩 표준 강제 장치(lints, rustfmt, cargo-deny, `cargo xtask check`, CI: Windows·Linux·macOS)**, 워크스페이스, App, 게임 루프, winit 창, wgpu 화면 지우기, **구조화 로그(콘솔/JSON/링버퍼), 프레임 번호, 크래시 리포트, `--headless`/`--frames`**, AGENTS.md | 창 모드·헤드리스 모드 모두 실행되고, 로그가 JSON으로 남음 |
+| **M0** 기반 + 관찰성 ✅ | **코딩 표준 강제 장치(lints, rustfmt, cargo-deny, `cargo xtask check`, CI: Windows·Linux·macOS)**, 워크스페이스, App, 게임 루프, winit 창, wgpu 화면 지우기, **구조화 로그(콘솔/JSON/링버퍼), 프레임 번호, 크래시 리포트, `--headless`/`--frames`**, AGENTS.md | 창 모드·헤드리스 모드 모두 실행되고, 로그가 JSON으로 남음 |
 | **M1** ECS + 리플렉션 + 씬 포맷 | ECS, `derive(Component, Reflect)`, 타입 레지스트리, `Name`, `world.snapshot`, **RON 씬 저장/로드, 스키마 내보내기, `rengine asset check/show/diff`** | 씬을 저장 → 텍스트로 수정 → 다시 로드한 결과가 일치. 엔진 없이 CLI로 검증·diff |
 | **M2** 명령 + 원격 제어 | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
 | **M3** 2D 렌더 + 사람용 도구 | Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |

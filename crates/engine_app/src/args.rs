@@ -1,0 +1,140 @@
+//! 엔진 공통 명령줄 인자.
+//!
+//! ```text
+//! --headless            창·GPU 없이 실행 (CI, AI 에이전트, 데디케이티드 서버)
+//! --frames <N>          N 프레임 실행 후 종료
+//! --seed <N>            난수 시드 (결정성, 설계 P9)
+//! --log <FILTER>        로그 필터 (예: "debug", "info,engine_app=trace")
+//! --log-dir <DIR>       JSON 로그 디렉터리 (기본 saved/logs)
+//! --crash-dir <DIR>     크래시 리포트 디렉터리 (기본 saved/crashes)
+//! ```
+//! 엔진이 모르는 인자는 [`AppArgs::rest`]에 남겨 게임이 직접 해석한다.
+
+use std::path::PathBuf;
+
+/// 엔진 공통 인자. [`AppArgs::from_env`]로 만든다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppArgs {
+    /// 창·GPU 없이 실행.
+    pub headless: bool,
+    /// 지정한 프레임 수만큼 실행 후 종료.
+    pub frames: Option<u64>,
+    /// 난수 시드.
+    pub seed: u64,
+    /// 로그 필터. `None`이면 기본값.
+    pub log_filter: Option<String>,
+    /// JSON 로그 디렉터리.
+    pub log_dir: PathBuf,
+    /// 크래시 리포트 디렉터리.
+    pub crash_dir: PathBuf,
+    /// 엔진이 해석하지 않은 나머지 인자.
+    pub rest: Vec<String>,
+}
+
+impl Default for AppArgs {
+    fn default() -> Self {
+        Self {
+            headless: false,
+            frames: None,
+            seed: 0,
+            log_filter: None,
+            log_dir: PathBuf::from("saved/logs"),
+            crash_dir: PathBuf::from("saved/crashes"),
+            rest: Vec::new(),
+        }
+    }
+}
+
+/// 인자 해석 에러.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ArgsError {
+    /// 값이 필요한 플래그 뒤에 값이 없음.
+    #[error("`{0}` 뒤에 값이 필요합니다")]
+    MissingValue(String),
+    /// 숫자여야 하는 값이 숫자가 아님.
+    #[error("`{flag}`의 값 `{value}`는 0 이상의 정수여야 합니다")]
+    InvalidNumber {
+        /// 플래그 이름.
+        flag: String,
+        /// 받은 값.
+        value: String,
+    },
+}
+
+impl AppArgs {
+    /// 프로세스 명령줄에서 읽는다.
+    ///
+    /// # Errors
+    /// 값이 빠졌거나 숫자가 아니면 [`ArgsError`].
+    pub fn from_env() -> Result<Self, ArgsError> {
+        Self::parse(std::env::args().skip(1))
+    }
+
+    /// 주어진 인자 목록을 해석한다 (프로그램 이름 제외).
+    ///
+    /// # Errors
+    /// 값이 빠졌거나 숫자가 아니면 [`ArgsError`].
+    pub fn parse<I, S>(args: I) -> Result<Self, ArgsError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut out = Self::default();
+        let mut iter = args.into_iter().map(Into::into);
+        while let Some(arg) = iter.next() {
+            let mut value = |flag: &str| iter.next().ok_or(ArgsError::MissingValue(flag.into()));
+            match arg.as_str() {
+                "--headless" => out.headless = true,
+                "--frames" => out.frames = Some(parse_u64("--frames", value("--frames")?)?),
+                "--seed" => out.seed = parse_u64("--seed", value("--seed")?)?,
+                "--log" => out.log_filter = Some(value("--log")?),
+                "--log-dir" => out.log_dir = PathBuf::from(value("--log-dir")?),
+                "--crash-dir" => out.crash_dir = PathBuf::from(value("--crash-dir")?),
+                _ => out.rest.push(arg),
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn parse_u64(flag: &str, value: String) -> Result<u64, ArgsError> {
+    value.parse().map_err(|_| ArgsError::InvalidNumber {
+        flag: flag.into(),
+        value,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppArgs, ArgsError};
+
+    #[test]
+    fn parses_engine_flags_and_keeps_rest() {
+        let args = AppArgs::parse([
+            "--headless",
+            "--frames",
+            "120",
+            "--seed",
+            "42",
+            "--crash-at-frame",
+            "30",
+        ])
+        .unwrap();
+        assert!(args.headless);
+        assert_eq!(args.frames, Some(120));
+        assert_eq!(args.seed, 42);
+        assert_eq!(args.rest, vec!["--crash-at-frame", "30"]);
+    }
+
+    #[test]
+    fn reports_bad_values() {
+        assert_eq!(
+            AppArgs::parse(["--frames"]),
+            Err(ArgsError::MissingValue("--frames".into()))
+        );
+        assert!(matches!(
+            AppArgs::parse(["--frames", "abc"]),
+            Err(ArgsError::InvalidNumber { .. })
+        ));
+    }
+}

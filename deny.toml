@@ -1,0 +1,37 @@
+# cargo-deny 설정 (코딩 표준 §11). `cargo deny check`
+
+[graph]
+all-features = false
+
+[advisories]
+# 보안 권고(RustSec)가 있는 의존성은 실패
+yanked = "deny"
+
+[licenses]
+# 우리 라이선스(MIT OR Apache-2.0)와 호환되는 허용형 라이선스만
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# 워크스페이스 내부 크레이트(publish = false)는 검사 제외
+ignore = true
+
+[bans]
+# 같은 크레이트의 여러 버전: wgpu/winit 생태계에서 흔하므로 경고만 (실패는 아님)
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

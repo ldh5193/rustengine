@@ -19,3 +19,25 @@
 ## 문서
 
 - [학습 커리큘럼](docs/CURRICULUM.md)
+- [아키텍처 설계](docs/DESIGN.md)
+- [코딩 표준](docs/CODING_STANDARD.md)
+- [작업 안내 (사람·AI 공용)](AGENTS.md)
+
+## 빠른 시작
+
+```
+cargo run -p hello                                  # 창 모드 예제
+cargo run -p hello -- --headless --frames 120       # 창 없이 120프레임
+cargo xtask check                                   # 전체 검사 (커밋 전 필수)
+```
+
+## 진행 상황
+
+| 마일스톤 | 상태 |
+|---|---|
+| M0 기반 + 관찰성 | 완료 (2026-11-24) |
+| M1 ECS + 리플렉션 + RON 씬 | 다음 |
+
+## 라이선스
+
+MIT 또는 Apache-2.0 중 선택 (`LICENSE-MIT`, `LICENSE-APACHE`).

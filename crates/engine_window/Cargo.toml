@@ -1,0 +1,17 @@
+[package]
+name = "engine_window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine_app.workspace = true
+engine_diag.workspace = true
+engine_ecs.workspace = true
+tracing.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

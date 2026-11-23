@@ -1,0 +1,188 @@
+//! `cargo xtask <명령>` — 사람·AI 에이전트·CI가 똑같이 쓰는 저장소 도구.
+//!
+//! ```text
+//! cargo xtask check    포맷 → clippy → 테스트 → 의존성(cargo-deny) → 정책 → 헤드리스 스모크
+//! cargo xtask policy   정책 검사만
+//! cargo xtask smoke    헤드리스 스모크 테스트만
+//! ```
+//! 코딩 표준(`docs/CODING_STANDARD.md`)의 규칙 중 rustfmt·clippy가 못 잡는 것을 여기서 강제한다.
+
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI 도구: 표준 출력이 곧 사용자 인터페이스"
+)]
+
+mod policy;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+
+fn main() -> Result<()> {
+    let root = workspace_root()?;
+    let task = std::env::args().nth(1).unwrap_or_default();
+    match task.as_str() {
+        "check" => check(&root),
+        "policy" => step("policy", || policy::check(&root)),
+        "smoke" => step("smoke", || smoke(&root)),
+        _ => {
+            eprintln!("사용법: cargo xtask <check|policy|smoke>");
+            bail!("알 수 없는 명령: `{task}`")
+        }
+    }
+}
+
+fn workspace_root() -> Result<PathBuf> {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .parent()
+        .map(Path::to_path_buf)
+        .context("xtask 상위 디렉터리를 찾을 수 없음")
+}
+
+fn check(root: &Path) -> Result<()> {
+    let started = Instant::now();
+    step("fmt", || cargo(root, &["fmt", "--all", "--", "--check"]))?;
+    step("clippy", || {
+        cargo(
+            root,
+            &[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        )
+    })?;
+    step("test", || cargo(root, &["test", "--workspace", "--quiet"]))?;
+    step("deny", || {
+        cargo(root, &["deny", "--log-level", "error", "check"])
+    })?;
+    step("policy", || policy::check(root))?;
+    step("smoke", || smoke(root))?;
+    println!(
+        "\n모든 검사 통과 ({:.1}초)",
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn step(name: &str, f: impl FnOnce() -> Result<()>) -> Result<()> {
+    println!("==> {name}");
+    let started = Instant::now();
+    f().with_context(|| format!("검사 단계 `{name}` 실패"))?;
+    println!("    ok ({:.1}초)", started.elapsed().as_secs_f64());
+    Ok(())
+}
+
+fn cargo(root: &Path, args: &[&str]) -> Result<()> {
+    let status = Command::new(env!("CARGO"))
+        .args(args)
+        .current_dir(root)
+        .status()
+        .with_context(|| format!("cargo {} 실행 실패", args.join(" ")))?;
+    if !status.success() {
+        bail!("cargo {} → {status}", args.join(" "));
+    }
+    Ok(())
+}
+
+/// 헤드리스 스모크 테스트: 정상 실행과 크래시 리포트 경로를 실제 바이너리로 확인한다.
+fn smoke(root: &Path) -> Result<()> {
+    let out = root.join("target").join("smoke");
+    if out.exists() {
+        std::fs::remove_dir_all(&out).context("이전 스모크 결과 삭제 실패")?;
+    }
+    let logs = out.join("logs");
+    let crashes = out.join("crashes");
+    let hello = |extra: &[&str]| -> Result<std::process::ExitStatus> {
+        let mut args = vec!["run", "--quiet", "-p", "hello", "--", "--headless"];
+        args.extend_from_slice(&["--log-dir", path_str(&logs)?]);
+        args.extend_from_slice(&["--crash-dir", path_str(&crashes)?]);
+        args.extend_from_slice(extra);
+        Command::new(env!("CARGO"))
+            .args(&args)
+            .current_dir(root)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .context("hello 실행 실패")
+    };
+
+    // 1) 정상 실행: 120프레임 후 종료 코드 0, JSON 로그에 frame 120 종료 기록
+    let status = hello(&["--frames", "120"])?;
+    if !status.success() {
+        bail!("정상 실행이 실패함: {status}");
+    }
+    let log = single_file(&logs)?;
+    let text = std::fs::read_to_string(&log)?;
+    let last = text.lines().last().context("로그가 비어 있음")?;
+    let value: serde_like::Line = serde_like::parse(last)?;
+    if value.frame != 120 || value.message != "종료" {
+        bail!("마지막 로그가 예상과 다름: {last}");
+    }
+    println!(
+        "    정상 실행: 종료 코드 0, 로그 {}줄, 마지막 frame={}",
+        text.lines().count(),
+        value.frame
+    );
+
+    // 2) 의도된 크래시: 0이 아닌 종료 코드 + 크래시 리포트 생성
+    let status = hello(&["--crash-at-frame", "30"])?;
+    if status.success() {
+        bail!("크래시 데모가 성공 코드로 끝남");
+    }
+    let report = single_file(&crashes)?;
+    let report_text = std::fs::read_to_string(&report)?;
+    if !report_text.contains("\"frame\": 30") {
+        bail!("크래시 리포트에 frame 30이 없음: {}", report.display());
+    }
+    println!("    크래시 실행: {status}, 리포트 {}", report.display());
+    Ok(())
+}
+
+fn path_str(path: &Path) -> Result<&str> {
+    path.to_str().context("경로가 UTF-8이 아님")
+}
+
+fn single_file(dir: &Path) -> Result<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .with_context(|| format!("{} 읽기 실패", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    if files.len() != 1 {
+        bail!("{}에 파일이 {}개 (1개 예상)", dir.display(), files.len());
+    }
+    files.pop().context("파일 없음")
+}
+
+/// 의존성을 늘리지 않으려고 로그 한 줄에서 필요한 두 필드만 뽑는 최소 파서.
+mod serde_like {
+    use anyhow::{Context, Result};
+
+    pub struct Line {
+        pub frame: u64,
+        pub message: String,
+    }
+
+    fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+        let start = line.find(&format!("\"{key}\":"))? + key.len() + 3;
+        let rest = &line[start..];
+        if let Some(stripped) = rest.strip_prefix('"') {
+            stripped.split('"').next()
+        } else {
+            rest.split([',', '}']).next()
+        }
+    }
+
+    pub fn parse(line: &str) -> Result<Line> {
+        Ok(Line {
+            frame: field(line, "frame").context("frame 없음")?.parse()?,
+            message: field(line, "message").context("message 없음")?.to_owned(),
+        })
+    }
+}

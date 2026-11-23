@@ -1,0 +1,378 @@
+//! App, Plugin, 스테이지, 게임 루프.
+//!
+//! UE 대응: `UGameEngine::Tick` + 모듈(`IModuleInterface`) + 틱 그룹(`ETickingGroup`).
+//!
+//! ```text
+//! 매 프레임 (App::update):
+//!   Time 갱신 → 프레임 번호 기록
+//!   Startup     (첫 프레임에 한 번)
+//!   First
+//!   FixedUpdate (누적 시간만큼 0~N회, 기본 60Hz)
+//!   Update
+//!   PostUpdate
+//!   Extract     (게임 월드 → 렌더 월드, M3부터 사용)
+//!   Render
+//!   Last        (진단 통계)
+//! ```
+//! M0의 시스템은 `FnMut(&mut World)`이다. M1에서 `Query`/`Res` 매개변수를 받는 시스템으로 바뀐다.
+
+mod args;
+
+use std::any::type_name;
+use std::time::{Duration, Instant};
+
+pub use args::{AppArgs, ArgsError};
+use engine_diag::engine_check_no_entry;
+use engine_ecs::{Resource, World};
+use engine_time::Time;
+
+/// 프레임 안의 실행 단계. 선언 순서대로 실행된다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Stage {
+    /// 프레임 시작: 입력·시간 같은 기반 상태 갱신.
+    First,
+    /// 고정 간격 시뮬레이션 (게임플레이·물리·네트워크). 프레임당 0~N회.
+    FixedUpdate,
+    /// 일반 게임 로직.
+    Update,
+    /// 후처리: 트랜스폼 전파 등.
+    PostUpdate,
+    /// 렌더 월드로 데이터 복사.
+    Extract,
+    /// GPU 명령 제출.
+    Render,
+    /// 프레임 끝: 진단 통계.
+    Last,
+}
+
+impl Stage {
+    /// 실행 순서대로 나열한 모든 스테이지.
+    pub const ALL: [Self; 7] = [
+        Self::First,
+        Self::FixedUpdate,
+        Self::Update,
+        Self::PostUpdate,
+        Self::Extract,
+        Self::Render,
+        Self::Last,
+    ];
+
+    fn index(self) -> usize {
+        match self {
+            Self::First => 0,
+            Self::FixedUpdate => 1,
+            Self::Update => 2,
+            Self::PostUpdate => 3,
+            Self::Extract => 4,
+            Self::Render => 5,
+            Self::Last => 6,
+        }
+    }
+}
+
+/// 앱 종료 상태.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppExit {
+    /// 정상 종료.
+    Success,
+    /// 오류 종료 (프로세스 종료 코드).
+    Error(u8),
+}
+
+impl AppExit {
+    /// 프로세스 종료 코드.
+    #[must_use]
+    pub fn code(self) -> i32 {
+        match self {
+            Self::Success => 0,
+            Self::Error(code) => i32::from(code.max(1)),
+        }
+    }
+}
+
+/// 종료 요청 리소스. 시스템이 [`request_exit`]로 넣으면 그 프레임이 끝난 뒤 종료한다.
+#[derive(Debug, Clone, Copy)]
+pub struct ExitRequest(pub AppExit);
+
+/// 이번 프레임이 끝나면 앱을 종료하도록 요청한다.
+pub fn request_exit(world: &mut World, exit: AppExit) {
+    world.insert_resource(ExitRequest(exit));
+}
+
+/// 기능 단위 묶음. 리소스·시스템을 App에 등록한다.
+/// UE 대응: 모듈/플러그인의 `StartupModule`.
+pub trait Plugin {
+    /// App에 기능을 등록한다.
+    fn build(&self, app: &mut App);
+
+    /// 로그·중복 검사에 쓰는 이름. 기본은 타입 이름.
+    fn name(&self) -> &str {
+        type_name::<Self>()
+    }
+}
+
+/// 시간 진행 방식.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockMode {
+    /// 실제 벽시계 (창 모드 기본).
+    Real,
+    /// 매 프레임 고정 시간만큼 진행 (헤드리스 기본). 실행 속도와 무관하게 결과가 같다 (설계 P9).
+    Fixed(Duration),
+}
+
+type SystemFn = Box<dyn FnMut(&mut World) + Send>;
+type Runner = Box<dyn FnOnce(App) -> AppExit>;
+
+struct SystemEntry {
+    name: &'static str,
+    run: SystemFn,
+}
+
+impl SystemEntry {
+    fn new<F: FnMut(&mut World) + Send + 'static>(system: F) -> Self {
+        Self {
+            name: type_name::<F>(),
+            run: Box::new(system),
+        }
+    }
+
+    fn run(&mut self, world: &mut World) {
+        let _span = tracing::trace_span!("system", name = self.name).entered();
+        (self.run)(world);
+    }
+}
+
+/// 엔진 애플리케이션. 월드·스케줄·러너를 소유한다.
+pub struct App {
+    world: World,
+    startup: Vec<SystemEntry>,
+    stages: [Vec<SystemEntry>; 7],
+    plugins: Vec<String>,
+    runner: Option<Runner>,
+    clock: ClockMode,
+    last_instant: Option<Instant>,
+    frame_limit: Option<u64>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl App {
+    /// 빈 앱. `Time` 리소스만 들어 있다.
+    #[must_use]
+    pub fn new() -> Self {
+        let mut world = World::new();
+        world.insert_resource(Time::default());
+        Self {
+            world,
+            startup: Vec::new(),
+            stages: std::array::from_fn(|_| Vec::new()),
+            plugins: Vec::new(),
+            runner: None,
+            clock: ClockMode::Real,
+            last_instant: None,
+            frame_limit: None,
+        }
+    }
+
+    /// 플러그인을 등록한다. 같은 이름의 플러그인을 두 번 넣으면 경고 후 무시한다.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "등록한 플러그인은 App 소유라는 API 의미를 유지 (bevy와 같은 모양)"
+    )]
+    pub fn add_plugins<P: Plugin>(&mut self, plugin: P) -> &mut Self {
+        let name = plugin.name().to_owned();
+        if self.plugins.contains(&name) {
+            tracing::warn!(plugin = %name, "플러그인 중복 등록을 무시합니다");
+            return self;
+        }
+        tracing::debug!(plugin = %name, "플러그인 등록");
+        self.plugins.push(name);
+        plugin.build(self);
+        self
+    }
+
+    /// 스테이지에 시스템을 추가한다. 같은 스테이지 안에서는 추가한 순서대로 실행된다.
+    pub fn add_systems<F>(&mut self, stage: Stage, system: F) -> &mut Self
+    where
+        F: FnMut(&mut World) + Send + 'static,
+    {
+        self.stages[stage.index()].push(SystemEntry::new(system));
+        self
+    }
+
+    /// 첫 프레임 시작 전에 한 번만 실행할 시스템을 추가한다.
+    pub fn add_startup_system<F>(&mut self, system: F) -> &mut Self
+    where
+        F: FnMut(&mut World) + Send + 'static,
+    {
+        self.startup.push(SystemEntry::new(system));
+        self
+    }
+
+    /// 리소스를 넣는다.
+    pub fn insert_resource<R: Resource>(&mut self, value: R) -> &mut Self {
+        self.world.insert_resource(value);
+        self
+    }
+
+    /// 월드를 읽기 전용으로 빌린다.
+    #[must_use]
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    /// 월드를 수정 가능하게 빌린다.
+    pub fn world_mut(&mut self) -> &mut World {
+        &mut self.world
+    }
+
+    /// 러너(메인 루프를 도는 함수)를 지정한다. 창 플러그인이 winit 루프로 교체한다.
+    pub fn set_runner<F: FnOnce(Self) -> AppExit + 'static>(&mut self, runner: F) -> &mut Self {
+        self.runner = Some(Box::new(runner));
+        self
+    }
+
+    /// 시간 진행 방식을 지정한다.
+    pub fn set_clock(&mut self, clock: ClockMode) -> &mut Self {
+        self.clock = clock;
+        self
+    }
+
+    /// N 프레임 후 자동 종료. `None`이면 무제한.
+    pub fn set_frame_limit(&mut self, limit: Option<u64>) -> &mut Self {
+        self.frame_limit = limit;
+        self
+    }
+
+    /// 한 프레임을 실행한다.
+    pub fn update(&mut self) {
+        let delta = match self.clock {
+            ClockMode::Real => {
+                let now = Instant::now();
+                let delta = self.last_instant.map_or(Duration::ZERO, |last| now - last);
+                self.last_instant = Some(now);
+                delta
+            }
+            ClockMode::Fixed(step) => step,
+        };
+        let Some(time) = self.world.resource_mut::<Time>() else {
+            engine_check_no_entry!("Time 리소스가 사라졌습니다");
+        };
+        time.advance(delta);
+        let frame = time.frame();
+        engine_diag::set_frame(frame);
+        let _frame_span = tracing::trace_span!("frame", frame).entered();
+
+        if !self.startup.is_empty() {
+            for system in &mut std::mem::take(&mut self.startup) {
+                system.run(&mut self.world);
+            }
+        }
+        for stage in Stage::ALL {
+            if stage == Stage::FixedUpdate {
+                while self
+                    .world
+                    .resource_mut::<Time>()
+                    .is_some_and(Time::expend_fixed_step)
+                {
+                    self.run_stage(stage);
+                }
+            } else {
+                self.run_stage(stage);
+            }
+        }
+    }
+
+    fn run_stage(&mut self, stage: Stage) {
+        let _span = tracing::trace_span!("stage", ?stage).entered();
+        for system in &mut self.stages[stage.index()] {
+            system.run(&mut self.world);
+        }
+    }
+
+    /// 종료해야 하면 종료 상태를 돌려준다 (종료 요청 또는 프레임 제한 도달).
+    #[must_use]
+    pub fn exit_status(&self) -> Option<AppExit> {
+        if let Some(request) = self.world.resource::<ExitRequest>() {
+            return Some(request.0);
+        }
+        let frame = self.world.resource::<Time>().map_or(0, Time::frame);
+        self.frame_limit
+            .filter(|&limit| frame >= limit)
+            .map(|_| AppExit::Success)
+    }
+
+    /// 러너를 실행해 앱이 끝날 때까지 돈다. 러너가 없으면 헤드리스 루프.
+    #[must_use = "종료 코드를 프로세스에 돌려줘야 CI·도구가 실패를 알 수 있다"]
+    pub fn run(mut self) -> AppExit {
+        let runner = self.runner.take().unwrap_or_else(|| Box::new(run_headless));
+        runner(self)
+    }
+}
+
+/// 헤드리스 러너: 창 없이 종료 조건까지 프레임을 최대한 빠르게 돈다.
+/// `--frames`나 종료 요청이 없으면 끝나지 않는다.
+pub fn run_headless(mut app: App) -> AppExit {
+    tracing::info!(clock = ?app.clock, frame_limit = ?app.frame_limit, "헤드리스 루프 시작");
+    loop {
+        app.update();
+        if let Some(exit) = app.exit_status() {
+            tracing::info!(?exit, frame = engine_diag::frame(), "종료");
+            return exit;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{App, AppExit, ClockMode, Stage, request_exit};
+    use engine_time::Time;
+
+    #[derive(Default)]
+    struct Trace(Vec<&'static str>);
+
+    fn push(world: &mut engine_ecs::World, label: &'static str) {
+        world.resource_mut::<Trace>().unwrap().0.push(label);
+    }
+
+    #[test]
+    fn stages_run_in_order_and_fixed_runs_per_step() {
+        let mut app = App::new();
+        app.insert_resource(Trace::default())
+            .set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP * 2))
+            .add_startup_system(|w| push(w, "startup"))
+            .add_systems(Stage::Last, |w| push(w, "last"))
+            .add_systems(Stage::Update, |w| push(w, "update"))
+            .add_systems(Stage::FixedUpdate, |w| push(w, "fixed"))
+            .add_systems(Stage::First, |w| push(w, "first"));
+        app.update();
+        assert_eq!(
+            app.world().resource::<Trace>().unwrap().0,
+            ["startup", "first", "fixed", "fixed", "update", "last"]
+        );
+    }
+
+    #[test]
+    fn headless_stops_at_frame_limit() {
+        let mut app = App::new();
+        app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP))
+            .set_frame_limit(Some(10));
+        assert_eq!(app.run(), AppExit::Success);
+    }
+
+    #[test]
+    fn exit_request_stops_loop() {
+        let mut app = App::new();
+        app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP))
+            .add_systems(Stage::Update, |w| {
+                if w.resource::<Time>().unwrap().frame() == 3 {
+                    request_exit(w, AppExit::Error(7));
+                }
+            });
+        assert_eq!(app.run(), AppExit::Error(7));
+    }
+}

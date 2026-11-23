@@ -1,0 +1,117 @@
+//! rustengine 파사드: 게임이 의존하는 단 하나의 크레이트.
+//!
+//! ```no_run
+//! use engine::prelude::*;
+//!
+//! fn main() {
+//!     let args = AppArgs::from_env().unwrap_or_default();
+//!     let mut app = App::new();
+//!     app.add_plugins(DefaultPlugins::new(args));
+//!     std::process::exit(app.run().code());
+//! }
+//! ```
+
+pub use engine_app as app;
+pub use engine_diag as diag;
+pub use engine_ecs as ecs;
+pub use engine_render as render;
+pub use engine_time as time;
+pub use engine_window as window;
+
+use std::io::Write;
+
+use engine_app::{App, AppArgs, ClockMode, Plugin};
+use engine_diag::LogConfig;
+use engine_render::RenderPlugin;
+use engine_time::Time;
+use engine_window::{WindowPlugin, WindowSettings};
+
+/// 자주 쓰는 타입 모음. `use engine::prelude::*;`
+pub mod prelude {
+    pub use crate::DefaultPlugins;
+    pub use engine_app::{App, AppArgs, AppExit, Plugin, Stage, request_exit};
+    pub use engine_diag::{engine_check, engine_check_no_entry, engine_debug_check, engine_ensure};
+    pub use engine_ecs::World;
+    pub use engine_render::ClearColor;
+    pub use engine_time::Time;
+    pub use tracing::{debug, error, info, trace, warn};
+}
+
+/// 시드 리소스 (`--seed`). M1 이후 `Rng` 리소스가 이 값으로 초기화된다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seed(pub u64);
+
+/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → (창 모드면) 창 + 렌더.
+///
+/// | 모드 | 시계 | 창·GPU |
+/// |---|---|---|
+/// | 창 (기본) | 실제 시간 | 있음 |
+/// | `--headless` | 프레임당 고정 1/60초 (결정적) | 없음 |
+#[derive(Debug, Clone)]
+pub struct DefaultPlugins {
+    args: AppArgs,
+    window: WindowSettings,
+}
+
+impl DefaultPlugins {
+    /// 명령줄 인자로 기본 플러그인을 구성한다.
+    #[must_use]
+    pub fn new(args: AppArgs) -> Self {
+        Self {
+            args,
+            window: WindowSettings::default(),
+        }
+    }
+
+    /// 창 제목을 바꾼다.
+    #[must_use]
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.window.title = title.into();
+        self
+    }
+}
+
+impl Plugin for DefaultPlugins {
+    fn build(&self, app: &mut App) {
+        let args = &self.args;
+        let log_path = args.log_dir.join(format!(
+            "run-{}.jsonl",
+            engine_platform::clock::unix_millis()
+        ));
+        let config = LogConfig {
+            filter: args
+                .log_filter
+                .clone()
+                .unwrap_or_else(|| engine_diag::log::DEFAULT_FILTER.to_owned()),
+            json_path: Some(log_path.clone()),
+            ..LogConfig::default()
+        };
+        if let Err(error) = engine_diag::init_logging(&config) {
+            // 로깅 자체가 실패했으므로 stderr에 직접 쓴다. stderr 쓰기 실패는 더 알릴 곳이 없다.
+            let _ = writeln!(std::io::stderr(), "[engine] 로깅 초기화 실패: {error}");
+        }
+        engine_diag::install_crash_handler(args.crash_dir.clone());
+
+        tracing::info!(
+            headless = args.headless,
+            frames = ?args.frames,
+            seed = args.seed,
+            log = %log_path.display(),
+            "엔진 시작"
+        );
+
+        app.insert_resource(args.clone())
+            .insert_resource(Seed(args.seed))
+            .set_frame_limit(args.frames);
+
+        if args.headless {
+            app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP));
+        } else {
+            app.set_clock(ClockMode::Real)
+                .add_plugins(WindowPlugin {
+                    settings: self.window.clone(),
+                })
+                .add_plugins(RenderPlugin);
+        }
+    }
+}

@@ -1,0 +1,67 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples/*", "xtask"]
+# 학습용 코드는 코딩 표준 적용 대상이 아니다 (docs/CODING_STANDARD.md).
+exclude = ["learning"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# 의존성 버전은 여기에서만 지정한다 (코딩 표준 §11).
+[workspace.dependencies]
+engine = { path = "crates/engine" }
+engine_app = { path = "crates/engine_app" }
+engine_diag = { path = "crates/engine_diag" }
+engine_ecs = { path = "crates/engine_ecs" }
+engine_platform = { path = "crates/engine_platform" }
+engine_render = { path = "crates/engine_render" }
+engine_time = { path = "crates/engine_time" }
+engine_window = { path = "crates/engine_window" }
+
+anyhow = "1"
+pollster = "1"
+serde = { version = "1", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+thiserror = "2"
+tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = [
+    "std",
+    "fmt",
+    "ansi",
+    "env-filter",
+    "registry",
+    "tracing-log",
+] }
+# 예외: winit·wgpu는 플랫폼 백엔드가 기본 기능에 묶여 있어 기본 기능을 유지한다.
+wgpu = "30"
+winit = "0.30"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"
+float_cmp = "deny"
+cast_possible_truncation = "deny"
+large_enum_variant = "deny"
+mem_forget = "deny"
+
+[profile.dev.package."*"]
+# 의존성(wgpu 등)은 최적화해서 개발 빌드에서도 프레임이 나오게 한다.
+opt-level = 2
