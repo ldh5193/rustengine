@@ -3,7 +3,7 @@
 //! | 규칙 | 근거 |
 //! |---|---|
 //! | `unsafe` 허용은 `xtask/unsafe_allowlist.txt`의 크레이트만 | 코딩 표준 §5 |
-//! | `std::fs`, `std::thread::spawn`, 플랫폼 `cfg`는 `engine_platform`만 | §10, 설계 §4.11 |
+//! | `std::fs`, `std::thread::spawn`, 플랫폼 `cfg`는 `engine_platform`만 (proc-macro 크레이트 제외) | §10, 설계 §4.11 |
 //! | `wgpu` 의존성은 `engine_render`만 | 설계 §4.11 (RHI 경계) |
 
 use std::path::{Path, PathBuf};
@@ -53,6 +53,10 @@ pub fn check(root: &Path) -> Result<()> {
             .to_owned();
 
         let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml"))?;
+        // proc-macro 크레이트는 컴파일 시점 도구라 런타임 플랫폼 규칙(파일·스레드·cfg) 대상이 아니다.
+        let compile_time_only = manifest
+            .lines()
+            .any(|l| l.replace(' ', "") == "proc-macro=true");
         if name != RENDER_CRATE && manifest.lines().any(|l| l.trim_start().starts_with("wgpu")) {
             violations.push(format!(
                 "{name}/Cargo.toml: wgpu 의존성은 {RENDER_CRATE}만 가질 수 있습니다"
@@ -69,7 +73,7 @@ pub fn check(root: &Path) -> Result<()> {
                         "{location}: {name}은 unsafe 허용 목록(xtask/unsafe_allowlist.txt)에 없습니다"
                     ));
                 }
-                if name != PLATFORM_CRATE {
+                if name != PLATFORM_CRATE && !compile_time_only {
                     for rule in PLATFORM_ONLY {
                         if code.contains(rule.pattern) {
                             violations

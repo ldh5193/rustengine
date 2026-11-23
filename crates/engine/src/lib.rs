@@ -14,6 +14,7 @@
 pub use engine_app as app;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
+pub use engine_reflect as reflect;
 #[cfg(feature = "render")]
 pub use engine_render as render;
 pub use engine_time as time;
@@ -32,6 +33,7 @@ pub mod prelude {
     pub use engine_app::{App, AppArgs, AppExit, Plugin, Stage, request_exit};
     pub use engine_diag::{engine_check, engine_check_no_entry, engine_debug_check, engine_ensure};
     pub use engine_ecs::{Commands, Component, Entity, With, Without, World};
+    pub use engine_reflect::Reflect;
     #[cfg(feature = "render")]
     pub use engine_render::ClearColor;
     pub use engine_time::Time;

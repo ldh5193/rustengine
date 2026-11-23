@@ -17,14 +17,19 @@ engine = { path = "crates/engine", default-features = false }
 engine_app = { path = "crates/engine_app" }
 engine_diag = { path = "crates/engine_diag" }
 engine_ecs = { path = "crates/engine_ecs" }
+engine_macros = { path = "crates/engine_macros" }
 engine_platform = { path = "crates/engine_platform" }
+engine_reflect = { path = "crates/engine_reflect" }
 engine_render = { path = "crates/engine_render" }
 engine_time = { path = "crates/engine_time" }
 engine_window = { path = "crates/engine_window" }
 
 anyhow = "1"
 pollster = "1"
+proc-macro2 = { version = "1", default-features = false, features = ["proc-macro"] }
+quote = { version = "1", default-features = false, features = ["proc-macro"] }
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
+syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 thiserror = "2"
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }

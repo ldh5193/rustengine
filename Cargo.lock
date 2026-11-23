@@ -401,6 +401,7 @@ dependencies = [
  "engine_diag",
  "engine_ecs",
  "engine_platform",
+ "engine_reflect",
  "engine_render",
  "engine_time",
  "engine_window",
@@ -438,8 +439,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "engine_platform"
 version = "0.1.0"
+
+[[package]]
+name = "engine_reflect"
+version = "0.1.0"
+dependencies = [
+ "engine_macros",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "engine_render"

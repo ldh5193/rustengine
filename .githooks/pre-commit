@@ -2,6 +2,12 @@
 # 코딩 표준 §1, §12: 모든 커밋은 `cargo xtask check`를 통과해야 한다.
 # 설치: git config core.hooksPath .githooks
 if ! git diff --cached --quiet -- '*.rs' '*.toml' 'xtask/*'; then
-    echo "pre-commit: cargo xtask check 실행 중..."
-    cargo xtask check || { echo "pre-commit: 검사 실패 — 커밋을 중단합니다"; exit 1; }
+    mkdir -p target
+    if cargo xtask check > target/pre-commit.log 2>&1; then
+        echo "pre-commit: $(tail -n 1 target/pre-commit.log)"
+    else
+        grep -E '^==>|^error|^warning|-->|위반|^Error|Caused' target/pre-commit.log | tail -n 30
+        echo "pre-commit: 검사 실패 — 커밋을 중단합니다 (전체 로그: target/pre-commit.log)"
+        exit 1
+    fi
 fi
