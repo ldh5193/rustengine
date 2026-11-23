@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*", "xtask"]
+members = ["crates/*", "examples/*", "tools/*", "xtask"]
 # 학습용 코드는 코딩 표준 적용 대상이 아니다 (docs/CODING_STANDARD.md).
 exclude = ["learning", "spikes"]
 

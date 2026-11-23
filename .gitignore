@@ -2,3 +2,4 @@ target/
 **/*.rs.bk
 learning/rustlings/
 saved/
+.engine/

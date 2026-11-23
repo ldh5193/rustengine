@@ -1,0 +1,30 @@
+// M1 데모 씬 — 사람이 직접 쓴 텍스트 파일.
+// 기본값과 같은 필드는 생략해도 된다 (Health 기본값: current 100, max 100).
+(
+    format: 1,
+    entities: {
+        "hero": (
+            components: {
+                "Health": (current: 80.0),
+                "Inventory": (items: ["sword", "potion"], gold: 15),
+                "Name": ("Hero"),
+                "Team": Player,
+            },
+        ),
+        "hero/pet": (
+            parent: "hero",
+            components: {
+                "Name": ("Pet"),
+                "Team": Player,
+            },
+        ),
+        "slime": (
+            components: {
+                "Health": (current: 30.0, max: 30.0),
+                "Name": ("Slime"),
+                "Poison": (damage_per_sec: 4.0),
+                "Team": Enemy,
+            },
+        ),
+    },
+)

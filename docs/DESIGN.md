@@ -1,9 +1,10 @@
-# rustengine 아키텍처 설계 — v0.6.1
+# rustengine 아키텍처 설계 — v0.6.2
 
 > 상태: **확정 (2026-11-23)** — 이후 변경은 버전을 올리고 변경 사유를 기록
 > 전제: ① 2D·3D 모두 지원 ② 학습용으로 직접 만든 뒤 실사용으로 전환 ③ ECS 기반
 > ④ **디버깅·개발 도구는 초반부터 핵심 기능** ⑤ **사람과 AI 에이전트가 똑같이 조작·디버깅 가능**
 >
+> v0.6.2 변경 (2026-11-24): M1 구현 결정 — 아키타입 저장소 unsafe 없이(열 = `Vec<T>` + `Any`), RON 읽기·쓰기 직접 구현(`ron` 크레이트는 enum 변형 이름을 잃음), 매크로 크레이트 하나(`engine_macros`)로 통합, 시스템 매개변수(`Query<..>` 인자)는 M2로
 > v0.6.1 변경 (2026-11-24): subsecond 스파이크 결과를 §4.8에 반영
 > v0.6 변경 (2026-11-24): 경량성 원칙 P14와 예산(§4.15), 프로파일링 설계(§4.16), 창·렌더를 Cargo feature로 분리, 마일스톤에 통계·프로파일러 반영
 > v0.5 변경: 전 플랫폼(§4.11), 멀티플레이(§4.12), 혼합 정밀도(§4.13), ECS 관계 기반 계층(§4.14), 엄격한 코딩 표준(`docs/CODING_STANDARD.md`), 마일스톤에 네트워크 추가
@@ -661,8 +662,9 @@ rustengine/
 ├─ crates/
 │  ├─ engine/                 # 파사드 + prelude
 │  ├─ engine_core/  engine_math/
-│  ├─ engine_reflect/  engine_reflect_macros/
-│  ├─ engine_ecs/  engine_ecs_macros/
+│  ├─ engine_reflect/         # Reflect, Value 트리, RON 읽기·쓰기
+│  ├─ engine_macros/          # #[derive(Component, Reflect)] (proc-macro 하나로 통합)
+│  ├─ engine_ecs/
 │  ├─ engine_diag/            # 로그, 통계, 크래시 리포트
 │  ├─ engine_command/         # 명령 레지스트리, 저널
 │  ├─ engine_app/             # App, Plugin, Schedule, 루프, 헤드리스
@@ -695,7 +697,7 @@ rustengine/
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | **M0** 기반 + 관찰성 ✅ | **코딩 표준 강제 장치(lints, rustfmt, cargo-deny, `cargo xtask check`, CI: Windows·Linux·macOS)**, 워크스페이스, App, 게임 루프, winit 창, wgpu 화면 지우기, **구조화 로그(콘솔/JSON/링버퍼), 프레임 번호, 크래시 리포트, `--headless`/`--frames`**, AGENTS.md | 창 모드·헤드리스 모드 모두 실행되고, 로그가 JSON으로 남음 |
-| **M1** ECS + 리플렉션 + 씬 포맷 | ECS, `derive(Component, Reflect)`, 타입 레지스트리, `Name`, `world.snapshot`, **RON 씬 저장/로드, 스키마 내보내기, `rengine asset check/show/diff`** | 씬을 저장 → 텍스트로 수정 → 다시 로드한 결과가 일치. 엔진 없이 CLI로 검증·diff |
+| **M1** ECS + 리플렉션 + 씬 포맷 ✅ | ECS, `derive(Component, Reflect)`, 타입 레지스트리, `Name`, `world.snapshot`, **RON 씬 저장/로드, 스키마 내보내기, `rengine asset check/show/diff`** | 씬을 저장 → 텍스트로 수정 → 다시 로드한 결과가 일치. 엔진 없이 CLI로 검증·diff |
 | **M2** 명령 + 원격 제어 | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), **`FrameStats`·Tracy 연결·`profile.capture`·할당 집계**, JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
 | **M3** 2D 렌더 + 사람용 도구 | Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
 | M4 | 에셋 시스템: UID, `.meta` 사이드카, 임포트 캐시, 핫 리로드, `rengine asset mv`, `TestApp` 시나리오 테스트 | 텍스처 이름을 바꿔도 씬 참조가 유지됨 |

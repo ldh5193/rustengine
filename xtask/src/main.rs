@@ -159,6 +159,74 @@ fn smoke(root: &Path) -> Result<()> {
         bail!("크래시 리포트에 frame 30이 없음: {}", report.display());
     }
     println!("    크래시 실행: {status}, 리포트 {}", report.display());
+
+    scene_smoke(root, &out)
+}
+
+/// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.
+fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
+    let schema = out.join("schema.json");
+    let saved = out.join("demo.scene.ron");
+    let status = Command::new(env!("CARGO"))
+        .args([
+            "run",
+            "--quiet",
+            "-p",
+            "scene_demo",
+            "--",
+            "--headless",
+            "--frames",
+            "120",
+        ])
+        .args(["--log-dir", path_str(&out.join("scene_logs"))?])
+        .args(["--crash-dir", path_str(&out.join("scene_crashes"))?])
+        .args([
+            "--export-schema",
+            path_str(&schema)?,
+            "--save",
+            path_str(&saved)?,
+        ])
+        .current_dir(root)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .context("scene_demo 실행 실패")?;
+    if !status.success() || !schema.exists() || !saved.exists() {
+        bail!(
+            "scene_demo 실패: {status}, 스키마 {}, 저장 {}",
+            schema.exists(),
+            saved.exists()
+        );
+    }
+    let rengine = |args: &[&str]| -> Result<std::process::Output> {
+        Command::new(env!("CARGO"))
+            .args(["run", "--quiet", "-p", "engine_cli", "--"])
+            .args(args)
+            .args(["--schema", path_str(&schema)?])
+            .current_dir(root)
+            .output()
+            .context("rengine 실행 실패")
+    };
+    let check = rengine(&["asset", "check", "assets"])?;
+    if !check.status.success() {
+        bail!(
+            "rengine asset check 실패:\n{}",
+            String::from_utf8_lossy(&check.stdout)
+        );
+    }
+    let diff = rengine(&[
+        "asset",
+        "diff",
+        "assets/scenes/demo.scene.ron",
+        path_str(&saved)?,
+    ])?;
+    let diff_text = String::from_utf8_lossy(&diff.stdout);
+    if diff_text.trim() != "~ slime  Health.current: 30.0 → 21.999893" {
+        bail!("씬 diff가 예상과 다름:\n{diff_text}");
+    }
+    println!(
+        "    씬 왕복: 로드 → 120프레임 → 저장, rengine check 통과, diff = {}",
+        diff_text.trim()
+    );
     Ok(())
 }
 

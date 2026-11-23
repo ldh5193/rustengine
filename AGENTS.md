@@ -20,13 +20,18 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 정책 검사만 / 스모크만 | `cargo xtask policy` / `cargo xtask smoke` |
 | 경량성 예산 (릴리스 크기·의존성·프레임 비용) | `cargo xtask budget` |
 | 창·GPU 없는 빌드 예제 | `cargo run -p server -- --frames 300` |
+| 씬 예제 (로드 → 시뮬레이션 → 저장) | `cargo run -p scene_demo -- --headless --frames 120 --export-schema .engine/schema.json` |
+| 씬 검사 (엔진 없이) | `cargo run -q -p engine_cli -- asset check assets` |
+| 씬 내용 (기본값 채움) / 의미 단위 비교 | `... -- asset show <파일>` / `... -- asset diff <a> <b>` (`--json` 지원) |
+| 컴포넌트 스키마 | `... -- schema [타입]` (`.engine/schema.json` 필요) |
+| ECS 성능 측정 | `cargo run --release -p ecs_bench` |
 | 프로파일링 계측 켜기 | `--features profiling` (기본 빌드에서는 계측 코드 없음) |
 | 예제 실행 (창) | `cargo run -p hello` |
 | 헤드리스 N프레임 | `cargo run -p hello -- --headless --frames 120` |
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
 | 로그 상세도 | `--log debug` 또는 환경 변수 `RUST_LOG=engine_app=trace` |
 
-엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`.
+엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`.
 
 ## 실행 결과 읽기
 
@@ -36,6 +41,9 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 구조화 로그 | `saved/logs/run-<유닉스ms>.jsonl` | 한 줄에 JSON 하나: `frame`, `elapsed_ms`, `level`, `target`, `message`, `fields` |
 | 크래시 리포트 | `saved/crashes/crash-<유닉스ms>.json` | `frame`, `message`, `location`, `backtrace`(줄 배열), `recent_logs`(직전 50줄) |
 | 종료 코드 | 프로세스 | 0 정상, 1 창/이벤트 루프 오류, 2 GPU 초기화 실패, 101 패닉 |
+| 씬 파일 | `assets/**/*.scene.ron` | RON. 엔티티 키 → (parent, components). 기본값과 같은 필드는 생략 |
+| 스키마 | `.engine/schema.json` (생성물, git 제외) | 컴포넌트 이름 → 타입 키·기본값, 타입 키 → 필드·변형 |
+| rengine 종료 코드 | 프로세스 | 0 문제·차이 없음, 1 문제·차이 있음, 2 사용법·입출력 오류 |
 
 헤드리스 모드는 프레임마다 고정 1/60초씩 진행한다. 같은 인자로 실행하면 같은 프레임에 같은 로그가 나온다.
 
@@ -45,14 +53,21 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 crates/
   engine            파사드 + DefaultPlugins + prelude  (게임은 이것만 의존)
   engine_app        App, Plugin, Stage, 게임 루프, 명령줄 인자, 헤드리스 러너
-  engine_ecs        World (M0: 리소스만, M1: 엔티티·컴포넌트)
+  engine_ecs        World, Entity, 아키타입 저장소, Query, Commands, Name, ChildOf/Children
   engine_time       Time, 고정 틱
   engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure
   engine_window     winit 창 + 이벤트 루프 러너
   engine_render     wgpu (M0: 화면 지우기)
   engine_platform   OS 의존 코드 (파일 출력, 시계)
+  engine_reflect    Reflect 트레이트, Value 트리, RON 읽기·쓰기 (직접 구현)
+  engine_macros     #[derive(Component, Reflect)]
+  engine_scene      TypeRegistry, 씬 저장·로드, 스키마 내보내기·검증
+tools/engine_cli    rengine (엔진 없이 씬 검사·조회·비교)
 examples/hello      M0 예제 (창 + 렌더)
 examples/server     창·렌더 기능 없이 빌드하는 예제
+examples/scene_demo 텍스트 씬 로드 → 시뮬레이션 → 저장
+examples/ecs_bench  ECS 성능 측정
+assets/             텍스트 에셋 (씬)
 xtask               cargo xtask (검사 도구)
 docs/               설계, 코딩 표준, 커리큘럼
 learning/           학습용 코드 (코딩 표준 적용 제외)
@@ -60,4 +75,14 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M0 (기반 + 관찰성). 다음은 M1: ECS + 리플렉션 + RON 씬. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M1 완료 (ECS + 리플렉션 + RON 씬 + rengine). 다음은 M2: 명령 + 원격 제어 + MCP. 마일스톤 전체는 `docs/DESIGN.md` §8.
+
+## 컴포넌트를 씬에 저장하려면
+
+```rust
+#[derive(Component, Reflect, Default)]
+struct Health { current: f32, max: f32 }
+
+app.register_component::<Health>();   // DefaultPlugins 뒤에
+```
+`Default`가 "기본값 생략·채우기"의 기준이다. 등록하지 않은 컴포넌트는 저장되지 않는다.
