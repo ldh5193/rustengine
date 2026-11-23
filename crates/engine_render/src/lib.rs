@@ -90,9 +90,12 @@ impl GpuState {
                 ..Default::default()
             })
             .await?;
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or(RenderError::UnsupportedSurface)?;
+        // 기본 설정은 백엔드마다 표시 모드가 다르다 (M0 측정: Vulkan=Fifo 60fps, DX12=Mailbox ~550fps).
+        // 엔진이 명시적으로 수직 동기화를 고정해 어느 백엔드에서나 같은 동작을 보장한다.
+        config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
         tracing::info!(format = ?config.format, present_mode = ?config.present_mode, "서피스 구성");
         Ok(Self {
