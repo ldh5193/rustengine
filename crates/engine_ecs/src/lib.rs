@@ -9,6 +9,7 @@
 //! | 리소스 | 월드에 하나뿐인 전역 데이터 | 서브시스템 |
 //!
 //! 저장 방식은 아키타입(표)이며 `unsafe` 없이 구현했다 (`archetype` 모듈 문서 참고).
+//! 시스템은 필요한 것을 인자로 선언한다: `fn movement(time: Res<Time>, mut q: Query<(&mut Pos, &Vel)>)` ([`system`] 모듈).
 
 mod archetype;
 mod bundle;
@@ -18,6 +19,7 @@ mod entity;
 mod hierarchy;
 mod name;
 mod query;
+pub mod system;
 mod type_map;
 mod world;
 
@@ -29,7 +31,8 @@ pub use engine_macros::Component;
 pub use entity::Entity;
 pub use hierarchy::{ChildOf, Children, HierarchyError};
 pub use name::Name;
-pub use query::{QueryData, QueryFilter, QueryIter, With, Without};
+pub use query::{QueryData, QueryFilter, QueryIter, ReadOnlyQueryData, With, Without};
+pub use system::{IntoSystem, Query, Res, ResMut, SystemParam};
 pub use world::{Resource, World};
 
 #[cfg(test)]

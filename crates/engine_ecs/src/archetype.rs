@@ -89,29 +89,91 @@ pub struct Archetype {
     entities: Vec<Entity>,
 }
 
-/// 쿼리가 한 아키타입에서 열들을 동시에 빌릴 때 쓰는 조각.
-/// 열마다 `Option`으로 감싸 한 번만 꺼낼 수 있게 한다 (같은 열을 두 번 `&mut`로 빌리는 것을 막음).
-pub struct ArchetypeParts<'w> {
+/// 열 하나의 대여 상태.
+pub(crate) enum Slot<'w> {
+    /// 아직 아무도 빌리지 않음.
+    Free(&'w mut Box<dyn Column>),
+    /// 읽기로 빌려줌 (읽기끼리는 여러 번 빌려줄 수 있다).
+    Shared(&'w dyn Column),
+    /// 쓰기로 빌려줌 (다시 빌려줄 수 없다).
+    Taken,
+}
+
+/// 쿼리·시스템이 한 아키타입에서 열들을 동시에 빌릴 때 쓰는 조각.
+///
+/// 열마다 [`Slot`]으로 대여 상태를 기록한다: 쓰기는 한 번만, 읽기는 여러 번, 쓰기와 읽기는 함께 불가.
+/// 컴파일러의 빌림 규칙(`&mut`는 하나, `&`는 여럿)을 열 단위로 실행 중에 적용하는 것이다.
+/// 대여 상태(`slots`)는 바깥 버퍼의 한 구간이라 매 실행 새로 할당하지 않는다.
+pub struct ArchetypeParts<'a, 'w> {
     pub(crate) entities: &'w [Entity],
-    pub(crate) columns: Vec<Option<&'w mut Box<dyn Column>>>,
+    pub(crate) slots: &'a mut [Slot<'w>],
     pub(crate) column_index: &'w HashMap<ComponentId, usize>,
 }
 
-impl<'w> ArchetypeParts<'w> {
-    pub(crate) fn take(&mut self, id: ComponentId) -> &'w mut Box<dyn Column> {
+/// 아키타입 하나의 대여 정보 (대여 상태 버퍼에서 어디부터인지).
+pub(crate) struct ArchetypeView<'w> {
+    pub(crate) id: ArchetypeId,
+    pub(crate) entities: &'w [Entity],
+    pub(crate) column_index: &'w HashMap<ComponentId, usize>,
+    pub(crate) first_slot: usize,
+    pub(crate) slot_count: usize,
+}
+
+impl<'w> ArchetypeView<'w> {
+    /// 대여 상태 버퍼에서 이 아키타입 구간을 잘라 조각을 만든다.
+    pub(crate) fn parts<'a>(&self, slots: &'a mut [Slot<'w>]) -> ArchetypeParts<'a, 'w> {
+        ArchetypeParts {
+            entities: self.entities,
+            slots: &mut slots[self.first_slot..self.first_slot + self.slot_count],
+            column_index: self.column_index,
+        }
+    }
+}
+
+impl<'w> ArchetypeParts<'_, 'w> {
+    /// 이 아키타입에 컴포넌트가 있는지.
+    pub(crate) fn contains(&self, id: ComponentId) -> bool {
+        self.column_index.contains_key(&id)
+    }
+
+    fn slot(&mut self, id: ComponentId) -> &mut Slot<'w> {
         let Some(slot) = self
             .column_index
             .get(&id)
-            .and_then(|&i| self.columns.get_mut(i))
+            .and_then(|&i| self.slots.get_mut(i))
         else {
             engine_diag::engine_check_no_entry!("아키타입에 없는 열을 요청했습니다");
         };
-        let Some(column) = slot.take() else {
-            engine_diag::engine_check_no_entry!(
-                "한 쿼리에서 같은 컴포넌트를 두 번 요청했습니다 (예: (&mut A, &A))"
-            );
-        };
-        column
+        slot
+    }
+
+    /// 쓰기로 빌린다.
+    pub(crate) fn take_mut(&mut self, id: ComponentId) -> &'w mut Box<dyn Column> {
+        match std::mem::replace(self.slot(id), Slot::Taken) {
+            Slot::Free(column) => column,
+            Slot::Shared(_) | Slot::Taken => engine_diag::engine_check_no_entry!(
+                "같은 컴포넌트를 쓰기와 다른 접근으로 동시에 빌렸습니다 (예: (&mut A, &A), 또는 두 Query가 같은 &mut A)"
+            ),
+        }
+    }
+
+    /// 읽기로 빌린다.
+    pub(crate) fn take_ref(&mut self, id: ComponentId) -> &'w dyn Column {
+        let slot = self.slot(id);
+        match std::mem::replace(slot, Slot::Taken) {
+            Slot::Free(column) => {
+                let shared: &'w dyn Column = &**column;
+                *slot = Slot::Shared(shared);
+                shared
+            }
+            Slot::Shared(shared) => {
+                *slot = Slot::Shared(shared);
+                shared
+            }
+            Slot::Taken => engine_diag::engine_check_no_entry!(
+                "쓰기로 빌린 컴포넌트를 읽기로 다시 빌렸습니다 (예: (&mut A, &A))"
+            ),
+        }
     }
 }
 
@@ -193,11 +255,17 @@ impl Archetype {
             .map(|c| &mut c.0)
     }
 
-    pub(crate) fn parts(&mut self) -> ArchetypeParts<'_> {
-        ArchetypeParts {
+    /// 이 아키타입을 대여 정보와 열 대여 상태로 나눈다. 대여 상태는 `slots` 끝에 붙인다.
+    pub(crate) fn lend<'w>(&'w mut self, slots: &mut Vec<Slot<'w>>) -> ArchetypeView<'w> {
+        let first_slot = slots.len();
+        let slot_count = self.columns.len();
+        slots.extend(self.columns.iter_mut().map(Slot::Free));
+        ArchetypeView {
+            id: self.id,
             entities: &self.entities,
-            columns: self.columns.iter_mut().map(Some).collect(),
             column_index: &self.column_index,
+            first_slot,
+            slot_count,
         }
     }
 

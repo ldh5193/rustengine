@@ -10,7 +10,12 @@ publish.workspace = true
 engine_diag.workspace = true
 engine_macros.workspace = true
 engine_reflect.workspace = true
+smallvec.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# 시스템 실행이 힙 할당을 하지 않는지 테스트에서 센다.
+engine_platform = { workspace = true, features = ["alloc-stats"] }
 
 [lints]
 workspace = true

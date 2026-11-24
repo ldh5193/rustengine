@@ -16,7 +16,7 @@
 //!   Render
 //!   Last        (진단 통계)
 //! ```
-//! 시스템은 `FnMut(&mut World)`이다. `Query`/`Res` 매개변수를 받는 시스템은 M3에서 추가한다.
+//! 시스템은 매개변수 함수(`fn(Res<Time>, Query<..>)`)이거나 독점 함수(`fn(&mut World)`)다.
 
 mod args;
 mod rng;
@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 
 pub use args::{AppArgs, ArgsError};
 use engine_diag::engine_check_no_entry;
-use engine_ecs::{Resource, World};
+use engine_ecs::system::BoxedSystem;
+use engine_ecs::{IntoSystem, Resource, World};
 use engine_time::Time;
 pub use rng::Rng;
 pub use stats::{FrameStats, ProfileCapture, SystemStats, SystemTiming, TraceEvent};
@@ -141,12 +142,11 @@ struct SystemEntry {
 }
 
 impl SystemEntry {
-    fn new<F: FnMut(&mut World) + Send + 'static>(stage: Stage, system: F) -> Self {
-        let name = type_name::<F>();
+    fn new(stage: Stage, system: BoxedSystem) -> Self {
         Self {
-            name,
-            run: Box::new(system),
-            timing: SystemTiming::new(stage, name),
+            name: system.name,
+            run: system.run,
+            timing: SystemTiming::new(stage, system.name),
         }
     }
 
@@ -218,19 +218,21 @@ impl App {
     }
 
     /// 스테이지에 시스템을 추가한다. 같은 스테이지 안에서는 추가한 순서대로 실행된다.
-    pub fn add_systems<F>(&mut self, stage: Stage, system: F) -> &mut Self
-    where
-        F: FnMut(&mut World) + Send + 'static,
-    {
+    ///
+    /// 시스템은 두 모양 중 하나다:
+    /// - 매개변수 함수 (권장): `fn movement(time: Res<Time>, mut q: Query<(&mut Pos, &Vel)>)`
+    /// - 독점 함수: `fn(&mut World)` — 월드 전체가 필요할 때 (씬 로드 등)
+    ///
+    /// 매개변수끼리 충돌하면(같은 컴포넌트를 `&mut`와 `&`로) 여기서 바로 실패한다.
+    pub fn add_systems<M>(&mut self, stage: Stage, system: impl IntoSystem<M>) -> &mut Self {
+        let system = system.into_system(&mut self.world);
         self.stages[stage.index()].push(SystemEntry::new(stage, system));
         self
     }
 
     /// 첫 프레임 시작 전에 한 번만 실행할 시스템을 추가한다.
-    pub fn add_startup_system<F>(&mut self, system: F) -> &mut Self
-    where
-        F: FnMut(&mut World) + Send + 'static,
-    {
+    pub fn add_startup_system<M>(&mut self, system: impl IntoSystem<M>) -> &mut Self {
+        let system = system.into_system(&mut self.world);
         self.startup.push(SystemEntry::new(Stage::First, system));
         self
     }
@@ -476,11 +478,13 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(Trace::default())
             .set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP * 2))
-            .add_startup_system(|w| push(w, "startup"))
-            .add_systems(Stage::Last, |w| push(w, "last"))
-            .add_systems(Stage::Update, |w| push(w, "update"))
-            .add_systems(Stage::FixedUpdate, |w| push(w, "fixed"))
-            .add_systems(Stage::First, |w| push(w, "first"));
+            .add_startup_system(|w: &mut engine_ecs::World| push(w, "startup"))
+            .add_systems(Stage::Last, |w: &mut engine_ecs::World| push(w, "last"))
+            .add_systems(Stage::Update, |w: &mut engine_ecs::World| push(w, "update"))
+            .add_systems(Stage::FixedUpdate, |w: &mut engine_ecs::World| {
+                push(w, "fixed");
+            })
+            .add_systems(Stage::First, |w: &mut engine_ecs::World| push(w, "first"));
         app.update();
         assert_eq!(
             app.world().resource::<Trace>().unwrap().0,
@@ -501,7 +505,7 @@ mod tests {
     fn exit_request_stops_loop() {
         let mut app = App::new();
         app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP))
-            .add_systems(Stage::Update, |w| {
+            .add_systems(Stage::Update, |w: &mut engine_ecs::World| {
                 if w.resource::<Time>().unwrap().frame() == 3 {
                     request_exit(w, AppExit::Error(7));
                 }

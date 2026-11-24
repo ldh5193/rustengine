@@ -468,7 +468,9 @@ version = "0.1.0"
 dependencies = [
  "engine_diag",
  "engine_macros",
+ "engine_platform",
  "engine_reflect",
+ "smallvec",
  "thiserror 2.0.21",
 ]
 

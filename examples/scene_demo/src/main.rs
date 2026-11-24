@@ -109,18 +109,20 @@ fn load(world: &mut World) {
     }
 }
 
-/// 고정 틱마다 중독 피해. 체력이 0 이하가 되면 삭제 예약.
-fn poison(world: &mut World) {
-    let dt = world.resource::<Time>().map_or(0.0, Time::fixed_delta_secs);
-    let mut commands = Commands::default();
-    for (entity, health, poison, name) in world.query::<(Entity, &mut Health, &Poison, &Name)>() {
+/// 고정 틱마다 중독 피해. 체력이 0 이하가 되면 삭제 예약 (시스템이 끝난 뒤 적용).
+fn poison(
+    time: Res<Time>,
+    commands: &mut Commands,
+    mut targets: Query<(Entity, &mut Health, &Poison, &Name)>,
+) {
+    let dt = time.fixed_delta_secs();
+    for (entity, health, poison, name) in &mut targets {
         health.current = (health.current - poison.damage_per_sec * dt).max(0.0);
         if health.current <= 0.0 {
             info!(name = name.as_str(), "쓰러졌습니다");
             commands.despawn(entity);
         }
     }
-    commands.apply(world);
 }
 
 /// 마지막 프레임(`--frames`)이나 종료 요청(`engine.exit` 명령 등)이 있는 프레임에 씬을 저장한다.

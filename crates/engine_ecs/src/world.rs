@@ -314,6 +314,42 @@ impl World {
         self.resources.contains_key(&TypeId::of::<R>())
     }
 
+    /// 시스템 실행용으로 월드를 쪼갠다: 아키타입마다 열 대여 상태 + 엔티티 위치 + 컴포넌트 목록.
+    /// 버퍼는 호출자가 넘겨 재사용한다 (매 실행 할당하지 않도록).
+    pub(crate) fn split<'w>(
+        &'w mut self,
+        mut views: Vec<crate::archetype::ArchetypeView<'w>>,
+        mut slots: Vec<crate::archetype::Slot<'w>>,
+    ) -> crate::system::SystemCtx<'w> {
+        views.clear();
+        slots.clear();
+        for archetype in &mut self.archetypes {
+            views.push(archetype.lend(&mut slots));
+        }
+        crate::system::SystemCtx {
+            views,
+            slots,
+            entities: &self.entities,
+            components: &self.components,
+        }
+    }
+
+    pub(crate) fn components_mut(&mut self) -> &mut Components {
+        &mut self.components
+    }
+
+    /// 리소스를 상자째 꺼낸다 (시스템 실행 동안 매개변수가 소유).
+    pub(crate) fn take_resource_box<R: Resource>(&mut self) -> Option<Box<R>> {
+        self.resources
+            .remove(&TypeId::of::<R>())
+            .and_then(|r| r.downcast::<R>().ok())
+    }
+
+    /// 꺼낸 상자를 되돌린다.
+    pub(crate) fn put_resource_box<R: Resource>(&mut self, value: Box<R>) {
+        self.resources.insert(TypeId::of::<R>(), value);
+    }
+
     /// 리소스를 꺼내 소유권을 돌려받는다.
     pub fn remove_resource<R: Resource>(&mut self) -> Option<R> {
         self.resources

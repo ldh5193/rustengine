@@ -97,6 +97,21 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 M2 완료 (명령 + 원격 제어 + MCP + 통계·캡처). 다음은 M3: 2D 렌더 + 사람용 도구. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
+## 시스템 쓰는 법
+
+```rust
+fn movement(time: Res<Time>, mut q: Query<(&mut Pos, &Vel), Without<Frozen>>) {
+    for (pos, vel) in &mut q { pos.0 += vel.0 * time.delta_secs(); }
+}
+fn cleanup(commands: &mut Commands, q: Query<(Entity, &Health)>) {   // 구조 변경은 Commands로 (시스템 끝난 뒤 적용)
+    for (e, hp) in &q { if hp.current <= 0.0 { commands.despawn(e); } }
+}
+app.add_systems(Stage::Update, movement);
+```
+- 매개변수: `Res<T>`, `ResMut<T>`, `Query<D, F>`, `&mut Commands` (최대 8개). 월드 전체가 필요하면 `fn(&mut World)`.
+- 같은 컴포넌트를 `&mut`와 다른 접근으로 동시에 요청하면 `add_systems`에서 바로 실패한다.
+- 클로저로 쓸 때는 매개변수 타입을 적는다: `|w: &mut World| ...`.
+
 ## 컴포넌트를 씬에 저장하려면
 
 ```rust

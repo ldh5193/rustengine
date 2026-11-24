@@ -54,6 +54,7 @@ rust_2024_compatibility = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+needless_pass_by_value = "allow"  # 유일한 pedantic 예외: ECS 시스템은 Res<T>·Query<..>를 값으로 받는 것이 설계
 unwrap_used = "deny"              # 엔진 코드에서 unwrap 금지
 expect_used = "deny"
 panic = "deny"

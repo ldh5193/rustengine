@@ -133,7 +133,7 @@ fn query_for_unregistered_component_is_empty() {
 }
 
 #[test]
-#[should_panic(expected = "같은 컴포넌트를 두 번")]
+#[should_panic(expected = "(&mut A, &A)")]
 fn query_rejects_aliasing_same_component() {
     let mut world = World::new();
     world.spawn(Pos(1.0));
@@ -232,4 +232,123 @@ fn hierarchy_keeps_both_sides_consistent() {
     world.despawn_recursive(root);
     assert!(!world.contains(b) && !world.contains(c), "자손까지 삭제");
     assert_eq!(world.entity_count(), 0);
+}
+
+mod system_params {
+    use super::{Frozen, Pos, Vel};
+    use crate::system::IntoSystem;
+    use crate::{Commands, Entity, Query, Res, ResMut, With, Without, World};
+
+    struct Dt(f32);
+    #[derive(Default)]
+    struct Count(usize);
+
+    fn run<M>(world: &mut World, system: impl IntoSystem<M>) {
+        let mut system = system.into_system(world);
+        (system.run)(world);
+    }
+
+    fn movement(dt: Res<Dt>, mut q: Query<(&mut Pos, &Vel), Without<Frozen>>) {
+        for (pos, vel) in &mut q {
+            pos.0 += vel.0 * dt.0;
+        }
+    }
+
+    #[test]
+    fn res_and_query_with_filter() {
+        let mut world = World::new();
+        world.insert_resource(Dt(0.5));
+        let a = world.spawn((Pos(0.0), Vel(2.0)));
+        let b = world.spawn((Pos(0.0), Vel(2.0), Frozen));
+        run(&mut world, movement);
+        assert_eq!(world.get::<Pos>(a), Some(&Pos(1.0)));
+        assert_eq!(world.get::<Pos>(b), Some(&Pos(0.0)), "Frozen은 제외");
+        assert!(
+            world.contains_resource::<Dt>(),
+            "꺼냈던 리소스는 되돌려 놓는다"
+        );
+    }
+
+    /// 서로 다른 컴포넌트를 쓰는 두 Query + 같은 컴포넌트를 읽는 두 Query를 한 시스템에서.
+    fn two_queries(
+        mut positions: Query<&mut Pos>,
+        vels: Query<&Vel>,
+        vels2: Query<(Entity, &Vel)>,
+    ) {
+        let total: f32 = vels.iter().map(|v| v.0).sum();
+        for pos in &mut positions {
+            pos.0 = total;
+        }
+        assert_eq!(vels2.iter().count(), vels.count());
+        // 같은 쿼리를 두 번 순회할 수 있다
+        assert_eq!(vels.iter().count(), vels.iter().count());
+    }
+
+    #[test]
+    fn several_queries_share_reads_and_split_writes() {
+        let mut world = World::new();
+        world.spawn((Pos(0.0), Vel(1.0)));
+        world.spawn((Pos(0.0), Vel(2.0)));
+        world.spawn(Pos(0.0));
+        run(&mut world, two_queries);
+        let all: Vec<f32> = world.query::<&Pos>().map(|p| p.0).collect();
+        assert_eq!(all, [3.0, 3.0, 3.0]);
+    }
+
+    fn conflicting(_a: Query<&mut Pos>, _b: Query<&Pos>) {}
+
+    #[test]
+    #[should_panic(expected = "매개변수가 충돌합니다")]
+    fn conflicting_access_fails_at_registration() {
+        let mut world = World::new();
+        let _ = conflicting.into_system(&mut world);
+    }
+
+    fn despawn_slow(commands: &mut Commands, q: Query<(Entity, &Vel)>, mut count: ResMut<Count>) {
+        for (e, v) in &q {
+            if v.0 < 1.5 {
+                commands.despawn(e);
+                count.0 += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn commands_apply_after_system_and_get_works() {
+        let mut world = World::new();
+        world.insert_resource(Count::default());
+        let slow = world.spawn((Pos(0.0), Vel(1.0)));
+        let fast = world.spawn((Pos(0.0), Vel(2.0)));
+        run(&mut world, despawn_slow);
+        assert!(!world.contains(slow) && world.contains(fast));
+        assert_eq!(world.resource::<Count>().map(|c| c.0), Some(1));
+
+        run(
+            &mut world,
+            move |mut q: Query<&mut Pos, With<Vel>>, read: Query<&Vel>| {
+                q.get_mut(fast).unwrap().0 = 9.0;
+                assert!(q.get_mut(slow).is_none());
+                assert_eq!(read.get(fast).map(|v| v.0), Some(2.0));
+                assert!(q.single_mut().is_some());
+            },
+        );
+        assert_eq!(world.get::<Pos>(fast), Some(&Pos(9.0)));
+    }
+
+    #[test]
+    fn missing_resource_skips_the_system() {
+        let mut world = World::new();
+        let e = world.spawn((Pos(0.0), Vel(1.0)));
+        run(&mut world, movement); // Dt 없음 → 건너뜀
+        assert_eq!(world.get::<Pos>(e), Some(&Pos(0.0)));
+    }
+
+    #[test]
+    fn exclusive_systems_still_work() {
+        let mut world = World::new();
+        run(&mut world, |w: &mut World| {
+            w.spawn(Pos(1.0));
+        });
+        assert_eq!(world.entity_count(), 1);
+    }
 }

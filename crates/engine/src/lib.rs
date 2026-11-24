@@ -40,7 +40,8 @@ pub mod prelude {
     };
     pub use engine_diag::{engine_check, engine_check_no_entry, engine_debug_check, engine_ensure};
     pub use engine_ecs::{
-        ChildOf, Children, Commands, Component, Entity, Name, With, Without, World,
+        ChildOf, Children, Commands, Component, Entity, Name, Query, Res, ResMut, With, Without,
+        World,
     };
     pub use engine_reflect::Reflect;
     #[cfg(feature = "render")]

@@ -31,6 +31,7 @@ anyhow = "1"
 pollster = "1"
 proc-macro2 = { version = "1", default-features = false, features = ["proc-macro"] }
 quote = { version = "1", default-features = false, features = ["proc-macro"] }
+smallvec = "1"
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
@@ -58,6 +59,8 @@ unused_must_use = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+# 예외: ECS 시스템은 매개변수(`Res<T>`, `Query<..>`)를 값으로 받는 것이 설계다 (코딩 표준 §3).
+needless_pass_by_value = "allow"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
