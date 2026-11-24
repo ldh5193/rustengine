@@ -38,6 +38,7 @@ engine_window = { path = "crates/engine_window" }
 
 # 멀티플레이 신뢰성 계층 (M8, docs/plans/multiplayer.md): 소켓 없는 상태 기계. 기본 기능(bevy 등) 끔.
 renet = { version = "2", default-features = false }
+engine_net = { path = "crates/engine_net" }
 
 anyhow = "1"
 glam = "0.34"

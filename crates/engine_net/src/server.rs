@@ -1,0 +1,334 @@
+//! 서버 쪽 복제 (UE: 액터 복제 — 서버가 권한을 갖고 바뀐 것만 클라이언트로).
+//!
+//! 프레임마다 (`Stage::Last`):
+//! 1. `Replicated` 엔티티에 [`NetId`]를 붙이고 (재사용 없음), 사라진 것을 찾는다.
+//! 2. 등록된 컴포넌트를 바이트로 만든다 (같은 값 = 같은 바이트 → 바이트 비교가 곧 변경 감지).
+//! 3. 클라이언트마다:
+//!    - 구조 변경(스폰·디스폰·넣기·떼기) → Updates (신뢰). 넣은 값은 곧바로 "클라이언트가 가진 값"으로 본다 (신뢰 채널이 보장).
+//!    - 값 변경 → Mutations (비신뢰). **클라이언트가 확인(ack)한 값**과 다른 것만 보낸다 →
+//!      잃어버린 값은 확인이 오지 않으므로 다음 프레임에 자동으로 다시 간다 (`bevy_replicon` 방식).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use engine_ecs::{Entity, Name, With, Without, World};
+use engine_scene::TypeRegistry;
+use renet::{ClientId, ServerEvent};
+
+use crate::codec::Dictionary;
+use crate::protocol::{MutationWriter, UpdateWriter, read_acks, value_bytes};
+use crate::{ClientChannel, NetId, Replicated, ReplicationRules, ServerChannel, ServerEndpoint};
+
+type Key = (NetId, &'static str);
+/// 보낸 값들: (키, 바이트).
+type Entries = Vec<(Key, Vec<u8>)>;
+
+/// 확인 기록을 이만큼(틱) 지난 것은 버린다 (그 사이 확인이 안 왔으면 값이 다시 간다).
+const PENDING_TICKS: u64 = 120;
+
+#[derive(Debug, Default)]
+struct ClientView {
+    welcomed: bool,
+    /// 클라이언트에 만들어진 엔티티와 그 컴포넌트
+    spawned: BTreeMap<NetId, BTreeSet<&'static str>>,
+    /// 클라이언트가 가진 것으로 확인된 값 (틱, 바이트)
+    acked: HashMap<Key, (u64, Vec<u8>)>,
+    /// 보냈지만 확인 전인 Mutations 조각: (틱, 조각) → 값들
+    pending: BTreeMap<(u64, u32), Entries>,
+    /// 보낸 Updates 메시지 수
+    updates_sent: u64,
+}
+
+/// 서버 리소스: 끝점 + 복제 상태. 게임은 `insert_resource(NetServer::new(endpoint))`로 서버가 된다.
+#[derive(Debug)]
+pub struct NetServer {
+    /// 끝점 (renet 통계는 `endpoint.renet`)
+    pub endpoint: ServerEndpoint,
+    dict: Option<Dictionary>,
+    tick: u64,
+    next_id: u32,
+    ids: BTreeMap<NetId, Entity>,
+    clients: BTreeMap<ClientId, ClientView>,
+    /// 누적 통계
+    pub stats: ServerStats,
+}
+
+/// 서버 통계.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ServerStats {
+    /// 보낸 Updates 메시지
+    pub updates: u64,
+    /// 보낸 Mutations 값
+    pub mutations: u64,
+    /// 확인 전에 **같은 값**을 다시 보낸 수 (값이 멈춘 뒤 확인이 올 때까지)
+    pub resent: u64,
+}
+
+impl NetServer {
+    /// 끝점으로 만든다.
+    #[must_use]
+    pub fn new(endpoint: ServerEndpoint) -> Self {
+        Self {
+            endpoint,
+            dict: None,
+            tick: 0,
+            next_id: 1,
+            ids: BTreeMap::new(),
+            clients: BTreeMap::new(),
+            stats: ServerStats::default(),
+        }
+    }
+
+    /// 복제 중인 엔티티 (`NetId` 순).
+    pub fn entities(&self) -> impl Iterator<Item = (NetId, Entity)> + '_ {
+        self.ids.iter().map(|(id, e)| (*id, *e))
+    }
+
+    /// 연결된 클라이언트.
+    #[must_use]
+    pub fn clients(&self) -> Vec<ClientId> {
+        self.clients.keys().copied().collect()
+    }
+
+    /// 보낸 틱 수.
+    #[must_use]
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
+}
+
+pub(crate) fn dictionary(registry: &TypeRegistry) -> Dictionary {
+    let mut names: Vec<String> = registry.iter().map(|r| r.name().to_owned()).collect();
+    let types = Dictionary::from_types(registry.iter().map(|r| r.info().clone()));
+    names.extend(types.names().iter().cloned());
+    Dictionary::new(names)
+}
+
+/// `Stage::First`: 패킷 받기, 연결·끊김, 확인 처리.
+pub(crate) fn server_receive(world: &mut World) {
+    let dt = crate::frame_delta(world);
+    let Some(server) = world.resource_mut::<NetServer>() else {
+        return;
+    };
+    server.endpoint.receive(dt);
+    while let Some(event) = server.endpoint.renet.get_event() {
+        match event {
+            ServerEvent::ClientConnected { client_id } => {
+                tracing::info!(client_id, "클라이언트 연결");
+                server.clients.insert(client_id, ClientView::default());
+            }
+            ServerEvent::ClientDisconnected { client_id, reason } => {
+                tracing::info!(client_id, %reason, "클라이언트 끊김");
+                server.clients.remove(&client_id);
+            }
+        }
+    }
+    let ids: Vec<ClientId> = server.clients.keys().copied().collect();
+    for client_id in ids {
+        while let Some(message) = server
+            .endpoint
+            .renet
+            .receive_message(client_id, ClientChannel::Input)
+        {
+            let Ok(acks) = read_acks(&message) else {
+                tracing::debug!(client_id, "깨진 확인 메시지");
+                continue;
+            };
+            if let Some(view) = server.clients.get_mut(&client_id) {
+                apply_acks(view, &acks);
+            }
+        }
+    }
+}
+
+fn apply_acks(view: &mut ClientView, acks: &[(u64, u32)]) {
+    for &(tick, chunk) in acks {
+        let Some(entries) = view.pending.remove(&(tick, chunk)) else {
+            continue;
+        };
+        for (key, bytes) in entries {
+            let alive = view.spawned.get(&key.0).is_some_and(|c| c.contains(key.1));
+            if !alive {
+                continue;
+            }
+            match view.acked.get(&key) {
+                Some((acked_tick, _)) if *acked_tick >= tick => {}
+                _ => {
+                    view.acked.insert(key, (tick, bytes));
+                }
+            }
+        }
+    }
+}
+
+/// 이번 프레임의 복제 대상: `NetId` → (이름, [(컴포넌트, 바이트)]).
+type Snapshot = BTreeMap<NetId, (Option<String>, Vec<(&'static str, Vec<u8>)>)>;
+
+fn assign_ids(world: &mut World, server: &mut NetServer) {
+    let fresh: Vec<Entity> = world
+        .query_filtered::<Entity, (With<Replicated>, Without<NetId>)>()
+        .collect();
+    for entity in fresh {
+        let id = NetId(server.next_id);
+        server.next_id += 1;
+        world.insert(entity, id);
+        server.ids.insert(id, entity);
+    }
+    let gone: Vec<NetId> = server
+        .ids
+        .iter()
+        .filter(|(_, e)| !world.contains(**e) || !world.has::<Replicated>(**e))
+        .map(|(id, _)| *id)
+        .collect();
+    for id in gone {
+        if let Some(entity) = server.ids.remove(&id)
+            && world.contains(entity)
+        {
+            world.remove::<NetId>(entity);
+        }
+    }
+}
+
+fn snapshot(
+    world: &World,
+    server: &NetServer,
+    registry: &TypeRegistry,
+    rules: &ReplicationRules,
+    dict: &Dictionary,
+) -> Snapshot {
+    server
+        .ids
+        .iter()
+        .map(|(id, entity)| {
+            let name = world.get::<Name>(*entity).map(|n| n.as_str().to_owned());
+            let components = registry
+                .iter()
+                .filter(|r| !rules.excluded.contains(r.name()))
+                .filter_map(|r| {
+                    r.value_of(world, *entity)
+                        .map(|v| (r.name(), value_bytes(&v, dict)))
+                })
+                .collect();
+            (*id, (name, components))
+        })
+        .collect()
+}
+
+/// `Stage::Last`: 복제 상태를 계산해 보낸다.
+pub(crate) fn server_send(world: &mut World) {
+    let Some(mut server) = world.remove_resource::<NetServer>() else {
+        return;
+    };
+    let Some(registry) = world.remove_resource::<TypeRegistry>() else {
+        world.insert_resource(server);
+        return;
+    };
+    let rules = world
+        .remove_resource::<ReplicationRules>()
+        .unwrap_or_default();
+    let dict = server.dict.take().unwrap_or_else(|| dictionary(&registry));
+    assign_ids(world, &mut server);
+    let current = snapshot(world, &server, &registry, &rules, &dict);
+    server.tick += 1;
+    let tick = server.tick;
+    let mut stats = server.stats;
+    for (client_id, view) in &mut server.clients {
+        let (updates, mutations) = diff_for_client(view, &current, &dict, tick, &mut stats);
+        if let Some(updates) = updates {
+            server
+                .endpoint
+                .renet
+                .send_message(*client_id, ServerChannel::Updates, updates);
+        }
+        for chunk in mutations {
+            server
+                .endpoint
+                .renet
+                .send_message(*client_id, ServerChannel::Mutations, chunk);
+        }
+    }
+    server.stats = stats;
+    server.endpoint.flush();
+    server.dict = Some(dict);
+    world.insert_resource(rules);
+    world.insert_resource(registry);
+    world.insert_resource(server);
+}
+
+/// 한 클라이언트에 보낼 (Updates 메시지, Mutations 조각들).
+fn diff_for_client(
+    view: &mut ClientView,
+    current: &Snapshot,
+    dict: &Dictionary,
+    tick: u64,
+    stats: &mut ServerStats,
+) -> (Option<Vec<u8>>, Vec<Vec<u8>>) {
+    let mut updates = UpdateWriter::default();
+    if !view.welcomed {
+        updates.welcome(dict.hash());
+        view.welcomed = true;
+    }
+    // 사라진 엔티티
+    let gone: Vec<NetId> = view
+        .spawned
+        .keys()
+        .filter(|id| !current.contains_key(id))
+        .copied()
+        .collect();
+    for id in gone {
+        updates.despawn(id);
+        if let Some(components) = view.spawned.remove(&id) {
+            for component in components {
+                view.acked.remove(&(id, component));
+            }
+        }
+    }
+    let mut changed: Vec<(Key, &[u8])> = Vec::new();
+    for (id, (name, components)) in current {
+        let known = view.spawned.entry(*id).or_insert_with(|| {
+            updates.spawn(*id, name.as_deref());
+            BTreeSet::new()
+        });
+        let present: BTreeSet<&'static str> = components.iter().map(|(c, _)| *c).collect();
+        for removed in known.difference(&present).copied().collect::<Vec<_>>() {
+            updates.remove(dict, *id, removed);
+            known.remove(removed);
+            view.acked.remove(&(*id, removed));
+        }
+        for (component, bytes) in components {
+            let key = (*id, *component);
+            if known.insert(component) {
+                updates.insert(dict, *id, component, bytes);
+                view.acked.insert(key, (tick, bytes.clone()));
+            } else if view.acked.get(&key).is_none_or(|(_, b)| b != bytes) {
+                changed.push((key, bytes));
+            }
+        }
+    }
+    let updates = (!updates.is_empty()).then(|| {
+        view.updates_sent += 1;
+        stats.updates += 1;
+        updates.finish(tick)
+    });
+    let mut writer = MutationWriter::new(tick, view.updates_sent);
+    let mut sent: BTreeMap<u32, Vec<(Key, Vec<u8>)>> = BTreeMap::new();
+    // 확인 전에 같은 값을 또 보내는 것 (지연 동안 값이 멈춰 있으면 생긴다) — 손실 대비 비용
+    let mut in_flight: HashMap<Key, &[u8]> = HashMap::new();
+    for (key, bytes) in view.pending.values().flatten() {
+        in_flight.insert(*key, bytes);
+    }
+    for (key, bytes) in changed {
+        let chunk = writer.push(dict, key.0, key.1, bytes);
+        if in_flight.get(&key).is_some_and(|b| *b == bytes) {
+            stats.resent += 1;
+        }
+        sent.entry(chunk).or_default().push((key, bytes.to_vec()));
+        stats.mutations += 1;
+    }
+    for (chunk, entries) in sent {
+        view.pending.insert((tick, chunk), entries);
+    }
+    view.pending = view
+        .pending
+        .split_off(&(tick.saturating_sub(PENDING_TICKS), 0));
+    (updates, writer.finish())
+}

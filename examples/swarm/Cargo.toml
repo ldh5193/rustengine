@@ -8,10 +8,11 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-engine = { workspace = true, features = ["render", "remote", "devtools", "script", "physics"] }
+engine = { workspace = true, features = ["render", "remote", "devtools", "script", "physics", "net"] }
 
 [dev-dependencies]
 engine_test.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

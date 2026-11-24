@@ -9,12 +9,16 @@ publish.workspace = true
 
 [dependencies]
 engine_app.workspace = true
+engine_command.workspace = true
+engine_ecs.workspace = true
 engine_reflect.workspace = true
+engine_scene.workspace = true
 renet.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+engine_time.workspace = true
 engine_transform.workspace = true
 glam.workspace = true
 

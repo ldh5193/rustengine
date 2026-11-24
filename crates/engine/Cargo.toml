@@ -17,6 +17,7 @@ engine_graphics.workspace = true
 engine_input.workspace = true
 engine_live.workspace = true
 engine_physics_2d = { workspace = true, optional = true }
+engine_net = { workspace = true, optional = true }
 engine_platform.workspace = true
 engine_reflect.workspace = true
 engine_remote = { workspace = true, optional = true }
@@ -45,6 +46,8 @@ devtools = ["ui", "dep:engine_devtools"]
 script = ["dep:engine_script", "engine_physics_2d?/script"]
 # 2D 물리: 콜라이더, 겹침 이벤트, 광선·겹침 질의, `physics.*` 명령 (M7). 창 없이도 동작 (서버에서 판정)
 physics = ["dep:engine_physics_2d"]
+# 멀티플레이 (M8): 복제·예측. 서버·클라이언트 리소스를 넣기 전에는 아무것도 하지 않는다.
+net = ["dep:engine_net"]
 # 라이브 코딩 1단: `dx serve --hot-patch -p <게임> --features hotpatch`로 실행하면 함수 본문 수정이 실행 중에 반영된다.
 # 개발 빌드 전용 (dioxus-devtools 의존성). 2단(재시작 복원)은 이 기능 없이도 항상 있다.
 hotpatch = ["engine_live/hotpatch"]

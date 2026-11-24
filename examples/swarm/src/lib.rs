@@ -11,6 +11,7 @@
 //! 일부러 남긴 버그 (M6 "기록 재생으로 버그 재현" 시나리오): 총알 두 발이 **같은 프레임에** 한 적을 맞히면
 //! 점수가 두 번 오른다 ([`hits`] 참고). 드물게 일어나서 눈으로는 잡기 어렵다 → 저널을 재생해 그 프레임을 찾는다.
 
+use engine::net::ReplicationAppExt;
 use engine::physics::PhysicsWorld;
 use engine::prelude::*;
 use engine::scene::{TypeRegistry, clear_scene_entities, load_scene_file};
@@ -375,19 +376,31 @@ fn hud(world: &mut World) {
         });
 }
 
+/// 서버와 클라이언트가 **같게** 등록해야 하는 컴포넌트 (복제 사전이 같아야 한다).
+fn register(app: &mut App) {
+    app.register_component::<Player>()
+        .register_component::<Enemy>()
+        .register_component::<Bullet>()
+        .register_component::<Wave>()
+        .register_component::<ChaserBrain>();
+}
+
 /// swarm 게임: 컴포넌트 등록, 입력 매핑, 씬 로드, 시스템. `DefaultPlugins` 뒤에 넣는다.
+///
+/// 혼자 하기와 **서버**가 같은 플러그인이다: `NetServer` 리소스가 있으면 플레이어·적·총알·웨이브를 복제한다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SwarmPlugin;
 
 impl Plugin for SwarmPlugin {
     fn build(&self, app: &mut App) {
-        app.register_component::<Player>()
-            .register_component::<Enemy>()
-            .register_component::<Bullet>()
-            .register_component::<Wave>()
-            // 승격: chaser.luau가 붙은 엔티티는 Rust 시스템이 돌린다 (Luau 스크립트는 Update 맨 앞 → 이것도 먼저 등록)
-            .port_script::<ChaserBrain>("scripts/chaser.luau")
+        register(app);
+        // 승격: chaser.luau가 붙은 엔티티는 Rust 시스템이 돌린다 (Luau 스크립트는 Update 맨 앞 → 이것도 먼저 등록)
+        app.port_script::<ChaserBrain>("scripts/chaser.luau")
             .add_systems(Stage::Update, chaser_brain)
+            .replicate::<Player>()
+            .replicate::<Enemy>()
+            .replicate::<Bullet>()
+            .replicate::<Wave>()
             .insert_resource(
                 ActionMap::default()
                     .bind("left", KeyCode::A)
@@ -409,5 +422,27 @@ impl Plugin for SwarmPlugin {
             .add_systems(Stage::PostUpdate, contact)
             .add_systems(Stage::PostUpdate, blink)
             .add_systems(Stage::PostUpdate, hud);
+    }
+}
+
+/// swarm **클라이언트** (M8): 게임 규칙은 돌리지 않고 서버가 보낸 것을 그린다. 카메라만 직접 만든다.
+/// (N2에서 입력 전송, N3에서 내 캐릭터 예측이 더해진다)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SwarmClientPlugin;
+
+impl Plugin for SwarmClientPlugin {
+    fn build(&self, app: &mut App) {
+        register(app);
+        app.add_startup_system(|world: &mut World| {
+            world.spawn((
+                Name::new("Camera"),
+                Transform::default(),
+                Camera2d {
+                    zoom: 2.0,
+                    ..Camera2d::default()
+                },
+            ));
+        })
+        .add_systems(Stage::PostUpdate, hud);
     }
 }

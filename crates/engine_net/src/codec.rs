@@ -68,6 +68,12 @@ impl Dictionary {
         Self::new(names)
     }
 
+    /// 이름 목록 (정렬됨).
+    #[must_use]
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
     /// 이름 수.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -79,10 +85,23 @@ impl Dictionary {
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
     }
+
+    /// 이름 목록의 해시 (FNV-1a). 서버·클라이언트가 같은 사전인지 연결 때 확인한다.
+    #[must_use]
+    pub fn hash(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for name in &self.names {
+            for byte in name.bytes().chain([0]) {
+                h ^= u64::from(byte);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        h
+    }
 }
 
 /// 이름: 0이면 뒤에 문자열, n이면 사전의 n-1번째.
-fn write_name(out: &mut Vec<u8>, dict: &Dictionary, name: &str) {
+pub fn write_name(out: &mut Vec<u8>, dict: &Dictionary, name: &str) {
     if let Some(&i) = dict.index.get(name) {
         write_varint(out, u128::from(i) + 1);
     } else {
@@ -252,7 +271,8 @@ fn write_len(out: &mut Vec<u8>, len: usize) {
     write_varint(out, len as u128);
 }
 
-fn write_str(out: &mut Vec<u8>, s: &str) {
+/// 문자열(길이 + UTF-8)을 붙인다.
+pub fn write_str(out: &mut Vec<u8>, s: &str) {
     write_len(out, s.len());
     out.extend_from_slice(s.as_bytes());
 }
@@ -341,13 +361,21 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn string(&mut self) -> Result<String, DecodeError> {
+    /// 문자열.
+    ///
+    /// # Errors
+    /// 깨졌으면 에러.
+    pub fn string(&mut self) -> Result<String, DecodeError> {
         let len = self.len(1)?;
         let bytes = self.take(len)?;
         String::from_utf8(bytes.to_vec()).map_err(|_| DecodeError::Utf8)
     }
 
-    fn name(&mut self) -> Result<String, DecodeError> {
+    /// 이름 (사전 번호 또는 문자열).
+    ///
+    /// # Errors
+    /// 사전에 없는 번호이거나 깨졌으면 에러.
+    pub fn name(&mut self) -> Result<String, DecodeError> {
         match self.varint_u64()? {
             0 => self.string(),
             n => usize::try_from(n - 1)

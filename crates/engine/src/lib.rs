@@ -21,6 +21,8 @@ pub use engine_ecs as ecs;
 pub use engine_graphics as graphics;
 pub use engine_input as input;
 pub use engine_live as live;
+#[cfg(feature = "net")]
+pub use engine_net as net;
 #[cfg(feature = "physics")]
 pub use engine_physics_2d as physics;
 pub use engine_reflect as reflect;
@@ -161,6 +163,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "script")]
         app.add_plugins(engine_script::ScriptPlugin);
+        #[cfg(feature = "net")]
+        app.add_plugins(engine_net::NetPlugin);
         app.add_plugins(engine_live::LivePlugin);
         #[cfg(feature = "remote")]
         app.add_plugins(engine_remote::RemotePlugin);
