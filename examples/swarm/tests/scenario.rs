@@ -172,6 +172,7 @@ fn orbiter_flashes_on_collision_callback() {
         Bullet {
             velocity: Vec2::ZERO,
             life: 1.0,
+            shooter: 0,
         },
         Transform::from_translation(at),
         Collider::circle(2.0)
@@ -221,6 +222,7 @@ fn planted_bug_two_shots_same_tick_double_kill() {
             Bullet {
                 velocity: Vec2::ZERO,
                 life: 1.0,
+                shooter: 0,
             },
             Transform::from_translation(at + DVec3::new(dx, 0.0, 0.0)),
             Collider::circle(2.0)

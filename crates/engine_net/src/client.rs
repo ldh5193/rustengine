@@ -4,22 +4,37 @@
 //! - Mutations(비신뢰)는 머리말의 `updates`만큼 Updates를 적용한 뒤에 적용한다 (스폰보다 값이 먼저 온 경우 보류).
 //!   컴포넌트마다 마지막으로 적용한 틱보다 **새로운** 값만 쓴다 (늦게 도착한 옛 값 무시).
 //! - 받은 Mutations 조각마다 확인(ack)을 서버로 보낸다.
+//! - 게임이 [`NetClient::set_input`]으로 넣은 입력을 최근 [`INPUT_REDUNDANCY`]개씩 겹쳐 보낸다 (UE `ServerMove`).
+//! - 원격 엔티티의 `Transform`은 **보간**한다 (UE SimulatedProxy): 받은 값을 (서버 틱, 값)으로 쌓고,
+//!   `최근 서버 틱 - interpolation_delay` 시점의 값을 앞뒤 두 샘플 사이에서 계산해 쓴다.
+//!   지연·지터·손실로 도착이 들쭉날쭉해도 움직임이 일정하다 (대가: 100ms 과거를 본다).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use engine_ecs::{Entity, Name, World};
-use engine_reflect::Value;
+use engine_reflect::{Reflect, Value};
 use engine_scene::TypeRegistry;
+use engine_transform::Transform;
 
 use crate::codec::Dictionary;
 use crate::protocol::{
-    MutationHeader, MutationValues, Op, read_mutations, read_updates, write_acks,
+    MutationHeader, MutationValues, Op, read_mutations, read_updates, value_bytes, write_acks,
+    write_inputs,
 };
 use crate::server::dictionary;
-use crate::{ClientChannel, ClientEndpoint, NetId, Replicated, ServerChannel};
+use crate::{ClientChannel, ClientEndpoint, NetId, Predicted, Replicated, ServerChannel};
 
 /// 보류할 수 있는 Mutations 조각 수 (넘으면 오래된 것부터 버린다).
 const MAX_BUFFERED: usize = 256;
+
+/// 입력을 몇 개씩 겹쳐 보내는지 (연속 손실 대비).
+pub const INPUT_REDUNDANCY: usize = 8;
+
+/// 서버 틱 속도 (헤드리스·고정 틱과 같은 60Hz).
+const TICK_RATE: f64 = 60.0;
+
+/// 엔티티당 보간 샘플 수 상한.
+const MAX_SAMPLES: usize = 64;
 
 /// 클라이언트 리소스: 끝점 + 서버 엔티티 대응표. 게임은 `insert_resource(NetClient::new(endpoint))`로 클라이언트가 된다.
 #[derive(Debug)]
@@ -33,6 +48,13 @@ pub struct NetClient {
     updates_applied: u64,
     buffered: Vec<(MutationHeader, MutationValues)>,
     server_tick: u64,
+    client_id: Option<u64>,
+    inputs: VecDeque<(u64, Value)>,
+    input_seq: u64,
+    samples: BTreeMap<NetId, VecDeque<(u64, Transform)>>,
+    render_tick: f64,
+    /// 보간 지연 (서버 틱). 기본 6 = 100ms. 0이면 보간하지 않고 받은 값을 그대로 쓴다
+    pub interpolation_delay: f64,
     /// 서버 사전이 다르다 (서로 다른 바이너리) → 복제를 멈춘다
     pub mismatch: bool,
     /// 누적 통계
@@ -66,9 +88,34 @@ impl NetClient {
             updates_applied: 0,
             buffered: Vec::new(),
             server_tick: 0,
+            client_id: None,
+            inputs: VecDeque::new(),
+            input_seq: 0,
+            samples: BTreeMap::new(),
+            render_tick: 0.0,
+            interpolation_delay: 6.0,
             mismatch: false,
             stats: ClientStats::default(),
         }
+    }
+
+    /// 서버가 이 클라이언트를 부르는 번호 (환영 메시지를 받은 뒤). `Owner::client`와 같으면 내 것.
+    #[must_use]
+    pub fn client_id(&self) -> Option<u64> {
+        self.client_id
+    }
+
+    /// 이번 프레임 입력. 프레임 끝에 최근 입력들과 함께 서버로 간다.
+    pub fn set_input(&mut self, input: &impl Reflect) {
+        self.input_seq += 1;
+        self.inputs.push_front((self.input_seq, input.to_value()));
+        self.inputs.truncate(INPUT_REDUNDANCY);
+    }
+
+    /// 보간이 보여 주는 서버 시점 (틱).
+    #[must_use]
+    pub fn render_tick(&self) -> f64 {
+        self.render_tick
     }
 
     /// 서버 `NetId`에 대응하는 로컬 엔티티.
@@ -165,6 +212,7 @@ pub(crate) fn client_receive(world: &mut World) {
             .renet
             .send_message(ClientChannel::Input, write_acks(&acks));
     }
+    interpolate(world, &mut client, dt.as_secs_f64());
     client.dict = Some(dict);
     world.insert_resource(registry);
     world.insert_resource(client);
@@ -172,9 +220,85 @@ pub(crate) fn client_receive(world: &mut World) {
 
 /// `Stage::Last`: 쌓인 메시지를 보낸다.
 pub(crate) fn client_send(world: &mut World) {
-    if let Some(client) = world.resource_mut::<NetClient>() {
-        client.endpoint.flush();
+    let Some(client) = world.resource_mut::<NetClient>() else {
+        return;
+    };
+    if let Some(dict) = &client.dict
+        && !client.inputs.is_empty()
+    {
+        let encoded: Vec<Vec<u8>> = client
+            .inputs
+            .iter()
+            .map(|(_, v)| value_bytes(v, dict))
+            .collect();
+        let refs: Vec<&[u8]> = encoded.iter().map(Vec::as_slice).collect();
+        let latest = client.inputs.front().map_or(0, |(seq, _)| *seq);
+        client
+            .endpoint
+            .renet
+            .send_message(ClientChannel::Input, write_inputs(latest, &refs));
     }
+    client.endpoint.flush();
+}
+
+/// 보간 시계를 진행하고 원격 엔티티의 `Transform`을 그 시점 값으로 쓴다.
+fn interpolate(world: &mut World, client: &mut NetClient, dt: f64) {
+    if client.interpolation_delay <= 0.0 || client.server_tick == 0 {
+        return;
+    }
+    #[expect(clippy::cast_precision_loss, reason = "틱 수는 2^52보다 훨씬 작다")]
+    let target = client.server_tick as f64 - client.interpolation_delay;
+    client.render_tick += dt * TICK_RATE;
+    let error = target - client.render_tick;
+    if client.render_tick <= 0.0 || error.abs() > 30.0 {
+        client.render_tick = target; // 처음이거나 크게 어긋나면 맞춘다
+    } else {
+        client.render_tick += error * 0.05; // 작게 어긋나면 천천히 (끊김 없이)
+    }
+    let t = client.render_tick;
+    for (id, samples) in &mut client.samples {
+        // 보간에 필요한 앞 샘플 하나만 남기고 지난 것은 버린다
+        #[expect(clippy::cast_precision_loss, reason = "틱 수")]
+        while samples.len() > 2 && samples.get(1).is_some_and(|(tick, _)| (*tick as f64) <= t) {
+            samples.pop_front();
+        }
+        let Some(entity) = client.map.get(id).copied() else {
+            continue;
+        };
+        if world.has::<Predicted>(entity) {
+            continue;
+        }
+        let Some(value) = sample_at(samples, t) else {
+            continue;
+        };
+        if let Some(transform) = world.get_mut::<Transform>(entity) {
+            *transform = value;
+        }
+    }
+}
+
+/// 샘플들 사이에서 시점 `t`의 값 (앞뒤 밖이면 가장 가까운 끝 값, 외삽하지 않는다).
+#[expect(clippy::cast_precision_loss, reason = "틱 수")]
+fn sample_at(samples: &VecDeque<(u64, Transform)>, t: f64) -> Option<Transform> {
+    let (first_tick, first) = samples.front()?;
+    if t <= *first_tick as f64 {
+        return Some(*first);
+    }
+    for pair in samples.iter().zip(samples.iter().skip(1)) {
+        let ((ta, a), (tb, b)) = pair;
+        let (ta, tb) = (*ta as f64, *tb as f64);
+        if t <= tb {
+            let s = (t - ta) / (tb - ta);
+            #[expect(clippy::cast_possible_truncation, reason = "회전·크기는 f32")]
+            let s32 = s as f32;
+            return Some(Transform {
+                translation: a.translation.lerp(b.translation, s),
+                rotation: a.rotation.lerp(b.rotation, s32).normalize(),
+                scale: a.scale.lerp(b.scale, s32),
+            });
+        }
+    }
+    samples.back().map(|(_, last)| *last)
 }
 
 fn apply_op(
@@ -186,7 +310,11 @@ fn apply_op(
     op: Op,
 ) {
     match op {
-        Op::Welcome { dict_hash } => {
+        Op::Welcome {
+            dict_hash,
+            client_id,
+        } => {
+            client.client_id = Some(client_id);
             client.mismatch = dict_hash != dict.hash();
             if client.mismatch {
                 tracing::error!(
@@ -208,6 +336,7 @@ fn apply_op(
             if let Some(entity) = client.map.remove(&id) {
                 world.despawn(entity);
             }
+            client.samples.remove(&id);
             client.applied.retain(|(n, _), _| *n != id);
         }
         Op::Insert {
@@ -215,7 +344,7 @@ fn apply_op(
             component,
             value,
         } => {
-            if write(world, registry, client, id, &component, &value) {
+            if write(world, registry, client, id, &component, tick, &value) {
                 client.applied.insert((id, component), tick);
             }
         }
@@ -225,7 +354,8 @@ fn apply_op(
             {
                 registration.remove(world, *entity);
             }
-            client.applied.remove(&(id, component));
+            // 떼기 전에 보낸 옛 값이 늦게 와서 다시 붙이지 않도록 뗀 틱을 기록한다
+            client.applied.insert((id, component), tick);
         }
     }
 }
@@ -243,7 +373,7 @@ fn apply_values(
             client.stats.stale += 1;
             continue;
         }
-        if write(world, registry, client, id, &key.1, &value) {
+        if write(world, registry, client, id, &key.1, tick, &value) {
             client.applied.insert(key, tick);
             client.stats.mutations += 1;
         }
@@ -256,6 +386,7 @@ fn write(
     client: &mut NetClient,
     id: NetId,
     component: &str,
+    tick: u64,
     value: &Value,
 ) -> bool {
     let (Some(entity), Some(registration)) = (client.map.get(&id), registry.get(component)) else {
@@ -263,7 +394,18 @@ fn write(
         return false;
     };
     match registration.insert(world, *entity, value) {
-        Ok(()) => true,
+        Ok(()) => {
+            if component == "Transform"
+                && let Ok(transform) = Transform::from_value(value)
+            {
+                let samples = client.samples.entry(id).or_default();
+                samples.push_back((tick, transform));
+                if samples.len() > MAX_SAMPLES {
+                    samples.pop_front();
+                }
+            }
+            true
+        }
         Err(error) => {
             client.stats.errors += 1;
             tracing::warn!(%id, component, %error, "복제 값을 쓸 수 없습니다");

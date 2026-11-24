@@ -27,9 +27,11 @@ use std::time::Duration;
 use engine_app::{App, FrameClock, Plugin, Stage};
 use engine_command::CommandAppExt;
 use engine_ecs::{Component, Entity, With, Without, World};
+use engine_reflect::Reflect;
+use engine_scene::SceneAppExt;
 
 pub use channels::{CHANNEL_MEMORY, ClientChannel, RESEND, ServerChannel, connection_config};
-pub use client::{ClientStats, NetClient};
+pub use client::{ClientStats, INPUT_REDUNDANCY, NetClient};
 pub use commands::{NetConditioner, NetEntities, NetLink, NetStats};
 pub use conditioner::{Link, LinkConditioner};
 pub use renet;
@@ -52,6 +54,18 @@ impl std::fmt::Display for NetId {
 /// 복제 대상 표시 (서버). 클라이언트에서는 "서버가 만든 엔티티" 표시.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Replicated;
+
+/// 이 클라이언트가 직접 계산하는 엔티티 (클라이언트 예측, N3). 보간하지 않는다.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Predicted;
+
+/// 엔티티를 조종하는 클라이언트 (서버가 붙이고 복제된다). 클라이언트는 `NetClient::client_id()`와 비교해 내 것을 안다.
+/// UE: `PlayerController`가 빙의(possess)한 Pawn의 Owner.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Owner {
+    /// 서버가 부르는 클라이언트 번호
+    pub client: u64,
+}
 
 /// 복제 규칙: 등록된 컴포넌트 중 보내지 않을 것 (기본: 서버에서만 도는 `Script`).
 #[derive(Debug, Clone)]
@@ -112,7 +126,8 @@ impl Plugin for NetPlugin {
         if !app.world().contains_resource::<ReplicationRules>() {
             app.insert_resource(ReplicationRules::default());
         }
-        app.add_systems(Stage::First, server::server_receive)
+        app.register_component::<Owner>()
+            .add_systems(Stage::First, server::server_receive)
             .add_systems(Stage::First, client::client_receive)
             .add_systems(Stage::Last, server::server_send)
             .add_systems(Stage::Last, client::client_send)

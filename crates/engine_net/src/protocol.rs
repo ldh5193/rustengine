@@ -1,11 +1,14 @@
 //! 복제 메시지 형식 (서버 ↔ 클라이언트). 모든 정수는 varint, 이름은 사전 번호, 값은 [`codec`](crate::codec).
 //!
 //! ```text
-//! Updates  (신뢰·순서)  tick, n, [op]           op = Welcome(사전 해시) | Spawn(id, 이름?) | Despawn(id)
+//! Updates  (신뢰·순서)  tick, n, [op]           op = Welcome(사전 해시, 클라이언트 ID) | Spawn(id, 이름?) | Despawn(id)
 //!                                                     | Insert(id, 컴포넌트, 값) | Remove(id, 컴포넌트)
 //! Mutations (비신뢰)    tick, updates, chunk, n, [(id, 컴포넌트, 값)]
-//!                       updates = 이 값을 적용하기 전에 받아야 하는 Updates 메시지 수 (스폰보다 값이 먼저 오면 보류)
-//! Input    (비신뢰)     kind=Ack, n, [(tick, chunk)]   받은 Mutations 조각 확인 → 서버가 "클라이언트가 가진 값"을 갱신
+//!                       updates = 이 조각의 값을 적용하기 전에 받아야 하는 Updates 메시지 수 = 조각 안 컴포넌트들을 **넣은**
+//!                       Updates 중 가장 늦은 것 (스폰보다 값이 먼저 오면 보류). 다른 엔티티의 스폰이 재전송을 기다려도 막히지 않는다
+//!                       바뀐 값이 없어도 프레임마다 빈 조각 하나를 보낸다 (클라이언트가 서버 틱을 알게 = 보간 시계)
+//! Input    (비신뢰)     Ack: n, [(tick, chunk)]   받은 Mutations 조각 확인 → 서버가 "클라이언트가 가진 값"을 갱신
+//!                       Input: 최신 번호, n, [값] (최신부터, 최근 몇 개를 겹쳐 보내 손실에 대비)
 //! ```
 
 use engine_reflect::Value;
@@ -23,6 +26,8 @@ pub enum Op {
     Welcome {
         /// [`Dictionary::hash`]
         dict_hash: u64,
+        /// 서버가 이 클라이언트를 부르는 번호 (`Owner::client`와 비교)
+        client_id: u64,
     },
     /// 엔티티 생성
     Spawn {
@@ -77,9 +82,10 @@ impl UpdateWriter {
     }
 
     /// 환영.
-    pub fn welcome(&mut self, dict_hash: u64) {
+    pub fn welcome(&mut self, dict_hash: u64, client_id: u64) {
         self.ops.push(op::WELCOME);
         self.ops.extend_from_slice(&dict_hash.to_le_bytes());
+        write_varint(&mut self.ops, u128::from(client_id));
         self.count += 1;
     }
 
@@ -154,6 +160,7 @@ pub fn read_updates(bytes: &[u8], dict: &Dictionary) -> Result<(u64, Vec<Op>), D
                 hash.copy_from_slice(r.take(8)?);
                 Op::Welcome {
                     dict_hash: u64::from_le_bytes(hash),
+                    client_id: r.varint_u64()?,
                 }
             }
             op::SPAWN => {
@@ -203,23 +210,29 @@ pub struct MutationHeader {
 #[derive(Debug)]
 pub struct MutationWriter {
     tick: u64,
-    updates: u64,
-    chunks: Vec<(Vec<u8>, u64)>,
+    /// (본문, 값 수, 필요한 Updates 수)
+    chunks: Vec<(Vec<u8>, u64, u64)>,
 }
 
 impl MutationWriter {
-    /// 틱과 선행 Updates 수.
+    /// 틱.
     #[must_use]
-    pub fn new(tick: u64, updates: u64) -> Self {
+    pub fn new(tick: u64) -> Self {
         Self {
             tick,
-            updates,
             chunks: Vec::new(),
         }
     }
 
-    /// 값 하나를 더하고, 들어간 조각 번호를 돌려준다.
-    pub fn push(&mut self, dict: &Dictionary, id: NetId, component: &str, value: &[u8]) -> u32 {
+    /// 값 하나를 더하고, 들어간 조각 번호를 돌려준다. `requires` = 이 컴포넌트를 넣은 Updates 메시지 번호.
+    pub fn push(
+        &mut self,
+        dict: &Dictionary,
+        id: NetId,
+        component: &str,
+        value: &[u8],
+        requires: u64,
+    ) -> u32 {
         let mut entry = Vec::with_capacity(value.len() + 8);
         write_varint(&mut entry, u128::from(id.0));
         write_name(&mut entry, dict, component);
@@ -227,28 +240,32 @@ impl MutationWriter {
         let fits = self
             .chunks
             .last()
-            .is_some_and(|(body, _)| body.len() + entry.len() <= MAX_CHUNK);
+            .is_some_and(|(body, _, _)| body.len() + entry.len() <= MAX_CHUNK);
         if !fits {
-            self.chunks.push((Vec::new(), 0));
+            self.chunks.push((Vec::new(), 0, 0));
         }
         let index = self.chunks.len() - 1;
-        if let Some((body, count)) = self.chunks.last_mut() {
+        if let Some((body, count, needs)) = self.chunks.last_mut() {
             body.extend_from_slice(&entry);
             *count += 1;
+            *needs = (*needs).max(requires);
         }
         u32::try_from(index).unwrap_or(u32::MAX)
     }
 
-    /// 조각 메시지들.
+    /// 조각 메시지들. 값이 없으면 빈 조각 하나 (틱 알림).
     #[must_use]
-    pub fn finish(self) -> Vec<Vec<u8>> {
+    pub fn finish(mut self) -> Vec<Vec<u8>> {
+        if self.chunks.is_empty() {
+            self.chunks.push((Vec::new(), 0, 0));
+        }
         self.chunks
             .into_iter()
             .enumerate()
-            .map(|(chunk, (body, count))| {
+            .map(|(chunk, (body, count, needs))| {
                 let mut out = Vec::with_capacity(body.len() + 16);
                 write_varint(&mut out, u128::from(self.tick));
-                write_varint(&mut out, u128::from(self.updates));
+                write_varint(&mut out, u128::from(needs));
                 write_varint(&mut out, chunk as u128);
                 write_varint(&mut out, u128::from(count));
                 out.extend_from_slice(&body);
@@ -288,6 +305,47 @@ pub fn read_mutations(
 /// 클라이언트 → 서버 Input 채널 메시지 종류.
 mod input {
     pub const ACK: u8 = 0;
+    pub const INPUT: u8 = 1;
+}
+
+/// Input 채널 메시지.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClientMessage {
+    /// 받은 Mutations 조각 확인
+    Acks(Vec<(u64, u32)>),
+    /// 입력: (가장 최근 번호, 최신부터 [값])
+    Inputs(u64, Vec<Value>),
+}
+
+/// 입력 메시지 (`inputs`는 이미 인코딩된 값, 최신부터).
+#[must_use]
+pub fn write_inputs(latest: u64, inputs: &[&[u8]]) -> Vec<u8> {
+    let mut out = vec![input::INPUT];
+    write_varint(&mut out, u128::from(latest));
+    write_varint(&mut out, inputs.len() as u128);
+    for bytes in inputs {
+        out.extend_from_slice(bytes);
+    }
+    out
+}
+
+/// 클라이언트 메시지를 읽는다.
+///
+/// # Errors
+/// 깨졌으면 [`DecodeError`].
+pub fn read_client_message(bytes: &[u8], dict: &Dictionary) -> Result<ClientMessage, DecodeError> {
+    if bytes.first() == Some(&input::INPUT) {
+        let mut r = Reader::new(bytes, dict);
+        r.byte()?;
+        let latest = r.varint_u64()?;
+        let count = r.varint_u64()?;
+        let mut values = Vec::new();
+        for _ in 0..count.min(64) {
+            values.push(r.value(0)?);
+        }
+        return Ok(ClientMessage::Inputs(latest, values));
+    }
+    read_acks(bytes).map(ClientMessage::Acks)
 }
 
 /// 받은 Mutations 조각 확인 메시지.

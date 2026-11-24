@@ -218,9 +218,118 @@ fn values_arrive_with_latency_only() {
     };
     let server_x = probe(s.server.world_mut()).unwrap();
     let client_x = probe(s.clients[0].world_mut()).unwrap();
-    // Mover5: 속도 = 5*7-40 = -5 → 프레임당 -1/12. 3~5프레임 뒤처짐
+    // Mover5: 속도 = 5*7-40 = -5 → 프레임당 -1/12. 네트워크 3~5프레임 + 보간 지연 6프레임
     let lag = (client_x - server_x) * 12.0;
-    assert!((3.0..=5.5).contains(&lag), "뒤처진 프레임 {lag}");
+    assert!((8.5..=11.5).contains(&lag), "뒤처진 프레임 {lag}");
+}
+
+fn mover5_x(world: &mut World) -> Option<f64> {
+    world
+        .query::<(&Name, &Transform)>()
+        .find(|(n, _)| n.as_str() == "Mover5")
+        .map(|(_, t)| t.translation.x)
+}
+
+/// 프레임마다 Mover5가 움직인 거리 (60프레임).
+fn steps(s: &mut Session) -> Vec<f64> {
+    let mut xs = Vec::new();
+    for _ in 0..60 {
+        s.run(1);
+        xs.extend(mover5_x(s.clients[0].world_mut()));
+    }
+    xs.windows(2).map(|w| w[1] - w[0]).collect()
+}
+
+/// 지터·버스트 손실에서도 원격 물체가 일정하게 움직인다 (보간). 보간을 끄면 멈칫거린다.
+#[test]
+fn interpolation_smooths_jittery_arrivals() {
+    let bad = LinkConditioner::new(80, 0.15)
+        .with_jitter(40)
+        .with_burst(3.0);
+    let expected = -5.0 / 60.0;
+
+    let mut smooth = session(21);
+    smooth.net.set_conditioner(bad);
+    smooth.run(100);
+    let worst = steps(&mut smooth)
+        .iter()
+        .map(|d| (d - expected).abs() / expected.abs())
+        .fold(0.0, f64::max);
+    assert!(
+        worst < 0.35,
+        "보간: 한 프레임 이동량이 일정 (최대 오차 {worst:.2})"
+    );
+
+    let mut raw = session(21);
+    raw.net.set_conditioner(bad);
+    for client in &mut raw.clients {
+        client
+            .world_mut()
+            .resource_mut::<NetClient>()
+            .unwrap()
+            .interpolation_delay = 0.0;
+    }
+    raw.run(100);
+    let raw_steps = steps(&mut raw);
+    let stalls = raw_steps.iter().filter(|d| d.abs() < 1e-12).count();
+    assert!(
+        stalls >= 5,
+        "보간 없이는 값이 안 온 프레임마다 멈춘다: {stalls}번"
+    );
+}
+
+/// 테스트 입력.
+#[derive(Reflect, Default, Debug, Clone, PartialEq)]
+struct Steer {
+    frame: u32,
+}
+
+/// 손실이 커도 입력이 서버에 도착하고, 옛 입력으로 되돌아가지 않는다.
+#[test]
+fn inputs_reach_server_in_order() {
+    let mut s = session(9);
+    s.net.set_conditioner(
+        LinkConditioner::new(60, 0.3)
+            .with_jitter(30)
+            .with_burst(2.0),
+    );
+    let mut seen = Vec::new();
+    for frame in 1..=240u32 {
+        s.clients[0]
+            .world_mut()
+            .resource_mut::<NetClient>()
+            .unwrap()
+            .set_input(&Steer { frame });
+        s.run(1);
+        let server = s.server.world().resource::<NetServer>().unwrap();
+        if let Some(input) = server.input::<Steer>(1) {
+            seen.push((frame, input.frame));
+        }
+    }
+    assert_eq!(
+        s.clients[0]
+            .world()
+            .resource::<NetClient>()
+            .unwrap()
+            .client_id(),
+        Some(1),
+        "서버가 알려 준 내 번호"
+    );
+    assert!(seen.windows(2).all(|w| w[1].1 >= w[0].1), "되돌아가지 않음");
+    let (frame, latest) = *seen.last().unwrap();
+    assert!(
+        frame - latest <= 12,
+        "최근 입력이 지연만큼만 늦다: {frame} vs {latest}"
+    );
+    assert!(
+        s.server
+            .world()
+            .resource::<NetServer>()
+            .unwrap()
+            .input::<Steer>(2)
+            .is_none(),
+        "입력을 안 보낸 클라이언트"
+    );
 }
 
 #[test]

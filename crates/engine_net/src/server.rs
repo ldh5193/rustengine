@@ -11,11 +11,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use engine_ecs::{Entity, Name, With, Without, World};
+use engine_reflect::{Reflect, Value};
 use engine_scene::TypeRegistry;
 use renet::{ClientId, ServerEvent};
 
 use crate::codec::Dictionary;
-use crate::protocol::{MutationWriter, UpdateWriter, read_acks, value_bytes};
+use crate::protocol::{
+    ClientMessage, MutationWriter, UpdateWriter, read_client_message, value_bytes,
+};
 use crate::{ClientChannel, NetId, Replicated, ReplicationRules, ServerChannel, ServerEndpoint};
 
 type Key = (NetId, &'static str);
@@ -36,6 +39,10 @@ struct ClientView {
     pending: BTreeMap<(u64, u32), Entries>,
     /// 보낸 Updates 메시지 수
     updates_sent: u64,
+    /// 가장 최근 입력 (번호, 값)
+    input: Option<(u64, Value)>,
+    /// 컴포넌트를 넣은 Updates 메시지 번호 (그 값 변경은 이 메시지 뒤에만 적용 가능)
+    inserted_in: HashMap<Key, u64>,
 }
 
 /// 서버 리소스: 끝점 + 복제 상태. 게임은 `insert_resource(NetServer::new(endpoint))`로 서버가 된다.
@@ -94,6 +101,18 @@ impl NetServer {
     pub fn tick(&self) -> u64 {
         self.tick
     }
+
+    /// 클라이언트의 가장 최근 입력 값.
+    #[must_use]
+    pub fn input_value(&self, client: ClientId) -> Option<&Value> {
+        self.clients.get(&client)?.input.as_ref().map(|(_, v)| v)
+    }
+
+    /// 클라이언트의 가장 최근 입력 (게임 입력 타입으로). 아직 없거나 모양이 다르면 `None`.
+    #[must_use]
+    pub fn input<I: Reflect>(&self, client: ClientId) -> Option<I> {
+        I::from_value(self.input_value(client)?).ok()
+    }
 }
 
 pub(crate) fn dictionary(registry: &TypeRegistry) -> Dictionary {
@@ -106,9 +125,19 @@ pub(crate) fn dictionary(registry: &TypeRegistry) -> Dictionary {
 /// `Stage::First`: 패킷 받기, 연결·끊김, 확인 처리.
 pub(crate) fn server_receive(world: &mut World) {
     let dt = crate::frame_delta(world);
-    let Some(server) = world.resource_mut::<NetServer>() else {
+    let Some(mut server) = world.remove_resource::<NetServer>() else {
         return;
     };
+    if server.dict.is_none()
+        && let Some(registry) = world.resource::<TypeRegistry>()
+    {
+        server.dict = Some(dictionary(registry));
+    }
+    receive(&mut server, dt);
+    world.insert_resource(server);
+}
+
+fn receive(server: &mut NetServer, dt: std::time::Duration) {
     server.endpoint.receive(dt);
     while let Some(event) = server.endpoint.renet.get_event() {
         match event {
@@ -129,12 +158,22 @@ pub(crate) fn server_receive(world: &mut World) {
             .renet
             .receive_message(client_id, ClientChannel::Input)
         {
-            let Ok(acks) = read_acks(&message) else {
-                tracing::debug!(client_id, "깨진 확인 메시지");
+            let dict = server.dict.as_ref();
+            let Some(Ok(message)) = dict.map(|d| read_client_message(&message, d)) else {
+                tracing::debug!(client_id, "깨진 클라이언트 메시지");
                 continue;
             };
-            if let Some(view) = server.clients.get_mut(&client_id) {
-                apply_acks(view, &acks);
+            let Some(view) = server.clients.get_mut(&client_id) else {
+                continue;
+            };
+            match message {
+                ClientMessage::Acks(acks) => apply_acks(view, &acks),
+                ClientMessage::Inputs(latest, mut values) => {
+                    let newer = view.input.as_ref().is_none_or(|(seq, _)| latest > *seq);
+                    if newer && !values.is_empty() {
+                        view.input = Some((latest, values.swap_remove(0)));
+                    }
+                }
             }
         }
     }
@@ -232,7 +271,8 @@ pub(crate) fn server_send(world: &mut World) {
     let tick = server.tick;
     let mut stats = server.stats;
     for (client_id, view) in &mut server.clients {
-        let (updates, mutations) = diff_for_client(view, &current, &dict, tick, &mut stats);
+        let (updates, mutations) =
+            diff_for_client(view, *client_id, &current, &dict, tick, &mut stats);
         if let Some(updates) = updates {
             server
                 .endpoint
@@ -257,6 +297,7 @@ pub(crate) fn server_send(world: &mut World) {
 /// 한 클라이언트에 보낼 (Updates 메시지, Mutations 조각들).
 fn diff_for_client(
     view: &mut ClientView,
+    client_id: ClientId,
     current: &Snapshot,
     dict: &Dictionary,
     tick: u64,
@@ -264,7 +305,7 @@ fn diff_for_client(
 ) -> (Option<Vec<u8>>, Vec<Vec<u8>>) {
     let mut updates = UpdateWriter::default();
     if !view.welcomed {
-        updates.welcome(dict.hash());
+        updates.welcome(dict.hash(), client_id);
         view.welcomed = true;
     }
     // 사라진 엔티티
@@ -279,6 +320,7 @@ fn diff_for_client(
         if let Some(components) = view.spawned.remove(&id) {
             for component in components {
                 view.acked.remove(&(id, component));
+                view.inserted_in.remove(&(id, component));
             }
         }
     }
@@ -293,12 +335,14 @@ fn diff_for_client(
             updates.remove(dict, *id, removed);
             known.remove(removed);
             view.acked.remove(&(*id, removed));
+            view.inserted_in.remove(&(*id, removed));
         }
         for (component, bytes) in components {
             let key = (*id, *component);
             if known.insert(component) {
                 updates.insert(dict, *id, component, bytes);
                 view.acked.insert(key, (tick, bytes.clone()));
+                view.inserted_in.insert(key, view.updates_sent + 1);
             } else if view.acked.get(&key).is_none_or(|(_, b)| b != bytes) {
                 changed.push((key, bytes));
             }
@@ -309,7 +353,7 @@ fn diff_for_client(
         stats.updates += 1;
         updates.finish(tick)
     });
-    let mut writer = MutationWriter::new(tick, view.updates_sent);
+    let mut writer = MutationWriter::new(tick);
     let mut sent: BTreeMap<u32, Vec<(Key, Vec<u8>)>> = BTreeMap::new();
     // 확인 전에 같은 값을 또 보내는 것 (지연 동안 값이 멈춰 있으면 생긴다) — 손실 대비 비용
     let mut in_flight: HashMap<Key, &[u8]> = HashMap::new();
@@ -317,7 +361,8 @@ fn diff_for_client(
         in_flight.insert(*key, bytes);
     }
     for (key, bytes) in changed {
-        let chunk = writer.push(dict, key.0, key.1, bytes);
+        let requires = view.inserted_in.get(&key).copied().unwrap_or(0);
+        let chunk = writer.push(dict, key.0, key.1, bytes, requires);
         if in_flight.get(&key).is_some_and(|b| *b == bytes) {
             stats.resent += 1;
         }

@@ -8,10 +8,14 @@
 //! | 추격자 | Luau → **Rust로 승격** ([`ChaserBrain`], `port_difftest`로 동등성 확인) | `assets/scripts/chaser.luau` |
 //! | 공전자 (플레이어 둘레를 돌며 좁혀 옴, 맞으면 `on_collision_start`로 번쩍) | Luau | `assets/scripts/orbiter.luau` |
 //!
+//! 2인 플레이 (M8): 같은 [`SwarmPlugin`]이 서버가 되고([`NetServer`] 리소스), 클라이언트는 [`SwarmClientPlugin`].
+//! 입력은 플레이어 엔티티의 [`SwarmInput`]으로 들어간다 — 혼자 하기는 키보드에서, 서버는 클라이언트가 보낸 입력에서
+//! (UE: `PlayerController`가 빙의한 `Pawn`에 입력). 첫 클라이언트는 씬의 Player를, 둘째는 복제본 Player2를 맡는다.
+//!
 //! 일부러 남긴 버그 (M6 "기록 재생으로 버그 재현" 시나리오): 총알 두 발이 **같은 프레임에** 한 적을 맞히면
 //! 점수가 두 번 오른다 ([`hits`] 참고). 드물게 일어나서 눈으로는 잡기 어렵다 → 저널을 재생해 그 프레임을 찾는다.
 
-use engine::net::ReplicationAppExt;
+use engine::net::{NetClient, NetServer, Owner, ReplicationAppExt};
 use engine::physics::PhysicsWorld;
 use engine::prelude::*;
 use engine::scene::{TypeRegistry, clear_scene_entities, load_scene_file};
@@ -47,6 +51,8 @@ pub struct Player {
     pub cooldown: f32,
     /// 피격 후 무적 시간 (초)
     pub invulnerable: f32,
+    /// 플레이어 번호 (0 = 씬의 Player, 1 = Player2). 총알 점수가 이 번호로 간다
+    pub slot: u32,
 }
 
 impl Default for Player {
@@ -58,6 +64,7 @@ impl Default for Player {
             kills: 0,
             cooldown: 0.0,
             invulnerable: 0.0,
+            slot: 0,
         }
     }
 }
@@ -90,6 +97,8 @@ pub struct Bullet {
     pub velocity: Vec2,
     /// 남은 수명 (초)
     pub life: f32,
+    /// 쏜 플레이어 번호 ([`Player::slot`])
+    pub shooter: u32,
 }
 
 /// 웨이브 번호 (director.luau가 쓰고 HUD가 읽는다).
@@ -106,6 +115,34 @@ pub struct ChaserBrain {
     pub started: bool,
     /// 흔들림 위상 (Luau `self.wobble`)
     pub wobble: f64,
+}
+
+/// 플레이어 한 명의 이번 프레임 입력 (네트워크로 보내는 값이기도 하다 — UE의 입력 벡터 + 버튼).
+#[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
+pub struct SwarmInput {
+    /// 이동 방향 (WASD, 길이 1 이하)
+    pub movement: Vec2,
+    /// 사격 방향 (방향키, 0이면 안 쏨)
+    pub aim: Vec2,
+    /// 다시 시작 (R을 누른 프레임)
+    pub restart: bool,
+}
+
+impl SwarmInput {
+    /// 키보드 상태에서.
+    #[must_use]
+    pub fn from_actions(actions: &Actions) -> Self {
+        Self {
+            movement: Vec2::new(actions.axis("left", "right"), actions.axis("down", "up"))
+                .normalize_or_zero(),
+            aim: Vec2::new(
+                actions.axis("aim_left", "aim_right"),
+                actions.axis("aim_down", "aim_up"),
+            )
+            .normalize_or_zero(),
+            restart: actions.just_pressed("restart"),
+        }
+    }
 }
 
 const BULLET_SPEED: f32 = 320.0;
@@ -133,15 +170,108 @@ fn load(world: &mut World) {
     }
 }
 
+/// 혼자 하기: 키보드 입력을 (네트워크 소유자가 없는) 플레이어에게. 서버에서는 하지 않는다.
+fn local_input(world: &mut World) {
+    if world.contains_resource::<NetServer>() {
+        return;
+    }
+    let Some(input) = world.resource::<Actions>().map(SwarmInput::from_actions) else {
+        return;
+    };
+    let ships: Vec<Entity> = world
+        .query_filtered::<Entity, (With<Player>, Without<Owner>)>()
+        .collect();
+    for ship in ships {
+        world.insert(ship, input.clone());
+    }
+}
+
+/// 서버: 클라이언트마다 플레이어를 맡기고 (첫째 = 씬의 Player, 둘째부터 복제본), 받은 입력을 넣는다.
+fn server_players(world: &mut World) {
+    let Some(server) = world.resource::<NetServer>() else {
+        return;
+    };
+    let clients = server.clients();
+    // 끊긴 클라이언트의 플레이어는 주인 없음으로
+    let owned: Vec<(Entity, u64)> = world
+        .query::<(Entity, &Owner)>()
+        .map(|(e, o)| (e, o.client))
+        .collect();
+    for (ship, client) in &owned {
+        if !clients.contains(client) {
+            world.remove::<Owner>(*ship);
+            world.insert(*ship, SwarmInput::default());
+        }
+    }
+    for client in clients {
+        if owned.iter().any(|(_, c)| *c == client) {
+            continue;
+        }
+        let free = world
+            .query_filtered::<Entity, (With<Player>, Without<Owner>)>()
+            .next();
+        let ship = free.or_else(|| clone_player(world));
+        if let Some(ship) = ship {
+            world.insert(ship, Owner { client });
+            info!(client, ship = %ship, "플레이어 배정");
+        }
+    }
+    let owners: Vec<(Entity, u64)> = world
+        .query::<(Entity, &Owner)>()
+        .map(|(e, o)| (e, o.client))
+        .collect();
+    for (ship, client) in owners {
+        let input = world
+            .resource::<NetServer>()
+            .and_then(|s| s.input::<SwarmInput>(client))
+            .unwrap_or_default();
+        world.insert(ship, input);
+    }
+}
+
+/// 씬의 플레이어를 본떠 다음 번호의 플레이어를 만든다 (색만 다르게).
+fn clone_player(world: &mut World) -> Option<Entity> {
+    let template = world.query_filtered::<Entity, With<Player>>().next()?;
+    let slot = world
+        .query::<&Player>()
+        .map(|p| p.slot + 1)
+        .max()
+        .unwrap_or(1);
+    let registry = world.remove_resource::<TypeRegistry>()?;
+    let ship = world.spawn_empty();
+    for registration in registry.iter() {
+        if let Some(value) = registration.value_of(world, template)
+            && let Err(error) = registration.insert(world, ship, &value)
+        {
+            warn!(%error, component = registration.name(), "플레이어 복제 실패");
+        }
+    }
+    world.insert_resource(registry);
+    // 이름은 복사한 뒤에 (스크립트가 `world.find("Player")`로 첫 플레이어를 찾는다)
+    world.insert(ship, Name::new(format!("Player{}", slot + 1)));
+    world.insert(
+        ship,
+        Player {
+            slot,
+            ..Player::default()
+        },
+    );
+    if let Some(transform) = world.get_mut::<Transform>(ship) {
+        transform.translation.x += 30.0 * f64::from(slot);
+    }
+    if let Some(sprite) = world.get_mut::<Sprite>(ship) {
+        sprite.color = Color::rgba(0.55, 1.0, 0.7, 1.0);
+    }
+    Some(ship)
+}
+
 /// WASD로 움직인다. 경기장 밖으로는 못 나간다.
-fn steer(time: Res<Time>, actions: Res<Actions>, mut ships: Query<(&Player, &mut Transform)>) {
-    let dir =
-        Vec2::new(actions.axis("left", "right"), actions.axis("down", "up")).normalize_or_zero();
-    for (player, transform) in &mut ships {
+fn steer(time: Res<Time>, mut ships: Query<(&Player, &SwarmInput, &mut Transform)>) {
+    for (player, input, transform) in &mut ships {
         if player.hp <= 0 {
             continue;
         }
-        let step = dir * player.speed * time.delta_secs();
+        let step = input.movement * player.speed * time.delta_secs();
         let t = &mut transform.translation;
         t.x = (t.x + f64::from(step.x)).clamp(-f64::from(ARENA.x), f64::from(ARENA.x));
         t.y = (t.y + f64::from(step.y)).clamp(-f64::from(ARENA.y), f64::from(ARENA.y));
@@ -151,16 +281,11 @@ fn steer(time: Res<Time>, actions: Res<Actions>, mut ships: Query<(&Player, &mut
 /// 방향키로 그 방향에 쌍발 사격.
 fn fire(
     time: Res<Time>,
-    actions: Res<Actions>,
     commands: &mut Commands,
-    mut ships: Query<(&mut Player, &Transform)>,
+    mut ships: Query<(&mut Player, &SwarmInput, &Transform)>,
 ) {
-    let aim = Vec2::new(
-        actions.axis("aim_left", "aim_right"),
-        actions.axis("aim_down", "aim_up"),
-    )
-    .normalize_or_zero();
-    for (player, transform) in &mut ships {
+    for (player, input, transform) in &mut ships {
+        let aim = input.aim;
         player.cooldown = (player.cooldown - time.delta_secs()).max(0.0);
         if player.hp <= 0 || aim == Vec2::ZERO || player.cooldown > 0.0 {
             continue;
@@ -174,6 +299,7 @@ fn fire(
                 Bullet {
                     velocity: aim * BULLET_SPEED,
                     life: 1.2,
+                    shooter: player.slot,
                 },
                 Sprite::color(Color::rgba(1.0, 0.95, 0.5, 1.0), Vec2::new(3.0, 3.0)),
                 Transform::from_xyz(at.x, at.y, 1.5),
@@ -210,18 +336,15 @@ fn hits(
     events: Res<CollisionEvents>,
     commands: &mut Commands,
     mut players: Query<&mut Player>,
-    shots: Query<Entity, With<Bullet>>,
+    shots: Query<&Bullet>,
     mut enemies: Query<&mut Enemy>,
 ) {
-    let Some(player) = players.single_mut() else {
-        return;
-    };
     let mut spent: Vec<Entity> = Vec::new();
     for hit in &events.started {
-        let (shot, target) = if shots.contains(hit.a) {
-            (hit.a, hit.b)
-        } else if shots.contains(hit.b) {
-            (hit.b, hit.a)
+        let (shot, target, shooter) = if let Some(b) = shots.get(hit.a) {
+            (hit.a, hit.b, b.shooter)
+        } else if let Some(b) = shots.get(hit.b) {
+            (hit.b, hit.a, b.shooter)
         } else {
             continue;
         };
@@ -236,6 +359,10 @@ fn hits(
         commands.despawn(shot);
         enemy.hp -= 1;
         if enemy.hp <= 0 {
+            let Some(player) = players.iter_mut().find(|p| p.slot == shooter) else {
+                commands.despawn(target);
+                continue;
+            };
             player.score += enemy.value;
             player.kills += 1;
             info!(enemy = %target, score = player.score, "적 처치");
@@ -252,9 +379,18 @@ fn contact(
     mut players: Query<(Entity, &mut Player)>,
     enemies: Query<&Name, With<Enemy>>,
 ) {
-    let Some((me, player)) = players.single_mut() else {
-        return;
-    };
+    for (me, player) in &mut players {
+        hurt(&time, &physics, &enemies, me, player);
+    }
+}
+
+fn hurt(
+    time: &Time,
+    physics: &PhysicsWorld,
+    enemies: &Query<&Name, With<Enemy>>,
+    me: Entity,
+    player: &mut Player,
+) {
     player.invulnerable = (player.invulnerable - time.delta_secs()).max(0.0);
     if player.hp <= 0 || player.invulnerable > 0.0 {
         return;
@@ -289,10 +425,8 @@ fn blink(time: Res<Time>, mut ships: Query<(&Player, &mut Sprite)>) {
 
 /// 게임 오버 뒤 R: 씬을 처음 상태로 다시 불러온다 (스크립트 상태도 새로).
 fn restart(world: &mut World) {
-    let over = world.query::<&Player>().next().is_none_or(|p| p.hp <= 0);
-    let pressed = world
-        .resource::<Actions>()
-        .is_some_and(|a| a.just_pressed("restart"));
+    let over = world.query::<&Player>().all(|p| p.hp <= 0);
+    let pressed = world.query::<&SwarmInput>().any(|i| i.restart);
     if !(over && pressed) {
         return;
     }
@@ -300,6 +434,11 @@ fn restart(world: &mut World) {
         let cleared = clear_scene_entities(world, &registry);
         world.insert_resource(registry);
         info!(cleared, "다시 시작");
+    }
+    // 씬 밖에서 만든 플레이어(Player2 ...)도 지운다 → 다음 프레임에 다시 배정
+    let extra: Vec<Entity> = world.query_filtered::<Entity, With<Player>>().collect();
+    for ship in extra {
+        world.despawn(ship);
     }
     load(world);
 }
@@ -315,8 +454,13 @@ pub fn chaser_brain(
     mut chasers: Query<(&mut ChaserBrain, &mut Transform, &Enemy), Without<Player>>,
 ) {
     let dt = f64::from(time.delta_secs());
-    let target = players.iter().next().map(|t| t.translation);
     for (brain, transform, enemy) in &mut chasers {
+        // 가장 가까운 플레이어 (혼자 하기에서는 Luau `world.find("Player")`와 같다)
+        let here = transform.translation;
+        let target = players.iter().map(|t| t.translation).min_by(|a, b| {
+            a.distance_squared(here)
+                .total_cmp(&b.distance_squared(here))
+        });
         if !brain.started {
             brain.started = true;
             brain.wobble = transform.translation.x * 0.1;
@@ -376,6 +520,19 @@ fn hud(world: &mut World) {
         });
 }
 
+fn swarm_actions() -> ActionMap {
+    ActionMap::default()
+        .bind("left", KeyCode::A)
+        .bind("right", KeyCode::D)
+        .bind("up", KeyCode::W)
+        .bind("down", KeyCode::S)
+        .bind("aim_left", KeyCode::ArrowLeft)
+        .bind("aim_right", KeyCode::ArrowRight)
+        .bind("aim_up", KeyCode::ArrowUp)
+        .bind("aim_down", KeyCode::ArrowDown)
+        .bind("restart", KeyCode::R)
+}
+
 /// 서버와 클라이언트가 **같게** 등록해야 하는 컴포넌트 (복제 사전이 같아야 한다).
 fn register(app: &mut App) {
     app.register_component::<Player>()
@@ -401,19 +558,10 @@ impl Plugin for SwarmPlugin {
             .replicate::<Enemy>()
             .replicate::<Bullet>()
             .replicate::<Wave>()
-            .insert_resource(
-                ActionMap::default()
-                    .bind("left", KeyCode::A)
-                    .bind("right", KeyCode::D)
-                    .bind("up", KeyCode::W)
-                    .bind("down", KeyCode::S)
-                    .bind("aim_left", KeyCode::ArrowLeft)
-                    .bind("aim_right", KeyCode::ArrowRight)
-                    .bind("aim_up", KeyCode::ArrowUp)
-                    .bind("aim_down", KeyCode::ArrowDown)
-                    .bind("restart", KeyCode::R),
-            )
+            .insert_resource(swarm_actions())
             .add_startup_system(load)
+            .add_systems(Stage::Update, local_input)
+            .add_systems(Stage::Update, server_players)
             .add_systems(Stage::Update, steer)
             .add_systems(Stage::Update, fire)
             .add_systems(Stage::Update, bullets)
@@ -425,24 +573,39 @@ impl Plugin for SwarmPlugin {
     }
 }
 
-/// swarm **클라이언트** (M8): 게임 규칙은 돌리지 않고 서버가 보낸 것을 그린다. 카메라만 직접 만든다.
-/// (N2에서 입력 전송, N3에서 내 캐릭터 예측이 더해진다)
+/// swarm **클라이언트** (M8): 게임 규칙은 돌리지 않는다. 키보드 입력을 서버로 보내고, 서버가 보낸 것을 그린다.
+/// 씬에서 배경·카메라만 쓴다 (플레이어·웨이브·스크립트는 서버 것이 복제되어 온다). N3에서 내 캐릭터 예측이 더해진다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SwarmClientPlugin;
 
 impl Plugin for SwarmClientPlugin {
     fn build(&self, app: &mut App) {
         register(app);
-        app.add_startup_system(|world: &mut World| {
-            world.spawn((
-                Name::new("Camera"),
-                Transform::default(),
-                Camera2d {
-                    zoom: 2.0,
-                    ..Camera2d::default()
-                },
-            ));
-        })
-        .add_systems(Stage::PostUpdate, hud);
+        app.insert_resource(swarm_actions())
+            .add_startup_system(client_scene)
+            .add_systems(Stage::Update, send_input)
+            .add_systems(Stage::PostUpdate, hud);
+    }
+}
+
+/// 클라이언트 씬: 배경·카메라만 남긴다.
+fn client_scene(world: &mut World) {
+    load(world);
+    let gameplay: Vec<Entity> = world
+        .iter_entities()
+        .filter(|e| world.has::<Player>(*e) || world.has::<Wave>(*e) || world.has::<Script>(*e))
+        .collect();
+    for entity in gameplay {
+        world.despawn(entity);
+    }
+}
+
+/// 클라이언트: 키보드 입력을 서버로.
+fn send_input(world: &mut World) {
+    let Some(input) = world.resource::<Actions>().map(SwarmInput::from_actions) else {
+        return;
+    };
+    if let Some(client) = world.resource_mut::<NetClient>() {
+        client.set_input(&input);
     }
 }

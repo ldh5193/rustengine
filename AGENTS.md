@@ -35,7 +35,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 원격 제어로 실행 | `cargo run -p scene_demo -- --headless --remote 0` (주소는 `.engine/remote.json`) |
 | MCP 브리지 (AI 에이전트용) | `.mcp.json`에 등록됨 → Claude Code가 `cargo run -q -p engine_mcp`로 띄운다 |
 | 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` (창 모드 판은 실제 입력·프레임 시간까지 재생. `--remote 0`을 붙이면 끝에서 멈춰 조사) |
-| M6 게임 | `cargo run -p swarm` (WASD 이동, 방향키 사격, R 재시작). 일부러 남긴 버그: 같은 프레임 두 발 → 이중 처치 |
+| M6 게임 | `cargo run -p swarm` (WASD 이동, 방향키 사격, R 재시작). 일부러 남긴 버그: 같은 프레임 두 발 → 이중 처치. 입력은 플레이어의 `SwarmInput` 컴포넌트로 (혼자 = 키보드, 서버 = 클라이언트 입력) |
 | 2D 물리 샌드박스 | `cargo run -p physics_sandbox` (Space 상자, B 공, F3 콜라이더, R 처음부터). 강체: `(Collider::rect(20.0, 20.0), RigidBody::dynamic())`, 키네마틱은 `Velocity`로 움직임 |
 | 2D 물리 조사 (MCP) | `physics_contacts {"entity": "Player"}`(닿은 쌍·콜라이더·레이어), `physics_raycast {"x":0,"y":0,"dx":1,"dy":0}`, `physics_overlap {"x":0,"y":0,"r":30}`, `physics_debug {"colliders": true}` → `render_screenshot`, 되감기 `physics_snapshot {"name": "a"}` / `physics_restore {"name": "a"}` (같은 입력이면 비트 단위로 같은 결과) |
 | 멀티플레이 (M8 진행 중) | 한 프로세스 서버+클라이언트 2: `cargo test -p swarm --test net`. 서버 `insert_resource(NetServer::new(ServerEndpoint::new(net.socket(0))))` + `app.replicate::<Enemy>()`, 클라이언트 `NetClient::new(ClientEndpoint::connect_memory(net.socket(1), 0))`. 조사: `net_stats`(RTT·손실·대역폭), `net_entities`, `net_conditioner {"latency_ms":100,"loss":0.05}` |
