@@ -99,6 +99,17 @@ pub mod fs {
         fs::rename(from, to)
     }
 
+    /// 파일을 지운다. 없으면 아무것도 하지 않는다.
+    ///
+    /// # Errors
+    /// 있는데 지울 수 없으면 I/O 에러.
+    pub fn remove_file(path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        }
+    }
+
     /// 부모 디렉터리를 만든 뒤 바이트를 파일에 통째로 쓴다.
     ///
     /// # Errors
@@ -300,6 +311,44 @@ pub mod fonts {
                 .ok()
                 .map(|bytes| (*path, bytes))
         })
+    }
+}
+
+/// 핫패치(라이브 코딩 1단) 저수준 도구. 이 엔진에서 실행 중인 코드를 바꾸는 unsafe는 여기에만 있다.
+pub mod hotpatch {
+    /// 크기 0이고 drop이 없는 값(함수 아이템, 캡처 없는 클로저)의 복사본. 그 밖의 타입은 `None`.
+    ///
+    /// 시스템 함수를 `subsecond::HotFn`에 값으로 넘기기 위해 쓴다 (`&mut F`를 넘기면 크기가 8바이트라
+    /// subsecond가 함수 포인터로 오인한다 — `docs/spikes/subsecond.md` 실험 A). 시스템 함수 외에는 쓰지 않는다
+    /// (크기 0 타입에 "하나뿐" 같은 불변식이 있으면 복사가 그것을 깬다).
+    #[must_use]
+    #[expect(
+        unsafe_code,
+        reason = "크기 0 타입의 값 복사 — 읽을 바이트가 없어 ptr::read가 항상 같은 값을 만든다"
+    )]
+    pub fn zst_copy<T>(value: &T) -> Option<T> {
+        if size_of::<T>() == 0 && !std::mem::needs_drop::<T>() {
+            // SAFETY: T는 크기 0이라 읽을 바이트가 없고, `value`는 정렬된 유효한 참조다. drop이 없으므로
+            // 복사본과 원본이 함께 있어도 해제가 두 번 일어나지 않는다.
+            Some(unsafe { std::ptr::read(value) })
+        } else {
+            None
+        }
+    }
+
+    /// dx 개발 서버가 보낸 패치(점프 테이블)를 적용한다. **프레임 경계에서만** 부른다.
+    ///
+    /// # Errors
+    /// subsecond가 패치 라이브러리를 열 수 없으면 원인.
+    #[cfg(feature = "hotpatch")]
+    #[expect(
+        unsafe_code,
+        reason = "실행 중인 프로세스의 함수 표를 바꾼다 — subsecond의 unsafe API"
+    )]
+    pub fn apply(table: subsecond::JumpTable) -> Result<(), String> {
+        // SAFETY: 테이블은 dx가 이 프로세스(pid·ASLR 기준 주소 확인됨)를 위해 링크한 것이고,
+        // 프레임 경계에서 호출되므로 패치 대상 시스템 함수가 실행 중이 아니다.
+        unsafe { subsecond::apply_patch(table) }.map_err(|e| format!("{e:?}"))
     }
 }
 

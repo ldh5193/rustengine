@@ -146,7 +146,7 @@ impl SystemEntry {
         Self {
             name: system.name,
             run: system.run,
-            timing: SystemTiming::new(stage, system.name),
+            timing: SystemTiming::new(stage, system.name, system.hot_patchable),
         }
     }
 

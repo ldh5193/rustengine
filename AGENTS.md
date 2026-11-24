@@ -23,6 +23,9 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 씬 예제 (로드 → 시뮬레이션 → 저장) | `cargo run -p scene_demo -- --headless --frames 120 --export-schema .engine/schema.json` |
 | 씬 검사 (엔진 없이) | `cargo run -q -p engine_cli -- asset check assets` (스키마·에셋 참조, `--fix`로 낡은 경로·빠진 UID 수정) |
 | 에셋 이름 바꾸기 | `cargo run -q -p engine_cli -- asset mv images/a.png images/b.png` (`.meta` 함께, 모든 씬 경로 갱신, `--dry-run`) |
+| 라이브 코딩 2단 (저장 → 빌드 → 월드 유지한 채 재시작) | `cargo run -q -p engine_cli -- live dodge -- --headless` (게임 인자는 `--` 뒤) |
+| 라이브 코딩 1단 (함수 본문 핫패치, 실행 파일 크레이트만) | `dx serve --hot-patch --interactive=false --platform windows -p dodge --features hotpatch` |
+| Luau 스크립트 실행·조회 | `script_eval {"code": "return world.find('Player').Player.coins"}`, `script_list`, `script_check`, `script_types` |
 | 게임 시나리오 테스트 | `cargo test -p dodge` (`engine_test::TestApp`: `step`, `hold(KeyCode::W)`, `get::<Player>("Player")`) |
 | 씬 내용 (기본값 채움) / 의미 단위 비교 | `... -- asset show <파일>` / `... -- asset diff <a> <b>` (`--json` 지원) |
 | 컴포넌트 스키마 | `... -- schema [타입]` (`.engine/schema.json` 필요) |
@@ -39,7 +42,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
 | 로그 상세도 | `--log debug` 또는 환경 변수 `RUST_LOG=engine_app=trace` |
 
-엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`.
+엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`, `--restore PATH`(라이브 스냅샷으로 시작).
 
 ## 실행 중인 게임 조작 (MCP / 원격 제어)
 
@@ -64,6 +67,9 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 씬 파일 | `assets/**/*.scene.ron` | RON. 엔티티 키 → (parent, components). 기본값과 같은 필드는 생략 |
 | 에셋 참조 (씬 안) | `image: (uid: "img_91be04d2", path: "images/ship.png")` | UID로 먼저 찾고 없으면 경로. 손으로 쓸 때는 `(path: "...")`만 적어도 된다 |
 | `.meta` | 소스 옆 `ship.png.meta` | `uid`, `importer`, `settings: (srgb, filter: Nearest/Linear)`. 엔진이 처음 볼 때 만든다 — **git에 함께 커밋**, 파일을 옮길 때 같이 옮긴다 |
+| Luau 스크립트 | `assets/scripts/*.luau` (+ `.meta`, UID `scr_`) | 모듈 표를 돌려준다: `on_start(self)`, `on_update(self, dt)`. 씬: `"Script": (source: (path: "scripts/coin.luau"))`. 저장하면 리로드 (엔티티별 `self.x` 상태 유지) |
+| Luau 타입 정의 | `.engine/engine.d.luau` (`--export-schema`와 함께, 또는 `script.types`) | luau-lsp 정의 파일: `type Transform = {..}`, `type Entity`, `declare world/input/time/log` |
+| 라이브 스냅샷 | `.engine/live/snapshot.scene.ron` (+ `.meta.json`: 프레임·일시정지·컴포넌트 필드) | `live.snapshot`이 쓰고 `--restore`가 읽는다. 복원 결과·바뀐 필드는 `live.status` |
 | 임포트 캐시 | `.cache/imported/<uid>.rgba` (git 제외) | 지워도 다시 만들어진다 |
 | 스키마 | `.engine/schema.json` (생성물, git 제외) | 컴포넌트 이름 → 타입 키·기본값, 타입 키 → 필드·변형 |
 | rengine 종료 코드 | 프로세스 | 0 문제·차이 없음, 1 문제·차이 있음, 2 사용법·입출력 오류 |
@@ -85,6 +91,8 @@ crates/
   engine_transform  Transform(f64 위치)·GlobalTransform, 계층 전파
   engine_input      키보드·마우스, ActionMap/Actions, input.* 명령 (실제·합성 입력 같은 경로)
   engine_asset      AssetRef(uid+path), .meta, AssetIndex, 로딩(동기·백그라운드), 임포트 캐시, 핫 리로드, asset.* 명령
+  engine_script     Luau(mlua): Script 컴포넌트, 비헤이비어 층(self.Transform..), 리로드, script.* 명령, .d.luau 생성
+  engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, debug.draw·render.screenshot 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)
   engine_devtools   월드 트리·인스펙터·콘솔·통계 오버레이 (F1/F2), devtools.select
@@ -97,7 +105,7 @@ crates/
   engine_macros     #[derive(Component, Reflect)]
   engine_scene      TypeRegistry, 씬 저장·로드, 스키마 내보내기·검증
   engine_test       TestApp: 헤드리스 게임 시나리오 테스트 도구
-tools/engine_cli    rengine (엔진 없이 씬 검사·조회·비교)
+tools/engine_cli    rengine (엔진 없이 씬 검사·조회·비교, `rengine live` 라이브 코딩 감독자)
 tools/engine_mcp    MCP 서버 ↔ 원격 제어 브리지 (명령 하나 = MCP 도구 하나)
 examples/hello      M0 예제 (창 + 렌더)
 examples/server     창·렌더 기능 없이 빌드하는 예제
@@ -112,7 +120,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M4 완료 (에셋 UID·.meta·핫 리로드·임포트 캐시, rengine asset mv/--fix, TestApp). 다음은 M5: 라이브 코딩 + Luau. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M5 완료 (Luau 스크립팅·리로드, 라이브 코딩 2단 `rengine live` + 1단 dx 핫패치). 웹(wasm) Luau 스파이크는 툴체인 설치 승인 대기. 다음은 M6: 첫 2D 게임 + 스크립트 승격. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

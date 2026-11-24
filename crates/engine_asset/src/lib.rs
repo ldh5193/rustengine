@@ -110,7 +110,8 @@ impl Reflect for AssetRef {
         let uid = match fields.iter().find(|(k, _)| k == "uid") {
             Some(_) => field::<Option<String>>(fields, "uid", "Asset")?,
             None => None,
-        };
+        }
+        .filter(|uid| !uid.is_empty()); // 빈 uid = 없음 (기본값 틀에서 채워진 경우)
         Ok(Self {
             uid,
             path: field(fields, "path", "Asset")?,

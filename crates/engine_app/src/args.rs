@@ -13,6 +13,7 @@
 //! --journal-dir <DIR>   상태를 바꾼 명령의 기록 디렉터리 (기본 saved/journal)
 //! --replay <P>          저널 파일을 읽어 기록된 프레임에 같은 명령을 다시 실행
 //! --assets <DIR>        에셋 폴더 (기본 assets)
+//! --restore <P>         시작 직후 라이브 스냅샷(live.snapshot)으로 월드를 되살린다 (라이브 코딩 2단)
 //! --offscreen           헤드리스에서도 GPU로 그린다 (창 없이 텍스처에, 스크린숏용)
 //! --size <WxH>          창·오프스크린 크기 (기본 1280x720)
 //! ```
@@ -47,6 +48,8 @@ pub struct AppArgs {
     pub replay: Option<PathBuf>,
     /// 에셋 폴더.
     pub assets: PathBuf,
+    /// 시작 직후 되살릴 라이브 스냅샷.
+    pub restore: Option<PathBuf>,
     /// 헤드리스에서도 오프스크린 텍스처에 그린다.
     pub offscreen: bool,
     /// 창·오프스크린 크기 (픽셀).
@@ -70,6 +73,7 @@ impl Default for AppArgs {
             journal_dir: PathBuf::from("saved/journal"),
             replay: None,
             assets: PathBuf::from("assets"),
+            restore: None,
             offscreen: false,
             size: (1280, 720),
             rest: Vec::new(),
@@ -138,6 +142,7 @@ impl AppArgs {
                 "--replay" => out.replay = Some(PathBuf::from(value("--replay")?)),
                 "--offscreen" => out.offscreen = true,
                 "--assets" => out.assets = PathBuf::from(value("--assets")?),
+                "--restore" => out.restore = Some(PathBuf::from(value("--restore")?)),
                 "--size" => out.size = parse_size(value("--size")?)?,
                 _ => out.rest.push(arg),
             }

@@ -150,6 +150,19 @@ pub fn snapshot(world: &World, registry: &TypeRegistry) -> SceneDoc {
     SceneDoc { entities: docs }
 }
 
+/// 씬 대상 엔티티([`snapshot`]이 저장하는 것)를 모두 지운다. 지운 수를 돌려준다 (라이브 재시작 복원 전에 쓴다).
+pub fn clear_scene_entities(world: &mut World, registry: &TypeRegistry) -> usize {
+    let targets: Vec<Entity> = world
+        .iter_entities()
+        .filter(|&e| is_scene_entity(world, registry, e))
+        .collect();
+    let before = world.entity_count();
+    for entity in targets {
+        world.despawn(entity);
+    }
+    before - world.entity_count()
+}
+
 /// 씬 문서의 엔티티를 월드에 만든다. 실패하면 이번에 만든 엔티티를 모두 지우고 에러를 돌려준다.
 ///
 /// # Errors

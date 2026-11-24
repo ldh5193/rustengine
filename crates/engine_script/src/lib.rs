@@ -55,10 +55,22 @@ pub use commands::{ScriptCheck, ScriptEval, ScriptList, ScriptReload, ScriptType
 use crate::convert::{from_lua, to_lua};
 
 /// 엔티티에 붙이는 Luau 스크립트.
-#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     /// 스크립트 에셋 (예: scripts/coin.luau). 모듈 표를 돌려줘야 한다: `on_start(self)`, `on_update(self, dt)`
     pub source: AssetRef,
+}
+
+impl Default for Script {
+    fn default() -> Self {
+        // 기본값에도 `uid` 칸을 둔다: 씬의 `(uid: .., path: ..)`가 "모르는 필드"로 보이지 않게 (빈 uid = 없음).
+        Self {
+            source: AssetRef {
+                uid: Some(String::new()),
+                path: String::new(),
+            },
+        }
+    }
 }
 
 /// 한 번 호출의 시간 한도. 넘으면 무한 루프로 보고 중단한다.

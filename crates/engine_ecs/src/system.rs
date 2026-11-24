@@ -573,6 +573,7 @@ pub trait SystemParamFunction<Marker>: Send + 'static {
 
 macro_rules! impl_system_function {
     ($($P:ident),*) => {
+        #[cfg(not(feature = "hotpatch"))]
         impl<Func, $($P: SystemParam),*> SystemParamFunction<fn($($P,)*)> for Func
         where
             Func: Send + 'static,
@@ -587,6 +588,27 @@ macro_rules! impl_system_function {
                 }
                 let ($($P,)*) = param;
                 call_inner(self, $($P),*);
+            }
+        }
+
+        /// 핫패치 빌드: 크기 0인 시스템 함수는 `HotFn`을 거쳐 부른다 → 패치된 본문이 실행된다.
+        #[cfg(feature = "hotpatch")]
+        impl<Func, $($P: SystemParam),*> SystemParamFunction<fn($($P,)*)> for Func
+        where
+            Func: Send + 'static + FnMut($(SystemParamItem<$P>),*),
+            for<'a> &'a mut Func: FnMut($($P),*) + FnMut($(SystemParamItem<$P>),*),
+        {
+            type Param = ($($P,)*);
+
+            fn run(&mut self, param: SystemParamItem<'_, '_, ($($P,)*)>) {
+                fn call_inner<$($P),*>(mut f: impl FnMut($($P),*), $($P: $P),*) {
+                    f($($P),*);
+                }
+                let ($($P,)*) = param;
+                match engine_platform::hotpatch::zst_copy(&*self) {
+                    Some(f) => subsecond::HotFn::current(f).call(($($P,)*)),
+                    None => call_inner(self, $($P),*),
+                }
             }
         }
     };
@@ -612,12 +634,42 @@ mod system_functions {
     impl_system_function!(A, B, C, D, E, F, G, H);
 }
 
+/// 독점 시스템(`fn(&mut World)`)을 실행 함수로 감싼다. 핫패치 빌드에서는 크기 0인 함수를 `HotFn`으로 부른다.
+mod hot {
+    use super::World;
+
+    #[cfg(not(feature = "hotpatch"))]
+    pub(super) fn exclusive<F: FnMut(&mut World) + Send + 'static>(
+        f: F,
+    ) -> Box<dyn FnMut(&mut World) + Send> {
+        Box::new(f)
+    }
+
+    #[cfg(feature = "hotpatch")]
+    pub(super) fn exclusive<F: FnMut(&mut World) + Send + 'static>(
+        mut f: F,
+    ) -> Box<dyn FnMut(&mut World) + Send> {
+        if size_of::<F>() != 0 {
+            return Box::new(f);
+        }
+        Box::new(
+            move |world: &mut World| match engine_platform::hotpatch::zst_copy(&f) {
+                Some(copy) => subsecond::HotFn::current(copy).call((world,)),
+                None => f(world),
+            },
+        )
+    }
+}
+
 /// 실행 가능한 시스템 (등록 후).
 pub struct BoxedSystem {
     /// 시스템 이름 (Rust 경로).
     pub name: &'static str,
     /// 실행 함수.
     pub run: Box<dyn FnMut(&mut World) + Send>,
+    /// 핫패치(라이브 코딩 1단)로 본문을 바꿀 수 있는지: 함수 아이템이나 캡처 없는 클로저(크기 0)만 가능.
+    /// 무언가를 캡처한 클로저는 subsecond가 함수 포인터로 오인해 패치를 조용히 무시한다 (`docs/spikes/subsecond.md`).
+    pub hot_patchable: bool,
 }
 
 /// 시스템으로 바꿀 수 있는 것: `fn(&mut World)` 독점 시스템, 또는 매개변수를 받는 함수.
@@ -636,7 +688,8 @@ impl<F: FnMut(&mut World) + Send + 'static> IntoSystem<ExclusiveMarker> for F {
     fn into_system(self, _world: &mut World) -> BoxedSystem {
         BoxedSystem {
             name: type_name::<F>(),
-            run: Box::new(self),
+            hot_patchable: size_of::<F>() == 0,
+            run: hot::exclusive(self),
         }
     }
 }
@@ -655,6 +708,7 @@ impl<Marker, F: SystemParamFunction<Marker>> IntoSystem<(ParamMarker, Marker)> f
         let mut buffers = CtxBuffers::default();
         BoxedSystem {
             name,
+            hot_patchable: size_of::<F>() == 0,
             run: Box::new(move |world: &mut World| {
                 if F::Param::prepare(&mut state, world) {
                     let mut ctx = buffers.lend(world);

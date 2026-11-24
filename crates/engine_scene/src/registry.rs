@@ -16,6 +16,7 @@ type RemoveFn = fn(&mut World, Entity) -> bool;
 /// 등록된 컴포넌트 하나.
 pub struct ComponentRegistration {
     info: TypeInfo,
+    info_fn: fn() -> TypeInfo,
     default: Value,
     get: GetFn,
     has: HasFn,
@@ -34,6 +35,12 @@ impl ComponentRegistration {
     #[must_use]
     pub fn info(&self) -> &TypeInfo {
         &self.info
+    }
+
+    /// 타입 정보를 만드는 함수 (`T::type_info`). 핫패치 뒤 "지금 코드의" 타입 모양을 다시 얻을 때 쓴다.
+    #[must_use]
+    pub fn info_fn(&self) -> fn() -> TypeInfo {
+        self.info_fn
     }
 
     /// `Default::default()`의 값 트리. 저장 시 기본값 생략, 로드 시 빠진 필드 채우기에 쓴다.
@@ -113,6 +120,7 @@ impl TypeRegistry {
             ComponentRegistration {
                 default: T::default().to_value(),
                 info,
+                info_fn: T::type_info,
                 get: |world, entity| world.get::<T>(entity).map(Reflect::to_value),
                 has: |world, entity| world.has::<T>(entity),
                 insert: |world, entity, value| {

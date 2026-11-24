@@ -20,6 +20,7 @@ pub use engine_diag as diag;
 pub use engine_ecs as ecs;
 pub use engine_graphics as graphics;
 pub use engine_input as input;
+pub use engine_live as live;
 pub use engine_reflect as reflect;
 #[cfg(feature = "remote")]
 pub use engine_remote as remote;
@@ -154,6 +155,7 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_graphics::GraphicsPlugin);
         #[cfg(feature = "script")]
         app.add_plugins(engine_script::ScriptPlugin);
+        app.add_plugins(engine_live::LivePlugin);
         #[cfg(feature = "remote")]
         app.add_plugins(engine_remote::RemotePlugin);
         #[cfg(not(feature = "remote"))]

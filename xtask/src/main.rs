@@ -17,6 +17,7 @@
 mod budget;
 mod m3_smoke;
 mod m4_smoke;
+mod m5_smoke;
 mod mcp_smoke;
 mod policy;
 
@@ -166,7 +167,8 @@ fn smoke(root: &Path) -> Result<()> {
     scene_smoke(root, &out)?;
     mcp_smoke::run(root, &out)?;
     m3_smoke::run(root, &out)?;
-    m4_smoke::run(root, &out)
+    m4_smoke::run(root, &out)?;
+    m5_smoke::run(root, &out)
 }
 
 /// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.

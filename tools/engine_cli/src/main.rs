@@ -22,6 +22,7 @@
 )]
 
 mod assets;
+mod live;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -75,10 +76,20 @@ const USAGE: &str = "사용법:
   rengine asset mv <from> <to> [--dry-run] [--assets <폴더>] [--json]
   rengine asset show <파일> [--schema <파일>] [--json]
   rengine asset diff <a> <b> [--schema <파일>] [--json]
-  rengine schema [타입] [--schema <파일>] [--json]";
+  rengine schema [타입] [--schema <파일>] [--json]
+  rengine live <패키지> [--release] [-- <게임 인자>..]   라이브 코딩: 저장하면 빌드 → 월드 유지한 채 재시작";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "live") {
+        return match live::LiveOptions::parse(&args[1..]).and_then(live::run) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("오류: {error:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let result = match args
         .iter()
         .map(String::as_str)

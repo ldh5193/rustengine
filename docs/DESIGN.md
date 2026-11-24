@@ -1,9 +1,10 @@
-# rustengine 아키텍처 설계 — v0.9
+# rustengine 아키텍처 설계 — v1.0
 
 > 상태: **확정 (2026-11-23)** — 이후 변경은 버전을 올리고 변경 사유를 기록
 > 전제: ① 2D·3D 모두 지원 ② 학습용으로 직접 만든 뒤 실사용으로 전환 ③ ECS 기반
 > ④ **디버깅·개발 도구는 초반부터 핵심 기능** ⑤ **사람과 AI 에이전트가 똑같이 조작·디버깅 가능**
 >
+> v1.0 변경 (2026-11-24): M5 구현 결정 — ① Luau 비헤이비어 층: `Script { source: AssetRef }` + `on_start`/`on_update(self, dt)`, 컴포넌트는 리플렉션 경유 `self.Transform.scale.x`(호출 동안 캐시, 끝나면 되씀, 틀 = 현재 값), 그 밖의 이름은 엔티티별 상태(리로드에도 유지). 바인딩 없음 ② 스크립트도 에셋: `.luau`에 `.meta`(UID `scr_`) ③ 오류 정책: 컴파일 실패 → 이전 버전 유지, 실행 오류 → 그 스크립트만 멈춤(쓰기 버림), 호출당 0.25초 넘으면 중단 ④ 샌드박스 + 스크립트마다 별도 전역 ⑤ `script.eval`(AI·콘솔 REPL), `script.types`(.d.luau, luau-lsp 정의) — **`--!strict` 타입 검사기는 엔진에 없음**(mlua에 Luau Analysis 없음) → 에디터의 luau-lsp에 맡김 ⑥ `wait()` 코루틴·시스템 층 API·`port.*`는 M6 ⑦ 라이브 2단: `live.snapshot` + `--restore` + `rengine live <패키지>` 감독자(빌드는 게임이 도는 동안, 실행 파일은 복사본 실행 — Windows는 실행 중 exe를 못 덮어씀). `live.apply` 대신 감독자가 저장을 감지 ⑧ 1단: 시스템을 `HotFn`으로 호출(`hotpatch` feature), 크기 0 함수 복사는 `engine_platform::hotpatch::zst_copy`(unsafe는 플랫폼에만), 패치 뒤 `TypeInfo`를 `HotFn`으로 다시 얻어 dirty-schema 판정 → `SaveBlock`으로 씬 저장 차단. **tip(실행 파일) 크레이트의 시스템만 패치됨** — lib 크레이트(dodge의 `lib.rs`) 시스템은 패치가 "적용"돼도 동작 불변 (실측) ⑨ dx 전체 재빌드(FullReloadStart) 때 스냅샷·일시정지 → 새 프로세스가 자동 복원
 > v0.9 변경 (2026-11-24): M4 구현 결정 — ① 에셋 참조 `(uid, path)`: UID 우선, 없거나 모르면 경로(경고 1회), 옛 경로 문자열도 읽음 ② `.meta`는 엔진이 소스를 처음 볼 때 만든다(유니티 방식), 설정: `srgb`, `filter` ③ 로딩: 헤드리스 동기(결정성), 창 모드 백그라운드 스레드 ④ 핫 리로드는 OS 알림 대신 0.3초 폴링(의존성 0, 모든 플랫폼 동일), 감시 파일이 사라지면 재색인 → 실행 중 이름 바꾸기도 UID로 유지 ⑤ 임포트 캐시 `.cache/imported/<uid>.rgba` (크기·수정 시각·설정으로 무효화) ⑥ `rengine asset mv`·`check --fix`는 씬 파일을 다시 쓰지 않고 참조 문자열만 바꾼다(주석 보존) ⑦ `Handle<T>` 참조 계수·에셋 언로드·씬 파일 자체의 UID·프리팹은 M5 이후 ⑧ `engine_test::TestApp` 시나리오 테스트
 > v0.8 변경 (2026-11-24): M3 구현 결정 — ① 시스템 매개변수(`Res`/`ResMut`/`Query`/`&mut Commands`)를 **unsafe 없이**: 시스템 실행마다 월드를 열 단위 대여 상태로 쪼개 쓰기=하나·읽기=여럿을 실행 중 강제, 충돌은 등록 시 에러, 실행당 힙 할당 0 ② 크레이트 분리: `engine_graphics`(Sprite·Camera2d·Color·DebugDraw — wgpu 없음, 서버 빌드도 씬 저장 가능), `engine_ui`(egui 컨텍스트·입력, wgpu 없음), `engine_devtools`(인스펙터·콘솔·통계), `engine_input`, `engine_transform` ③ 렌더는 메인 텍스처에 그린 뒤 창으로 복사 — 헤드리스 `--offscreen`과 같은 코드, 스크린숏에 UI가 안 찍힘 ④ 통계의 CPU 시간에서 vsync 대기를 뺌 ⑤ `devtools.select`: AI가 사람의 인스펙터에서 엔티티를 가리킴 ⑥ 보류: CI 웹·Android·iOS 빌드(대상 툴체인 미설치, 원격 CI 없음), 화면 클릭으로 엔티티 고르기, 변경 감지 기반 트랜스폼 전파
 > v0.7.1 변경 (2026-11-24): 경량성보다 목표 기능 우선 (§4.15), 예산 상향 — 실행 파일 서버형 2 → 4MB·창 모드 10 → 20MB, 의존성 서버형 50 → 80·창 모드 130 → 220(M3 egui 대비)·engine_app 45 → 60
@@ -708,7 +709,7 @@ rustengine/
 | **M2** 명령 + 원격 제어 ✅ | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), **`FrameStats`·Tracy 연결·`profile.capture`·할당 집계**, JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
 | **M3** 2D 렌더 + 사람용 도구 ✅ | **시스템 매개변수(`Query`/`Res` 인자, v0.7에서 이동)**, Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
 | M4 ✅ | 에셋 시스템: UID, `.meta` 사이드카, 임포트 캐시, 핫 리로드, `rengine asset mv`, `TestApp` 시나리오 테스트 | 텍스처 이름을 바꿔도 씬 참조가 유지됨 |
-| M5 | (사전: Luau wasm 스파이크) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
+| M5 ✅ | (사전: Luau wasm 스파이크 — **보류**: wasm 툴체인 설치 승인 대기, `docs/spikes/luau.md`) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
 | M6 | **첫 2D 게임** + 명령 기록 재생으로 버그 재현 + `port.skeleton`/`port.difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 |
 | **M7** 멀티플레이 | (사전 조사) `engine_net`: 복제, NetId, net_event, 클라이언트 예측, 데디케이티드 서버, `net.*` 명령, 지연·손실 시뮬레이션 | M6 게임을 2인 플레이로. 서버 + 클라이언트 2개를 헤드리스로 띄운 자동 테스트 통과 |
 | M8 | 3D 렌더러: 메시, PBR, glTF, `render.graph` | |

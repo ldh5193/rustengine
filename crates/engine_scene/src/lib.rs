@@ -28,7 +28,7 @@ pub use defaults::{fill_defaults, strip_defaults};
 pub use doc::{FORMAT, SceneDoc, SceneEntityDoc, SceneError};
 pub use registry::{ComponentRegistration, TypeRegistry};
 pub use schema::Schema;
-pub use world_io::{LoadReport, SceneKey, snapshot, spawn_scene};
+pub use world_io::{LoadReport, SceneKey, clear_scene_entities, snapshot, spawn_scene};
 
 /// 씬 기능: [`TypeRegistry`] 리소스를 넣고, `--export-schema <경로>`가 있으면 시작 시 스키마를 쓴다.
 #[derive(Debug, Clone, Copy, Default)]
@@ -94,11 +94,23 @@ fn missing_registry() -> SceneError {
     }
 }
 
+/// 이 리소스가 있으면 씬 저장을 막는다 (이유). 라이브 코딩에서 핫패치가 컴포넌트 모양을 바꿨는데
+/// 아직 재시작하지 않은 상태(dirty-schema)처럼, 저장하면 에셋이 망가질 수 있을 때 넣는다.
+/// UE Hot Reload가 블루프린트를 망가뜨리던 문제를 막는 장치 (설계 §4.8).
+#[derive(Debug, Clone)]
+pub struct SaveBlock(pub String);
+
 /// 월드를 씬 텍스트로 저장한다.
 ///
 /// # Errors
-/// `TypeRegistry` 리소스가 없으면 에러.
+/// `TypeRegistry` 리소스가 없거나 [`SaveBlock`]이 있으면 에러.
 pub fn save_scene(world: &World) -> Result<String, SceneError> {
+    if let Some(block) = world.resource::<SaveBlock>() {
+        return Err(SceneError::Shape {
+            path: "(월드)".to_owned(),
+            message: format!("씬 저장이 막혀 있습니다: {}", block.0),
+        });
+    }
     let registry = world
         .resource::<TypeRegistry>()
         .ok_or_else(missing_registry)?;

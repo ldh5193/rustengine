@@ -7,10 +7,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+subsecond = { workspace = true, optional = true }
 
 [features]
 # 힙 할당 횟수·바이트 집계 (전역 할당자를 감쌈). 엔진의 `profiling` 기능이 켠다.
 alloc-stats = []
+# 라이브 코딩 1단(subsecond 핫패치)의 저수준 부분: 패치 적용. 개발 빌드 전용 (설계 §4.8).
+hotpatch = ["dep:subsecond"]
 
 [lints]
 workspace = true

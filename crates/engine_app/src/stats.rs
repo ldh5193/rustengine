@@ -150,13 +150,16 @@ pub struct SystemTiming {
     pub max_ns: u64,
     /// 실행 횟수.
     pub runs: u64,
+    /// 핫패치로 본문을 바꿀 수 있는지 (캡처 있는 클로저 시스템은 false).
+    pub hot_patchable: bool,
 }
 
 impl SystemTiming {
-    pub(crate) fn new(stage: Stage, name: &'static str) -> Self {
+    pub(crate) fn new(stage: Stage, name: &'static str, hot_patchable: bool) -> Self {
         Self {
             stage,
             name,
+            hot_patchable,
             last_ns: 0,
             avg_ns: 0,
             max_ns: 0,
