@@ -98,7 +98,7 @@ crates/
   engine_asset      AssetRef(uid+path), .meta, AssetIndex, 로딩(동기·백그라운드), 임포트 캐시, 핫 리로드, asset.* 명령
   engine_script     Luau(mlua): Script 컴포넌트, 비헤이비어 층(self.Transform..), 리로드, script.* 명령, .d.luau 생성, 확장(add_script_function·콜백)
   engine_physics_2d 2D 물리 (f64): Collider(원·상자, 레이어), 고정 틱 겹침 판정, CollisionEvents·PhysicsWorld(touching·raycast), 강체(RigidBody·Velocity·PhysicsMaterial, 순차 충격량 + 블록 해법, 섬 잠자기), physics.* 명령, Luau on_collision_start
-  engine_net        멀티플레이 (M8 진행 중): renet 신뢰성 계층, MemoryNetwork(프로세스 안 가상망)·LinkConditioner(지연·버스트 손실, 시드 고정), Value 바이너리 코덱(비트 보존, 이름 사전), 복제(NetServer/NetClient 리소스, NetId, replicate::<T>(), ack 기반 변경분), net.* 명령
+  engine_net        멀티플레이 (M8 진행 중): renet 신뢰성 계층, MemoryNetwork(프로세스 안 가상망)·LinkConditioner(지연·버스트 손실, 시드 고정), Value 바이너리 코덱(비트 보존, 이름 사전), 복제(NetServer/NetClient 리소스, NetId, replicate::<T>(), ack 기반 변경분), 입력(set_input·take_inputs), 보간, 예측(predict::<I>(step) — 서버와 같은 이동 함수), net.* 명령
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, debug.draw·render.screenshot 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)

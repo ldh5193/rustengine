@@ -15,7 +15,7 @@
 //! 일부러 남긴 버그 (M6 "기록 재생으로 버그 재현" 시나리오): 총알 두 발이 **같은 프레임에** 한 적을 맞히면
 //! 점수가 두 번 오른다 ([`hits`] 참고). 드물게 일어나서 눈으로는 잡기 어렵다 → 저널을 재생해 그 프레임을 찾는다.
 
-use engine::net::{NetClient, NetServer, Owner, ReplicationAppExt};
+use engine::net::{NetClient, NetServer, Owner, PredictionAppExt, ReplicationAppExt};
 use engine::physics::PhysicsWorld;
 use engine::prelude::*;
 use engine::scene::{TypeRegistry, clear_scene_entities, load_scene_file};
@@ -221,11 +221,18 @@ fn server_players(world: &mut World) {
         .map(|(e, o)| (e, o.client))
         .collect();
     for (ship, client) in owners {
-        let input = world
+        // 이동: 받은 입력을 순서대로 모두 (클라이언트 예측과 같은 계산), 사격·재시작: 최신 입력
+        let moves = world
+            .resource_mut::<NetServer>()
+            .map_or_else(Vec::new, |s| s.take_inputs::<SwarmInput>(client));
+        for (_, dt, input) in &moves {
+            move_ship(world, ship, input, dt.min(0.1));
+        }
+        let latest = world
             .resource::<NetServer>()
             .and_then(|s| s.input::<SwarmInput>(client))
             .unwrap_or_default();
-        world.insert(ship, input);
+        world.insert(ship, latest);
     }
 }
 
@@ -266,12 +273,31 @@ fn clone_player(world: &mut World) -> Option<Entity> {
 }
 
 /// WASD로 움직인다. 경기장 밖으로는 못 나간다.
-fn steer(time: Res<Time>, mut ships: Query<(&Player, &SwarmInput, &mut Transform)>) {
-    for (player, input, transform) in &mut ships {
-        if player.hp <= 0 {
-            continue;
-        }
-        let step = input.movement * player.speed * time.delta_secs();
+/// 혼자 하기의 플레이어 (서버에서는 클라이언트 입력을 받은 순서대로 [`move_ship`]한다).
+fn steer(world: &mut World) {
+    if world.contains_resource::<NetServer>() {
+        return;
+    }
+    let dt = world.resource::<Time>().map_or(0.0, Time::delta_secs);
+    let ships: Vec<(Entity, SwarmInput)> = world
+        .query::<(Entity, &SwarmInput)>()
+        .map(|(e, i)| (e, i.clone()))
+        .collect();
+    for (ship, input) in ships {
+        move_ship(world, ship, &input, dt);
+    }
+}
+
+/// 이동 한 번. 서버(받은 입력마다)와 클라이언트 예측이 **같은 함수**를 쓴다 → 같은 입력이면 같은 결과.
+pub fn move_ship(world: &mut World, ship: Entity, input: &SwarmInput, dt: f32) {
+    let Some(player) = world.get::<Player>(ship) else {
+        return;
+    };
+    if player.hp <= 0 {
+        return;
+    }
+    let step = input.movement * player.speed * dt;
+    if let Some(transform) = world.get_mut::<Transform>(ship) {
         let t = &mut transform.translation;
         t.x = (t.x + f64::from(step.x)).clamp(-f64::from(ARENA.x), f64::from(ARENA.x));
         t.y = (t.y + f64::from(step.y)).clamp(-f64::from(ARENA.y), f64::from(ARENA.y));
@@ -584,11 +610,14 @@ impl Plugin for SwarmClientPlugin {
         app.insert_resource(swarm_actions())
             .add_startup_system(client_scene)
             .add_systems(Stage::Update, send_input)
+            // 내 플레이어는 입력 즉시 움직이고, 서버 값과 어긋나면 고친다 (서버와 같은 move_ship)
+            .predict::<SwarmInput>(move_ship)
             .add_systems(Stage::PostUpdate, hud);
     }
 }
 
 /// 클라이언트 씬: 배경·카메라만 남긴다.
+/// (서버 시간 `dt.min(0.1)`: 클라이언트가 보낸 프레임 시간은 믿지 않고 상한을 둔다 — 빨리 움직이기 치트 방지)
 fn client_scene(world: &mut World) {
     load(world);
     let gameplay: Vec<Entity> = world
@@ -605,7 +634,8 @@ fn send_input(world: &mut World) {
     let Some(input) = world.resource::<Actions>().map(SwarmInput::from_actions) else {
         return;
     };
+    let dt = world.resource::<Time>().map_or(0.0, Time::delta_secs);
     if let Some(client) = world.resource_mut::<NetClient>() {
-        client.set_input(&input);
+        client.set_input(&input, dt);
     }
 }

@@ -8,7 +8,7 @@
 //!    - 값 변경 → Mutations (비신뢰). **클라이언트가 확인(ack)한 값**과 다른 것만 보낸다 →
 //!      잃어버린 값은 확인이 오지 않으므로 다음 프레임에 자동으로 다시 간다 (`bevy_replicon` 방식).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use engine_ecs::{Entity, Name, With, Without, World};
 use engine_reflect::{Reflect, Value};
@@ -41,6 +41,10 @@ struct ClientView {
     updates_sent: u64,
     /// 가장 최근 입력 (번호, 값)
     input: Option<(u64, Value)>,
+    /// 아직 처리하지 않은 입력 (번호순): (번호, dt, 값)
+    queue: VecDeque<(u64, f32, Value)>,
+    /// 처리한 마지막 입력 번호 (클라이언트 예측 보정의 기준)
+    processed: u64,
     /// 컴포넌트를 넣은 Updates 메시지 번호 (그 값 변경은 이 메시지 뒤에만 적용 가능)
     inserted_in: HashMap<Key, u64>,
 }
@@ -113,6 +117,24 @@ impl NetServer {
     pub fn input<I: Reflect>(&self, client: ClientId) -> Option<I> {
         I::from_value(self.input_value(client)?).ok()
     }
+
+    /// 아직 처리하지 않은 입력을 **순서대로 모두** 꺼낸다: (번호, 그 입력의 프레임 시간, 값).
+    /// 꺼낸 마지막 번호가 클라이언트로 돌아가 예측 보정의 기준이 된다 (UE: `ServerMove`를 받은 순서대로 적용).
+    /// 클라이언트 예측을 쓰는 이동은 이것으로, 사격 방향처럼 최신 값만 필요한 것은 [`Self::input`]으로.
+    pub fn take_inputs<I: Reflect>(&mut self, client: ClientId) -> Vec<(u64, f32, I)> {
+        let Some(view) = self.clients.get_mut(&client) else {
+            return Vec::new();
+        };
+        let taken: Vec<(u64, f32, I)> = view
+            .queue
+            .drain(..)
+            .filter_map(|(seq, dt, value)| Some((seq, dt, I::from_value(&value).ok()?)))
+            .collect();
+        if let Some((seq, _, _)) = taken.last() {
+            view.processed = *seq;
+        }
+        taken
+    }
 }
 
 pub(crate) fn dictionary(registry: &TypeRegistry) -> Dictionary {
@@ -168,15 +190,35 @@ fn receive(server: &mut NetServer, dt: std::time::Duration) {
             };
             match message {
                 ClientMessage::Acks(acks) => apply_acks(view, &acks),
-                ClientMessage::Inputs(latest, mut values) => {
-                    let newer = view.input.as_ref().is_none_or(|(seq, _)| latest > *seq);
-                    if newer && !values.is_empty() {
-                        view.input = Some((latest, values.swap_remove(0)));
-                    }
-                }
+                ClientMessage::Inputs(latest, values) => queue_inputs(view, latest, values),
             }
         }
     }
+}
+
+/// 겹쳐 온 입력 중 처음 보는 것만 번호순으로 줄 세운다.
+fn queue_inputs(view: &mut ClientView, latest: u64, values: Vec<(f32, Value)>) {
+    /// 처리하지 않고 쌓아 둘 수 있는 입력 수 (넘으면 오래된 것부터 버린다)
+    const MAX_QUEUED: usize = 64;
+    let newest_known = view
+        .queue
+        .back()
+        .map_or(view.processed, |(seq, _, _)| *seq)
+        .max(view.processed);
+    let count = values.len() as u64;
+    let mut fresh: Vec<(u64, f32, Value)> = values
+        .into_iter()
+        .zip((0..count).map(|i| latest.saturating_sub(i)))
+        .filter(|(_, seq)| *seq > newest_known)
+        .map(|((dt, value), seq)| (seq, dt, value))
+        .collect();
+    fresh.reverse();
+    if let Some((seq, _, value)) = fresh.last() {
+        view.input = Some((*seq, value.clone()));
+    }
+    view.queue.extend(fresh);
+    let excess = view.queue.len().saturating_sub(MAX_QUEUED);
+    view.queue.drain(..excess);
 }
 
 fn apply_acks(view: &mut ClientView, acks: &[(u64, u32)]) {
@@ -353,7 +395,7 @@ fn diff_for_client(
         stats.updates += 1;
         updates.finish(tick)
     });
-    let mut writer = MutationWriter::new(tick);
+    let mut writer = MutationWriter::new(tick, view.processed);
     let mut sent: BTreeMap<u32, Vec<(Key, Vec<u8>)>> = BTreeMap::new();
     // 확인 전에 같은 값을 또 보내는 것 (지연 동안 값이 멈춰 있으면 생긴다) — 손실 대비 비용
     let mut in_flight: HashMap<Key, &[u8]> = HashMap::new();

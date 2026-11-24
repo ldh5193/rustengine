@@ -3,12 +3,13 @@
 //! ```text
 //! Updates  (신뢰·순서)  tick, n, [op]           op = Welcome(사전 해시, 클라이언트 ID) | Spawn(id, 이름?) | Despawn(id)
 //!                                                     | Insert(id, 컴포넌트, 값) | Remove(id, 컴포넌트)
-//! Mutations (비신뢰)    tick, updates, chunk, n, [(id, 컴포넌트, 값)]
+//! Mutations (비신뢰)    tick, updates, input_ack, chunk, n, [(id, 컴포넌트, 값)]
+//!                       input_ack = 서버가 이 클라이언트의 입력을 몇 번까지 처리했는지 (예측 보정의 기준)
 //!                       updates = 이 조각의 값을 적용하기 전에 받아야 하는 Updates 메시지 수 = 조각 안 컴포넌트들을 **넣은**
 //!                       Updates 중 가장 늦은 것 (스폰보다 값이 먼저 오면 보류). 다른 엔티티의 스폰이 재전송을 기다려도 막히지 않는다
 //!                       바뀐 값이 없어도 프레임마다 빈 조각 하나를 보낸다 (클라이언트가 서버 틱을 알게 = 보간 시계)
 //! Input    (비신뢰)     Ack: n, [(tick, chunk)]   받은 Mutations 조각 확인 → 서버가 "클라이언트가 가진 값"을 갱신
-//!                       Input: 최신 번호, n, [값] (최신부터, 최근 몇 개를 겹쳐 보내 손실에 대비)
+//!                       Input: 최신 번호, n, [(dt, 값)] (최신부터, 최근 몇 개를 겹쳐 보내 손실에 대비)
 //! ```
 
 use engine_reflect::Value;
@@ -202,6 +203,8 @@ pub struct MutationHeader {
     pub tick: u64,
     /// 먼저 적용해야 하는 Updates 메시지 수
     pub updates: u64,
+    /// 서버가 처리한 이 클라이언트의 마지막 입력 번호
+    pub input_ack: u64,
     /// 같은 틱 안의 조각 번호
     pub chunk: u32,
 }
@@ -210,16 +213,18 @@ pub struct MutationHeader {
 #[derive(Debug)]
 pub struct MutationWriter {
     tick: u64,
+    input_ack: u64,
     /// (본문, 값 수, 필요한 Updates 수)
     chunks: Vec<(Vec<u8>, u64, u64)>,
 }
 
 impl MutationWriter {
-    /// 틱.
+    /// 틱과 처리한 입력 번호.
     #[must_use]
-    pub fn new(tick: u64) -> Self {
+    pub fn new(tick: u64, input_ack: u64) -> Self {
         Self {
             tick,
+            input_ack,
             chunks: Vec::new(),
         }
     }
@@ -266,6 +271,7 @@ impl MutationWriter {
                 let mut out = Vec::with_capacity(body.len() + 16);
                 write_varint(&mut out, u128::from(self.tick));
                 write_varint(&mut out, u128::from(needs));
+                write_varint(&mut out, u128::from(self.input_ack));
                 write_varint(&mut out, chunk as u128);
                 write_varint(&mut out, u128::from(count));
                 out.extend_from_slice(&body);
@@ -287,6 +293,7 @@ pub fn read_mutations(
     let header = MutationHeader {
         tick: r.varint_u64()?,
         updates: r.varint_u64()?,
+        input_ack: r.varint_u64()?,
         chunk: u32::try_from(r.varint()?).map_err(|_| DecodeError::Overflow)?,
     };
     let count = r.varint_u64()?;
@@ -313,17 +320,18 @@ mod input {
 pub enum ClientMessage {
     /// 받은 Mutations 조각 확인
     Acks(Vec<(u64, u32)>),
-    /// 입력: (가장 최근 번호, 최신부터 [값])
-    Inputs(u64, Vec<Value>),
+    /// 입력: (가장 최근 번호, 최신부터 [(dt, 값)])
+    Inputs(u64, Vec<(f32, Value)>),
 }
 
-/// 입력 메시지 (`inputs`는 이미 인코딩된 값, 최신부터).
+/// 입력 메시지 (`inputs`는 (그 입력의 프레임 시간, 인코딩된 값), 최신부터).
 #[must_use]
-pub fn write_inputs(latest: u64, inputs: &[&[u8]]) -> Vec<u8> {
+pub fn write_inputs(latest: u64, inputs: &[(f32, &[u8])]) -> Vec<u8> {
     let mut out = vec![input::INPUT];
     write_varint(&mut out, u128::from(latest));
     write_varint(&mut out, inputs.len() as u128);
-    for bytes in inputs {
+    for (dt, bytes) in inputs {
+        out.extend_from_slice(&dt.to_bits().to_le_bytes());
         out.extend_from_slice(bytes);
     }
     out
@@ -341,7 +349,9 @@ pub fn read_client_message(bytes: &[u8], dict: &Dictionary) -> Result<ClientMess
         let count = r.varint_u64()?;
         let mut values = Vec::new();
         for _ in 0..count.min(64) {
-            values.push(r.value(0)?);
+            let mut dt = [0u8; 4];
+            dt.copy_from_slice(r.take(4)?);
+            values.push((f32::from_bits(u32::from_le_bytes(dt)), r.value(0)?));
         }
         return Ok(ClientMessage::Inputs(latest, values));
     }

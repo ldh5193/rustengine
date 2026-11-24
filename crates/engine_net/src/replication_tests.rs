@@ -299,7 +299,7 @@ fn inputs_reach_server_in_order() {
             .world_mut()
             .resource_mut::<NetClient>()
             .unwrap()
-            .set_input(&Steer { frame });
+            .set_input(&Steer { frame }, 1.0 / 60.0);
         s.run(1);
         let server = s.server.world().resource::<NetServer>().unwrap();
         if let Some(input) = server.input::<Steer>(1) {

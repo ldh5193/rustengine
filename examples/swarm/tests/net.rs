@@ -154,3 +154,48 @@ fn two_clients_play_together() {
         "{stats}"
     );
 }
+
+/// N3: 지연 100ms에서도 내 플레이어는 키를 누른 그 프레임에 움직이고 (예측), 서버와 같은 계산이라 보정이 없다.
+/// 다른 클라이언트에게 내 플레이어는 지연 + 보간만큼 늦게 보인다.
+#[test]
+fn own_player_is_predicted() {
+    let net = MemoryNetwork::new(8);
+    net.set_conditioner(
+        LinkConditioner::new(100, 0.05)
+            .with_jitter(20)
+            .with_burst(2.0),
+    );
+    let mut m = Match::new(&net);
+    m.step(60);
+    let me = |app: &mut TestApp| owned(app, 1).map(|(x, _)| x).unwrap();
+    let (mine, server, other) = (
+        me(&mut m.clients[0]),
+        me(&mut m.server),
+        me(&mut m.clients[1]),
+    );
+
+    m.clients[0].hold(KeyCode::D);
+    m.step(1);
+    assert!(me(&mut m.clients[0]) > mine, "누른 그 프레임에 움직인다");
+    assert_eq!(me(&mut m.server), server, "서버는 아직 모른다");
+    let mut lag = 1;
+    while me(&mut m.clients[1]) <= other {
+        m.step(1);
+        lag += 1;
+    }
+    assert!(
+        lag >= 10,
+        "다른 사람 화면에는 지연 + 보간만큼 늦게: {lag}프레임"
+    );
+
+    m.step(90);
+    m.clients[0].release(KeyCode::D);
+    m.step(60);
+    let client = m.clients[0].world().resource::<NetClient>().unwrap();
+    assert_eq!(client.corrections(), 0, "서버와 같은 move_ship → 보정 없음");
+    assert_eq!(
+        me(&mut m.clients[0]).to_bits(),
+        me(&mut m.server).to_bits(),
+        "멈추면 서버와 같은 위치"
+    );
+}

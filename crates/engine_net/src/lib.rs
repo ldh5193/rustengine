@@ -17,6 +17,7 @@ mod client;
 pub mod codec;
 mod commands;
 mod conditioner;
+mod predict;
 pub mod protocol;
 mod server;
 mod transport;
@@ -34,6 +35,7 @@ pub use channels::{CHANNEL_MEMORY, ClientChannel, RESEND, ServerChannel, connect
 pub use client::{ClientStats, INPUT_REDUNDANCY, NetClient};
 pub use commands::{NetConditioner, NetEntities, NetLink, NetStats};
 pub use conditioner::{Link, LinkConditioner};
+pub use predict::PredictionAppExt;
 pub use renet;
 pub use server::{NetServer, ServerStats};
 pub use transport::{
@@ -184,6 +186,8 @@ fn frame_delta(world: &World) -> Duration {
         .map_or(Duration::ZERO, |c| c.real_delta)
 }
 
+#[cfg(test)]
+mod prediction_tests;
 #[cfg(test)]
 mod replication_tests;
 #[cfg(test)]

@@ -49,8 +49,11 @@ pub struct NetClient {
     buffered: Vec<(MutationHeader, MutationValues)>,
     server_tick: u64,
     client_id: Option<u64>,
-    inputs: VecDeque<(u64, Value)>,
+    /// 최근 입력 (최신부터): (번호, dt, 값) — 겹쳐 보내기용
+    inputs: VecDeque<(u64, f32, Value)>,
     input_seq: u64,
+    /// 예측: 서버가 처리한 마지막 입력 번호, 아직 확인 안 된 입력, 예측 결과, 보정
+    pub(crate) prediction: crate::predict::PredictionState,
     samples: BTreeMap<NetId, VecDeque<(u64, Transform)>>,
     render_tick: f64,
     /// 보간 지연 (서버 틱). 기본 6 = 100ms. 0이면 보간하지 않고 받은 값을 그대로 쓴다
@@ -91,6 +94,7 @@ impl NetClient {
             client_id: None,
             inputs: VecDeque::new(),
             input_seq: 0,
+            prediction: crate::predict::PredictionState::default(),
             samples: BTreeMap::new(),
             render_tick: 0.0,
             interpolation_delay: 6.0,
@@ -105,11 +109,26 @@ impl NetClient {
         self.client_id
     }
 
-    /// 이번 프레임 입력. 프레임 끝에 최근 입력들과 함께 서버로 간다.
-    pub fn set_input(&mut self, input: &impl Reflect) {
+    /// 이번 프레임 입력과 그 프레임 시간(초). 프레임 끝에 최근 입력들과 함께 서버로 간다.
+    /// 예측([`PredictionAppExt::predict`](crate::PredictionAppExt::predict))을 켰으면 내 캐릭터에 바로 적용된다.
+    pub fn set_input(&mut self, input: &impl Reflect, dt: f32) {
         self.input_seq += 1;
-        self.inputs.push_front((self.input_seq, input.to_value()));
+        let value = input.to_value();
+        self.inputs.push_front((self.input_seq, dt, value.clone()));
         self.inputs.truncate(INPUT_REDUNDANCY);
+        self.prediction.push_move(self.input_seq, dt, value);
+    }
+
+    /// 서버가 처리했다고 알려 온 마지막 입력 번호.
+    #[must_use]
+    pub fn input_ack(&self) -> u64 {
+        self.prediction.input_ack
+    }
+
+    /// 예측이 서버와 달라 고친 횟수 (UE `ClientAdjustPosition`).
+    #[must_use]
+    pub fn corrections(&self) -> u64 {
+        self.prediction.corrections
     }
 
     /// 보간이 보여 주는 서버 시점 (틱).
@@ -178,10 +197,12 @@ pub(crate) fn client_receive(world: &mut World) {
             Ok((header, values)) => {
                 acks.push((header.tick, header.chunk));
                 client.server_tick = client.server_tick.max(header.tick);
+                client.prediction.input_ack = client.prediction.input_ack.max(header.input_ack);
                 if header.updates > client.updates_applied {
                     client.stats.buffered += 1;
                     client.buffered.push((header, values));
                 } else if !client.mismatch {
+                    client.prediction.applying_ack = header.input_ack;
                     apply_values(world, &registry, &mut client, header.tick, values);
                 }
             }
@@ -203,6 +224,7 @@ pub(crate) fn client_receive(world: &mut World) {
     now.sort_by_key(|(h, _)| (h.tick, h.chunk));
     for (header, values) in now {
         if !client.mismatch {
+            client.prediction.applying_ack = header.input_ack;
             apply_values(world, &registry, &mut client, header.tick, values);
         }
     }
@@ -213,6 +235,7 @@ pub(crate) fn client_receive(world: &mut World) {
             .send_message(ClientChannel::Input, write_acks(&acks));
     }
     interpolate(world, &mut client, dt.as_secs_f64());
+    crate::predict::mark_predicted(world, &mut client);
     client.dict = Some(dict);
     world.insert_resource(registry);
     world.insert_resource(client);
@@ -226,13 +249,13 @@ pub(crate) fn client_send(world: &mut World) {
     if let Some(dict) = &client.dict
         && !client.inputs.is_empty()
     {
-        let encoded: Vec<Vec<u8>> = client
+        let encoded: Vec<(f32, Vec<u8>)> = client
             .inputs
             .iter()
-            .map(|(_, v)| value_bytes(v, dict))
+            .map(|(_, dt, v)| (*dt, value_bytes(v, dict)))
             .collect();
-        let refs: Vec<&[u8]> = encoded.iter().map(Vec::as_slice).collect();
-        let latest = client.inputs.front().map_or(0, |(seq, _)| *seq);
+        let refs: Vec<(f32, &[u8])> = encoded.iter().map(|(dt, b)| (*dt, b.as_slice())).collect();
+        let latest = client.inputs.front().map_or(0, |(seq, _, _)| *seq);
         client
             .endpoint
             .renet
@@ -393,9 +416,24 @@ fn write(
         client.stats.errors += 1;
         return false;
     };
-    match registration.insert(world, *entity, value) {
+    let entity = *entity;
+    let predicted = world.has::<Predicted>(entity);
+    let before = if predicted && component == "Transform" {
+        world.get::<Transform>(entity).copied()
+    } else {
+        None
+    };
+    match registration.insert(world, entity, value) {
         Ok(()) => {
-            if component == "Transform"
+            if let Some(before) = before
+                && let Ok(server) = Transform::from_value(value)
+            {
+                // 내 캐릭터: 서버 값은 "그 입력까지의 결과"로만 쓰고, 화면에는 예측 값을 유지한다 (보정은 predict가)
+                client.prediction.server_state(server, tick);
+                if let Some(transform) = world.get_mut::<Transform>(entity) {
+                    *transform = before;
+                }
+            } else if component == "Transform"
                 && let Ok(transform) = Transform::from_value(value)
             {
                 let samples = client.samples.entry(id).or_default();
