@@ -297,6 +297,39 @@ mod system_params {
 
     fn conflicting(_a: Query<&mut Pos>, _b: Query<&Pos>) {}
 
+    struct Leader;
+    impl crate::Component for Leader {}
+
+    /// `With`끼리는 배타적이지 않다: 둘 다 가진 엔티티가 있을 수 있다.
+    fn overlapping(_a: Query<&Pos, With<Leader>>, _b: Query<&mut Pos, With<Vel>>) {}
+
+    /// 리더의 위치를 읽고, 리더가 아닌 엔티티의 위치를 쓴다.
+    fn follow(lead: Query<&Pos, With<Leader>>, mut rest: Query<(&mut Pos, &Vel), Without<Leader>>) {
+        let target = lead.iter().next().map_or(0.0, |p| p.0);
+        for (pos, vel) in &mut rest {
+            pos.0 = target + vel.0;
+        }
+    }
+
+    #[test]
+    fn disjoint_filters_allow_read_and_write_of_same_component() {
+        let mut world = World::new();
+        world.spawn((Pos(10.0), Leader));
+        world.spawn((Pos(0.0), Vel(1.0)));
+        world.spawn((Pos(0.0), Vel(2.0)));
+        run(&mut world, follow);
+        let mut all: Vec<f32> = world.query::<&Pos>().map(|p| p.0).collect();
+        all.sort_by(f32::total_cmp);
+        assert_eq!(all, [10.0, 11.0, 12.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "매개변수가 충돌합니다")]
+    fn overlapping_filters_still_conflict() {
+        let mut world = World::new();
+        let _ = overlapping.into_system(&mut world);
+    }
+
     #[test]
     #[should_panic(expected = "매개변수가 충돌합니다")]
     fn conflicting_access_fails_at_registration() {

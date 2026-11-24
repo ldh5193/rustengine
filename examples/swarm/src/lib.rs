@@ -280,17 +280,16 @@ fn restart(world: &mut World) {
 /// `scripts/chaser.luau`의 Rust 버전 (M6 승격, `port.skeleton` 골격에서 이식).
 /// 플레이어 쪽으로 다가오며 진행 방향에 수직으로 살짝 흔든다. Luau와 같은 값이 나오도록 f64로 계산한다.
 ///
-/// 월드 전체를 받는 시스템인 이유: 플레이어의 `Transform`(읽기)과 추격자의 `Transform`(쓰기)을 한 시스템에서
-/// 쓰는데, 매개변수 충돌 검사는 `With`/`Without`을 보지 않는다 (M6 부족한 점 목록).
-pub fn chaser_brain(world: &mut World) {
-    let dt = f64::from(world.resource::<Time>().map_or(0.0, Time::delta_secs));
-    let target = world
-        .query_filtered::<&Transform, With<Player>>()
-        .next()
-        .map(|t| t.translation);
-    for (brain, transform, enemy) in
-        world.query_filtered::<(&mut ChaserBrain, &mut Transform, &Enemy), Without<Player>>()
-    {
+/// 플레이어 `Transform`(읽기)과 추격자 `Transform`(쓰기)을 한 시스템에서 쓴다. 추격자 쿼리에
+/// `Without<Player>`가 있어 두 쿼리가 같은 엔티티를 고를 수 없으므로 매개변수 충돌이 아니다 (M7 A0).
+pub fn chaser_brain(
+    time: Res<Time>,
+    players: Query<&Transform, With<Player>>,
+    mut chasers: Query<(&mut ChaserBrain, &mut Transform, &Enemy), Without<Player>>,
+) {
+    let dt = f64::from(time.delta_secs());
+    let target = players.iter().next().map(|t| t.translation);
+    for (brain, transform, enemy) in &mut chasers {
         if !brain.started {
             brain.started = true;
             brain.wobble = transform.translation.x * 0.1;

@@ -137,7 +137,7 @@ fn cleanup(commands: &mut Commands, q: Query<(Entity, &Health)>) {   // 구조 �
 app.add_systems(Stage::Update, movement);
 ```
 - 매개변수: `Res<T>`, `ResMut<T>`, `Query<D, F>`, `&mut Commands` (최대 8개). 월드 전체가 필요하면 `fn(&mut World)`.
-- 같은 컴포넌트를 `&mut`와 다른 접근으로 동시에 요청하면 `add_systems`에서 바로 실패한다.
+- 같은 컴포넌트를 `&mut`와 다른 접근으로 동시에 요청하면 `add_systems`에서 바로 실패한다. 단 두 쿼리가 배타적이면(한쪽 `With<X>`·`&X`, 다른 쪽 `Without<X>`) 허용: `Query<&Transform, With<Player>>` + `Query<&mut Transform, Without<Player>>`.
 - 클로저로 쓸 때는 매개변수 타입을 적는다: `|w: &mut World| ...`.
 
 ## 컴포넌트를 씬에 저장하려면

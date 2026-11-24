@@ -7,7 +7,7 @@
 
 | # | 부족한 점 | swarm에서 겪은 일 | 우회 | UE 대응 | 권장 |
 |---|---|---|---|---|---|
-| 1 | **시스템 매개변수 충돌 검사가 `With`/`Without`을 보지 않는다** | `chaser_brain`이 플레이어 `Transform`(읽기)과 적 `Transform`(쓰기)을 함께 쓰려 하자 `add_systems`가 거부 | `fn(&mut World)` 독점 시스템으로 작성 | — | M7 A0 (필터가 서로 배타적이면 허용) |
+| 1 | ~~**시스템 매개변수 충돌 검사가 `With`/`Without`을 보지 않는다**~~ **해결 (M7 A0)** | `chaser_brain`이 플레이어 `Transform`(읽기)과 적 `Transform`(쓰기)을 함께 쓰려 하자 `add_systems`가 거부 | `fn(&mut World)` 독점 시스템으로 작성 | — | M7 A0 (필터가 서로 배타적이면 허용) |
 | 2 | **충돌·겹침 질의가 없다** | 총알×적, 적×플레이어를 이중 루프로 직접 계산 (O(n·m)). Luau는 충돌을 알 방법이 없음 | 게임 코드에 거리 비교 | Collision 채널, Overlap 이벤트 | M7 A1 (2D 물리) |
 | 3 | **프리팹이 없다** | 적의 스프라이트·능력치가 `director.luau`의 표(`KINDS`)에 하드코딩. 씬 파일로 고칠 수 없음 | Luau 표에 데이터 | 블루프린트 클래스 / Godot PackedScene | M8 전후 (`world.spawn("prefabs/chaser.ron")`, RON 프리팹 + UID 참조) |
 | 4 | **Rust ↔ Luau 이벤트가 없다** | 웨이브 진행자가 "적이 다 죽었나"를 0.5초마다 `#world.each("Enemy")`로 확인. 처치·피격을 스크립트가 받을 수 없음 | 폴링 | 이벤트 디스패처 / 블루프린트 이벤트 | 충돌 콜백은 M7 A1, 일반 이벤트는 M8 (설계 §4.9.1의 이벤트 — `on_event("enemy_killed", ...)`) |

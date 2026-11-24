@@ -42,53 +42,104 @@ use crate::archetype::{ArchetypeId, ArchetypeView, Slot};
 use crate::commands::Commands;
 use crate::component::{ComponentId, Components};
 use crate::entity::{Entities, Entity};
-use crate::query::{QueryData, QueryFilter, ReadOnlyQueryData, archetype_matches};
+use crate::query::{ComponentList, QueryData, QueryFilter, ReadOnlyQueryData, archetype_matches};
 use crate::world::{Resource, World};
 
 // ---------------------------------------------------------------- 접근 기록
 
-/// 시스템이 무엇을 읽고 쓰는지. 등록 시 충돌 검사에 쓰고, M11 잡 시스템이 병렬 실행 판단에 쓴다.
+/// 시스템이 무엇을 읽고 쓰는지. 등록 시 충돌 검사에 쓰고, M12 잡 시스템이 병렬 실행 판단에 쓴다.
+///
+/// 컴포넌트 접근은 그것을 요청한 쿼리의 조건(반드시 있는 것 / 없어야 하는 것)과 함께 기록한다.
+/// 두 쿼리의 조건이 서로 배타적이면 (한쪽은 `X`가 반드시 있고 다른 쪽은 `Without<X>`) 같은 엔티티를
+/// 함께 고를 수 없으므로, 같은 컴포넌트를 한쪽이 쓰더라도 충돌이 아니다.
+///
+/// ```ignore
+/// // 허용: 플레이어 위치 읽기 + 플레이어가 아닌 적의 위치 쓰기
+/// fn chase(p: Query<&Transform, With<Player>>, e: Query<&mut Transform, (With<Enemy>, Without<Player>)>) {}
+/// // 거부: 플레이어이면서 적인 엔티티가 있을 수 있다 (With끼리는 배타적이지 않음)
+/// fn chase(p: Query<&Transform, With<Player>>, e: Query<&mut Transform, With<Enemy>>) {}
+/// ```
 #[derive(Debug, Default, Clone)]
 pub struct Access {
-    components: Vec<(ComponentId, bool, &'static str)>,
+    /// (컴포넌트, 쓰기 여부, 이름, 조건 번호)
+    components: Vec<(ComponentId, bool, &'static str, usize)>,
     resources: Vec<(TypeId, bool, &'static str)>,
+    /// 쿼리별 조건 (반드시 있는 것, 없어야 하는 것). 0번은 "조건 없음".
+    filters: Vec<(ComponentList, ComponentList)>,
+    current: usize,
     conflicts: Vec<String>,
 }
 
 impl Access {
+    /// 이후 기록하는 컴포넌트 접근이 이 조건의 쿼리에서 나온 것임을 알린다. [`Access::end_query`]로 끝낸다.
+    pub fn begin_query(&mut self, with: ComponentList, without: ComponentList) {
+        if self.filters.is_empty() {
+            self.filters.push(Default::default());
+        }
+        self.filters.push((with, without));
+        self.current = self.filters.len() - 1;
+    }
+
+    /// [`Access::begin_query`]를 끝낸다.
+    pub fn end_query(&mut self) {
+        self.current = 0;
+    }
+
+    /// 두 조건이 같은 엔티티를 함께 고를 수 없는지.
+    fn disjoint(&self, a: usize, b: usize) -> bool {
+        let (Some((with_a, without_a)), Some((with_b, without_b))) =
+            (self.filters.get(a), self.filters.get(b))
+        else {
+            return false;
+        };
+        with_a.iter().any(|id| without_b.contains(id))
+            || with_b.iter().any(|id| without_a.contains(id))
+    }
+
     /// 컴포넌트 읽기.
     pub fn read(&mut self, id: ComponentId, name: &'static str) {
-        Self::add(&mut self.components, &mut self.conflicts, id, false, name);
+        self.add_component(id, false, name);
     }
 
     /// 컴포넌트 쓰기.
     pub fn write(&mut self, id: ComponentId, name: &'static str) {
-        Self::add(&mut self.components, &mut self.conflicts, id, true, name);
+        self.add_component(id, true, name);
+    }
+
+    fn add_component(&mut self, id: ComponentId, write: bool, name: &'static str) {
+        let current = self.current;
+        let clash = self.components.iter().any(|&(k, w, _, filter)| {
+            k == id && (w || write) && (filter == current || !self.disjoint(filter, current))
+        });
+        if clash {
+            self.conflicts.push(format!(
+                "`{name}`를 쓰기(&mut)와 다른 접근으로 동시에 요청 (두 쿼리가 같은 엔티티를 고를 수 있음 — 한쪽에 `Without<..>`를 붙이면 배타적이 된다)"
+            ));
+        }
+        self.components.push((id, write, name, current));
     }
 
     /// 리소스 읽기.
     pub fn read_resource(&mut self, id: TypeId, name: &'static str) {
-        Self::add(&mut self.resources, &mut self.conflicts, id, false, name);
+        self.add_resource(id, false, name);
     }
 
     /// 리소스 쓰기.
     pub fn write_resource(&mut self, id: TypeId, name: &'static str) {
-        Self::add(&mut self.resources, &mut self.conflicts, id, true, name);
+        self.add_resource(id, true, name);
     }
 
-    fn add<K: PartialEq>(
-        list: &mut Vec<(K, bool, &'static str)>,
-        conflicts: &mut Vec<String>,
-        key: K,
-        write: bool,
-        name: &'static str,
-    ) {
-        if list.iter().any(|(k, w, _)| *k == key && (*w || write)) {
-            conflicts.push(format!(
-                "`{name}`를 쓰기(&mut / ResMut)와 다른 접근으로 동시에 요청"
+    fn add_resource(&mut self, id: TypeId, write: bool, name: &'static str) {
+        if self
+            .resources
+            .iter()
+            .any(|(k, w, _)| *k == id && (*w || write))
+        {
+            self.conflicts.push(format!(
+                "`{name}`를 쓰기(ResMut)와 다른 접근으로 동시에 요청"
             ));
         }
-        list.push((key, write, name));
+        self.resources.push((id, write, name));
     }
 
     /// 충돌 목록 (비어 있으면 문제없음).
@@ -99,7 +150,7 @@ impl Access {
 
     /// 쓰는 컴포넌트 이름 목록 (진단용).
     pub fn writes(&self) -> impl Iterator<Item = &'static str> + '_ {
-        let components = self.components.iter().map(|(_, w, n)| (*w, *n));
+        let components = self.components.iter().map(|(_, w, n, _)| (*w, *n));
         let resources = self.resources.iter().map(|(_, w, n)| (*w, *n));
         components
             .chain(resources)
@@ -331,9 +382,17 @@ impl<D: QueryData + 'static, F: QueryFilter + 'static> SystemParam for Query<'_,
     type Item<'w, 's> = Query<'w, D, F>;
 
     fn init(world: &mut World, access: &mut Access) -> Self::State {
-        D::access(world.components_mut(), access);
-        let mut required = crate::query::ComponentList::new();
+        let mut with = ComponentList::new();
+        let mut without = ComponentList::new();
+        F::filter_access(world.components_mut(), &mut with, &mut without);
+        // 접근 기록이 컴포넌트를 등록하므로, 등록을 먼저 마친 뒤 필요 목록을 만든다.
+        D::access(world.components_mut(), &mut Access::default());
+        let mut required = ComponentList::new();
         D::required(world.components(), &mut required);
+        with.extend(required.iter().copied());
+        access.begin_query(with, without);
+        D::access(world.components_mut(), access);
+        access.end_query();
         QueryState { required }
     }
 

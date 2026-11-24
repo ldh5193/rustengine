@@ -251,12 +251,22 @@ tuple_query!(A, B, C, D, E, F, G, H);
 pub trait QueryFilter {
     /// 이 아키타입을 순회 대상에 넣을지. `has`는 아키타입에 컴포넌트가 있는지 알려준다.
     fn matches(has: &dyn Fn(ComponentId) -> bool, components: &Components) -> bool;
+
+    /// 반드시 있어야 하는 컴포넌트(`with`)와 없어야 하는 컴포넌트(`without`)를 기록한다.
+    /// 시스템 등록 때 두 쿼리가 **같은 엔티티를 절대 함께 고를 수 없는지** 판단하는 데 쓴다.
+    fn filter_access(
+        components: &mut Components,
+        with: &mut ComponentList,
+        without: &mut ComponentList,
+    );
 }
 
 impl QueryFilter for () {
     fn matches(_has: &dyn Fn(ComponentId) -> bool, _components: &Components) -> bool {
         true
     }
+
+    fn filter_access(_: &mut Components, _: &mut ComponentList, _: &mut ComponentList) {}
 }
 
 /// `T`를 가진 엔티티만.
@@ -269,11 +279,27 @@ impl<T: Component> QueryFilter for With<T> {
     fn matches(has: &dyn Fn(ComponentId) -> bool, components: &Components) -> bool {
         components.id::<T>().is_some_and(has)
     }
+
+    fn filter_access(
+        components: &mut Components,
+        with: &mut ComponentList,
+        _without: &mut ComponentList,
+    ) {
+        with.push(components.register::<T>());
+    }
 }
 
 impl<T: Component> QueryFilter for Without<T> {
     fn matches(has: &dyn Fn(ComponentId) -> bool, components: &Components) -> bool {
         !components.id::<T>().is_some_and(has)
+    }
+
+    fn filter_access(
+        components: &mut Components,
+        _with: &mut ComponentList,
+        without: &mut ComponentList,
+    ) {
+        without.push(components.register::<T>());
     }
 }
 
@@ -282,6 +308,14 @@ macro_rules! tuple_filter {
         impl<$($name: QueryFilter),+> QueryFilter for ($($name,)+) {
             fn matches(has: &dyn Fn(ComponentId) -> bool, components: &Components) -> bool {
                 $( $name::matches(has, components) )&&+
+            }
+
+            fn filter_access(
+                components: &mut Components,
+                with: &mut ComponentList,
+                without: &mut ComponentList,
+            ) {
+                $( $name::filter_access(components, with, without); )+
             }
         }
     };
