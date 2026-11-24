@@ -30,4 +30,17 @@ function Orbiter.on_update(self: Entity, dt: number)
 	t.y = center.y + math.sin(self.angle) * self.radius
 end
 
+--- 엔진 충돌 콜백 (UE OnBeginOverlap): 총알에 맞으면 잠깐 하얗게 번쩍인다 (체력 2라 첫 발은 버틴다).
+function Orbiter.on_collision_start(self: Entity, other: Entity)
+	if not other:has("Bullet") then
+		return
+	end
+	local sprite = self.Sprite :: Sprite
+	sprite.color = { r = 1, g = 1, b = 1, a = 1 }
+	self.flashes = (self.flashes or 0) + 1
+	wait(0.1)
+	sprite = self.Sprite :: Sprite
+	sprite.color = { r = 0.55, g = 0.75, b = 1.0, a = 1 }
+end
+
 return Orbiter

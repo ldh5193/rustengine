@@ -12,6 +12,7 @@
         ),
         "player": (
             components: {
+                "Collider": (shape: Circle(radius: 7.0), mask: 2),
                 "Name": ("Player"),
                 "Player": (),
                 "Sprite": (image: (uid: "img_1246db78", path: "images/ship.png"), size: (x: 16.0, y: 16.0)),

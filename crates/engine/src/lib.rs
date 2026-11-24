@@ -21,6 +21,8 @@ pub use engine_ecs as ecs;
 pub use engine_graphics as graphics;
 pub use engine_input as input;
 pub use engine_live as live;
+#[cfg(feature = "physics")]
+pub use engine_physics_2d as physics;
 pub use engine_reflect as reflect;
 #[cfg(feature = "remote")]
 pub use engine_remote as remote;
@@ -57,6 +59,8 @@ pub mod prelude {
     };
     pub use engine_graphics::{Camera2d, ClearColor, Color, DebugDraw, Sprite};
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
+    #[cfg(feature = "physics")]
+    pub use engine_physics_2d::{Collider, Collision, CollisionEvents, PhysicsWorld, Shape};
     pub use engine_reflect::Reflect;
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     #[cfg(feature = "script")]
@@ -72,7 +76,7 @@ pub mod prelude {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seed(pub u64);
 
-/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → 씬 → 명령 → 트랜스폼·입력·에셋·그래픽 → (있으면) 스크립트 → (창 모드면) 창 + 렌더.
+/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → 씬 → 명령 → 트랜스폼·입력·에셋·그래픽 → (있으면) 물리·스크립트 → (창 모드면) 창 + 렌더.
 ///
 /// | 모드 | 시계 | 창·GPU |
 /// |---|---|---|
@@ -153,6 +157,8 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_input::InputPlugin)
             .add_plugins(engine_asset::AssetPlugin)
             .add_plugins(engine_graphics::GraphicsPlugin);
+        #[cfg(feature = "physics")]
+        app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "script")]
         app.add_plugins(engine_script::ScriptPlugin);
         app.add_plugins(engine_live::LivePlugin);

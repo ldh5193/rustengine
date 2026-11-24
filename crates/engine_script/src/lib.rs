@@ -27,6 +27,7 @@
 //! | 무한 루프 | 한 번 호출이 0.25초를 넘으면 중단 | 블루프린트 무한 루프 감지 |
 //! | 샌드박스 | 파일·OS 접근 없음, 전역 표는 읽기 전용, 스크립트마다 별도 전역 | — |
 //! | 승격 | `port.skeleton`으로 Rust 골격 → 본문 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 | 블루프린트 → C++ |
+//! | 확장 | 다른 플러그인이 `add_script_function`(예: `physics.raycast`)·`add_script_callback`(예: `on_collision_start`)으로 더함 | `UFUNCTION(BlueprintCallable)`, 블루프린트 이벤트 |
 //! | 타입 | `script.types`가 `.d.luau`(luau-lsp 정의 파일) 생성 → 에디터 자동완성·`--!strict` 검사 | 블루프린트 핀 타입 |
 //!
 //! Luau ↔ Rust 경계 비용(측정, Windows x64 릴리스): Luau→Rust 함수 호출 ≈ 43ns, Rust→Luau ≈ 63ns.
@@ -34,6 +35,7 @@
 
 mod commands;
 pub mod convert;
+mod extend;
 pub mod port;
 pub mod types;
 
@@ -51,9 +53,10 @@ use engine_input::Actions;
 use engine_reflect::Reflect;
 use engine_scene::{SceneAppExt, TypeRegistry};
 use engine_time::Time;
-use mlua::{Function, Lua, Table, Value as LuaValue, VmState};
+use mlua::{Function, Lua, MultiValue, Table, Value as LuaValue, VmState};
 
 pub use commands::{PortSkeleton, ScriptCheck, ScriptEval, ScriptList, ScriptReload, ScriptTypes};
+pub use extend::{ScriptCallbacks, ScriptExtendExt, ScriptFn, ScriptFunctions, ScriptValue};
 pub use port::{ScriptAppExt, ScriptPorts};
 
 use crate::convert::{from_lua, to_lua};
@@ -104,6 +107,11 @@ struct Vm {
     start: Function,
     tick: Function,
     update: Function,
+    make_ext: Function,
+    /// 확장 이름공간 표 (`physics` 등). 스크립트 전역 → 이 표 → 엔진 전역 순으로 찾는다.
+    extras: Table,
+    /// `extras`에 설치한 확장 함수 수.
+    installed: usize,
     deadline: Arc<AtomicU64>,
     epoch: Instant,
 }
@@ -132,7 +140,7 @@ fn id_of(entity: Entity) -> f64 {
     clippy::cast_sign_loss,
     reason = "id_of의 역변환"
 )]
-fn entity_of(id: f64) -> Entity {
+pub(crate) fn entity_of(id: f64) -> Entity {
     let bits = id as u64;
     Entity::from_raw(bits as u32, (bits >> 32) as u32)
 }
@@ -160,6 +168,10 @@ impl Vm {
             .set_name("=engine/prelude.luau")
             .call(api.clone())?;
         lua.sandbox(true)?;
+        let extras = lua.create_table()?;
+        let extras_meta = lua.create_table()?;
+        extras_meta.raw_set("__index", lua.globals())?;
+        extras.set_metatable(Some(extras_meta))?;
         let deadline = Arc::new(AtomicU64::new(u64::MAX));
         let epoch = Instant::now();
         let watch = Arc::clone(&deadline);
@@ -181,6 +193,9 @@ impl Vm {
             start: internals.get("start")?,
             tick: internals.get("tick")?,
             update: internals.get("update")?,
+            make_ext: internals.get("make_ext")?,
+            extras,
+            installed: 0,
             lua,
             api,
             deadline,
@@ -200,11 +215,37 @@ impl Vm {
         self.deadline.store(u64::MAX, Ordering::Relaxed);
     }
 
+    /// 새로 등록된 확장 함수를 이름공간 표에 넣는다 (`physics.raycast` → `api.ext("physics.raycast", ...)`).
+    fn install(&mut self, functions: &ScriptFunctions) -> mlua::Result<()> {
+        if functions.len() == self.installed {
+            return Ok(());
+        }
+        for (namespace, list) in &functions.namespaces {
+            let table = if let Some(table) = self.extras.raw_get::<Option<Table>>(*namespace)? {
+                table
+            } else {
+                let table = self.lua.create_table()?;
+                self.extras.raw_set(*namespace, table.clone())?;
+                table
+            };
+            table.set_readonly(false);
+            for function in list {
+                let wrapper: Function = self
+                    .make_ext
+                    .call(format!("{namespace}.{}", function.name))?;
+                table.raw_set(function.name, wrapper)?;
+            }
+            table.set_readonly(true);
+        }
+        self.installed = functions.len();
+        Ok(())
+    }
+
     /// 스크립트마다 따로 쓰는 전역 표 (읽기 전용 엔진 전역을 물려받는다).
     fn environment(&self) -> mlua::Result<Table> {
         let env = self.lua.create_table()?;
         let meta = self.lua.create_table()?;
-        meta.raw_set("__index", self.lua.globals())?;
+        meta.raw_set("__index", self.extras.clone())?;
         env.set_metatable(Some(meta))?;
         Ok(env)
     }
@@ -232,6 +273,7 @@ impl Vm {
         &self,
         world: &mut World,
         registry: &TypeRegistry,
+        functions: &ScriptFunctions,
         body: impl FnOnce(&RefCell<&mut World>) -> mlua::Result<R>,
     ) -> mlua::Result<R> {
         let cell = RefCell::new(world);
@@ -407,6 +449,28 @@ impl Vm {
                         .map_or(0.0, |r| (r.next_u64() >> 11) as f64 / (1u64 << 53) as f64))
                 })?,
             )?;
+            let proxy = &self.proxy;
+            api.raw_set(
+                "ext",
+                scope.create_function(move |lua, (name, args): (String, MultiValue)| {
+                    let Some(function) = functions.find(&name) else {
+                        return Err(runtime_error(format!("`{name}` 확장 함수가 없습니다")));
+                    };
+                    let values = args
+                        .iter()
+                        .map(|v| extend::from_lua(v, 0))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| runtime_error(format!("{name}: {e}")))?;
+                    let result = {
+                        let mut world = w.borrow_mut();
+                        (function.call)(&mut world, &values)
+                    };
+                    match result {
+                        Ok(value) => extend::to_lua(lua, proxy, &value),
+                        Err(error) => Err(runtime_error(format!("{name}: {error}"))),
+                    }
+                })?,
+            )?;
             api.raw_set(
                 "log",
                 scope.create_function(move |_, (level, message): (String, String)| {
@@ -458,12 +522,18 @@ impl ScriptRuntime {
     }
 
     /// 한 프레임: 바뀐 파일 리로드 → 스크립트가 붙은 엔티티마다 실행.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "한 프레임 실행에 필요한 입력 묶음 (내부 함수)"
+    )]
     fn frame(
         &mut self,
         world: &mut World,
         registry: &TypeRegistry,
+        functions: &ScriptFunctions,
         changed: &[AssetId],
         targets: &[(Entity, AssetId)],
+        callbacks: Vec<(Entity, &'static str, Vec<ScriptValue>)>,
         dt: f32,
     ) {
         let Self {
@@ -471,7 +541,11 @@ impl ScriptRuntime {
             modules,
             started,
         } = self;
-        let result = vm.scoped(world, registry, |cell| {
+        if let Err(error) = vm.install(functions) {
+            tracing::error!(target: "script", "확장 함수 설치 실패: {}", describe(&error));
+        }
+        let vm = &*vm;
+        let result = vm.scoped(world, registry, functions, |cell| {
             for &id in changed {
                 load_module(vm, modules, cell, id);
             }
@@ -480,6 +554,18 @@ impl ScriptRuntime {
                     load_module(vm, modules, cell, id);
                 }
                 call_module(vm, modules, started, cell, entity, id, dt);
+            }
+            for (entity, name, args) in callbacks {
+                // targets는 엔티티 번호순으로 정렬돼 있다
+                let Ok(index) =
+                    targets.binary_search_by_key(&entity.to_bits(), |(e, _)| e.to_bits())
+                else {
+                    continue;
+                };
+                let id = targets[index].1;
+                if started.contains(&entity) {
+                    call_callback(vm, modules, cell, entity, id, name, args);
+                }
             }
             Ok(())
         });
@@ -496,8 +582,14 @@ impl ScriptRuntime {
         let Some(registry) = world.remove_resource::<TypeRegistry>() else {
             return Err("TypeRegistry가 없습니다".to_owned());
         };
+        let functions = world
+            .remove_resource::<ScriptFunctions>()
+            .unwrap_or_default();
+        if let Err(error) = self.vm.install(&functions) {
+            tracing::error!(target: "script", "확장 함수 설치 실패: {}", describe(&error));
+        }
         let vm = &self.vm;
-        let result = vm.scoped(world, &registry, |_| {
+        let result = vm.scoped(world, &registry, &functions, |_| {
             let value = vm.run_chunk("eval", code);
             match value {
                 Ok(value) => {
@@ -511,6 +603,7 @@ impl ScriptRuntime {
             }
         });
         world.insert_resource(registry);
+        world.insert_resource(functions);
         result.map_err(|e| describe(&e))?
     }
 
@@ -520,8 +613,12 @@ impl ScriptRuntime {
         let Some(registry) = world.remove_resource::<TypeRegistry>() else {
             return 0;
         };
-        self.frame(world, &registry, &ids, &[], 0.0);
+        let functions = world
+            .remove_resource::<ScriptFunctions>()
+            .unwrap_or_default();
+        self.frame(world, &registry, &functions, &ids, &[], Vec::new(), 0.0);
         world.insert_resource(registry);
+        world.insert_resource(functions);
         ids.len()
     }
 }
@@ -616,20 +713,71 @@ fn call_module(
     })();
     vm.disarm();
     if let Err(error) = result {
-        let _ = vm.discard.call::<()>(());
-        let message = describe(&error);
-        let name = world
-            .borrow()
-            .get::<engine_ecs::Name>(entity)
-            .map_or_else(|| entity.to_string(), |n| n.as_str().to_owned());
-        tracing::error!(
-            target: "script",
-            path = module.path,
-            entity = name,
-            "스크립트 오류 — 이 스크립트를 멈춥니다 (파일을 고쳐 저장하면 다시 실행): {message}"
-        );
-        module.error = Some(message);
-        module.halted = true;
+        halt(vm, module, world, entity, &error);
+    }
+}
+
+/// 실행 오류: 캐시를 버리고 그 스크립트를 멈춘다.
+fn halt(
+    vm: &Vm,
+    module: &mut Module,
+    world: &RefCell<&mut World>,
+    entity: Entity,
+    error: &mlua::Error,
+) {
+    let _ = vm.discard.call::<()>(());
+    let message = describe(error);
+    let name = world
+        .borrow()
+        .get::<engine_ecs::Name>(entity)
+        .map_or_else(|| entity.to_string(), |n| n.as_str().to_owned());
+    tracing::error!(
+        target: "script",
+        path = module.path,
+        entity = name,
+        "스크립트 오류 — 이 스크립트를 멈춥니다 (파일을 고쳐 저장하면 다시 실행): {message}"
+    );
+    module.error = Some(message);
+    module.halted = true;
+}
+
+/// 엔티티 스크립트의 콜백 하나를 코루틴으로 부른다 (`on_collision_start(self, other)` 등, 안에서 `wait` 가능).
+fn call_callback(
+    vm: &Vm,
+    modules: &mut BTreeMap<AssetId, Module>,
+    world: &RefCell<&mut World>,
+    entity: Entity,
+    id: AssetId,
+    name: &str,
+    args: Vec<ScriptValue>,
+) {
+    let Some(module) = modules.get_mut(&id) else {
+        return;
+    };
+    let Some(exports) = module.exports.as_ref().filter(|_| !module.halted) else {
+        return;
+    };
+    let Ok(Some(callback)) = exports.get::<Option<Function>>(name) else {
+        return;
+    };
+    vm.arm();
+    let result = (|| -> mlua::Result<()> {
+        let id = id_of(entity);
+        let this: Table = vm.proxy.call(id)?;
+        let mut values = vec![
+            LuaValue::Number(id),
+            LuaValue::Function(callback),
+            LuaValue::Table(this),
+        ];
+        for arg in &args {
+            values.push(extend::to_lua(&vm.lua, &vm.proxy, arg)?);
+        }
+        vm.start.call::<()>(MultiValue::from_iter(values))?;
+        vm.flush.call::<()>(())
+    })();
+    vm.disarm();
+    if let Err(error) = result {
+        halt(vm, module, world, entity, &error);
     }
 }
 
@@ -662,6 +810,12 @@ impl Plugin for ScriptPlugin {
         if !app.world().contains_resource::<ScriptPorts>() {
             app.insert_resource(ScriptPorts::default());
         }
+        if !app.world().contains_resource::<ScriptFunctions>() {
+            app.insert_resource(ScriptFunctions::default());
+        }
+        if !app.world().contains_resource::<ScriptCallbacks>() {
+            app.insert_resource(ScriptCallbacks::default());
+        }
         let export = app
             .world()
             .resource::<AppArgs>()
@@ -686,6 +840,9 @@ fn run_scripts(world: &mut World) {
         .query::<(Entity, &Script)>()
         .map(|(e, s)| (e, s.source.clone()))
         .collect();
+    let callbacks = world
+        .resource_mut::<ScriptCallbacks>()
+        .map_or_else(Vec::new, |q| std::mem::take(&mut q.pending));
     if targets.is_empty() && changed.is_empty() {
         return;
     }
@@ -706,9 +863,15 @@ fn run_scripts(world: &mut World) {
     ) else {
         return;
     };
+    let functions = world
+        .remove_resource::<ScriptFunctions>()
+        .unwrap_or_default();
     runtime.forget_dead(world);
-    runtime.frame(world, &registry, &changed, &resolved, dt);
+    runtime.frame(
+        world, &registry, &functions, &changed, &resolved, callbacks, dt,
+    );
     world.insert_resource(registry);
+    world.insert_resource(functions);
     world.insert_resource(runtime);
 }
 

@@ -112,10 +112,10 @@ local function resume(id: number, co: thread, ...)
 	end
 end
 
---- Rust가 on_start 대신 부른다: 코루틴으로 실행해 그 안에서 wait()를 쓸 수 있게.
-local function start(id: number, fn, self)
+--- Rust가 on_start·콜백(on_collision_start 등) 대신 부른다: 코루틴으로 실행해 그 안에서 wait()를 쓸 수 있게.
+local function start(id: number, fn, self, ...)
 	current = id
-	resume(id, coroutine.create(fn), self)
+	resume(id, coroutine.create(fn), self, ...)
 	current = nil
 end
 
@@ -247,6 +247,20 @@ print = function(...)
 	api.log("info", text(...))
 end
 
+--- 확장 함수(`physics.raycast` 등)의 Luau 쪽 껍데기: 엔티티 객체 인자를 { __entity = id }로 바꿔 Rust에 넘긴다.
+local function make_ext(name: string)
+	return function(...)
+		local args = table.pack(...)
+		for n = 1, args.n do
+			local i = info[args[n]]
+			if i ~= nil then
+				args[n] = { __entity = i.id }
+			end
+		end
+		return api.ext(name, table.unpack(args, 1, args.n))
+	end
+end
+
 --- Rust가 on_update를 부를 때 (task.spawn이 엔티티를 알 수 있게).
 local function update(id: number, fn, self, dt: number)
 	current = id
@@ -262,4 +276,5 @@ return {
 	start = start,
 	tick = tick,
 	update = update,
+	make_ext = make_ext,
 }

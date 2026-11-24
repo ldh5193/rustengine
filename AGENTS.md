@@ -36,6 +36,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | MCP 브리지 (AI 에이전트용) | `.mcp.json`에 등록됨 → Claude Code가 `cargo run -q -p engine_mcp`로 띄운다 |
 | 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` (창 모드 판은 실제 입력·프레임 시간까지 재생. `--remote 0`을 붙이면 끝에서 멈춰 조사) |
 | M6 게임 | `cargo run -p swarm` (WASD 이동, 방향키 사격, R 재시작). 일부러 남긴 버그: 같은 프레임 두 발 → 이중 처치 |
+| 2D 물리 조사 (MCP) | `physics_contacts {"entity": "Player"}`(닿은 쌍·콜라이더·레이어), `physics_raycast {"x":0,"y":0,"dx":1,"dy":0}`, `physics_overlap {"x":0,"y":0,"r":30}`, `physics_debug {"colliders": true}` → `render_screenshot` |
 | 스크립트 → Rust 승격 | `port_skeleton {"script": "scripts/chaser.luau"}` → 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 (`cargo test -p swarm chaser_port`) |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
@@ -69,7 +70,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 씬 파일 | `assets/**/*.scene.ron` | RON. 엔티티 키 → (parent, components). 기본값과 같은 필드는 생략 |
 | 에셋 참조 (씬 안) | `image: (uid: "img_91be04d2", path: "images/ship.png")` | UID로 먼저 찾고 없으면 경로. 손으로 쓸 때는 `(path: "...")`만 적어도 된다 |
 | `.meta` | 소스 옆 `ship.png.meta` | `uid`, `importer`, `settings: (srgb, filter: Nearest/Linear)`. 엔진이 처음 볼 때 만든다 — **git에 함께 커밋**, 파일을 옮길 때 같이 옮긴다 |
-| Luau 스크립트 | `assets/scripts/*.luau` (+ `.meta`, UID `scr_`) | 모듈 표를 돌려준다: `on_start(self)`(안에서 `wait(초)`), `on_update(self, dt)`. `task.spawn(fn)`, `math.random`은 엔진 시드. 씬: `"Script": (source: (path: "scripts/coin.luau"))`. 저장하면 리로드 (엔티티별 `self.x` 상태 유지) |
+| Luau 스크립트 | `assets/scripts/*.luau` (+ `.meta`, UID `scr_`) | 모듈 표를 돌려준다: `on_start(self)`(안에서 `wait(초)`), `on_update(self, dt)`. `task.spawn(fn)`, `math.random`은 엔진 시드. 물리 콜백 `on_collision_start(self, other)`/`on_collision_end`, `physics.raycast(x, y, dx, dy)`·`overlap_circle`·`touching`. 씬: `"Script": (source: (path: "scripts/coin.luau"))`. 저장하면 리로드 (엔티티별 `self.x` 상태 유지) |
 | Luau 타입 정의 | `.engine/engine.d.luau` (`--export-schema`와 함께, 또는 `script.types`) | luau-lsp 정의 파일: `type Transform = {..}`, `type Entity`, `declare world/input/time/log` |
 | 라이브 스냅샷 | `.engine/live/snapshot.scene.ron` (+ `.meta.json`: 프레임·일시정지·컴포넌트 필드) | `live.snapshot`이 쓰고 `--restore`가 읽는다. 복원 결과·바뀐 필드는 `live.status` |
 | 임포트 캐시 | `.cache/imported/<uid>.rgba` (git 제외) | 지워도 다시 만들어진다 |
@@ -93,7 +94,8 @@ crates/
   engine_transform  Transform(f64 위치)·GlobalTransform, 계층 전파
   engine_input      키보드·마우스, ActionMap/Actions, input.* 명령 (실제·합성 입력 같은 경로)
   engine_asset      AssetRef(uid+path), .meta, AssetIndex, 로딩(동기·백그라운드), 임포트 캐시, 핫 리로드, asset.* 명령
-  engine_script     Luau(mlua): Script 컴포넌트, 비헤이비어 층(self.Transform..), 리로드, script.* 명령, .d.luau 생성
+  engine_script     Luau(mlua): Script 컴포넌트, 비헤이비어 층(self.Transform..), 리로드, script.* 명령, .d.luau 생성, 확장(add_script_function·콜백)
+  engine_physics_2d 2D 물리 (f64): Collider(원·상자, 레이어), 고정 틱 겹침 판정, CollisionEvents·PhysicsWorld(touching·raycast), physics.* 명령, Luau on_collision_start
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, debug.draw·render.screenshot 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)

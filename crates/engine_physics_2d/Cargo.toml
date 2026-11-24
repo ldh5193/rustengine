@@ -1,0 +1,29 @@
+[package]
+name = "engine_physics_2d"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine_app.workspace = true
+engine_command.workspace = true
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_script = { workspace = true, optional = true }
+engine_time.workspace = true
+engine_transform.workspace = true
+glam.workspace = true
+
+[features]
+# Luau 연결: on_collision_start/end 콜백, physics.raycast 등 (engine의 script 기능이 켠다)
+script = ["dep:engine_script"]
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

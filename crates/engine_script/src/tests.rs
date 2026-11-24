@@ -10,7 +10,10 @@ use engine_time::Time;
 use engine_transform::Transform;
 use serde_json::json;
 
-use crate::{Script, ScriptPlugin, ScriptRuntime};
+use crate::{
+    Script, ScriptCallbacks, ScriptExtendExt, ScriptFunctions, ScriptPlugin, ScriptRuntime,
+    ScriptValue,
+};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -261,6 +264,7 @@ fn check_and_types() {
         app.world()
             .resource::<engine_scene::TypeRegistry>()
             .unwrap(),
+        &crate::ScriptFunctions::default(),
     );
     assert!(types.contains("type Transform = {"), "{types}");
     assert!(types.contains("translation: DVec3,"), "{types}");
@@ -359,4 +363,112 @@ fn wait_outside_coroutine_is_a_clear_error() {
     let list = command(&mut app, "script.list", json!({}));
     let error = list["scripts"][0]["error"].as_str().unwrap_or_default();
     assert!(error.contains("on_start나 task.spawn"), "{list}");
+}
+
+/// 다른 플러그인이 더한 Luau 함수: 엔티티를 넘기고 받을 수 있고, Rust 오류는 그 스크립트만 멈춘다.
+#[test]
+fn extension_functions_pass_entities_both_ways() {
+    let (mut app, thing, _) = app_with(
+        r"
+        local M = {}
+        function M.on_update(self, dt)
+            local hit = probe.nearest(self, 3)
+            self.Transform.translation.x = hit.distance
+            self.found = hit.entity.id
+            if hit.entity.Transform ~= nil then
+                hit.entity.Transform.translation.y = 7
+            end
+        end
+        return M
+        ",
+    );
+    let other = app
+        .world_mut()
+        .spawn((Name::new("Other"), Transform::default()));
+    app.add_script_function(
+        "probe",
+        "nearest",
+        "(from: Entity, scale: number) -> { entity: Entity, distance: number }",
+        move |world, args| {
+            let from = args[0].as_entity().ok_or("from: 엔티티가 아님")?;
+            if !world.contains(from) {
+                return Err("없는 엔티티".to_owned());
+            }
+            let scale = args[1].as_number().ok_or("scale: 수가 아님")?;
+            Ok(ScriptValue::table([
+                ("entity", other.into()),
+                ("distance", (2.0 * scale).into()),
+            ]))
+        },
+    );
+    app.update();
+    assert!((x(&app, thing) - 6.0).abs() < 1e-9);
+    let y = app.world().get::<Transform>(other).unwrap().translation.y;
+    assert!(
+        (y - 7.0).abs() < 1e-9,
+        "돌려받은 엔티티 객체로 컴포넌트를 쓴다"
+    );
+    let types = crate::types::definitions(
+        app.world()
+            .resource::<engine_scene::TypeRegistry>()
+            .unwrap(),
+        app.world().resource::<ScriptFunctions>().unwrap(),
+    );
+    assert!(
+        types.contains(
+            "declare probe: {
+	nearest: (from: Entity, scale: number)"
+        ),
+        "{types}"
+    );
+}
+
+/// 엔티티 콜백: 쌓은 순서대로 그 엔티티의 스크립트 함수가 불리고, 안에서 wait()를 쓸 수 있다.
+#[test]
+fn callbacks_reach_the_entity_script_as_coroutines() {
+    let (mut app, thing, _) = app_with(
+        r"
+        local M = {}
+        function M.on_start(self)
+            self.hits = 0
+        end
+        function M.on_poke(self, by, amount)
+            self.hits += amount
+            self.Transform.translation.x = self.hits
+            self.by = by.id
+            wait(0.5)
+            self.Transform.translation.y = 1
+        end
+        return M
+        ",
+    );
+    app.add_script_callback(
+        "on_poke",
+        "(self: Entity, by: Entity, amount: number) -> ()",
+    );
+    let poker = app.world_mut().spawn(Name::new("Poker"));
+    app.update(); // on_start
+    let queue = app.world_mut().resource_mut::<ScriptCallbacks>().unwrap();
+    queue.push(thing, "on_poke", vec![poker.into(), 2.0.into()]);
+    queue.push(thing, "on_poke", vec![poker.into(), 3.0.into()]);
+    queue.push(poker, "on_poke", vec![thing.into(), 1.0.into()]); // 스크립트 없음 → 버림
+    app.update();
+    assert!((x(&app, thing) - 5.0).abs() < 1e-9, "두 번 다 불림");
+    assert!(
+        app.world()
+            .resource::<ScriptCallbacks>()
+            .unwrap()
+            .is_empty()
+    );
+    let by = command(
+        &mut app,
+        "script.eval",
+        json!({ "code": "return world.find('Thing').by" }),
+    );
+    assert_eq!(by["result"], json!(poker.to_string()));
+    for _ in 0..40 {
+        app.update();
+    }
+    let y = app.world().get::<Transform>(thing).unwrap().translation.y;
+    assert!((y - 1.0).abs() < 1e-9, "콜백 안의 wait 뒤 이어서 실행");
 }

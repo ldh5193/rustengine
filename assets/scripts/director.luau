@@ -19,14 +19,19 @@ local function playing(): boolean
 	return player ~= nil and (player.Player :: Player).hp > 0
 end
 
+-- 충돌 레이어 (swarm `layers`와 같은 값): 적 = 2, 플레이어(1)·총알(4)과 닿는다
+local ENEMY, PLAYER, BULLET = 2, 1, 4
+
 local KINDS = {
 	chaser = {
 		sprite = { image = { path = "images/slime.png" }, size = { x = 14, y = 14 } },
-		enemy = { hp = 1, speed = 38, value = 10, radius = 7 },
+		enemy = { hp = 1, speed = 38, value = 10 },
+		radius = 7,
 	},
 	orbiter = {
 		sprite = { color = { r = 0.55, g = 0.75, b = 1.0, a = 1 }, size = { x = 10, y = 10 } },
-		enemy = { hp = 2, speed = 0, value = 25, radius = 6 },
+		enemy = { hp = 2, speed = 0, value = 25 },
+		radius = 6,
 	},
 }
 
@@ -37,6 +42,7 @@ local function spawn(kind: string, x: number, y: number)
 		Transform = { translation = { x = x, y = y, z = 1 } },
 		Sprite = k.sprite,
 		Enemy = k.enemy,
+		Collider = { shape = { Circle = { radius = k.radius } }, layers = ENEMY, mask = PLAYER + BULLET },
 		Script = { source = { path = "scripts/" .. kind .. ".luau" } },
 	})
 end

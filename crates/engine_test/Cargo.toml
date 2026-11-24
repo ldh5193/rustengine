@@ -8,7 +8,7 @@ publish.workspace = true
 
 # 게임 시나리오 테스트 도구 (설계 §5.5). 게임의 `tests/`에서 dev-dependency로 쓴다.
 [dependencies]
-engine = { workspace = true, features = ["script"] }
+engine = { workspace = true, features = ["script", "physics"] }
 
 [lints]
 workspace = true

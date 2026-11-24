@@ -2,20 +2,32 @@
 //!
 //! | 부분 | 언어 | 파일 |
 //! |---|---|---|
-//! | 플레이어 이동·사격, 총알, 충돌, 점수, 재시작, HUD | Rust | 이 파일 |
+//! | 플레이어 이동·사격, 총알, 맞히기(충돌 이벤트), 점수, 재시작, HUD | Rust | 이 파일 |
+//! | 충돌 판정 | 엔진 2D 물리 (`Collider` + `CollisionEvents`, M7) | — |
 //! | 웨이브 진행 (`wait()` 코루틴) | Luau | `assets/scripts/director.luau` |
 //! | 추격자 | Luau → **Rust로 승격** ([`ChaserBrain`], `port_difftest`로 동등성 확인) | `assets/scripts/chaser.luau` |
-//! | 공전자 (플레이어 둘레를 돌며 좁혀 옴) | Luau | `assets/scripts/orbiter.luau` |
+//! | 공전자 (플레이어 둘레를 돌며 좁혀 옴, 맞으면 `on_collision_start`로 번쩍) | Luau | `assets/scripts/orbiter.luau` |
 //!
 //! 일부러 남긴 버그 (M6 "기록 재생으로 버그 재현" 시나리오): 총알 두 발이 **같은 프레임에** 한 적을 맞히면
 //! 점수가 두 번 오른다 ([`hits`] 참고). 드물게 일어나서 눈으로는 잡기 어렵다 → 저널을 재생해 그 프레임을 찾는다.
 
+use engine::physics::PhysicsWorld;
 use engine::prelude::*;
 use engine::scene::{TypeRegistry, clear_scene_entities, load_scene_file};
 use engine::script::ScriptAppExt;
 
 /// 경기장 크기 (반폭, 반높이). 카메라 zoom 2 → 1280×720 창에 640×360 월드 단위.
 pub const ARENA: Vec2 = Vec2::new(300.0, 165.0);
+/// 충돌 레이어 (UE의 Object Type). 적의 콜라이더는 `director.luau`가 같은 값으로 만든다.
+pub mod layers {
+    /// 플레이어: 적과만 닿는다
+    pub const PLAYER: u32 = 1;
+    /// 적: 플레이어·총알과 닿는다 (적끼리는 안 봄)
+    pub const ENEMY: u32 = 2;
+    /// 총알: 적과만 닿는다
+    pub const BULLET: u32 = 4;
+}
+
 /// 웨이브 진행 스크립트가 쓰는 씬 파일.
 pub const SCENE: &str = "scenes/swarm.scene.ron";
 
@@ -58,8 +70,6 @@ pub struct Enemy {
     pub speed: f32,
     /// 처치 점수
     pub value: u32,
-    /// 충돌 반지름
-    pub radius: f32,
 }
 
 impl Default for Enemy {
@@ -68,7 +78,6 @@ impl Default for Enemy {
             hp: 1,
             speed: 40.0,
             value: 10,
-            radius: 7.0,
         }
     }
 }
@@ -102,7 +111,8 @@ const BULLET_SPEED: f32 = 320.0;
 const FIRE_INTERVAL: f32 = 0.16;
 /// 쌍발 총구 간격 (진행 방향에 수직)
 const MUZZLE: f32 = 4.0;
-const PLAYER_RADIUS: f64 = 7.0;
+/// 총알 판정 반지름
+const BULLET_RADIUS: f64 = 2.0;
 
 fn scene_path(world: &World) -> std::path::PathBuf {
     world.resource::<AssetServer>().map_or_else(
@@ -166,6 +176,9 @@ fn fire(
                 },
                 Sprite::color(Color::rgba(1.0, 0.95, 0.5, 1.0), Vec2::new(3.0, 3.0)),
                 Transform::from_xyz(at.x, at.y, 1.5),
+                Collider::circle(BULLET_RADIUS)
+                    .layers(layers::BULLET, layers::ENEMY)
+                    .sensor(),
             ));
         }
     }
@@ -187,62 +200,75 @@ fn bullets(
     }
 }
 
-/// 총알이 적을 맞힌다.
+/// 총알이 적을 맞힌다: 이번 프레임에 "닿기 시작한" 총알-적 쌍 (엔진 충돌 이벤트, UE `OnBeginOverlap`).
 ///
-/// **일부러 남긴 버그**: 이미 체력이 0이 된 적도 다시 맞는다. 쌍발 두 발이 같은 프레임에 체력 1짜리 적을
-/// 맞히면 "처치"가 두 번 일어나 점수·처치 수가 두 배로 오른다. 고치려면 맞히기 전에 `enemy.hp > 0`을 확인한다.
+/// **일부러 남긴 버그**: 이미 체력이 0이 된 적도 다시 맞는다. 쌍발 두 발이 같은 틱에 체력 1짜리 적에
+/// 닿으면 이벤트가 두 개 오고 "처치"가 두 번 일어나 점수·처치 수가 두 배로 오른다.
+/// 고치려면 맞히기 전에 `enemy.hp > 0`을 확인한다.
 fn hits(
+    events: Res<CollisionEvents>,
     commands: &mut Commands,
     mut players: Query<&mut Player>,
-    shots: Query<(Entity, &Transform), With<Bullet>>,
-    mut enemies: Query<(Entity, &mut Enemy, &Transform)>,
+    shots: Query<Entity, With<Bullet>>,
+    mut enemies: Query<&mut Enemy>,
 ) {
     let Some(player) = players.single_mut() else {
         return;
     };
-    for (shot, at) in &shots {
-        for (entity, enemy, transform) in &mut enemies {
-            let distance = (transform.translation - at.translation).truncate().length();
-            if distance > f64::from(enemy.radius) + 2.0 {
-                continue;
-            }
-            commands.despawn(shot);
-            enemy.hp -= 1;
-            if enemy.hp <= 0 {
-                player.score += enemy.value;
-                player.kills += 1;
-                info!(enemy = %entity, score = player.score, "적 처치");
-                commands.despawn(entity);
-            }
-            break;
+    let mut spent: Vec<Entity> = Vec::new();
+    for hit in &events.started {
+        let (shot, target) = if shots.contains(hit.a) {
+            (hit.a, hit.b)
+        } else if shots.contains(hit.b) {
+            (hit.b, hit.a)
+        } else {
+            continue;
+        };
+        // 총알 한 발은 적 하나만 (두 적에 동시에 닿아도)
+        if spent.contains(&shot) {
+            continue;
+        }
+        let Some(enemy) = enemies.get_mut(target) else {
+            continue;
+        };
+        spent.push(shot);
+        commands.despawn(shot);
+        enemy.hp -= 1;
+        if enemy.hp <= 0 {
+            player.score += enemy.value;
+            player.kills += 1;
+            info!(enemy = %target, score = player.score, "적 처치");
+            commands.despawn(target);
         }
     }
 }
 
-/// 적이 플레이어에 닿으면 체력이 준다 (맞은 뒤 1초 무적).
+/// 적이 플레이어에 닿아 있으면 체력이 준다 (맞은 뒤 1초 무적). 엔진이 유지하는 "닿아 있는 쌍" 목록을 본다
+/// (UE `GetOverlappingActors`) — 무적이 끝났을 때 계속 붙어 있던 적도 다시 때린다.
 fn contact(
     time: Res<Time>,
-    mut players: Query<(&mut Player, &Transform)>,
-    enemies: Query<(&Enemy, &Transform, &Name)>,
+    physics: Res<PhysicsWorld>,
+    mut players: Query<(Entity, &mut Player)>,
+    enemies: Query<&Name, With<Enemy>>,
 ) {
-    let Some((player, at)) = players.single_mut() else {
+    let Some((me, player)) = players.single_mut() else {
         return;
     };
     player.invulnerable = (player.invulnerable - time.delta_secs()).max(0.0);
     if player.hp <= 0 || player.invulnerable > 0.0 {
         return;
     }
-    for (enemy, transform, name) in &enemies {
-        let distance = (transform.translation - at.translation).truncate().length();
-        if distance < f64::from(enemy.radius) + PLAYER_RADIUS {
-            player.hp -= 1;
-            player.invulnerable = 1.0;
-            warn!(by = name.as_str(), hp = player.hp, "플레이어 피격");
-            if player.hp <= 0 {
-                warn!(score = player.score, kills = player.kills, "게임 오버");
-            }
-            break;
+    for (other, _) in physics.touching(me) {
+        let Some(name) = enemies.get(other) else {
+            continue;
+        };
+        player.hp -= 1;
+        player.invulnerable = 1.0;
+        warn!(by = name.as_str(), hp = player.hp, "플레이어 피격");
+        if player.hp <= 0 {
+            warn!(score = player.score, kills = player.kills, "게임 오버");
         }
+        break;
     }
 }
 

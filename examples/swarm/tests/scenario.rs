@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use engine::prelude::*;
 use engine_test::{TestApp, port_difftest};
-use swarm::{ChaserBrain, Enemy, Player, SwarmPlugin, Wave};
+use swarm::{Bullet, ChaserBrain, Enemy, Player, SwarmPlugin, Wave};
 
 fn args() -> AppArgs {
     // 테스트는 패키지 폴더에서 돌므로 저장소의 assets를 가리킨다.
@@ -147,5 +147,92 @@ fn skeleton_for_chaser() {
     assert!(
         rust.contains("Query<(Entity, &mut ChaserBrain, &mut Transform, &Enemy)>"),
         "{rust}"
+    );
+}
+
+/// 엔진 충돌 이벤트 → Luau 콜백: 공전자(`orbiter.luau`)가 총알에 맞으면 `on_collision_start`에서 하얗게 번쩍이고,
+/// Rust `hits`가 체력을 깎는다 (체력 2라 살아 있음).
+#[test]
+fn orbiter_flashes_on_collision_callback() {
+    let mut app = game();
+    app.step(1);
+    app.command(
+        "script.eval",
+        json!({ "code": "world.spawn({ Name = 'Target', Transform = { translation = { x = 120, y = 0, z = 1 } }, \
+            Sprite = { color = { r = 0.55, g = 0.75, b = 1, a = 1 }, size = { x = 10, y = 10 } }, \
+            Enemy = { hp = 2, speed = 0, value = 25 }, \
+            Collider = { shape = { Circle = { radius = 6 } }, layers = 2, mask = 5 }, \
+            Script = { source = { path = 'scripts/orbiter.luau' } } })" }),
+    )
+    .expect("spawn");
+    app.step(2); // on_start
+    let at = app.get::<Transform>("Target").translation;
+    app.world().spawn((
+        Name::new("Shot"),
+        Bullet {
+            velocity: Vec2::ZERO,
+            life: 1.0,
+        },
+        Transform::from_translation(at),
+        Collider::circle(2.0)
+            .layers(swarm::layers::BULLET, swarm::layers::ENEMY)
+            .sensor(),
+    ));
+    app.step(1);
+    assert_eq!(
+        app.get::<Enemy>("Target").hp,
+        1,
+        "Rust hits: 충돌 이벤트로 맞음"
+    );
+    let color = app.get::<Sprite>("Target").color;
+    assert!(
+        (color.g - 1.0).abs() < 1e-6,
+        "Luau on_collision_start: 번쩍 {color:?}"
+    );
+    let flashes = app
+        .command(
+            "script.eval",
+            json!({ "code": "return world.find('Target').flashes" }),
+        )
+        .expect("eval");
+    assert_eq!(flashes["result"], 1);
+    app.step(12); // wait(0.1) 뒤 원래 색
+    let color = app.get::<Sprite>("Target").color;
+    assert!((color.g - 0.75).abs() < 1e-6, "{color:?}");
+}
+
+/// 일부러 남긴 버그를 바로 재현: 체력 1짜리 적에 총알 두 발이 같은 틱에 닿으면 처치가 두 번 집계된다.
+#[test]
+fn planted_bug_two_shots_same_tick_double_kill() {
+    let mut app = game();
+    app.step(1);
+    let at = DVec3::new(-150.0, 100.0, 1.0);
+    let enemy = app.world().spawn((
+        Name::new("Victim"),
+        Enemy::default(),
+        Transform::from_translation(at),
+        Collider::circle(7.0).layers(
+            swarm::layers::ENEMY,
+            swarm::layers::PLAYER | swarm::layers::BULLET,
+        ),
+    ));
+    for dx in [-1.0, 1.0] {
+        app.world().spawn((
+            Bullet {
+                velocity: Vec2::ZERO,
+                life: 1.0,
+            },
+            Transform::from_translation(at + DVec3::new(dx, 0.0, 0.0)),
+            Collider::circle(2.0)
+                .layers(swarm::layers::BULLET, swarm::layers::ENEMY)
+                .sensor(),
+        ));
+    }
+    app.step(1);
+    assert!(!app.world().contains(enemy));
+    assert_eq!(
+        app.get::<Player>("Player").kills,
+        2,
+        "버그: 한 적이 두 번 처치됨"
     );
 }

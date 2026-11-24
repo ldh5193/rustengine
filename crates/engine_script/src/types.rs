@@ -23,6 +23,8 @@ use engine_ecs::World;
 use engine_reflect::{FieldInfo, TypeInfo, TypeKind, VariantKind};
 use engine_scene::TypeRegistry;
 
+use crate::ScriptFunctions;
+
 const NUMBERS: &[&str] = &[
     "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128",
     "usize",
@@ -107,9 +109,9 @@ impl Gen {
     }
 }
 
-/// 레지스트리의 컴포넌트로 정의 파일 텍스트를 만든다.
+/// 레지스트리의 컴포넌트(+ 플러그인이 더한 Luau 확장)로 정의 파일 텍스트를 만든다.
 #[must_use]
-pub fn definitions(registry: &TypeRegistry) -> String {
+pub fn definitions(registry: &TypeRegistry, extensions: &ScriptFunctions) -> String {
     let mut generator = Gen {
         named: BTreeMap::new(),
     };
@@ -139,8 +141,13 @@ pub fn definitions(registry: &TypeRegistry) -> String {
         "--- 스크립트 모듈 (`return Module`)\n\
          type Behavior = {\n\
          \ton_start: ((self: Entity) -> ())?,\n\
-         \ton_update: ((self: Entity, dt: number) -> ())?,\n\
-         \t[string]: any,\n}\n\n\
+         \ton_update: ((self: Entity, dt: number) -> ())?,\n",
+    );
+    for (name, signature) in &extensions.callbacks {
+        let _ = writeln!(out, "\t{name}: ({signature})?,");
+    }
+    out.push_str(
+        "\t[string]: any,\n}\n\n\
          declare world: {\n\
          \t--- 이름·씬 키·ID로 찾는다\n\
          \tfind: (name: string) -> Entity?,\n\
@@ -166,6 +173,16 @@ pub fn definitions(registry: &TypeRegistry) -> String {
          \tspawn: (fn: (...any) -> (), ...any) -> (),\n\
          \twait: (seconds: number?) -> (),\n}\n",
     );
+    for definition in &extensions.types {
+        let _ = writeln!(out, "\n{definition}");
+    }
+    for (namespace, functions) in &extensions.namespaces {
+        let _ = writeln!(out, "\ndeclare {namespace}: {{");
+        for function in functions {
+            let _ = writeln!(out, "\t{}: {},", function.name, function.signature);
+        }
+        out.push_str("}\n");
+    }
     out
 }
 
@@ -177,7 +194,9 @@ pub fn write(world: &World, path: &Path) -> Result<usize, String> {
     let registry = world
         .resource::<TypeRegistry>()
         .ok_or_else(|| "TypeRegistry가 없습니다".to_owned())?;
-    let text = definitions(registry);
+    let empty = ScriptFunctions::default();
+    let extensions = world.resource::<ScriptFunctions>().unwrap_or(&empty);
+    let text = definitions(registry, extensions);
     engine_platform::fs::write_output_file(path, text.as_bytes()).map_err(|e| e.to_string())?;
     tracing::info!(path = %path.display(), components = registry.len(), "Luau 타입 정의를 썼습니다");
     Ok(registry.len())
