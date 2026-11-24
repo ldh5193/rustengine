@@ -72,6 +72,120 @@ pub mod thread {
     }
 }
 
+pub mod alloc {
+    //! 힙 할당 집계 (UE `stat memory`, Memory Insights의 가장 작은 버전).
+    //!
+    //! `alloc-stats` 기능(엔진의 `profiling` 기능이 켬)이 있을 때만 전역 할당자를 감싸 횟수·바이트를 센다.
+    //! 없으면 [`stats`]가 `None`이고 비용도 0이다. 할당마다 원자 연산 3~4개가 더해진다.
+
+    /// 시작 후 누적 힙 할당 통계.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct AllocStats {
+        /// 지금 살아 있는 바이트.
+        pub live_bytes: u64,
+        /// 살아 있는 바이트의 최댓값.
+        pub peak_bytes: u64,
+        /// 누적 할당 횟수 (재할당 포함).
+        pub allocations: u64,
+        /// 누적 해제 횟수.
+        pub deallocations: u64,
+    }
+
+    /// 현재 통계. 이 빌드에 집계 기능이 없으면 `None`.
+    #[must_use]
+    pub fn stats() -> Option<AllocStats> {
+        #[cfg(feature = "alloc-stats")]
+        {
+            Some(counting::snapshot())
+        }
+        #[cfg(not(feature = "alloc-stats"))]
+        {
+            None
+        }
+    }
+
+    #[cfg(feature = "alloc-stats")]
+    #[expect(
+        unsafe_code,
+        reason = "GlobalAlloc 구현은 unsafe 트레이트다. 실제 할당은 System에 그대로 넘긴다"
+    )]
+    mod counting {
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        use super::AllocStats;
+
+        static LIVE: AtomicU64 = AtomicU64::new(0);
+        static PEAK: AtomicU64 = AtomicU64::new(0);
+        static ALLOCS: AtomicU64 = AtomicU64::new(0);
+        static FREES: AtomicU64 = AtomicU64::new(0);
+
+        struct Counting;
+
+        #[global_allocator]
+        static GLOBAL: Counting = Counting;
+
+        fn added(size: usize) {
+            let size = size as u64;
+            let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
+            PEAK.fetch_max(live, Ordering::Relaxed);
+            ALLOCS.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn removed(size: usize) {
+            LIVE.fetch_sub(size as u64, Ordering::Relaxed);
+            FREES.fetch_add(1, Ordering::Relaxed);
+        }
+
+        // SAFETY: 모든 메서드는 같은 인자로 `System`을 호출할 뿐이고, 계수는 원자 연산이라
+        // 할당자의 계약(정렬·크기·스레드 안전성)을 바꾸지 않는다.
+        unsafe impl GlobalAlloc for Counting {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                // SAFETY: 호출자가 GlobalAlloc::alloc의 계약을 지켰고, 그대로 전달한다.
+                let ptr = unsafe { System.alloc(layout) };
+                if !ptr.is_null() {
+                    added(layout.size());
+                }
+                ptr
+            }
+
+            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                // SAFETY: ptr은 이 할당자(=System)가 같은 layout으로 준 것이다.
+                unsafe { System.dealloc(ptr, layout) };
+                removed(layout.size());
+            }
+
+            unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+                // SAFETY: alloc과 같다.
+                let ptr = unsafe { System.alloc_zeroed(layout) };
+                if !ptr.is_null() {
+                    added(layout.size());
+                }
+                ptr
+            }
+
+            unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+                // SAFETY: ptr·layout은 이 할당자가 준 것이고 new_size 계약은 호출자가 지켰다.
+                let new = unsafe { System.realloc(ptr, layout, new_size) };
+                if !new.is_null() {
+                    removed(layout.size());
+                    added(new_size);
+                }
+                new
+            }
+        }
+
+        pub fn snapshot() -> AllocStats {
+            AllocStats {
+                live_bytes: LIVE.load(Ordering::Relaxed),
+                peak_bytes: PEAK.load(Ordering::Relaxed),
+                allocations: ALLOCS.load(Ordering::Relaxed),
+                deallocations: FREES.load(Ordering::Relaxed),
+            }
+        }
+    }
+}
+
 pub mod clock {
     //! 벽시계 시각. 파일 이름·로그 같은 진단 용도 전용이다.
     //! 게임 시뮬레이션은 반드시 `Time` 리소스를 쓴다 (결정성, 코딩 표준 §9).

@@ -4,9 +4,9 @@
 //! 엔티티 하나에 같은 타입은 하나만 붙는다 (설계 원칙 P2).
 
 use std::any::{TypeId, type_name};
-use std::collections::HashMap;
 
 use crate::archetype::{Column, TypedColumn};
+use crate::type_map::TypeIdMap;
 
 /// 엔티티에 붙는 데이터. `#[derive(Component)]`로 구현한다.
 pub trait Component: Send + Sync + 'static {}
@@ -52,7 +52,7 @@ impl ComponentInfo {
 #[derive(Default)]
 pub struct Components {
     infos: Vec<ComponentInfo>,
-    by_type: HashMap<TypeId, ComponentId>,
+    by_type: TypeIdMap<ComponentId>,
 }
 
 impl Components {

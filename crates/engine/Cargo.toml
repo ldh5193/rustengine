@@ -25,9 +25,11 @@ tracing.workspace = true
 default = ["render", "remote"]
 window = ["dep:engine_window"]
 render = ["window", "dep:engine_render"]
-profiling = ["engine_diag/profiling"]
+profiling = ["engine_diag/profiling", "engine_platform/alloc-stats"]
 # 원격 제어 서버 (`--remote <PORT>`, MCP 브리지가 붙는 곳). 출시 빌드에서는 빼는 것을 권장 (설계 §5.6).
 remote = ["dep:engine_remote"]
+# Tracy 뷰어로 실시간 CPU 타임라인 (profiling 포함). 뷰어를 띄운 뒤 게임을 실행하면 자동 연결된다.
+tracy = ["profiling", "engine_diag/tracy"]
 
 [lints]
 workspace = true

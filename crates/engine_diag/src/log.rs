@@ -225,10 +225,21 @@ pub fn init_logging(config: &LogConfig) -> Result<(), DiagError> {
             // 터미널일 때만 색상. AI 에이전트·CI가 읽는 출력에는 ANSI 코드를 넣지 않는다.
             .with_ansi(std::io::stderr().is_terminal())
             .with_writer(std::io::stderr)
+            // 계측 구간(profile_scope!)은 프로파일러용이다. 콘솔 줄 앞에 붙지 않게 이 층에서는 뺀다.
+            .with_filter(tracing_subscriber::filter::filter_fn(|meta| {
+                meta.target() != "profile"
+            }))
     });
+
+    // Tracy 뷰어 연결 (`tracy` 기능). 기능이 없으면 아무것도 하지 않는 층.
+    #[cfg(feature = "tracy")]
+    let tracy = Some(tracing_tracy::TracyLayer::default());
+    #[cfg(not(feature = "tracy"))]
+    let tracy: Option<tracing_subscriber::layer::Identity> = None;
 
     tracing_subscriber::registry()
         .with(filter)
+        .with(tracy)
         .with(console)
         .with(EngineLayer {
             ring,

@@ -11,6 +11,7 @@ use crate::bundle::Bundle;
 use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, EntityLocation};
 use crate::query::{QueryData, QueryFilter, QueryIter};
+use crate::type_map::TypeIdMap;
 
 /// 리소스로 저장할 수 있는 타입: 월드에 하나만 존재하는 전역 데이터 (`Time`, 설정 등).
 pub trait Resource: Any + Send + Sync {}
@@ -19,7 +20,7 @@ impl<T: Any + Send + Sync> Resource for T {}
 
 /// 게임 상태 전체를 소유하는 컨테이너.
 pub struct World {
-    resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    resources: TypeIdMap<Box<dyn Any + Send + Sync>>,
     entities: Entities,
     components: Components,
     archetypes: Vec<Archetype>,
@@ -41,7 +42,7 @@ impl World {
         let mut archetype_by_components = HashMap::new();
         archetype_by_components.insert(Vec::new(), ArchetypeId::EMPTY);
         Self {
-            resources: HashMap::new(),
+            resources: TypeIdMap::default(),
             entities: Entities::default(),
             components,
             archetypes: vec![empty],

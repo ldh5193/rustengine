@@ -25,6 +25,8 @@ pub mod codes {
     pub const SNAPSHOT_NOT_FOUND: &str = "SNAPSHOT_NOT_FOUND";
     /// 이 빌드에 없는 기능.
     pub const UNSUPPORTED: &str = "UNSUPPORTED";
+    /// 이미 진행 중인 작업이 있음 (프로파일 캡처 등).
+    pub const BUSY: &str = "BUSY";
     /// 파일 입출력 실패.
     pub const IO: &str = "IO";
     /// 엔진 내부 상태 이상 (필요한 리소스가 없음 등).

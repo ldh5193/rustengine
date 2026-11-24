@@ -315,3 +315,56 @@ fn game_commands_register_like_builtins() {
     let healed = call(&mut app, "game.heal", &json!({"entity": "Slime"})).unwrap();
     assert_eq!(healed["current"], 30.0);
 }
+
+#[test]
+fn stats_and_profile_capture() {
+    let mut app = app();
+    for _ in 0..3 {
+        app.update();
+    }
+    let frame = call(&mut app, "stats.frame", &Json::Null).unwrap();
+    assert_eq!(frame["last_frame"], 3);
+    assert_eq!(frame["samples"], 3);
+    assert!(
+        frame["stages_ms"]["FixedUpdate"].as_f64().is_some(),
+        "{frame}"
+    );
+
+    let systems = call(&mut app, "stats.systems", &Json::Null).unwrap();
+    let names: Vec<&str> = systems["systems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert!(names.iter().any(|n| n.ends_with("::drain")), "{names:?}");
+
+    let path = std::env::temp_dir().join(format!("rustengine-capture-{}.json", std::process::id()));
+    let reply = send(
+        &app,
+        "profile.capture",
+        json!({"frames": 2, "path": path.display().to_string()}),
+    );
+    let after = send(&app, "engine.info", Json::Null);
+    app.update(); // frame 4: 캡처 시작 (4, 5)
+    assert!(reply.lock().unwrap().is_some());
+    app.update(); // frame 5
+    assert!(after.lock().unwrap().is_none(), "캡처가 끝날 때까지 대기");
+    app.update(); // frame 6: 파일 쓰기 → 그다음 engine.info
+    assert!(after.lock().unwrap().is_some());
+    let trace: Json =
+        serde_json::from_str(&engine_platform::fs::read_text(&path).unwrap()).unwrap();
+    let events = trace["traceEvents"].as_array().unwrap();
+    let frames = events.iter().filter(|e| e["cat"] == "frame").count();
+    assert_eq!(frames, 2);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["name"].as_str().is_some_and(|n| n.ends_with("::drain")))
+    );
+
+    let memory = call(&mut app, "stats.memory", &Json::Null);
+    if engine_platform::alloc::stats().is_none() {
+        assert_eq!(memory.unwrap_err().code, codes::UNSUPPORTED);
+    }
+}

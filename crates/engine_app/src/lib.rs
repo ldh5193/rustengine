@@ -20,6 +20,7 @@
 
 mod args;
 mod rng;
+pub mod stats;
 
 use std::any::type_name;
 use std::time::{Duration, Instant};
@@ -29,6 +30,8 @@ use engine_diag::engine_check_no_entry;
 use engine_ecs::{Resource, World};
 use engine_time::Time;
 pub use rng::Rng;
+pub use stats::{FrameStats, ProfileCapture, SystemStats, SystemTiming, TraceEvent};
+use stats::{Recorder, nanos, stage_name};
 
 /// 프레임 안의 실행 단계. 선언 순서대로 실행된다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -134,13 +137,16 @@ type Runner = Box<dyn FnOnce(App) -> AppExit>;
 struct SystemEntry {
     name: &'static str,
     run: SystemFn,
+    timing: SystemTiming,
 }
 
 impl SystemEntry {
-    fn new<F: FnMut(&mut World) + Send + 'static>(system: F) -> Self {
+    fn new<F: FnMut(&mut World) + Send + 'static>(stage: Stage, system: F) -> Self {
+        let name = type_name::<F>();
         Self {
-            name: type_name::<F>(),
+            name,
             run: Box::new(system),
+            timing: SystemTiming::new(stage, name),
         }
     }
 
@@ -161,6 +167,8 @@ pub struct App {
     last_instant: Option<Instant>,
     frame_limit: Option<u64>,
     pacing: Option<Duration>,
+    recorder: Recorder,
+    last_frame_start: Option<Instant>,
 }
 
 impl Default for App {
@@ -175,6 +183,8 @@ impl App {
     pub fn new() -> Self {
         let mut world = World::new();
         world.insert_resource(Time::default());
+        world.insert_resource(FrameStats::default());
+        world.insert_resource(SystemStats::default());
         Self {
             world,
             startup: Vec::new(),
@@ -185,6 +195,8 @@ impl App {
             last_instant: None,
             frame_limit: None,
             pacing: None,
+            recorder: Recorder::new(),
+            last_frame_start: None,
         }
     }
 
@@ -210,7 +222,7 @@ impl App {
     where
         F: FnMut(&mut World) + Send + 'static,
     {
-        self.stages[stage.index()].push(SystemEntry::new(system));
+        self.stages[stage.index()].push(SystemEntry::new(stage, system));
         self
     }
 
@@ -219,7 +231,7 @@ impl App {
     where
         F: FnMut(&mut World) + Send + 'static,
     {
-        self.startup.push(SystemEntry::new(system));
+        self.startup.push(SystemEntry::new(Stage::First, system));
         self
     }
 
@@ -267,6 +279,8 @@ impl App {
 
     /// 한 프레임을 실행한다.
     pub fn update(&mut self) {
+        let frame_start = Instant::now();
+        let allocations_before = engine_platform::alloc::stats().map(|s| s.allocations);
         let delta = match self.clock {
             ClockMode::Real => {
                 let now = Instant::now();
@@ -282,6 +296,7 @@ impl App {
         });
         engine_diag::set_frame(frame);
         engine_diag::profile_scope!("frame", frame);
+        self.recorder.begin(frame);
 
         if !self.startup.is_empty() {
             for system in &mut std::mem::take(&mut self.startup) {
@@ -289,6 +304,12 @@ impl App {
             }
         }
         self.run_stage(Stage::Commands);
+        // 캡처는 명령(profile.capture)이 실행된 바로 그 프레임부터 모은다.
+        self.recorder.capture_origin = self
+            .world
+            .resource::<ProfileCapture>()
+            .filter(|c| !c.is_done())
+            .map(|c| c.origin);
         if let Some(time) = self.time_mut() {
             time.apply_delta(delta);
         }
@@ -302,11 +323,55 @@ impl App {
                     .resource_mut::<Time>()
                     .is_some_and(Time::expend_fixed_step)
                 {
+                    self.recorder.fixed_steps += 1;
                     self.run_stage(stage);
                 }
             } else {
                 self.run_stage(stage);
             }
+        }
+        let allocations = allocations_before
+            .zip(engine_platform::alloc::stats())
+            .map(|(before, after)| after.allocations - before);
+        self.finish_frame(frame_start, allocations);
+    }
+
+    /// 프레임 통계·시스템 통계·캡처를 리소스에 반영한다.
+    fn finish_frame(&mut self, frame_start: Instant, allocations: Option<u64>) {
+        let end = Instant::now();
+        self.recorder.span("frame", "frame", frame_start, end);
+        let wall_ns = self
+            .last_frame_start
+            .map_or(0, |last| nanos(frame_start - last));
+        self.last_frame_start = Some(frame_start);
+        if let Some(stats) = self.world.resource_mut::<FrameStats>() {
+            stats.frame = self.recorder.frame;
+            stats.stage_ns = self.recorder.stage_ns;
+            stats.fixed_steps = self.recorder.fixed_steps;
+            stats.allocations = allocations;
+            stats.push(nanos(end - frame_start), wall_ns);
+        }
+        if let Some(stats) = self.world.resource_mut::<SystemStats>() {
+            let count: usize = self.stages.iter().map(Vec::len).sum();
+            if stats.systems.len() == count {
+                for (slot, system) in stats.systems.iter_mut().zip(self.stages.iter().flatten()) {
+                    slot.clone_from(&system.timing);
+                }
+            } else {
+                stats.systems = self
+                    .stages
+                    .iter()
+                    .flatten()
+                    .map(|s| s.timing.clone())
+                    .collect();
+            }
+        }
+        if self.recorder.capture_origin.is_some()
+            && let Some(capture) = self.world.resource_mut::<ProfileCapture>()
+        {
+            capture.events.append(&mut self.recorder.events);
+            capture.frames_left = capture.frames_left.saturating_sub(1);
+            capture.frames_captured += 1;
         }
     }
 
@@ -319,10 +384,23 @@ impl App {
     }
 
     fn run_stage(&mut self, stage: Stage) {
-        engine_diag::profile_scope!("stage", ?stage);
-        for system in &mut self.stages[stage.index()] {
-            system.run(&mut self.world);
+        let systems = &mut self.stages[stage.index()];
+        if systems.is_empty() {
+            return;
         }
+        engine_diag::profile_scope!("stage", ?stage);
+        let stage_start = Instant::now();
+        let mut start = stage_start;
+        for system in systems.iter_mut() {
+            system.run(&mut self.world);
+            let end = Instant::now();
+            system.timing.record(nanos(end - start));
+            self.recorder.span("system", system.name, start, end);
+            start = end;
+        }
+        self.recorder.stage_ns[stage.index()] += nanos(start - stage_start);
+        self.recorder
+            .span("stage", stage_name(stage), stage_start, start);
     }
 
     /// 스테이지에 등록된 시스템 이름 (실행 순서대로). 진단 도구·원격 명령(M2)이 쓴다.

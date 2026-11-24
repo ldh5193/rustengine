@@ -165,6 +165,10 @@ impl Replay {
         self.entries.is_empty()
     }
 
+    pub(crate) fn is_due(&self, frame: u64) -> bool {
+        self.entries.front().is_some_and(|e| e.frame <= frame)
+    }
+
     pub(crate) fn pop_due(&mut self, frame: u64) -> Option<CommandRequest> {
         if self.entries.front()?.frame > frame {
             return None;

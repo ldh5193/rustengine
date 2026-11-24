@@ -36,6 +36,8 @@ syn = { version = "2", default-features = false, features = ["derive", "parsing"
 serde_json = { version = "1", default-features = false, features = ["std"] }
 thiserror = "2"
 tracing = { version = "0.1", default-features = false, features = ["std", "attributes"] }
+# Tracy 프로파일러 연결 (`--features tracy`일 때만 빌드됨). 크래시 핸들러 등 기본 기능은 끈다 (우리 패닉 훅과 충돌).
+tracing-tracy = { version = "0.12", default-features = false, features = ["enable", "broadcast"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = [
     "std",
     "fmt",

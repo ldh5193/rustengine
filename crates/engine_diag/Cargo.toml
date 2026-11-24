@@ -13,10 +13,13 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tracing-tracy = { workspace = true, optional = true }
 
 [features]
 # 프로파일링 계측(profile_scope!)을 켠다. 기본 빌드에서는 계측 코드가 아예 생성되지 않는다.
 profiling = []
+# 실행 중 Tracy 뷰어(https://github.com/wolfpld/tracy)로 profile_scope! 구간을 실시간 전송한다.
+tracy = ["profiling", "dep:tracing-tracy"]
 
 [lints]
 workspace = true

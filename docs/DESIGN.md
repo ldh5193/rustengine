@@ -1,9 +1,10 @@
-# rustengine 아키텍처 설계 — v0.6.2
+# rustengine 아키텍처 설계 — v0.7
 
 > 상태: **확정 (2026-11-23)** — 이후 변경은 버전을 올리고 변경 사유를 기록
 > 전제: ① 2D·3D 모두 지원 ② 학습용으로 직접 만든 뒤 실사용으로 전환 ③ ECS 기반
 > ④ **디버깅·개발 도구는 초반부터 핵심 기능** ⑤ **사람과 AI 에이전트가 똑같이 조작·디버깅 가능**
 >
+> v0.7 변경 (2026-11-24): M2 구현 결정 — ① 원격 제어 전송을 WebSocket → **TCP 위 줄 단위 JSON-RPC 2.0**으로 (표준 라이브러리만, 의존성 0, P14) ② MCP는 `rmcp` SDK 대신 직접 구현(stdio 메시지 3종) ③ 프레임 맨 앞에 `Stage::Commands` 신설: **명령 → 시간 갱신 → First** 순서 (`time.pause`가 그 프레임부터 적용) ④ `time.step`·`profile.capture` 뒤 명령은 장벽으로 대기 ⑤ 크레이트: `engine_command`(레지스트리·저널), `engine_remote`(서버), `tools/engine_mcp`. `engine_devtools`는 M3 인스펙터 전용 ⑥ 시스템 매개변수(`Query<..>` 인자)는 M3으로 — M2 완료 기준과 무관하고, 게임 시스템이 늘어나는 M3에서 실제 사용 패턴을 보고 설계 ⑦ 접속 토큰은 보류 (127.0.0.1 전용 바인딩만)
 > v0.6.2 변경 (2026-11-24): M1 구현 결정 — 아키타입 저장소 unsafe 없이(열 = `Vec<T>` + `Any`), RON 읽기·쓰기 직접 구현(`ron` 크레이트는 enum 변형 이름을 잃음), 매크로 크레이트 하나(`engine_macros`)로 통합, 시스템 매개변수(`Query<..>` 인자)는 M2로
 > v0.6.1 변경 (2026-11-24): subsecond 스파이크 결과를 §4.8에 반영
 > v0.6 변경 (2026-11-24): 경량성 원칙 P14와 예산(§4.15), 프로파일링 설계(§4.16), 창·렌더를 Cargo feature로 분리, 마일스톤에 통계·프로파일러 반영
@@ -505,13 +506,13 @@ port.difftest  : 같은 RON 월드 스냅샷에서 Luau 버전과 Rust 버전을
 | 층 | UE | rustengine | 시점 |
 |---|---|---|---|
 | 계측 지점 | `TRACE_CPUPROFILER_EVENT_SCOPE` | `profile_scope!("이름")` — 기본 빌드에서 비용 0. 프레임·스테이지·시스템은 엔진이 자동 계측 | **M0 완료** |
-| 상시 통계 | `stat unit`, `stat fps` | `FrameStats` 리소스 (프레임·게임·렌더 CPU 시간, 고정 틱 횟수) + `stats.frame` 명령 (사람·AI 공용) | M2 |
-| CPU 타임라인 | Insights Timing | `--features profiling` + Tracy 레이어(`tracing-tracy`) — 실행 중 실시간 연결 | M2 |
-| 파일 캡처 | `.utrace` | `profile.capture <N프레임>` → Chrome Trace / Perfetto JSON. AI 에이전트가 파일을 읽어 병목 분석 | M2 |
+| 상시 통계 | `stat unit`, `stat fps`, `stat game` | `FrameStats`(프레임·스테이지 CPU 시간, 고정 틱 횟수, 최근 120프레임 평균·최대, FPS) + `SystemStats`(시스템별 최근·평균·최대) → `stats.frame`·`stats.systems` 명령 | **M2 완료** |
+| CPU 타임라인 | Insights Timing | `--features tracy` + `tracing-tracy` — 실행 중 Tracy 뷰어에 실시간 연결, `profile_scope!` 구간까지 보임 | **M2 완료** |
+| 파일 캡처 | `.utrace` | `profile.capture {frames}` → Chrome Trace JSON (프레임·스테이지·시스템 구간, 기본 빌드에서도 동작). Perfetto에서 열기. 시스템 안쪽 `profile_scope!` 구간은 Tracy로 | **M2 완료** |
 | GPU 타이밍 | `stat gpu`, ProfileGPU | wgpu 타임스탬프 쿼리를 패스마다 → 같은 타임라인에 GPU 트랙 | M3 |
 | 화면 오버레이 | `stat` 오버레이 | egui 통계 패널 + 프레임 그래프 | M3 |
-| 메모리 | Memory Insights, LLM 태그 | `profiling` 빌드에서 할당 추적 전역 할당자 (태그별 바이트·횟수), `stats.memory` | M2 (집계) / M11 (태그) |
-| 회귀 감시 | — | `cargo xtask budget` + 헤드리스 벤치 시나리오 | **M0 완료** (크기·의존성), 벤치는 M2 |
+| 메모리 | Memory Insights, LLM 태그 | `profiling` 빌드에서 할당 추적 전역 할당자 (`engine_platform::alloc`: 살아 있는 바이트·최대·횟수, 프레임당 할당 횟수), `stats.memory` | **M2 완료** (집계) / M11 (태그) |
+| 회귀 감시 | — | `cargo xtask budget` (크기·의존성·헤드리스 프레임 비용) | **M0 완료**, 시나리오 벤치는 M6 (실제 게임이 생긴 뒤) |
 | 멀티스레드 | Insights 스레드 트랙 | 잡 시스템 워커마다 트랙 (tracing 스팬이 스레드별로 기록됨) | M11 |
 
 계측 규칙 (코딩 표준 §8): 시스템은 자동 계측되므로 따로 표시하지 않는다. 시스템 내부의 비싼 구간(경로 탐색, 대량 생성 등)만 `profile_scope!`로 감싼다.
@@ -532,7 +533,7 @@ port.difftest  : 같은 RON 월드 스냅샷에서 Luau 버전과 Rust 버전을
              │                                  ┌─────┴──────┐
              │                                  │ engine_mcp │ 별도 바이너리
              │                                  └─────┬──────┘
-             │                                        │ JSON-RPC 2.0 over WebSocket
+             │                                        │ JSON-RPC 2.0, TCP 한 줄 = 메시지 하나
              │                                        │ (127.0.0.1 전용)
              ▼                                        ▼
   ┌───────────────────────────────────────────────────────────────┐
@@ -570,16 +571,16 @@ impl Command for Step {
 
 | 분류 | 명령 | 용도 |
 |---|---|---|
-| 메타 | `engine.info`, `cmd.list`, `cmd.describe` | 엔진 상태, 사용 가능한 명령과 스키마 |
-| 시간 | `time.pause`, `time.resume`, `time.step`, `time.scale` | 결정적 실험·디버깅 |
-| 월드 | `world.query`, `world.snapshot`, `world.diff` | 컴포넌트 조건으로 엔티티 검색, 전체 상태 JSON 덤프, 두 시점 비교 |
-| 엔티티 | `entity.get`, `entity.spawn`, `entity.despawn`, `component.set`, `component.remove` | 경로 기반 값 변경 (`Transform.translation.y`) |
+| 메타 ✅ | `engine.info`, `engine.exit`, `cmd.list`, `cmd.describe` | 엔진 상태, 사용 가능한 명령과 스키마 |
+| 시간 ✅ | `time.pause`, `time.resume`, `time.step`, `time.scale` | 결정적 실험·디버깅 |
+| 월드 ✅ | `world.query`, `world.snapshot`, `world.diff` | 컴포넌트 조건으로 엔티티 검색, 전체 상태 RON 덤프, 두 시점 비교 |
+| 엔티티 ✅ | `entity.get`, `entity.spawn`, `entity.despawn`, `component.set`, `component.remove` | 경로 기반 값 변경 (`Transform.translation.y`) |
 | 입력 | `input.key`, `input.mouse`, `input.gamepad` | 실제 입력과 같은 파이프라인으로 합성 입력 주입 |
 | 렌더 | `render.screenshot`, `render.graph`, `render.capture` | PNG 캡처, 렌더 그래프 구조 덤프, RenderDoc 캡처 트리거 |
 | 디버그 | `debug.draw.*`, `debug.overlay` | 선·박스·텍스트 그리기, 오버레이(충돌체, 바운딩 박스, FPS) 토글 |
-| 진단 | `log.tail`, `stats.frame`, `stats.systems` | 조건별 로그 조회, 프레임 시간, 시스템별 실행 시간 |
+| 진단 ✅ | `log.tail`, `stats.frame`, `stats.systems`, `stats.memory`, `profile.capture` | 조건별 로그 조회, 프레임 시간, 시스템별 실행 시간, 힙 통계, Chrome Trace 캡처 |
 | 에셋 | `asset.list`, `asset.reload` | |
-| 기록 | `journal.save`, `journal.replay` | 명령·입력 기록과 재생 |
+| 기록 ✅ | (자동) `saved/journal/*.jsonl`, `--replay <파일>` | 상태를 바꾼 명령을 프레임 번호와 기록, 같은 프레임에 재생 (입력 기록은 M3) |
 | 라이브 코딩 | `live.apply`, `live.status`, `live.doctor`, `world.restore` | 단계 자동 선택 적용, 상태, Windows 툴체인 점검 |
 | 스크립트 | `script.check`, `script.reload` | Luau 타입 검사, 리로드 |
 | 그래프 | `graph.catalog`, `graph.check`, `graph.diff` | 노드 목록, 검증, 의미 단위 diff |
@@ -617,8 +618,8 @@ fn player_falls_to_ground() {
 
 ### 5.6 안전장치
 
-- 원격 제어는 `devtools` 기능 플래그 — 개발 빌드 기본 켬, 출시 빌드 기본 끔
-- `127.0.0.1`에만 바인딩, 접속 토큰 지원
+- 원격 제어는 `remote` 기능 플래그 — 예제는 켬, 출시 빌드에서는 끄는 것을 권장. 켜져 있어도 `--remote <PORT>`를 줄 때만 서버가 열린다
+- `127.0.0.1`에만 바인딩. 접속 토큰은 보류 (같은 PC의 다른 프로세스는 붙을 수 있음 — 공용 PC에서 쓰기 전에 추가)
 - 명령마다 등급 표시(조회 / 변경 / 파괴적) → MCP 클라이언트에서 파괴적 명령은 확인 요청 가능
 
 ### 5.7 저장소 차원의 AI 친화성
@@ -639,8 +640,8 @@ fn player_falls_to_ground() {
 | **에셋, diag, 원격 제어 서버** | **직접** | 직접 |
 | 로깅 | `tracing` + `tracing-subscriber` | 동일 |
 | 직렬화 / JSON | `serde`, `serde_json` | 동일 |
-| WebSocket | `tungstenite` | 동일 |
-| MCP | 공식 Rust SDK(`rmcp`) | 동일 |
+| 원격 제어 전송 | **직접** (`std::net` TCP + 줄 단위 JSON-RPC, v0.7) | 웹 인스펙터가 필요해지면 WebSocket 추가 검토 |
+| MCP | **직접** (`tools/engine_mcp`, stdio JSON-RPC, v0.7). SDK(`rmcp`)는 tokio 등 의존성이 커서 제외 | 동일 |
 | 프로파일링 | `profile_scope!`(직접) + `tracing-tracy` → Tracy 뷰어, 캡처는 Perfetto 형식 | 동일 |
 | 물리 | 2D 직접 간단히 → `rapier` | `rapier2d`/`rapier3d` |
 | 오디오 / 디버그 UI | `kira` / `egui` | 동일 |
@@ -666,13 +667,14 @@ rustengine/
 │  ├─ engine_macros/          # #[derive(Component, Reflect)] (proc-macro 하나로 통합)
 │  ├─ engine_ecs/
 │  ├─ engine_diag/            # 로그, 통계, 크래시 리포트
-│  ├─ engine_command/         # 명령 레지스트리, 저널
+│  ├─ engine_command/         # 명령 레지스트리, 기본 명령, 저널·재생 (M2)
+│  ├─ engine_remote/          # 원격 제어 서버: TCP 줄 단위 JSON-RPC (M2)
 │  ├─ engine_app/             # App, Plugin, Schedule, 루프, 헤드리스
 │  ├─ engine_window/  engine_input/  engine_time/
 │  ├─ engine_asset/  engine_scene/
 │  ├─ engine_render/  engine_render_2d/  engine_render_3d/
 │  ├─ engine_debug_draw/
-│  ├─ engine_devtools/        # 인스펙터(egui) + 원격 서버(JSON-RPC)
+│  ├─ engine_devtools/        # 인스펙터·콘솔·통계 오버레이 (egui, M3)
 │  ├─ engine_live/            # 라이브 코딩 (단계 판정, 스냅샷 재시작, 핫패치 백엔드)
 │  ├─ engine_script/          # Luau 브리지, .d.luau 생성, port 도구
 │  ├─ engine_graph/           # 도메인 그래프 공용 인프라 (IR, 검증, 컴파일, 에디터 뷰)
@@ -698,8 +700,8 @@ rustengine/
 |---|---|---|
 | **M0** 기반 + 관찰성 ✅ | **코딩 표준 강제 장치(lints, rustfmt, cargo-deny, `cargo xtask check`, CI: Windows·Linux·macOS)**, 워크스페이스, App, 게임 루프, winit 창, wgpu 화면 지우기, **구조화 로그(콘솔/JSON/링버퍼), 프레임 번호, 크래시 리포트, `--headless`/`--frames`**, AGENTS.md | 창 모드·헤드리스 모드 모두 실행되고, 로그가 JSON으로 남음 |
 | **M1** ECS + 리플렉션 + 씬 포맷 ✅ | ECS, `derive(Component, Reflect)`, 타입 레지스트리, `Name`, `world.snapshot`, **RON 씬 저장/로드, 스키마 내보내기, `rengine asset check/show/diff`** | 씬을 저장 → 텍스트로 수정 → 다시 로드한 결과가 일치. 엔진 없이 CLI로 검증·diff |
-| **M2** 명령 + 원격 제어 | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), **`FrameStats`·Tracy 연결·`profile.capture`·할당 집계**, JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
-| **M3** 2D 렌더 + 사람용 도구 | Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
+| **M2** 명령 + 원격 제어 ✅ | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), **`FrameStats`·Tracy 연결·`profile.capture`·할당 집계**, JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
+| **M3** 2D 렌더 + 사람용 도구 | **시스템 매개변수(`Query`/`Res` 인자, v0.7에서 이동)**, Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
 | M4 | 에셋 시스템: UID, `.meta` 사이드카, 임포트 캐시, 핫 리로드, `rengine asset mv`, `TestApp` 시나리오 테스트 | 텍스처 이름을 바꿔도 씬 참조가 유지됨 |
 | M5 | (사전: Luau wasm 스파이크) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
 | M6 | **첫 2D 게임** + 명령 기록 재생으로 버그 재현 + `port.skeleton`/`port.difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 |

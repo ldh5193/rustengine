@@ -37,7 +37,11 @@ pub fn register_all(registry: &mut CommandRegistry) {
         .register::<EntityDespawn>()
         .register::<ComponentSet>()
         .register::<ComponentRemove>()
-        .register::<LogTail>();
+        .register::<LogTail>()
+        .register::<crate::diag::StatsFrame>()
+        .register::<crate::diag::StatsSystems>()
+        .register::<crate::diag::StatsMemory>()
+        .register::<crate::diag::ProfileCaptureCommand>();
 }
 
 fn time(world: &World) -> Result<&Time, CommandError> {

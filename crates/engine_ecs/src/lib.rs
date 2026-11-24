@@ -18,6 +18,7 @@ mod entity;
 mod hierarchy;
 mod name;
 mod query;
+mod type_map;
 mod world;
 
 pub use archetype::{Archetype, ArchetypeId};

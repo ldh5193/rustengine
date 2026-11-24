@@ -4,6 +4,7 @@
 //! (`Stage::Commands`, 게임 시간 갱신 전)** 에서 순서대로 실행된다. 그래서 `time.pause`는 그 프레임부터 적용된다. 그래서 같은 명령 기록을 같은 프레임에 넣으면 같은 결과가 나온다 (설계 §4.3, P9).
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use engine_ecs::World;
@@ -60,24 +61,43 @@ pub struct CommandRequest {
     pub reply: Option<Reply>,
 }
 
+#[derive(Default)]
+struct Inbox {
+    requests: Mutex<VecDeque<CommandRequest>>,
+    /// 잠금 없이 "할 일이 있는지"만 보기 위한 개수 (명령 없는 프레임의 비용을 줄인다).
+    pending: AtomicUsize,
+}
+
 /// 다른 스레드에서 명령을 넣는 손잡이. 복제해서 여러 연결이 나눠 쓴다.
 #[derive(Clone, Default)]
-pub struct CommandSender(Arc<Mutex<VecDeque<CommandRequest>>>);
+pub struct CommandSender(Arc<Inbox>);
 
 impl CommandSender {
     /// 명령을 큐 끝에 넣는다. 다음 프레임 맨 앞에서 실행된다.
     pub fn send(&self, request: CommandRequest) {
         self.0
+            .requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push_back(request);
+        self.0.pending.fetch_add(1, Ordering::Release);
+    }
+
+    fn has_pending(&self) -> bool {
+        self.0.pending.load(Ordering::Acquire) > 0
     }
 
     fn pop(&self) -> Option<CommandRequest> {
-        self.0
+        let request = self
+            .0
+            .requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
+            .pop_front();
+        if request.is_some() {
+            self.0.pending.fetch_sub(1, Ordering::AcqRel);
+        }
+        request
     }
 }
 
@@ -106,6 +126,18 @@ pub struct CommandBarrier {
 
 /// 대기 중인 명령을 모두 실행한다 (장벽이 걸리면 멈춤).
 pub(crate) fn process_commands(world: &mut World) {
+    // 빠른 길: 할 일이 없는 프레임(대부분)은 레지스트리를 꺼내지 않는다.
+    let frame = world.resource::<Time>().map_or(0, Time::frame);
+    let waiting = world
+        .resource::<CommandBarrier>()
+        .is_some_and(|b| frame <= b.until_frame);
+    let due = world.resource::<Replay>().is_some_and(|r| r.is_due(frame))
+        || world
+            .resource::<CommandQueue>()
+            .is_some_and(|q| q.inbox.has_pending());
+    if waiting || !due {
+        return;
+    }
     let Some(registry) = world.remove_resource::<CommandRegistry>() else {
         return;
     };

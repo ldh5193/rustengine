@@ -32,6 +32,7 @@
 //! ```
 
 pub mod builtin;
+pub mod diag;
 mod entity_ref;
 mod error;
 mod journal;
@@ -290,6 +291,7 @@ impl Plugin for CommandPlugin {
         app.insert_resource(CommandRegistry::with_builtins())
             .insert_resource(CommandQueue::default())
             .insert_resource(Journal::new(args.journal_dir.clone()))
+            .add_systems(Stage::Commands, diag::finish_profile_capture)
             .add_systems(Stage::Commands, queue::process_commands);
         if let Some(path) = &args.replay {
             match Replay::load(path) {

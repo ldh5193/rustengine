@@ -8,5 +8,9 @@ publish.workspace = true
 
 [dependencies]
 
+[features]
+# 힙 할당 횟수·바이트 집계 (전역 할당자를 감쌈). 엔진의 `profiling` 기능이 켠다.
+alloc-stats = []
+
 [lints]
 workspace = true

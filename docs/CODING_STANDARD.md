@@ -136,7 +136,7 @@ mem_forget = "deny"
 
 - `#[cfg(target_os = ...)]` 등 플랫폼 분기는 `engine_platform` 안에서만 (xtask 검사).
 - 엔진 크레이트에서 `std::fs` 직접 사용 금지 → `AssetReader`.
-- `std::thread::spawn` 직접 사용 금지 → 잡 시스템·플랫폼 계층 경유.
+- `std::thread::spawn`·`thread::Builder` 직접 사용 금지 → `engine_platform::thread::spawn_named`(이름 붙은 스레드) 또는 M11 잡 시스템 경유.
 - wgpu 타입은 `engine_render` 공개 API에 노출 금지.
 
 ## 11. 의존성

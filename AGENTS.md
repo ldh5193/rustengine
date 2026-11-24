@@ -25,13 +25,27 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 씬 내용 (기본값 채움) / 의미 단위 비교 | `... -- asset show <파일>` / `... -- asset diff <a> <b>` (`--json` 지원) |
 | 컴포넌트 스키마 | `... -- schema [타입]` (`.engine/schema.json` 필요) |
 | ECS 성능 측정 | `cargo run --release -p ecs_bench` |
-| 프로파일링 계측 켜기 | `--features profiling` (기본 빌드에서는 계측 코드 없음) |
+| 프로파일링 계측 켜기 | `--features profiling` (기본 빌드에서는 계측 코드 없음, 할당 집계 포함) |
+| Tracy 실시간 타임라인 | `cargo run -p hello --features tracy` (Tracy 뷰어를 먼저 띄움) |
+| 원격 제어로 실행 | `cargo run -p scene_demo -- --headless --remote 0` (주소는 `.engine/remote.json`) |
+| MCP 브리지 (AI 에이전트용) | `.mcp.json`에 등록됨 → Claude Code가 `cargo run -q -p engine_mcp`로 띄운다 |
+| 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` |
 | 예제 실행 (창) | `cargo run -p hello` |
 | 헤드리스 N프레임 | `cargo run -p hello -- --headless --frames 120` |
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
 | 로그 상세도 | `--log debug` 또는 환경 변수 `RUST_LOG=engine_app=trace` |
 
-엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`.
+엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`.
+
+## 실행 중인 게임 조작 (MCP / 원격 제어)
+
+1. 게임을 `--remote 0`으로 띄운다. 헤드리스여도 원격 제어 중에는 실시간 속도(60fps)로 돈다.
+2. MCP 도구는 엔진 명령과 1:1 (`time.step` → `time_step`). 목록은 `cmd_list`, 인자는 `cmd_describe {"name": ...}`.
+3. 값을 바꾸기 전에 `time_pause`. 멈춘 상태에서 `time_step {"frames": N}`은 정확히 고정 틱 N회.
+4. 명령은 프레임 맨 앞에서 실행되고, 모든 결과에 `frame`이 붙는다. `time_step`·`profile_capture` 뒤의 명령은 진행이 끝난 뒤 실행된다.
+5. 엔티티는 이름(`Slime`), 씬 키(`hero/pet`), ID(`3v0`) 중 아무것으로 가리킨다.
+6. 실패하면 `code`(예: `ENTITY_NOT_FOUND`)와 `hint`를 읽는다.
+7. 직접 붙을 때: TCP `127.0.0.1:<port>`에 한 줄에 JSON-RPC 2.0 메시지 하나.
 
 ## 실행 결과 읽기
 
@@ -44,6 +58,9 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 씬 파일 | `assets/**/*.scene.ron` | RON. 엔티티 키 → (parent, components). 기본값과 같은 필드는 생략 |
 | 스키마 | `.engine/schema.json` (생성물, git 제외) | 컴포넌트 이름 → 타입 키·기본값, 타입 키 → 필드·변형 |
 | rengine 종료 코드 | 프로세스 | 0 문제·차이 없음, 1 문제·차이 있음, 2 사용법·입출력 오류 |
+| 원격 서버 주소 | `.engine/remote.json` (`--remote-info`로 변경) | `port`, `pid`, `protocol` |
+| 명령 저널 | `saved/journal/run-<유닉스ms>-<pid>.jsonl` | 첫 줄 머리말, 이후 `frame`, `method`, `params` (상태를 바꾼 명령만) |
+| 프로파일 캡처 | `saved/profiles/capture-<유닉스ms>.json` (`profile.capture`) | Chrome Trace JSON → <https://ui.perfetto.dev>에서 열기 |
 
 헤드리스 모드는 프레임마다 고정 1/60초씩 진행한다. 같은 인자로 실행하면 같은 프레임에 같은 로그가 나온다.
 
@@ -52,17 +69,20 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 ```
 crates/
   engine            파사드 + DefaultPlugins + prelude  (게임은 이것만 의존)
-  engine_app        App, Plugin, Stage, 게임 루프, 명령줄 인자, 헤드리스 러너
+  engine_app        App, Plugin, Stage, 게임 루프, 명령줄 인자, 헤드리스 러너, FrameStats·SystemStats·캡처
+  engine_command    명령 레지스트리, 기본 명령(engine/cmd/time/world/entity/component/log/stats/profile), 저널·재생
+  engine_remote     원격 제어 서버 (TCP 줄 단위 JSON-RPC 2.0, 127.0.0.1)
   engine_ecs        World, Entity, 아키타입 저장소, Query, Commands, Name, ChildOf/Children
-  engine_time       Time, 고정 틱
-  engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure
+  engine_time       Time, 고정 틱, 일시정지·단계 진행·배속
+  engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure, profile_scope!·Tracy
   engine_window     winit 창 + 이벤트 루프 러너
   engine_render     wgpu (M0: 화면 지우기)
-  engine_platform   OS 의존 코드 (파일 출력, 시계)
+  engine_platform   OS 의존 코드 (파일 출력, 시계, 스레드, 할당 집계)
   engine_reflect    Reflect 트레이트, Value 트리, RON 읽기·쓰기 (직접 구현)
   engine_macros     #[derive(Component, Reflect)]
   engine_scene      TypeRegistry, 씬 저장·로드, 스키마 내보내기·검증
 tools/engine_cli    rengine (엔진 없이 씬 검사·조회·비교)
+tools/engine_mcp    MCP 서버 ↔ 원격 제어 브리지 (명령 하나 = MCP 도구 하나)
 examples/hello      M0 예제 (창 + 렌더)
 examples/server     창·렌더 기능 없이 빌드하는 예제
 examples/scene_demo 텍스트 씬 로드 → 시뮬레이션 → 저장
@@ -75,7 +95,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M1 완료 (ECS + 리플렉션 + RON 씬 + rengine). 다음은 M2: 명령 + 원격 제어 + MCP. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M2 완료 (명령 + 원격 제어 + MCP + 통계·캡처). 다음은 M3: 2D 렌더 + 사람용 도구. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 컴포넌트를 씬에 저장하려면
 
@@ -86,3 +106,26 @@ struct Health { current: f32, max: f32 }
 app.register_component::<Health>();   // DefaultPlugins 뒤에
 ```
 `Default`가 "기본값 생략·채우기"의 기준이다. 등록하지 않은 컴포넌트는 저장되지 않는다.
+
+## 게임 명령을 추가하려면
+
+```rust
+/// 대상의 체력을 최대로 채운다.          ← 첫 줄이 cmd.list 요약, 전체가 MCP 도구 설명
+#[derive(Reflect, Default)]
+struct Heal {
+    /// 이름, 씬 키, 또는 ID              ← 인자 설명 (Option<T>이면 선택 인자)
+    entity: String,
+}
+
+impl Command for Heal {
+    const NAME: &'static str = "game.heal";   // 분류.동사
+    const ACCESS: Access = Access::Write;     // Read / Write / Destructive
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.entity)?;
+        // ...
+        Ok(json!({ "healed": entity.to_string() }))
+    }
+}
+
+app.register_command::<Heal>();   // DefaultPlugins 뒤에
+```
