@@ -45,6 +45,9 @@ use engine_ecs::{Entity, World};
 use engine_reflect::{Reflect, TypeInfo};
 pub use serde_json::{Value as Json, json};
 
+/// JSON 객체.
+pub type JsonMap = serde_json::Map<String, Json>;
+
 pub use entity_ref::{describe_entity, resolve_entity};
 pub use error::{CommandError, codes};
 pub use journal::{Journal, JournalEntry, Replay};

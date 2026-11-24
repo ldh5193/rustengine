@@ -15,6 +15,7 @@ pub use engine_app as app;
 pub use engine_command as command;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
+pub use engine_input as input;
 pub use engine_reflect as reflect;
 #[cfg(feature = "remote")]
 pub use engine_remote as remote;
@@ -22,6 +23,7 @@ pub use engine_remote as remote;
 pub use engine_render as render;
 pub use engine_scene as scene;
 pub use engine_time as time;
+pub use engine_transform as transform;
 #[cfg(feature = "window")]
 pub use engine_window as window;
 
@@ -43,11 +45,13 @@ pub mod prelude {
         ChildOf, Children, Commands, Component, Entity, Name, Query, Res, ResMut, With, Without,
         World,
     };
+    pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
     pub use engine_reflect::Reflect;
     #[cfg(feature = "render")]
     pub use engine_render::ClearColor;
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     pub use engine_time::Time;
+    pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
     pub use tracing::{debug, error, info, trace, warn};
 }
 
@@ -119,7 +123,9 @@ impl Plugin for DefaultPlugins {
             .insert_resource(Rng::new(args.seed))
             .set_frame_limit(args.frames)
             .add_plugins(engine_scene::ScenePlugin)
-            .add_plugins(engine_command::CommandPlugin);
+            .add_plugins(engine_command::CommandPlugin)
+            .add_plugins(engine_transform::TransformPlugin)
+            .add_plugins(engine_input::InputPlugin);
         #[cfg(feature = "remote")]
         app.add_plugins(engine_remote::RemotePlugin);
         #[cfg(not(feature = "remote"))]

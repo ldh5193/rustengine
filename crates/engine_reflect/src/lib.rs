@@ -16,6 +16,7 @@
 //! Luau 바인딩(M5)을 모두 처리한다.
 
 mod error;
+mod glam_impls;
 mod impls;
 mod info;
 pub mod json;

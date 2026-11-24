@@ -37,6 +37,8 @@ pub fn register_all(registry: &mut CommandRegistry) {
         .register::<EntityDespawn>()
         .register::<ComponentSet>()
         .register::<ComponentRemove>()
+        .register::<EntitySetParent>()
+        .register::<WorldTree>()
         .register::<LogTail>()
         .register::<crate::diag::StatsFrame>()
         .register::<crate::diag::StatsSystems>()
@@ -650,6 +652,91 @@ impl Command for ComponentRemove {
             .hint("entity.get으로 붙은 컴포넌트를 확인하세요"));
         }
         Ok(json!({ "entity": describe_entity(world, entity), "removed": self.component }))
+    }
+}
+
+// ---------------------------------------------------------------- 계층
+
+/// 부모를 바꾼다 (`parent`가 없으면 루트로). 순환이 생기면 거부한다.
+#[derive(Reflect, Default)]
+pub struct EntitySetParent {
+    /// 이름, 씬 키, 또는 ID
+    entity: String,
+    /// 새 부모 (없으면 부모에서 떼어 루트로)
+    parent: Option<String>,
+}
+
+impl Command for EntitySetParent {
+    const NAME: &'static str = "entity.set_parent";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let child = ctx.resolve_entity(&self.entity)?;
+        let Some(parent_name) = self.parent else {
+            ctx.world.remove_parent(child);
+            return Ok(json!({ "entity": describe_entity(ctx.world, child), "parent": null }));
+        };
+        let parent = ctx.resolve_entity(&parent_name)?;
+        ctx.world.set_parent(child, parent).map_err(|e| {
+            CommandError::new(codes::INVALID_VALUE, e.to_string())
+                .hint("world.tree로 현재 계층을 확인하세요")
+        })?;
+        Ok(json!({
+            "entity": describe_entity(ctx.world, child),
+            "parent": describe_entity(ctx.world, parent),
+        }))
+    }
+}
+
+/// 엔티티 계층 트리 (루트부터). 사람이 읽는 `text`와 구조화된 `roots`를 함께 돌려준다.
+#[derive(Reflect, Default)]
+pub struct WorldTree {
+    /// 이 엔티티 아래만 (없으면 전체)
+    root: Option<String>,
+}
+
+fn tree_node(world: &World, entity: Entity, depth: usize, text: &mut String) -> Json {
+    let mut node = describe_entity(world, entity);
+    let label = world.get::<Name>(entity).map_or_else(
+        || entity.to_string(),
+        |n| format!("{} ({entity})", n.as_str()),
+    );
+    text.push_str(&"  ".repeat(depth));
+    text.push_str(&label);
+    text.push('\n');
+    let children: Vec<Json> = world
+        .children(entity)
+        .iter()
+        .map(|&c| tree_node(world, c, depth + 1, text))
+        .collect();
+    if !children.is_empty() {
+        node["children"] = json!(children);
+    }
+    node
+}
+
+impl Command for WorldTree {
+    const NAME: &'static str = "world.tree";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let roots: Vec<Entity> = if let Some(root) = &self.root {
+            vec![ctx.resolve_entity(root)?]
+        } else {
+            let mut roots: Vec<Entity> = ctx
+                .world
+                .iter_entities()
+                .filter(|&e| ctx.world.parent(e).is_none())
+                .collect();
+            roots.sort_unstable();
+            roots
+        };
+        let mut text = String::new();
+        let nodes: Vec<Json> = roots
+            .iter()
+            .map(|&r| tree_node(ctx.world, r, 0, &mut text))
+            .collect();
+        Ok(json!({ "text": text, "roots": nodes }))
     }
 }
 

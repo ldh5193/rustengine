@@ -1,0 +1,85 @@
+//! winit 키 코드 → 엔진 키 코드.
+
+use engine_input::{KeyCode, MouseButton};
+use winit::keyboard::KeyCode as W;
+
+/// 물리 키를 엔진 키로. 엔진에 없는 키는 `Unknown`.
+pub(crate) fn key_code(code: W) -> KeyCode {
+    match code {
+        W::KeyA => KeyCode::A,
+        W::KeyB => KeyCode::B,
+        W::KeyC => KeyCode::C,
+        W::KeyD => KeyCode::D,
+        W::KeyE => KeyCode::E,
+        W::KeyF => KeyCode::F,
+        W::KeyG => KeyCode::G,
+        W::KeyH => KeyCode::H,
+        W::KeyI => KeyCode::I,
+        W::KeyJ => KeyCode::J,
+        W::KeyK => KeyCode::K,
+        W::KeyL => KeyCode::L,
+        W::KeyM => KeyCode::M,
+        W::KeyN => KeyCode::N,
+        W::KeyO => KeyCode::O,
+        W::KeyP => KeyCode::P,
+        W::KeyQ => KeyCode::Q,
+        W::KeyR => KeyCode::R,
+        W::KeyS => KeyCode::S,
+        W::KeyT => KeyCode::T,
+        W::KeyU => KeyCode::U,
+        W::KeyV => KeyCode::V,
+        W::KeyW => KeyCode::W,
+        W::KeyX => KeyCode::X,
+        W::KeyY => KeyCode::Y,
+        W::KeyZ => KeyCode::Z,
+        W::Digit0 => KeyCode::Digit0,
+        W::Digit1 => KeyCode::Digit1,
+        W::Digit2 => KeyCode::Digit2,
+        W::Digit3 => KeyCode::Digit3,
+        W::Digit4 => KeyCode::Digit4,
+        W::Digit5 => KeyCode::Digit5,
+        W::Digit6 => KeyCode::Digit6,
+        W::Digit7 => KeyCode::Digit7,
+        W::Digit8 => KeyCode::Digit8,
+        W::Digit9 => KeyCode::Digit9,
+        W::ArrowUp => KeyCode::ArrowUp,
+        W::ArrowDown => KeyCode::ArrowDown,
+        W::ArrowLeft => KeyCode::ArrowLeft,
+        W::ArrowRight => KeyCode::ArrowRight,
+        W::Space => KeyCode::Space,
+        W::Enter | W::NumpadEnter => KeyCode::Enter,
+        W::Escape => KeyCode::Escape,
+        W::Tab => KeyCode::Tab,
+        W::Backspace => KeyCode::Backspace,
+        W::ShiftLeft => KeyCode::ShiftLeft,
+        W::ShiftRight => KeyCode::ShiftRight,
+        W::ControlLeft => KeyCode::ControlLeft,
+        W::ControlRight => KeyCode::ControlRight,
+        W::AltLeft => KeyCode::AltLeft,
+        W::AltRight => KeyCode::AltRight,
+        W::Backquote => KeyCode::Backquote,
+        W::F1 => KeyCode::F1,
+        W::F2 => KeyCode::F2,
+        W::F3 => KeyCode::F3,
+        W::F4 => KeyCode::F4,
+        W::F5 => KeyCode::F5,
+        W::F6 => KeyCode::F6,
+        W::F7 => KeyCode::F7,
+        W::F8 => KeyCode::F8,
+        W::F9 => KeyCode::F9,
+        W::F10 => KeyCode::F10,
+        W::F11 => KeyCode::F11,
+        W::F12 => KeyCode::F12,
+        _ => KeyCode::Unknown,
+    }
+}
+
+/// 마우스 버튼. 뒤로·앞으로 등 추가 버튼은 무시.
+pub(crate) fn mouse_button(button: winit::event::MouseButton) -> Option<MouseButton> {
+    match button {
+        winit::event::MouseButton::Left => Some(MouseButton::Left),
+        winit::event::MouseButton::Right => Some(MouseButton::Right),
+        winit::event::MouseButton::Middle => Some(MouseButton::Middle),
+        _ => None,
+    }
+}

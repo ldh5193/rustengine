@@ -401,12 +401,14 @@ dependencies = [
  "engine_command",
  "engine_diag",
  "engine_ecs",
+ "engine_input",
  "engine_platform",
  "engine_reflect",
  "engine_remote",
  "engine_render",
  "engine_scene",
  "engine_time",
+ "engine_transform",
  "engine_window",
  "tracing",
 ]
@@ -475,6 +477,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine_input"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_command",
+ "engine_ecs",
+ "engine_reflect",
+ "engine_scene",
+ "engine_time",
+ "glam",
+ "tracing",
+]
+
+[[package]]
 name = "engine_macros"
 version = "0.1.0"
 dependencies = [
@@ -499,6 +515,7 @@ name = "engine_reflect"
 version = "0.1.0"
 dependencies = [
  "engine_macros",
+ "glam",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -550,12 +567,24 @@ name = "engine_time"
 version = "0.1.0"
 
 [[package]]
+name = "engine_transform"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_ecs",
+ "engine_reflect",
+ "engine_scene",
+ "glam",
+]
+
+[[package]]
 name = "engine_window"
 version = "0.1.0"
 dependencies = [
  "engine_app",
  "engine_diag",
  "engine_ecs",
+ "engine_input",
  "tracing",
  "winit",
 ]
@@ -696,6 +725,12 @@ dependencies = [
  "log",
  "xml-rs",
 ]
+
+[[package]]
+name = "glam"
+version = "0.34.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 
 [[package]]
 name = "glow"

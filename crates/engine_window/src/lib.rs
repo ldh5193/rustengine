@@ -6,11 +6,14 @@
 
 use std::sync::Arc;
 
+mod keymap;
+
 use engine_app::{App, AppExit, Plugin};
 use engine_ecs::World;
+use engine_input::{InputEvent, InputQueue, Vec2};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::WindowEvent;
+use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
@@ -57,6 +60,14 @@ impl From<PhysicalSize<u32>> for WindowSize {
     }
 }
 
+/// 창 이벤트 훅: 게임 입력보다 먼저 이벤트를 받는다 (인스펙터 UI 등). `true`를 돌려주면
+/// 그 이벤트를 소비한 것으로 보고 게임 입력으로 넘기지 않는다 (UI 위에서 클릭해도 게임이 반응하지 않도록).
+pub type WindowEventHook = Box<dyn FnMut(&mut World, &Window, &WindowEvent) -> bool + Send + Sync>;
+
+/// 등록된 창 이벤트 훅 목록 리소스.
+#[derive(Default)]
+pub struct WindowEventHooks(pub Vec<WindowEventHook>);
+
 /// 창을 열고 winit 이벤트 루프로 게임 루프를 돌리는 플러그인.
 #[derive(Debug, Clone, Default)]
 pub struct WindowPlugin {
@@ -67,6 +78,9 @@ pub struct WindowPlugin {
 impl Plugin for WindowPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(self.settings.clone());
+        if !app.world().contains_resource::<WindowEventHooks>() {
+            app.insert_resource(WindowEventHooks::default());
+        }
         app.set_runner(run_windowed);
     }
 }
@@ -80,6 +94,65 @@ struct WindowRunner {
 impl WindowRunner {
     fn world(&mut self) -> &mut World {
         self.app.world_mut()
+    }
+}
+
+impl WindowRunner {
+    /// 훅을 돌린다. 하나라도 소비하면 `true`.
+    fn run_hooks(&mut self, event: &WindowEvent) -> bool {
+        let Some(window) = self.window.clone() else {
+            return false;
+        };
+        let Some(mut hooks) = self.world().remove_resource::<WindowEventHooks>() else {
+            return false;
+        };
+        let mut consumed = false;
+        for hook in &mut hooks.0 {
+            consumed |= hook(self.world(), &window, event);
+        }
+        self.world().insert_resource(hooks);
+        consumed
+    }
+
+    /// 입력 이벤트를 엔진 입력 큐로 (명령의 합성 입력과 같은 큐).
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "커서 좌표·휠 픽셀(f64)은 f32로 충분하다"
+    )]
+    fn forward_input(&mut self, event: &WindowEvent) {
+        let input = match event {
+            WindowEvent::KeyboardInput { event, .. } => {
+                let winit::keyboard::PhysicalKey::Code(code) = event.physical_key else {
+                    return;
+                };
+                InputEvent::Key {
+                    key: keymap::key_code(code),
+                    pressed: event.state == ElementState::Pressed,
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let Some(button) = keymap::mouse_button(*button) else {
+                    return;
+                };
+                InputEvent::MouseButton {
+                    button,
+                    pressed: *state == ElementState::Pressed,
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                InputEvent::MouseMoved(Some(Vec2::new(position.x as f32, position.y as f32)))
+            }
+            WindowEvent::CursorLeft { .. } => InputEvent::MouseMoved(None),
+            WindowEvent::MouseWheel { delta, .. } => InputEvent::Wheel(match delta {
+                MouseScrollDelta::LineDelta(_, y) => *y,
+                MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
+            }),
+            WindowEvent::Focused(false) => InputEvent::FocusLost,
+            _ => return,
+        };
+        if let Some(queue) = self.world().resource::<InputQueue>() {
+            queue.push(input);
+        }
     }
 }
 
@@ -121,6 +194,10 @@ impl ApplicationHandler for WindowRunner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if self.run_hooks(&event) {
+            return;
+        }
+        self.forward_input(&event);
         match event {
             WindowEvent::CloseRequested => {
                 tracing::info!("창 닫기 요청");

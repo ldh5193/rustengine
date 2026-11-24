@@ -17,6 +17,7 @@ engine = { path = "crates/engine", default-features = false }
 engine_app = { path = "crates/engine_app" }
 engine_command = { path = "crates/engine_command" }
 engine_diag = { path = "crates/engine_diag" }
+engine_input = { path = "crates/engine_input" }
 engine_ecs = { path = "crates/engine_ecs" }
 engine_macros = { path = "crates/engine_macros" }
 engine_platform = { path = "crates/engine_platform" }
@@ -25,9 +26,11 @@ engine_remote = { path = "crates/engine_remote" }
 engine_render = { path = "crates/engine_render" }
 engine_scene = { path = "crates/engine_scene" }
 engine_time = { path = "crates/engine_time" }
+engine_transform = { path = "crates/engine_transform" }
 engine_window = { path = "crates/engine_window" }
 
 anyhow = "1"
+glam = "0.34"
 pollster = "1"
 proc-macro2 = { version = "1", default-features = false, features = ["proc-macro"] }
 quote = { version = "1", default-features = false, features = ["proc-macro"] }

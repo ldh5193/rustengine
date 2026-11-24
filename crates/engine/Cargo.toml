@@ -11,12 +11,14 @@ engine_app.workspace = true
 engine_command.workspace = true
 engine_diag.workspace = true
 engine_ecs.workspace = true
+engine_input.workspace = true
 engine_platform.workspace = true
 engine_reflect.workspace = true
 engine_remote = { workspace = true, optional = true }
 engine_scene.workspace = true
 engine_render = { workspace = true, optional = true }
 engine_time.workspace = true
+engine_transform.workspace = true
 engine_window = { workspace = true, optional = true }
 tracing.workspace = true
 
