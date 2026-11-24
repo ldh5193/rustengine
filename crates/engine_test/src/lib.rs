@@ -15,11 +15,15 @@
 //! - 엔티티는 이름·씬 키·ID로 찾는다 (AI가 MCP로 쓰는 것과 같은 규칙)
 //! - 전역 로깅·크래시 핸들러는 설치하지 않는다 (테스트 프레임워크가 패닉을 다룬다)
 
+mod port;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use engine::command::{CommandError, CommandRegistry, Source};
 use engine::prelude::*;
+
+pub use port::{Mismatch, PortReport, port_difftest};
 
 /// 헤드리스 테스트용 앱.
 pub struct TestApp {

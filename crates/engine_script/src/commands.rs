@@ -140,3 +140,56 @@ impl Command for ScriptTypes {
         Ok(json!({ "path": path, "components": count }))
     }
 }
+
+/// Luau 비헤이비어 스크립트를 Rust로 승격하기 위한 골격을 만든다: 상태 컴포넌트(`self.x` → 필드), 쓰는·읽는 컴포넌트로 만든
+/// `Query`, 등록 줄, Luau 원본(주석). 본문은 사람·AI가 옮기고, 같은 동작인지는 `engine_test::port_difftest`로 확인한다.
+#[derive(Reflect, Default)]
+pub struct PortSkeleton {
+    /// 스크립트 경로 (예: scripts/chaser.luau)
+    script: String,
+    /// 생성한 코드를 쓸 파일 (없으면 결과에만)
+    out: Option<String>,
+}
+
+impl Command for PortSkeleton {
+    const NAME: &'static str = "port.skeleton";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let source = ctx
+            .world
+            .resource_mut::<engine_asset::AssetServer>()
+            .and_then(|server| {
+                let id = server.resolve(&engine_asset::AssetRef::path(self.script.as_str()))?;
+                server.read_text(id).ok()
+            })
+            .ok_or_else(|| {
+                CommandError::new(
+                    codes::INVALID_ARGS,
+                    format!("스크립트를 읽을 수 없습니다: {}", self.script),
+                )
+                .hint("assets 폴더 기준 경로 (예: scripts/chaser.luau). 목록은 script.list")
+            })?;
+        let registry = ctx
+            .world
+            .resource::<engine_scene::TypeRegistry>()
+            .ok_or_else(|| CommandError::new(codes::INTERNAL, "TypeRegistry가 없습니다"))?;
+        let skeleton = crate::port::skeleton(&self.script, &source, registry);
+        if let Some(out) = &self.out {
+            engine_platform::fs::write_output_file(
+                std::path::Path::new(out),
+                skeleton.rust.as_bytes(),
+            )
+            .map_err(|e| CommandError::new(codes::IO, format!("{out}: {e}")))?;
+        }
+        Ok(json!({
+            "script": self.script,
+            "writes": skeleton.writes,
+            "reads": skeleton.reads,
+            "state": skeleton.state,
+            "notes": skeleton.notes,
+            "out": self.out,
+            "rust": skeleton.rust,
+        }))
+    }
+}

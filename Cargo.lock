@@ -880,6 +880,7 @@ dependencies = [
  "engine_app",
  "engine_command",
  "engine_ecs",
+ "engine_platform",
  "engine_reflect",
  "engine_scene",
  "engine_time",
@@ -2963,6 +2964,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dcf32d66269b5fbb8558334e8d22b657b2f7af0dd2ef56c231541099a862e464"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "swarm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine",
+ "engine_test",
 ]
 
 [[package]]

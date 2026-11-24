@@ -296,3 +296,67 @@ fn conversion_round_trips_through_template() {
     let back = crate::convert::from_lua(&lua_value, &template, "").unwrap();
     assert_eq!(back, template);
 }
+
+#[test]
+fn wait_and_task_spawn_follow_game_time() {
+    let (mut app, thing, _) = app_with(
+        r"
+        local M = {}
+        function M.on_start(self)
+            self.Transform.translation.x = 1
+            wait(0.5)
+            self.Transform.translation.x = 2
+            task.spawn(function()
+                wait(0.25)
+                self.Transform.translation.y = 9
+            end)
+            wait(0.5)
+            self.Transform.translation.x = 3
+        end
+        return M
+        ",
+    );
+    for _ in 0..10 {
+        app.update();
+    }
+    assert!((x(&app, thing) - 1.0).abs() < 1e-9, "wait 중에는 멈춰 있다");
+    for _ in 0..30 {
+        app.update();
+    }
+    assert!((x(&app, thing) - 2.0).abs() < 1e-9, "0.5초 뒤 이어서 실행");
+    assert!(
+        app.world()
+            .get::<Transform>(thing)
+            .unwrap()
+            .translation
+            .y
+            .abs()
+            < 1e-9
+    );
+    for _ in 0..40 {
+        app.update();
+    }
+    let t = app.world().get::<Transform>(thing).unwrap();
+    assert!((t.translation.x - 3.0).abs() < 1e-9);
+    assert!(
+        (t.translation.y - 9.0).abs() < 1e-9,
+        "task.spawn도 기다렸다 실행"
+    );
+}
+
+#[test]
+fn wait_outside_coroutine_is_a_clear_error() {
+    let (mut app, _, _) = app_with(
+        r"
+        local M = {}
+        function M.on_update(self, dt)
+            wait(1)
+        end
+        return M
+        ",
+    );
+    app.update();
+    let list = command(&mut app, "script.list", json!({}));
+    let error = list["scripts"][0]["error"].as_str().unwrap_or_default();
+    assert!(error.contains("on_start나 task.spawn"), "{list}");
+}

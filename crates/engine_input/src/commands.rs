@@ -36,13 +36,13 @@ fn push_press(
     let queue = queue(ctx)?;
     match mode {
         PressMode::Tap => {
-            queue.push(pressed);
+            queue.push_synthetic(pressed);
             if let Some(pending) = ctx.world.resource_mut::<PendingRelease>() {
                 pending.requested.push(released);
             }
         }
-        PressMode::Press => queue.push(pressed),
-        PressMode::Release => queue.push(released),
+        PressMode::Press => queue.push_synthetic(pressed),
+        PressMode::Release => queue.push_synthetic(released),
     }
     Ok(())
 }
@@ -104,10 +104,10 @@ impl Command for InputMouse {
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let queue = queue(ctx)?;
         if let (Some(x), Some(y)) = (self.x, self.y) {
-            queue.push(InputEvent::MouseMoved(Some(Vec2::new(x, y))));
+            queue.push_synthetic(InputEvent::MouseMoved(Some(Vec2::new(x, y))));
         }
         if let Some(wheel) = self.wheel {
-            queue.push(InputEvent::Wheel(wheel));
+            queue.push_synthetic(InputEvent::Wheel(wheel));
         }
         if let Some(button) = self.button {
             push_press(

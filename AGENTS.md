@@ -34,7 +34,9 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | Tracy 실시간 타임라인 | `cargo run -p hello --features tracy` (Tracy 뷰어를 먼저 띄움) |
 | 원격 제어로 실행 | `cargo run -p scene_demo -- --headless --remote 0` (주소는 `.engine/remote.json`) |
 | MCP 브리지 (AI 에이전트용) | `.mcp.json`에 등록됨 → Claude Code가 `cargo run -q -p engine_mcp`로 띄운다 |
-| 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` |
+| 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` (창 모드 판은 실제 입력·프레임 시간까지 재생. `--remote 0`을 붙이면 끝에서 멈춰 조사) |
+| M6 게임 | `cargo run -p swarm` (WASD 이동, 방향키 사격, R 재시작). 일부러 남긴 버그: 같은 프레임 두 발 → 이중 처치 |
+| 스크립트 → Rust 승격 | `port_skeleton {"script": "scripts/chaser.luau"}` → 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 (`cargo test -p swarm chaser_port`) |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
 | 창 없이 GPU로 그리기 (스크린숏) | `cargo run -p dodge -- --headless --offscreen --remote 0` → `render.screenshot` |
@@ -54,7 +56,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 6. 실패하면 `code`(예: `ENTITY_NOT_FOUND`)와 `hint`를 읽는다.
 7. 직접 붙을 때: TCP `127.0.0.1:<port>`에 한 줄에 JSON-RPC 2.0 메시지 하나.
 8. 화면 확인: `render_screenshot` → PNG 경로 (UI는 찍히지 않음). 위치 짚기: `debug_draw`. 사람에게 보여 주기: `devtools_select`.
-9. 입력: `input_key {"key": "Space"}`(한 프레임 누름), `{"mode": "Press"}`/`"Release"`로 누른 채 유지. 실제 키보드와 같은 경로라 저널에 남는다.
+9. 입력: `input_key {"key": "Space"}`(한 프레임 누름), `{"mode": "Press"}`/`"Release"`로 누른 채 유지. 실제 키보드와 같은 경로라 게임은 구분하지 못한다. 둘 다 저널에 남는다 (명령 / `input` 줄).
 
 ## 실행 결과 읽기
 
@@ -67,14 +69,14 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 씬 파일 | `assets/**/*.scene.ron` | RON. 엔티티 키 → (parent, components). 기본값과 같은 필드는 생략 |
 | 에셋 참조 (씬 안) | `image: (uid: "img_91be04d2", path: "images/ship.png")` | UID로 먼저 찾고 없으면 경로. 손으로 쓸 때는 `(path: "...")`만 적어도 된다 |
 | `.meta` | 소스 옆 `ship.png.meta` | `uid`, `importer`, `settings: (srgb, filter: Nearest/Linear)`. 엔진이 처음 볼 때 만든다 — **git에 함께 커밋**, 파일을 옮길 때 같이 옮긴다 |
-| Luau 스크립트 | `assets/scripts/*.luau` (+ `.meta`, UID `scr_`) | 모듈 표를 돌려준다: `on_start(self)`, `on_update(self, dt)`. 씬: `"Script": (source: (path: "scripts/coin.luau"))`. 저장하면 리로드 (엔티티별 `self.x` 상태 유지) |
+| Luau 스크립트 | `assets/scripts/*.luau` (+ `.meta`, UID `scr_`) | 모듈 표를 돌려준다: `on_start(self)`(안에서 `wait(초)`), `on_update(self, dt)`. `task.spawn(fn)`, `math.random`은 엔진 시드. 씬: `"Script": (source: (path: "scripts/coin.luau"))`. 저장하면 리로드 (엔티티별 `self.x` 상태 유지) |
 | Luau 타입 정의 | `.engine/engine.d.luau` (`--export-schema`와 함께, 또는 `script.types`) | luau-lsp 정의 파일: `type Transform = {..}`, `type Entity`, `declare world/input/time/log` |
 | 라이브 스냅샷 | `.engine/live/snapshot.scene.ron` (+ `.meta.json`: 프레임·일시정지·컴포넌트 필드) | `live.snapshot`이 쓰고 `--restore`가 읽는다. 복원 결과·바뀐 필드는 `live.status` |
 | 임포트 캐시 | `.cache/imported/<uid>.rgba` (git 제외) | 지워도 다시 만들어진다 |
 | 스키마 | `.engine/schema.json` (생성물, git 제외) | 컴포넌트 이름 → 타입 키·기본값, 타입 키 → 필드·변형 |
 | rengine 종료 코드 | 프로세스 | 0 문제·차이 없음, 1 문제·차이 있음, 2 사용법·입출력 오류 |
 | 원격 서버 주소 | `.engine/remote.json` (`--remote-info`로 변경) | `port`, `pid`, `protocol` |
-| 명령 저널 | `saved/journal/run-<유닉스ms>-<pid>.jsonl` | 첫 줄 머리말, 이후 `frame`, `method`, `params` (상태를 바꾼 명령만) |
+| 명령 저널 | `saved/journal/run-<유닉스ms>-<pid>.jsonl` | 첫 줄 머리말 `{"journal":2,"seed":N,"clock":"real"}`, 이후 명령 줄(`frame`, `method`, `params` — 상태를 바꾼 명령만), 창 모드는 프레임 줄(`{"frame":N,"dt":µs}`, `{"frame":N,"input":[{"key":"W","down":true}]}`) |
 | 프로파일 캡처 | `saved/profiles/capture-<유닉스ms>.json` (`profile.capture`) | Chrome Trace JSON → <https://ui.perfetto.dev>에서 열기 |
 
 헤드리스 모드는 프레임마다 고정 1/60초씩 진행한다. 같은 인자로 실행하면 같은 프레임에 같은 로그가 나온다.
@@ -104,7 +106,7 @@ crates/
   engine_reflect    Reflect 트레이트, Value 트리, RON 읽기·쓰기 (직접 구현)
   engine_macros     #[derive(Component, Reflect)]
   engine_scene      TypeRegistry, 씬 저장·로드, 스키마 내보내기·검증
-  engine_test       TestApp: 헤드리스 게임 시나리오 테스트 도구
+  engine_test       TestApp: 헤드리스 게임 시나리오 테스트 도구, port_difftest (Luau ↔ Rust 승격 동등성)
 tools/engine_cli    rengine (엔진 없이 씬 검사·조회·비교, `rengine live` 라이브 코딩 감독자)
 tools/engine_mcp    MCP 서버 ↔ 원격 제어 브리지 (명령 하나 = MCP 도구 하나)
 examples/hello      M0 예제 (창 + 렌더)
@@ -112,6 +114,7 @@ examples/server     창·렌더 기능 없이 빌드하는 예제
 examples/scene_demo 텍스트 씬 로드 → 시뮬레이션 → 저장
 examples/ecs_bench  ECS 성능 측정
 examples/dodge      M3 데모 게임 (스프라이트·입력·계층·개발 도구, 일부러 심은 버그: 보이지 않는 Ghost)
+examples/swarm      M6 첫 게임 (Rust + Luau, wait() 웨이브, chaser.luau → Rust 승격, 일부러 남긴 버그: 이중 처치)
 assets/             텍스트 에셋 (씬, 이미지). 스키마는 게임마다 다르므로 씬은 그 게임의 스키마로 검사한다
 xtask               cargo xtask (검사 도구)
 docs/               설계, 코딩 표준, 커리큘럼
@@ -120,7 +123,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M5 완료 (Luau 스크립팅·리로드, 라이브 코딩 2단 `rengine live` + 1단 dx 핫패치). 웹(wasm) Luau 스파이크 완료 (`docs/spikes/luau.md`). 다음은 M6: 첫 2D 게임 + 스크립트 승격. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M6 완료 (첫 게임 swarm, 버그 재현용 세션 녹화·재생, Luau `wait()`, 스크립트 승격 `port.skeleton`/`port_difftest`). 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M7: 멀티플레이 (사전 조사부터). 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

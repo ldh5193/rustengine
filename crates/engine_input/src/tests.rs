@@ -118,3 +118,93 @@ fn unknown_key_name_is_rejected_with_hint() {
     assert_eq!(err.code, "INVALID_ARGS");
     assert!(err.message.contains("Spacebar"), "{err}");
 }
+
+#[derive(Default)]
+struct Walker(f64);
+
+fn walk(time: Res<Time>, keys: Res<Keys>, mut walker: ResMut<Walker>) {
+    if keys.pressed(KeyCode::D) {
+        walker.0 += f64::from(time.delta_secs());
+    }
+}
+
+fn session_app(args: AppArgs, clock: ClockMode) -> App {
+    let mut app = App::new();
+    app.insert_resource(args)
+        .insert_resource(Walker::default())
+        .set_clock(clock)
+        .add_plugins(ScenePlugin)
+        .add_plugins(CommandPlugin)
+        .add_plugins(InputPlugin)
+        .add_systems(Stage::Update, walk);
+    app
+}
+
+/// 창 모드처럼 실제 시계 + 장치 입력으로 돈 세션을 저널로 녹화 → 헤드리스(고정 시계)로 재생하면 같은 결과.
+#[test]
+fn real_session_replays_bit_for_bit() {
+    let dir = std::env::temp_dir().join(format!("rustengine-input-session-{}", std::process::id()));
+    let args = AppArgs {
+        journal_dir: dir.clone(),
+        ..AppArgs::default()
+    };
+    let mut live = session_app(args.clone(), ClockMode::Real);
+    let device = live.world().resource::<InputQueue>().unwrap().clone();
+    for frame in 1..=40u64 {
+        match frame {
+            5 => device.push(InputEvent::Key {
+                key: KeyCode::D,
+                pressed: true,
+            }),
+            25 => device.push(InputEvent::Key {
+                key: KeyCode::D,
+                pressed: false,
+            }),
+            _ => {}
+        }
+        // 프레임 간격이 들쭉날쭉한 실제 실행
+        std::thread::sleep(std::time::Duration::from_micros(500 + (frame % 7) * 900));
+        live.update();
+    }
+    let walked = live.world().resource::<Walker>().unwrap().0;
+    let journal = live
+        .world()
+        .resource::<engine_command::Journal>()
+        .unwrap()
+        .path()
+        .unwrap()
+        .to_path_buf();
+    assert!(walked > 0.0);
+
+    let mut replay = session_app(
+        AppArgs {
+            replay: Some(journal.clone()),
+            ..args
+        },
+        ClockMode::Fixed(Time::DEFAULT_FIXED_STEP),
+    );
+    // 재생 중에 들어온 실제 입력은 버린다
+    let stray = replay.world().resource::<InputQueue>().unwrap().clone();
+    for frame in 1..=40u64 {
+        if frame == 10 {
+            stray.push(InputEvent::Key {
+                key: KeyCode::D,
+                pressed: false,
+            });
+        }
+        replay.update();
+    }
+    let replayed = replay.world().resource::<Walker>().unwrap().0;
+    assert_eq!(
+        walked.to_bits(),
+        replayed.to_bits(),
+        "{walked} vs {replayed} ({})",
+        journal.display()
+    );
+    let text = engine_platform::fs::read_text(&journal).unwrap();
+    assert!(text.contains(r#""clock":"real""#), "{text}");
+    assert!(
+        text.contains(r#"{"frame":5,"input":[{"down":true,"key":"D"}]}"#),
+        "{text}"
+    );
+}

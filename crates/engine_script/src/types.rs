@@ -158,7 +158,13 @@ pub fn definitions(registry: &TypeRegistry) -> String {
          declare log: {\n\
          \tinfo: (...any) -> (),\n\
          \twarn: (...any) -> (),\n\
-         \terror: (...any) -> (),\n}\n",
+         \terror: (...any) -> (),\n}\n\n\
+         --- 게임 시간으로 기다린다 (on_start·task.spawn 안에서만)\n\
+         declare function wait(seconds: number?): ()\n\n\
+         declare task: {\n\
+         \t--- 함수를 코루틴으로 실행 (안에서 wait 가능, 엔티티가 지워지면 끝남)\n\
+         \tspawn: (fn: (...any) -> (), ...any) -> (),\n\
+         \twait: (seconds: number?) -> (),\n}\n",
     );
     out
 }

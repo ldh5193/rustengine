@@ -7,8 +7,8 @@
 //!  (AI·저널 재생)
 //! ```
 //!
-//! 실제 입력과 합성 입력(`input.key` 명령)이 **같은 큐, 같은 처리 시점**을 거친다. 게임 코드는 둘을 구분하지 못하고,
-//! 합성 입력은 저널에 기록되어 재생된다 (설계 §5.3 "실제 입력과 같은 파이프라인").
+//! 실제 입력과 합성 입력(`input.key` 명령)이 **같은 큐, 같은 처리 시점**을 거친다. 게임 코드는 둘을 구분하지 못한다.
+//! 둘 다 저널에 남아 `--replay`로 같은 프레임에 다시 들어간다 (합성 입력은 명령으로, 실제 입력은 `input` 줄로 — `record.rs`).
 //!
 //! ```ignore
 //! app.insert_resource(ActionMap::default()
@@ -30,14 +30,16 @@
 
 mod commands;
 mod keys;
+mod record;
 
 use std::collections::{BTreeMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use engine_app::{App, Plugin, Stage};
-use engine_command::CommandAppExt;
-use engine_ecs::{Res, ResMut};
+use engine_command::{CommandAppExt, Journal, Json, Replay};
+use engine_ecs::{Res, ResMut, World};
+use engine_time::Time;
 pub use glam::Vec2;
 
 pub use commands::{InputKey, InputMouse, InputState};
@@ -155,18 +157,36 @@ pub enum InputEvent {
 
 /// 입력 이벤트 큐 리소스. 창과 명령이 넣고, `First`에서 상태에 반영된다. 다른 스레드에서도 넣을 수 있다.
 #[derive(Debug, Clone, Default)]
-pub struct InputQueue(Arc<Mutex<Vec<InputEvent>>>);
+pub struct InputQueue(Arc<Mutex<Vec<(InputEvent, Origin)>>>);
+
+/// 이벤트가 어디서 왔는지 (녹화 여부를 가른다).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// 창 (실제 장치) — 저널에 `input` 줄로 녹화
+    Device,
+    /// 명령 (`input.key` 등) — 명령이 이미 저널에 있다
+    Command,
+}
 
 impl InputQueue {
-    /// 이벤트를 넣는다.
+    /// 실제 장치(창)에서 온 이벤트를 넣는다. 저널에 녹화된다.
     pub fn push(&self, event: InputEvent) {
+        self.push_from(event, Origin::Device);
+    }
+
+    /// 합성 입력(명령)을 넣는다. 명령 자체가 저널에 남으므로 녹화하지 않는다.
+    pub(crate) fn push_synthetic(&self, event: InputEvent) {
+        self.push_from(event, Origin::Command);
+    }
+
+    fn push_from(&self, event: InputEvent, origin: Origin) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(event);
+            .push((event, origin));
     }
 
-    fn drain_into(&self, out: &mut Vec<InputEvent>) {
+    fn drain_into(&self, out: &mut Vec<(InputEvent, Origin)>) {
         out.append(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
@@ -286,7 +306,8 @@ impl Plugin for InputPlugin {
         if !app.world().contains_resource::<ActionMap>() {
             app.insert_resource(ActionMap::default());
         }
-        app.add_systems(Stage::First, update_input)
+        app.add_systems(Stage::First, collect_input)
+            .add_systems(Stage::First, update_input)
             .add_systems(Stage::First, update_actions)
             .register_command::<InputKey>()
             .register_command::<InputMouse>()
@@ -296,7 +317,7 @@ impl Plugin for InputPlugin {
 
 /// 프레임 사이 재사용 버퍼 (매 프레임 할당 금지).
 #[derive(Debug, Default)]
-struct Scratch(Vec<InputEvent>);
+struct Scratch(Vec<(InputEvent, Origin)>);
 
 fn apply(event: InputEvent, keys: &mut Keys, buttons: &mut MouseButtons, mouse: &mut Mouse) {
     match event {
@@ -327,10 +348,52 @@ fn apply(event: InputEvent, keys: &mut Keys, buttons: &mut MouseButtons, mouse: 
     }
 }
 
+/// `First` 맨 앞: 큐를 비워 이번 프레임 이벤트를 정한다.
+/// 녹화: 실제 장치 이벤트를 저널에 `input` 줄로. 재생: 실제 장치 이벤트는 버리고 녹화된 이벤트를 넣는다.
+fn collect_input(world: &mut World) {
+    let frame = world.resource::<Time>().map_or(0, Time::frame);
+    let (Some(queue), Some(mut scratch)) = (
+        world.resource::<InputQueue>().cloned(),
+        world.remove_resource::<Scratch>(),
+    ) else {
+        return;
+    };
+    let events = &mut scratch.0;
+    events.clear();
+    queue.drain_into(events);
+    if let Some(replay) = world
+        .resource_mut::<Replay>()
+        .filter(|r| frame <= r.last_frame())
+    {
+        let recorded = replay.take_data(frame, "input");
+        events.retain(|(_, origin)| *origin == Origin::Command);
+        // 원래 실행에서 창 이벤트는 프레임 사이에(명령보다 먼저) 들어왔다
+        let replayed = recorded
+            .as_ref()
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(record::from_json)
+            .map(|e| (e, Origin::Device));
+        let mut merged: Vec<(InputEvent, Origin)> = replayed.collect();
+        merged.append(events);
+        *events = merged;
+    } else if events.iter().any(|(_, o)| *o == Origin::Device)
+        && let Some(journal) = world.resource_mut::<Journal>()
+    {
+        let list: Vec<Json> = events
+            .iter()
+            .filter(|(_, o)| *o == Origin::Device)
+            .map(|(e, _)| record::to_json(*e))
+            .collect();
+        journal.record_data(frame, "input", &Json::Array(list));
+    }
+    world.insert_resource(scratch);
+}
+
 fn update_input(
-    queue: Res<InputQueue>,
     mut pending: ResMut<PendingRelease>,
-    mut scratch: ResMut<Scratch>,
+    scratch: Res<Scratch>,
     mut keys: ResMut<Keys>,
     mut buttons: ResMut<MouseButtons>,
     mut mouse: ResMut<Mouse>,
@@ -343,10 +406,7 @@ fn update_input(
     for event in pending.next.drain(..) {
         apply(event, &mut keys, &mut buttons, &mut mouse);
     }
-    let events = &mut scratch.0;
-    events.clear();
-    queue.drain_into(events);
-    for &event in events.iter() {
+    for &(event, _) in &scratch.0 {
         apply(event, &mut keys, &mut buttons, &mut mouse);
     }
     let PendingRelease { next, requested } = &mut *pending;

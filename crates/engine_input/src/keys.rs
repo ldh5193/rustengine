@@ -171,3 +171,31 @@ pub enum MouseButton {
     /// 가운데 (휠 클릭)
     Middle,
 }
+
+impl KeyCode {
+    /// 이름으로 찾는다 (`"Space"` → `Space`). 저널 재생용.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|k| k.name() == name)
+    }
+}
+
+impl MouseButton {
+    /// 이름 (`"Left"`).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Middle => "Middle",
+        }
+    }
+
+    /// 이름으로 찾는다.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Left, Self::Right, Self::Middle]
+            .into_iter()
+            .find(|b| b.name() == name)
+    }
+}

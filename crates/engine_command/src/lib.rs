@@ -40,9 +40,10 @@ mod queue;
 
 use std::collections::BTreeMap;
 
-use engine_app::{App, AppArgs, Plugin, Stage};
+use engine_app::{App, AppArgs, FrameClock, Plugin, Stage};
 use engine_ecs::{Entity, World};
 use engine_reflect::{Reflect, TypeInfo};
+use engine_time::Time;
 pub use serde_json::{Value as Json, json};
 
 /// JSON 객체.
@@ -291,15 +292,33 @@ impl Plugin for CommandPlugin {
             .resource::<AppArgs>()
             .cloned()
             .unwrap_or_default();
+        let mut journal = Journal::new(args.journal_dir.clone());
+        journal.set_header("seed", json!(args.seed));
+        journal.set_header("clock", json!(if args.headless { "fixed" } else { "real" }));
         app.insert_resource(CommandRegistry::with_builtins())
             .insert_resource(CommandQueue::default())
-            .insert_resource(Journal::new(args.journal_dir.clone()))
+            .insert_resource(journal)
             .add_systems(Stage::Commands, diag::finish_profile_capture)
-            .add_systems(Stage::Commands, queue::process_commands);
+            .add_systems(Stage::Commands, replay_frame_clock)
+            .add_systems(Stage::Commands, queue::process_commands)
+            .add_systems(Stage::First, record_frame_clock);
         if let Some(path) = &args.replay {
             match Replay::load(path) {
                 Ok(replay) => {
-                    tracing::info!(path = %path.display(), commands = replay.len(), "저널 재생 준비");
+                    tracing::info!(
+                        path = %path.display(),
+                        commands = replay.len(),
+                        until_frame = replay.last_frame(),
+                        "저널 재생 준비"
+                    );
+                    let recorded = replay.header("seed").and_then(Json::as_u64);
+                    if let Some(seed) = recorded.filter(|&s| s != args.seed) {
+                        tracing::warn!(
+                            recorded = seed,
+                            now = args.seed,
+                            "저널을 기록할 때와 시드가 다릅니다 — 같은 결과를 보려면 --seed {seed}"
+                        );
+                    }
                     app.insert_resource(replay);
                 }
                 Err(error) => {
@@ -307,6 +326,46 @@ impl Plugin for CommandPlugin {
                     engine_app::request_exit(app.world_mut(), engine_app::AppExit::Error(3));
                 }
             }
+        }
+    }
+}
+
+/// `First`: 실제 시계로 도는 실행(창 모드)은 매 프레임 경과 시간을 저널에 남긴다 (재생이 같은 시간 흐름을 쓰도록).
+fn record_frame_clock(
+    time: engine_ecs::Res<Time>,
+    clock: engine_ecs::Res<FrameClock>,
+    mut journal: engine_ecs::ResMut<Journal>,
+) {
+    if clock.real {
+        let micros = u64::try_from(clock.real_delta.as_micros()).unwrap_or(u64::MAX);
+        journal.record_delta(time.frame(), micros);
+    }
+}
+
+/// `Commands`: 재생 중이면 녹화된 경과 시간으로 이번 프레임을 진행한다. 마지막 프레임을 지나면 알린다
+/// (원격 제어 중이면 일시정지 → 버그가 난 그 순간의 월드를 조사할 수 있다).
+fn replay_frame_clock(world: &mut World) {
+    let frame = world.resource::<Time>().map_or(0, Time::frame);
+    let Some(replay) = world.resource_mut::<Replay>() else {
+        return;
+    };
+    let delta = replay.take_data(frame, "dt").and_then(|v| v.as_u64());
+    let ended = frame == replay.last_frame() + 1;
+    if let (Some(micros), Some(clock)) = (delta, world.resource_mut::<FrameClock>()) {
+        clock.replace_delta = Some(std::time::Duration::from_micros(micros));
+    }
+    if ended {
+        let remote = world
+            .resource::<AppArgs>()
+            .is_some_and(|a| a.remote.is_some());
+        tracing::info!(
+            target: "command",
+            last_frame = frame - 1,
+            "저널 재생 끝{}",
+            if remote { " — 일시정지 (원격 제어로 조사)" } else { "" }
+        );
+        if remote && let Some(time) = world.resource_mut::<Time>() {
+            time.set_paused(true);
         }
     }
 }

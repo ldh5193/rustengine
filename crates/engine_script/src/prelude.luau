@@ -5,6 +5,7 @@
 --   self.timer = 0                       -- 컴포넌트가 아닌 이름은 엔티티별 스크립트 상태
 --   world.find("Player"), world.spawn({...}), world.each("Coin")
 --   input.axis("left", "right"), time.elapsed(), log.info(...)
+--   wait(1.5) (on_start·task.spawn 안), task.spawn(function() ... end)
 --
 -- 동작: 컴포넌트를 처음 읽으면 Rust에서 테이블로 받아 이번 호출 동안 캐시하고, 호출이 끝나면(flush)
 -- 캐시한 컴포넌트를 모두 Rust에 다시 쓴다. 그래서 `self.Transform.scale.x = 2`처럼 중첩 필드를 고쳐도 반영된다.
@@ -92,13 +93,83 @@ local function discard()
 	table.clear(touched)
 end
 
+-- 코루틴 작업 (wait): 엔티티 ID -> { { co, wake } ... }. on_start와 task.spawn이 코루틴으로 돈다.
+local tasks = {}
+local current = nil -- 지금 실행 중인 엔티티 ID (task.spawn이 어느 엔티티에 붙일지)
+
+local function resume(id: number, co: thread, ...)
+	local ok, result = coroutine.resume(co, ...)
+	if not ok then
+		error(result, 0)
+	end
+	if coroutine.status(co) ~= "dead" then
+		local list = tasks[id]
+		if list == nil then
+			list = {}
+			tasks[id] = list
+		end
+		table.insert(list, { co = co, wake = api.elapsed() + (tonumber(result) or 0) })
+	end
+end
+
+--- Rust가 on_start 대신 부른다: 코루틴으로 실행해 그 안에서 wait()를 쓸 수 있게.
+local function start(id: number, fn, self)
+	current = id
+	resume(id, coroutine.create(fn), self)
+	current = nil
+end
+
+--- Rust가 매 프레임 on_update 전에 부른다: 깨어날 시간이 된 작업을 이어서 실행.
+local function tick(id: number)
+	local list = tasks[id]
+	if list == nil then
+		return
+	end
+	local now = api.elapsed()
+	tasks[id] = nil
+	current = id
+	for _, t in list do
+		if now >= t.wake then
+			resume(id, t.co)
+		else
+			local again = tasks[id]
+			if again == nil then
+				again = {}
+				tasks[id] = again
+			end
+			table.insert(again, t)
+		end
+	end
+	current = nil
+end
+
 local function forget(id: number)
 	local p = proxies[id]
 	if p ~= nil then
 		info[p] = nil
 		proxies[id] = nil
 	end
+	tasks[id] = nil
 end
+
+--- 게임 시간으로 `seconds`초 기다린다 (일시정지 중에는 흐르지 않음). on_start·task.spawn 안에서만.
+function wait(seconds: number?)
+	if not coroutine.isyieldable() then
+		error("wait()는 on_start나 task.spawn 함수 안에서만 쓸 수 있습니다 (on_update는 매 프레임 끝까지 실행)", 2)
+	end
+	coroutine.yield(seconds or 0)
+end
+
+task = {
+	--- 함수를 코루틴으로 바로 실행한다 (안에서 wait 가능). 지금 스크립트의 엔티티에 붙고, 엔티티가 지워지면 같이 끝난다.
+	spawn = function(fn, ...)
+		if current == nil then
+			error("task.spawn은 스크립트 콜백 안에서만 쓸 수 있습니다", 2)
+		end
+		resume(current, coroutine.create(fn), ...)
+	end,
+	wait = wait,
+}
 
 local function text(...)
 	local parts = table.pack(...)
@@ -161,8 +232,34 @@ log = {
 	end,
 }
 
+-- math.random은 엔진 시드의 난수로 바꾼다 (Luau 기본은 실행마다 달라 재생·동등성 검사가 깨진다).
+-- 모양은 Lua와 같다: random() → [0, 1), random(n) → 1..n 정수, random(m, n) → m..n 정수
+math.random = function(m: number?, n: number?): number
+	local r = api.random()
+	if m == nil then
+		return r
+	end
+	local low, high = if n == nil then 1 else m, if n == nil then m else n
+	return low + math.floor(r * (high - low + 1))
+end
+
 print = function(...)
 	api.log("info", text(...))
 end
 
-return { proxy = proxy, flush = flush, discard = discard, forget = forget }
+--- Rust가 on_update를 부를 때 (task.spawn이 엔티티를 알 수 있게).
+local function update(id: number, fn, self, dt: number)
+	current = id
+	fn(self, dt)
+	current = nil
+end
+
+return {
+	proxy = proxy,
+	flush = flush,
+	discard = discard,
+	forget = forget,
+	start = start,
+	tick = tick,
+	update = update,
+}

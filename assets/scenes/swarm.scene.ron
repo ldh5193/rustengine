@@ -1,0 +1,36 @@
+// M6 게임 "swarm": 경기장 가운데 플레이어, 웨이브 진행자(director.luau)가 가장자리에서 적을 내보낸다.
+// 위치 단위 = 월드 단위 (카메라 zoom 2 → 1단위가 화면 2픽셀). 경기장은 x ±300, y ±165.
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera2d": (zoom: 2.0),
+                "Name": ("Camera"),
+                "Transform": (),
+            },
+        ),
+        "player": (
+            components: {
+                "Name": ("Player"),
+                "Player": (),
+                "Sprite": (image: (uid: "img_1246db78", path: "images/ship.png"), size: (x: 16.0, y: 16.0)),
+                "Transform": (translation: (x: 0.0, y: 0.0, z: 2.0)),
+            },
+        ),
+        "director": (
+            components: {
+                "Name": ("Director"),
+                "Script": (source: (uid: "scr_2b0b7e64", path: "scripts/director.luau")),
+                "Wave": (),
+            },
+        ),
+        "arena": (
+            components: {
+                "Name": ("Arena"),
+                "Sprite": (color: (r: 0.012, g: 0.014, b: 0.028, a: 1.0), size: (x: 612.0, y: 342.0)),
+                "Transform": (translation: (z: -1.0)),
+            },
+        ),
+    },
+)

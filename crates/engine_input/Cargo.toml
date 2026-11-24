@@ -11,12 +11,13 @@ engine_app.workspace = true
 engine_command.workspace = true
 engine_ecs.workspace = true
 engine_reflect.workspace = true
+engine_time.workspace = true
 glam.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+engine_platform.workspace = true
 engine_scene.workspace = true
-engine_time.workspace = true
 
 [lints]
 workspace = true

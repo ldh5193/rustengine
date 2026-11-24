@@ -710,7 +710,7 @@ rustengine/
 | **M3** 2D 렌더 + 사람용 도구 ✅ | **시스템 매개변수(`Query`/`Res` 인자, v0.7에서 이동)**, Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
 | M4 ✅ | 에셋 시스템: UID, `.meta` 사이드카, 임포트 캐시, 핫 리로드, `rengine asset mv`, `TestApp` 시나리오 테스트 | 텍스처 이름을 바꿔도 씬 참조가 유지됨 |
 | M5 ✅ | (사전: Luau wasm 스파이크 — **완료**, wasm32-unknown-unknown + wasm-bindgen에서 동작, `docs/spikes/luau.md`) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
-| M6 | **첫 2D 게임** + 명령 기록 재생으로 버그 재현 + `port.skeleton`/`port.difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 |
+| M6 ✅ | **첫 2D 게임**(`examples/swarm`) + 명령 기록 재생으로 버그 재현(창 모드 실제 입력·프레임 시간도 저널에 녹화) + Luau `wait()` + `port.skeleton`/`port_difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 → `docs/notes/M6-gaps.md` |
 | **M7** 멀티플레이 | (사전 조사) `engine_net`: 복제, NetId, net_event, 클라이언트 예측, 데디케이티드 서버, `net.*` 명령, 지연·손실 시뮬레이션 | M6 게임을 2인 플레이로. 서버 + 클라이언트 2개를 헤드리스로 띄운 자동 테스트 통과 |
 | M8 | 3D 렌더러: 메시, PBR, glTF, `render.graph` | |
 | M9 | 도메인 그래프 인프라 + 첫 그래프(상태 머신 또는 비헤이비어 트리), egui-snarl 뷰 | RON 그래프 diff·`graph check` 동작 |

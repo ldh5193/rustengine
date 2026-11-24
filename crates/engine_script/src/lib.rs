@@ -21,10 +21,12 @@
 //! |---|---|---|
 //! | 바인딩 | 수작업 없음 — 씬에 등록된 컴포넌트(리플렉션)가 곧 스크립트 API | `UPROPERTY(BlueprintReadWrite)` 자동화 |
 //! | 실행 | `Update` 스테이지, 엔티티마다 `on_start`(처음 한 번)·`on_update(self, dt)` | 액터 `BeginPlay`·`Tick` |
+//! | 기다리기 | `on_start`·`task.spawn` 안에서 `wait(초)` — 게임 시간 기준, 일시정지 중엔 멈춤 | `Delay` 노드·타이머 |
 //! | 리로드 | 파일을 저장하면 다음 프레임에 새 코드. **엔티티별 상태(`self.x`)는 유지** | 블루프린트 컴파일 (PIE 유지) |
 //! | 오류 | 그 스크립트만 멈추고 로그 (`파일:줄`). 고쳐서 저장하면 다시 돈다. 게임은 계속 | 블루프린트 런타임 에러 |
 //! | 무한 루프 | 한 번 호출이 0.25초를 넘으면 중단 | 블루프린트 무한 루프 감지 |
 //! | 샌드박스 | 파일·OS 접근 없음, 전역 표는 읽기 전용, 스크립트마다 별도 전역 | — |
+//! | 승격 | `port.skeleton`으로 Rust 골격 → 본문 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 | 블루프린트 → C++ |
 //! | 타입 | `script.types`가 `.d.luau`(luau-lsp 정의 파일) 생성 → 에디터 자동완성·`--!strict` 검사 | 블루프린트 핀 타입 |
 //!
 //! Luau ↔ Rust 경계 비용(측정, Windows x64 릴리스): Luau→Rust 함수 호출 ≈ 43ns, Rust→Luau ≈ 63ns.
@@ -32,6 +34,7 @@
 
 mod commands;
 pub mod convert;
+pub mod port;
 pub mod types;
 
 use std::cell::RefCell;
@@ -50,7 +53,8 @@ use engine_scene::{SceneAppExt, TypeRegistry};
 use engine_time::Time;
 use mlua::{Function, Lua, Table, Value as LuaValue, VmState};
 
-pub use commands::{ScriptCheck, ScriptEval, ScriptList, ScriptReload, ScriptTypes};
+pub use commands::{PortSkeleton, ScriptCheck, ScriptEval, ScriptList, ScriptReload, ScriptTypes};
+pub use port::{ScriptAppExt, ScriptPorts};
 
 use crate::convert::{from_lua, to_lua};
 
@@ -97,6 +101,9 @@ struct Vm {
     flush: Function,
     discard: Function,
     forget: Function,
+    start: Function,
+    tick: Function,
+    update: Function,
     deadline: Arc<AtomicU64>,
     epoch: Instant,
 }
@@ -171,6 +178,9 @@ impl Vm {
             flush: internals.get("flush")?,
             discard: internals.get("discard")?,
             forget: internals.get("forget")?,
+            start: internals.get("start")?,
+            tick: internals.get("tick")?,
+            update: internals.get("update")?,
             lua,
             api,
             deadline,
@@ -388,6 +398,16 @@ impl Vm {
                 })?,
             )?;
             api.raw_set(
+                "random",
+                scope.create_function(move |_, ()| {
+                    // 엔진 시드(`--seed`)의 난수 — 저널 재생·동등성 검사에서 같은 값이 나온다
+                    #[expect(clippy::cast_precision_loss, reason = "53비트만 써서 [0, 1) 실수로")]
+                    Ok(w.borrow_mut()
+                        .resource_mut::<engine_app::Rng>()
+                        .map_or(0.0, |r| (r.next_u64() >> 11) as f64 / (1u64 << 53) as f64))
+                })?,
+            )?;
+            api.raw_set(
                 "log",
                 scope.create_function(move |_, (level, message): (String, String)| {
                     match level.as_str() {
@@ -580,12 +600,17 @@ fn call_module(
     let first = started.insert(entity);
     vm.arm();
     let result = (|| -> mlua::Result<()> {
-        let this: Table = vm.proxy.call(id_of(entity))?;
-        if first && let Some(start) = exports.get::<Option<Function>>("on_start")? {
-            start.call::<()>(this.clone())?;
+        let id = id_of(entity);
+        let this: Table = vm.proxy.call(id)?;
+        if first {
+            if let Some(start) = exports.get::<Option<Function>>("on_start")? {
+                vm.start.call::<()>((id, start, this.clone()))?;
+            }
+        } else {
+            vm.tick.call::<()>(id)?;
         }
         if let Some(update) = exports.get::<Option<Function>>("on_update")? {
-            update.call::<()>((this, dt))?;
+            vm.update.call::<()>((id, update, this, dt))?;
         }
         vm.flush.call::<()>(())
     })();
@@ -632,7 +657,11 @@ impl Plugin for ScriptPlugin {
             .register_command::<ScriptReload>()
             .register_command::<ScriptCheck>()
             .register_command::<ScriptEval>()
-            .register_command::<ScriptTypes>();
+            .register_command::<ScriptTypes>()
+            .register_command::<PortSkeleton>();
+        if !app.world().contains_resource::<ScriptPorts>() {
+            app.insert_resource(ScriptPorts::default());
+        }
         let export = app
             .world()
             .resource::<AppArgs>()
@@ -662,13 +691,14 @@ fn run_scripts(world: &mut World) {
     }
     // 실행 순서 고정 (결정성): 엔티티 번호순
     targets.sort_by_key(|(e, _)| e.to_bits());
-    let resolved: Vec<(Entity, AssetId)> = match world.resource_mut::<AssetServer>() {
+    let mut resolved: Vec<(Entity, AssetId)> = match world.resource_mut::<AssetServer>() {
         Some(server) => targets
             .iter()
             .filter_map(|(e, r)| server.resolve(r).map(|id| (*e, id)))
             .collect(),
         None => return,
     };
+    port::swap_ported(world, &mut resolved);
     let dt = world.resource::<Time>().map_or(0.0, Time::delta_secs);
     let (Some(mut runtime), Some(registry)) = (
         world.remove_resource::<ScriptRuntime>(),

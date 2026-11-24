@@ -132,6 +132,20 @@ pub enum ClockMode {
     Fixed(Duration),
 }
 
+/// 이번 프레임의 실제 경과 시간 리소스 (게임 루프가 매 프레임 갱신). 세션 녹화·재생이 쓴다.
+///
+/// - `real_delta`: 일시정지·배속을 적용하기 **전**의 경과 시간 (창 모드는 벽시계, 헤드리스는 고정 1/60초)
+/// - `replace_delta`: `Stage::Commands`에서 넣으면 이번 프레임은 그 값으로 진행 (저널 재생이 녹화된 시간을 넣는다)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FrameClock {
+    /// 시간 진행 방식.
+    pub real: bool,
+    /// 이번 프레임에 적용된 실제 경과 시간.
+    pub real_delta: Duration,
+    /// 이번 프레임에 대신 쓸 경과 시간 (한 번 쓰고 비운다).
+    pub replace_delta: Option<Duration>,
+}
+
 type SystemFn = Box<dyn FnMut(&mut World) + Send>;
 type Runner = Box<dyn FnOnce(App) -> AppExit>;
 
@@ -185,6 +199,10 @@ impl App {
         world.insert_resource(Time::default());
         world.insert_resource(FrameStats::default());
         world.insert_resource(SystemStats::default());
+        world.insert_resource(FrameClock {
+            real: true,
+            ..FrameClock::default()
+        });
         Self {
             world,
             startup: Vec::new(),
@@ -263,6 +281,9 @@ impl App {
     /// 시간 진행 방식을 지정한다.
     pub fn set_clock(&mut self, clock: ClockMode) -> &mut Self {
         self.clock = clock;
+        if let Some(info) = self.world.resource_mut::<FrameClock>() {
+            info.real = clock == ClockMode::Real;
+        }
         self
     }
 
@@ -283,12 +304,13 @@ impl App {
     pub fn update(&mut self) {
         let frame_start = Instant::now();
         let allocations_before = engine_platform::alloc::thread_allocations();
-        let delta = match self.clock {
+        let mut delta = match self.clock {
             ClockMode::Real => {
                 let now = Instant::now();
                 let delta = self.last_instant.map_or(Duration::ZERO, |last| now - last);
                 self.last_instant = Some(now);
-                delta
+                // µs 단위로 자른다: 저널(`dt`, µs)로 재생할 때 비트 단위로 같은 시간 흐름이 되도록
+                Duration::from_micros(u64::try_from(delta.as_micros()).unwrap_or(u64::MAX))
             }
             ClockMode::Fixed(step) => step,
         };
@@ -312,6 +334,12 @@ impl App {
             .resource::<ProfileCapture>()
             .filter(|c| !c.is_done())
             .map(|c| c.origin);
+        if let Some(clock) = self.world.resource_mut::<FrameClock>() {
+            if let Some(replaced) = clock.replace_delta.take() {
+                delta = replaced;
+            }
+            clock.real_delta = delta;
+        }
         if let Some(time) = self.time_mut() {
             time.apply_delta(delta);
         }

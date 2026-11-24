@@ -398,3 +398,30 @@ fn scene_save_and_load_replace() {
     assert_eq!(loaded["removed"], 1);
     assert_eq!(loaded["spawned"], 1);
 }
+
+/// 원격 제어 중 재생이 끝나면 멈춘다 (버그가 난 순간의 월드를 조사하도록). 녹화된 `dt`가 그 프레임의 시간이 된다.
+#[test]
+fn replay_uses_recorded_delta_and_pauses_at_end_under_remote() {
+    let mut replayed = self::app();
+    if let Some(args) = replayed.world_mut().resource_mut::<AppArgs>() {
+        args.remote = Some(0);
+    }
+    let text = "{\"journal\":2,\"seed\":0,\"clock\":\"real\"}\n\
+                {\"frame\":1,\"dt\":0}\n\
+                {\"frame\":2,\"dt\":50000}\n\
+                {\"frame\":3,\"dt\":10000}\n";
+    replayed.insert_resource(Replay::parse(text).unwrap());
+    replayed.update();
+    replayed.update();
+    let time = replayed.world().resource::<Time>().unwrap();
+    assert!(
+        (time.elapsed_secs() - 0.05).abs() < 1e-9,
+        "{}",
+        time.elapsed_secs()
+    );
+    replayed.update();
+    assert!(!replayed.world().resource::<Time>().unwrap().is_paused());
+    replayed.update(); // 프레임 4 = 마지막 기록 다음
+    let time = replayed.world().resource::<Time>().unwrap();
+    assert!(time.is_paused(), "재생이 끝나면 멈춘다");
+}

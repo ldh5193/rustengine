@@ -18,6 +18,7 @@ mod budget;
 mod m3_smoke;
 mod m4_smoke;
 mod m5_smoke;
+mod m6_smoke;
 mod mcp_smoke;
 mod policy;
 
@@ -168,7 +169,8 @@ fn smoke(root: &Path) -> Result<()> {
     mcp_smoke::run(root, &out)?;
     m3_smoke::run(root, &out)?;
     m4_smoke::run(root, &out)?;
-    m5_smoke::run(root, &out)
+    m5_smoke::run(root, &out)?;
+    m6_smoke::run(root, &out)
 }
 
 /// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.
@@ -216,6 +218,7 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
     };
     // 스키마는 게임마다 다르다 (등록한 컴포넌트가 다름): 각 씬을 그 게임의 스키마로 검사한다.
     check_with_game_schema(root, out, "dodge", "assets/scenes/dodge.scene.ron")?;
+    check_with_game_schema(root, out, "swarm", "assets/scenes/swarm.scene.ron")?;
     let check = rengine(&["asset", "check", "assets/scenes/demo.scene.ron"])?;
     if !check.status.success() {
         bail!(
