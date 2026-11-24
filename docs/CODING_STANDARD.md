@@ -110,7 +110,7 @@ mem_forget = "deny"
 | 시스템 | `TestApp`으로 헤드리스 테스트 (N프레임 실행 후 상태 확인) |
 | 버그 수정 | 재현 회귀 테스트를 먼저 추가 |
 | 직렬화 | RON 왕복 테스트 (저장 → 로드 → 동일) |
-| 네트워크 | 서버 + 클라이언트 헤드리스 다중 인스턴스 테스트 (M7~) |
+| 네트워크 | 서버 + 클라이언트 헤드리스 다중 인스턴스 테스트 (M8~) |
 | 무작위 | 시드 고정, 테스트끼리 상태 공유 금지 |
 
 ## 8. 성능 규칙 (핫 패스 = 매 프레임 실행 시스템)
@@ -137,7 +137,7 @@ mem_forget = "deny"
 
 - `#[cfg(target_os = ...)]` 등 플랫폼 분기는 `engine_platform` 안에서만 (xtask 검사).
 - 엔진 크레이트에서 `std::fs` 직접 사용 금지 → `AssetReader`.
-- `std::thread::spawn`·`thread::Builder` 직접 사용 금지 → `engine_platform::thread::spawn_named`(이름 붙은 스레드) 또는 M11 잡 시스템 경유.
+- `std::thread::spawn`·`thread::Builder` 직접 사용 금지 → `engine_platform::thread::spawn_named`(이름 붙은 스레드) 또는 M12 잡 시스템 경유.
 - wgpu 타입은 `engine_render` 공개 API에 노출 금지.
 
 ## 11. 의존성

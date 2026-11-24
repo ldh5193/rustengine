@@ -1,0 +1,89 @@
+# 물리 마일스톤 계획 (초안)
+
+> 날짜: 2026-11-24 · 상태: **확정 (2026-11-24) — M7로 진행, 멀티플레이(M8) 전**
+> 근거: `docs/DESIGN.md` §6 ("물리: 2D 직접 간단히 → `rapier`"), §4.13 ("물리 정밀도는 물리 마일스톤에서 결정"), `docs/notes/M6-gaps.md` #1·#2·#4·#10
+
+## 1. 범위를 둘로 나눈다
+
+| 묶음 | 내용 | 시점 | 이유 |
+|---|---|---|---|
+| **물리 A: 2D 물리 (직접 구현)** | 콜라이더·겹침 이벤트·질의 → 강체·접촉 해결 → 결정성·되감기 | **멀티플레이 전 (권장)** | swarm 2인 플레이가 충돌을 쓰고, 네트워크 예측(되감기 재시뮬레이션)이 물리 상태 설계에 기댄다 |
+| 물리 B: 3D 물리 (`rapier3d`) | 같은 컴포넌트 모양으로 3D 백엔드 | 3D 렌더러 뒤 | 화면에 그릴 수 없으면 확인할 수 없다. 3D 솔버를 직접 만드는 것은 학습 대비 비용이 너무 큼 |
+
+UE 비교: A는 Chaos의 "Collision 채널 + Overlap/Hit 이벤트 + LineTrace + Simulate Physics" 부분, B는 Chaos 3D 강체 전체.
+
+## 2. 물리 A 단계
+
+### A0. 선행 작업 (부족한 점 #1)
+- **쿼리 충돌 검사가 `With`/`Without`를 본다**: `Query<&Transform, With<Player>>` + `Query<&mut Transform, With<Enemy>>`처럼 필터가 서로 배타적이면 허용.
+  - 물리 동기화 시스템이 바로 이 모양을 쓴다 (강체 `Transform` 쓰기 + 정적 물체 `Transform` 읽기).
+  - 완료: swarm `chaser_brain`을 일반 시스템으로 되돌려도 `add_systems`가 통과하고, port_difftest 오차 0 유지.
+
+### A1. 콜라이더와 겹침 (부족한 점 #2·#10)
+| 항목 | 내용 | UE 대응 |
+|---|---|---|
+| `Collider` | `Circle { radius }`, `Box { half }`(회전 포함 OBB), 이후 `Capsule` | Sphere/Box Collision 컴포넌트 |
+| `CollisionLayers` | `member`·`mask` 비트 + 이름 붙은 레이어 (`assets/physics.ron`) | Collision 채널·프리셋 |
+| `Sensor` | 밀어내지 않고 겹침만 알림 | Generate Overlap Events, 충돌 응답 Overlap |
+| 넓은 단계 | 균일 격자 (2D는 이것으로 충분, 측정 후 SAP 검토) | Chaos broadphase |
+| 좁은 단계 | 원-원, 원-상자, 상자-상자(SAT) → 접촉점·법선·깊이 | |
+| 이벤트 | `CollisionStarted`/`CollisionEnded` (Rust `Events<T>` 리소스) | OnComponentBeginOverlap/EndOverlap |
+| 질의 | `physics.raycast`, `overlap_shape`, `point` (레이어 필터) | LineTraceByChannel, OverlapMulti |
+| Luau | `on_collision_start(self, other)`/`on_collision_end`, `physics.raycast(...)` | 블루프린트 OnBeginOverlap 이벤트 노드 |
+| 명령·MCP | `physics.raycast`, `physics.overlap`, `physics.contacts {entity}` | — |
+| 디버그 | `debug.colliders` (F3 공용), 접촉점·법선 표시 | `show collision`, `p.Chaos.DebugDraw` |
+
+- 완료: swarm의 총알×적·적×플레이어 이중 루프를 겹침 이벤트로 교체. `chaser`가 Luau `on_collision_start`로 피격 반응. AI가 MCP로 `physics_contacts`를 읽어 "왜 안 맞았나"를 설명.
+- 일부러 남긴 이중 처치 버그는 이벤트 방식에서도 재현되게 유지 (같은 프레임 두 총알 → 이벤트 두 개).
+
+### A2. 강체
+| 항목 | 내용 | UE 대응 |
+|---|---|---|
+| `RigidBody` | `Dynamic` / `Kinematic` / `Static` | Simulate Physics / Kinematic / Static 이동성 |
+| `Velocity`, `Mass`, `Gravity`, `Damping` | 질량·관성은 콜라이더에서 자동 계산 (덮어쓰기 가능) | Mass Override |
+| 적분 | `FixedUpdate`에서 반암시적 오일러 | Chaos 고정 서브스텝 |
+| 접촉 해결 | 순차 충격량(Sequential Impulse) + 웜 스타트 + 마찰·반발 | Physical Material (Friction, Restitution) |
+| 잠자기 | 일정 시간 느리면 계산 제외 | Sleep |
+| 보간 | 렌더용 `Transform`을 고정 틱 사이에서 보간 (선택) | 물리 서브스텝 보간 |
+| 관절 | 거리 관절 1개만 (나머지는 rapier 교체 때) | Physics Constraint |
+
+- 완료: `examples/physics_sandbox` — 상자 10개 쌓기가 10초 동안 무너지지 않고 잠듦, 공 튕기기 높이가 반발 계수대로, 1,000개 몸체 프레임 비용 측정(`cargo xtask budget`에 추가).
+
+### A3. 결정성과 되감기 (멀티플레이 준비)
+- 물리 상태는 **전부 컴포넌트**로 둔다 (`Velocity`, 접촉 캐시는 `PhysicsState` 리소스 + Reflect). → 기존 월드 스냅샷·저널이 그대로 물리를 포함.
+- 반복 순서 고정 (해시맵 순회 금지, 엔티티 ID 순 정렬), 솔버는 사칙연산·`sqrt`만 사용 (`sin`/`cos`은 플랫폼 libm마다 다를 수 있어 회전은 저장된 cos/sin 쌍 갱신).
+- `physics.snapshot` / `physics.restore` 명령 (`live.snapshot` 재사용 검토).
+- 완료 테스트:
+  1. 프레임 N에서 저장 → M프레임 진행 → 복원 → 다시 M프레임 → **비트 단위 동일** (= M7 클라이언트 예측의 되감기 재시뮬레이션).
+  2. 창 모드 녹화 저널을 재생하면 물리 결과가 비트 단위 동일 (M6 저널 v2 재사용).
+  3. Windows·Linux CI에서 같은 시나리오의 최종 위치 해시가 같음.
+
+### A4. 백엔드 교체 지점 (조사 결과에 따라 선택)
+- 게임이 쓰는 것(컴포넌트·이벤트·질의·명령·Luau API)을 **플러그인 경계**로 고정하고, 계산은 `engine_physics_2d`(직접) 안에 둔다.
+- 스파이크: 같은 컴포넌트로 `rapier2d-f64` 백엔드 플러그인을 만들어 A1–A3 시나리오 테스트를 그대로 돌려 본다 (결과가 비트 단위로 같을 수는 없으므로 행동 기준 비교).
+  - 확인할 것: rapier는 `enhanced-determinism`(SIMD와 함께 못 씀)과 상태 스냅샷·복원을 지원한다고 문서에 적혀 있으나, 0.35 베타에서 SIMD 일괄 처리가 항상 켜진다는 변경이 있어 결정성 조건 재확인 필요.
+
+## 3. 결정할 것 (A 시작 전 조사로 확정)
+
+| 질문 | 권장안 | 이유 |
+|---|---|---|
+| 2D 물리 정밀도 | **f64** | `Transform` 위치가 f64라 변환이 없고, 2D에서는 성능 차이가 작음. 교체 백엔드는 `rapier2d-f64` |
+| 물리 단계 | `FixedUpdate` 고정 | 결정성·네트워크 틱과 일치 |
+| Rust ↔ Luau 이벤트 (부족한 점 #4) | 이번에는 **충돌 콜백만**, 일반 이벤트(`on_event`)는 멀티플레이의 `net_event`와 함께 | 범위 제한 |
+| 3D 백엔드 | `rapier3d` (직접 구현 안 함) | 학습 효과 대비 비용 |
+| `avian` | 쓰지 않음 | Bevy ECS에 묶여 있어 우리 ECS에서 쓸 수 없음 |
+
+## 4. 학습 자료 (커리큘럼에 추가)
+
+- Erin Catto, GDC 물리 발표들 (Sequential Impulse, 웜 스타트) + Box2D Lite 소스 — A2의 기준 구현
+- Christer Ericson, *Real-Time Collision Detection* 4·5장 (경계 볼륨, SAT) — A1
+- Glenn Fiedler, "Fix Your Timestep!" / "Deterministic Lockstep" — A2 보간, A3
+- Box2D v3 문서의 결정성 절 — A3
+
+## 5. 위험
+
+| 위험 | 대응 |
+|---|---|
+| 직접 만든 솔버가 쌓기에서 떨림 | Box2D Lite 구조를 그대로 따르고, 쌓기 테스트를 완료 기준에 넣음. 안 되면 A4 rapier로 교체 |
+| 범위가 커짐 (관절·CCD·캐릭터 이동기) | A에는 넣지 않음. CCD는 빠른 총알만 레이캐스트로 대신 |
+| 매 프레임 비용 증가 | `profile_scope!` + `FrameStats`에 물리 시간·접촉 수, 예산 측정 |

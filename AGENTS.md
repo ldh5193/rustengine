@@ -123,7 +123,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M6 완료 (첫 게임 swarm, 버그 재현용 세션 녹화·재생, Luau `wait()`, 스크립트 승격 `port.skeleton`/`port_difftest`). 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M7: 멀티플레이 (사전 조사부터). 마일스톤 전체는 `docs/DESIGN.md` §8.
+M6 완료 (첫 게임 swarm, 버그 재현용 세션 녹화·재생, Luau `wait()`, 스크립트 승격 `port.skeleton`/`port_difftest`). 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M7: 2D 물리 (계획 `docs/plans/physics.md`), 그 뒤 M8 멀티플레이. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 
