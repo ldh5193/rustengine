@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 # 기본 기능(창·렌더) 없이: wgpu·winit이 빌드에 들어오지 않는다.
-engine.workspace = true
+engine = { workspace = true, features = ["remote"] }
 anyhow.workspace = true
 
 [features]

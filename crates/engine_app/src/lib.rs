@@ -160,6 +160,7 @@ pub struct App {
     clock: ClockMode,
     last_instant: Option<Instant>,
     frame_limit: Option<u64>,
+    pacing: Option<Duration>,
 }
 
 impl Default for App {
@@ -183,6 +184,7 @@ impl App {
             clock: ClockMode::Real,
             last_instant: None,
             frame_limit: None,
+            pacing: None,
         }
     }
 
@@ -247,6 +249,13 @@ impl App {
     /// 시간 진행 방식을 지정한다.
     pub fn set_clock(&mut self, clock: ClockMode) -> &mut Self {
         self.clock = clock;
+        self
+    }
+
+    /// 헤드리스 루프의 프레임 간격. `None`(기본)이면 쉬지 않고 최대한 빠르게 돈다 (CI·테스트용).
+    /// 원격 제어 중에는 실시간 속도로 돌게 해서 CPU를 쉬게 하고, 사람·AI가 따라갈 수 있게 한다.
+    pub fn set_headless_pacing(&mut self, pacing: Option<Duration>) -> &mut Self {
+        self.pacing = pacing;
         self
     }
 
@@ -346,12 +355,28 @@ impl App {
 /// 헤드리스 러너: 창 없이 종료 조건까지 프레임을 최대한 빠르게 돈다.
 /// `--frames`나 종료 요청이 없으면 끝나지 않는다.
 pub fn run_headless(mut app: App) -> AppExit {
-    tracing::info!(clock = ?app.clock, frame_limit = ?app.frame_limit, "헤드리스 루프 시작");
+    tracing::info!(
+        clock = ?app.clock,
+        frame_limit = ?app.frame_limit,
+        pacing = ?app.pacing,
+        "헤드리스 루프 시작"
+    );
+    let mut deadline = Instant::now();
     loop {
         app.update();
         if let Some(exit) = app.exit_status() {
             tracing::info!(?exit, frame = engine_diag::frame(), "종료");
             return exit;
+        }
+        if let Some(pacing) = app.pacing {
+            deadline += pacing;
+            let now = Instant::now();
+            if deadline > now {
+                std::thread::sleep(deadline - now);
+            } else if now - deadline > pacing * 8 {
+                // 크게 밀렸으면(디버거 정지 등) 따라잡지 말고 지금부터 다시 센다.
+                deadline = now;
+            }
         }
     }
 }

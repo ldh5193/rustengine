@@ -51,6 +51,27 @@ pub mod fs {
     }
 }
 
+pub mod thread {
+    //! 스레드 생성. 다른 크레이트는 `std::thread::spawn` 대신 이것을 쓴다
+    //! (웹 등 스레드가 없는 플랫폼의 처리를 한곳에 모으기 위해).
+
+    use std::io;
+
+    /// 이름 붙은 백그라운드 스레드를 띄운다 (디버거·프로파일러에 이름이 보인다).
+    ///
+    /// # Errors
+    /// OS가 스레드를 만들지 못하면 I/O 에러.
+    pub fn spawn_named<F>(name: &str, body: F) -> io::Result<()>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(body)
+            .map(drop)
+    }
+}
+
 pub mod clock {
     //! 벽시계 시각. 파일 이름·로그 같은 진단 용도 전용이다.
     //! 게임 시뮬레이션은 반드시 `Time` 리소스를 쓴다 (결정성, 코딩 표준 §9).

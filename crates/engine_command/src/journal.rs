@@ -4,7 +4,7 @@
 //! 헤드리스(고정 시간) + 같은 시드 + 같은 저널이면 같은 결과가 나온다 (설계 §5.5).
 //!
 //! ```text
-//! saved/journal/run-1795478055691.jsonl
+//! saved/journal/run-1795478055691-10584.jsonl   (유닉스ms-프로세스ID)
 //! {"journal":1}
 //! {"frame":212,"method":"time.pause","params":null}
 //! {"frame":230,"method":"component.set","params":{"entity":"Slime","component":"Health","path":"max","value":50}}
@@ -40,7 +40,7 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// `dir` 아래에 `run-<유닉스ms>.jsonl`로 기록하는 저널.
+    /// `dir` 아래에 `run-<유닉스ms>-<pid>.jsonl`로 기록하는 저널.
     #[must_use]
     pub fn new(dir: PathBuf) -> Self {
         Self {
@@ -77,8 +77,9 @@ impl Journal {
         }
         if self.file.is_none() {
             let path = self.dir.join(format!(
-                "run-{}.jsonl",
-                engine_platform::clock::unix_millis()
+                "run-{}-{}.jsonl",
+                engine_platform::clock::unix_millis(),
+                std::process::id()
             ));
             match engine_platform::fs::create_output_file(&path) {
                 Ok(file) => {

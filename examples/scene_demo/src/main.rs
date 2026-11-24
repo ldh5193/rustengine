@@ -2,12 +2,14 @@
 //!
 //! ```text
 //! cargo run -p scene_demo -- --headless --frames 120 --export-schema .engine/schema.json
+//! cargo run -p scene_demo -- --headless --remote 0      (원격 제어: 실시간 속도, engine.exit로 종료)
 //!   --scene <경로>   읽을 씬 (기본 assets/scenes/demo.scene.ron)
 //!   --save <경로>    마지막 프레임에 저장할 곳 (기본 saved/scenes/demo.scene.ron)
 //! ```
 
 use std::path::PathBuf;
 
+use engine::app::ExitRequest;
 use engine::prelude::*;
 use engine::scene::{load_scene_file, save_scene_file};
 
@@ -121,11 +123,12 @@ fn poison(world: &mut World) {
     commands.apply(world);
 }
 
-/// 마지막 프레임에 씬을 저장한다.
+/// 마지막 프레임(`--frames`)이나 종료 요청(`engine.exit` 명령 등)이 있는 프레임에 씬을 저장한다.
 fn save_on_last_frame(world: &mut World) {
     let frame = world.resource::<Time>().map_or(0, Time::frame);
     let last = world.resource::<AppArgs>().and_then(|a| a.frames);
-    if Some(frame) != last {
+    let exiting = world.contains_resource::<ExitRequest>();
+    if Some(frame) != last && !exiting {
         return;
     }
     report(world, "종료 직전");

@@ -23,9 +23,14 @@ const PLATFORM_ONLY: &[Rule] = &[
         pattern: "std::fs",
         message: "파일 접근은 engine_platform(또는 M4의 AssetReader)을 거쳐야 합니다",
     },
+    // `engine_platform::thread::spawn_named(`는 허용 — 직접 생성(`thread::spawn(`, `Builder`)만 막는다.
     Rule {
-        pattern: "thread::spawn",
-        message: "스레드 생성은 engine_platform/잡 시스템을 거쳐야 합니다",
+        pattern: "thread::spawn(",
+        message: "스레드 생성은 engine_platform::thread::spawn_named(또는 M11 잡 시스템)를 거쳐야 합니다",
+    },
+    Rule {
+        pattern: "thread::Builder",
+        message: "스레드 생성은 engine_platform::thread::spawn_named(또는 M11 잡 시스템)를 거쳐야 합니다",
     },
     Rule {
         pattern: "cfg(target_os",

@@ -403,6 +403,7 @@ dependencies = [
  "engine_ecs",
  "engine_platform",
  "engine_reflect",
+ "engine_remote",
  "engine_render",
  "engine_scene",
  "engine_time",
@@ -479,6 +480,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "engine_mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "engine_platform"
 version = "0.1.0"
 
@@ -489,6 +497,20 @@ dependencies = [
  "engine_macros",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "engine_remote"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_command",
+ "engine_ecs",
+ "engine_platform",
+ "engine_scene",
+ "engine_time",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -2823,6 +2845,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "serde_json",
 ]
 
 [[package]]

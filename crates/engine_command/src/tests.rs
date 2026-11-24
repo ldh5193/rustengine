@@ -36,9 +36,15 @@ fn drain(world: &mut World) {
 }
 
 fn app() -> App {
+    // 테스트는 병렬로 돈다: 저널 폴더를 앱마다 따로 써야 서로의 기록이 섞이지 않는다.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut app = App::new();
     let args = AppArgs {
-        journal_dir: std::env::temp_dir().join("rustengine-test-journal"),
+        journal_dir: std::env::temp_dir().join(format!(
+            "rustengine-test-journal-{}-{n}",
+            std::process::id()
+        )),
         ..AppArgs::default()
     };
     app.insert_resource(args)

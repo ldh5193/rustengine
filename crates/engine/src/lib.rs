@@ -16,6 +16,8 @@ pub use engine_command as command;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
 pub use engine_reflect as reflect;
+#[cfg(feature = "remote")]
+pub use engine_remote as remote;
 #[cfg(feature = "render")]
 pub use engine_render as render;
 pub use engine_scene as scene;
@@ -117,6 +119,12 @@ impl Plugin for DefaultPlugins {
             .set_frame_limit(args.frames)
             .add_plugins(engine_scene::ScenePlugin)
             .add_plugins(engine_command::CommandPlugin);
+        #[cfg(feature = "remote")]
+        app.add_plugins(engine_remote::RemotePlugin);
+        #[cfg(not(feature = "remote"))]
+        if args.remote.is_some() {
+            tracing::warn!("이 빌드에는 원격 제어(`remote` feature)가 없어 --remote를 무시합니다");
+        }
 
         let headless = args.headless || !cfg!(feature = "window");
         if headless && !args.headless {

@@ -13,6 +13,7 @@ engine_diag.workspace = true
 engine_ecs.workspace = true
 engine_platform.workspace = true
 engine_reflect.workspace = true
+engine_remote = { workspace = true, optional = true }
 engine_scene.workspace = true
 engine_render = { workspace = true, optional = true }
 engine_time.workspace = true
@@ -21,10 +22,12 @@ tracing.workspace = true
 
 [features]
 # 창·렌더를 빼면 wgpu·winit이 빌드에서 통째로 빠진다 (데디케이티드 서버, CI 도구).
-default = ["render"]
+default = ["render", "remote"]
 window = ["dep:engine_window"]
 render = ["window", "dep:engine_render"]
 profiling = ["engine_diag/profiling"]
+# 원격 제어 서버 (`--remote <PORT>`, MCP 브리지가 붙는 곳). 출시 빌드에서는 빼는 것을 권장 (설계 §5.6).
+remote = ["dep:engine_remote"]
 
 [lints]
 workspace = true
