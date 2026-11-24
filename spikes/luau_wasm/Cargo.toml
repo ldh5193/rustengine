@@ -1,0 +1,18 @@
+[package]
+name = "luau_wasm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# 엔진과 같은 기능 조합
+mlua = { version = "0.12", default-features = false, features = ["luau", "send"] }
+wasm-bindgen = "0.2.130"
+
+[profile.release]
+opt-level = 3

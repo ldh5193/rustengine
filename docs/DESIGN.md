@@ -409,7 +409,7 @@ port.difftest  : 같은 RON 월드 스냅샷에서 Luau 버전과 Rust 버전을
 | 텍스처 포맷 | BCn(PC·콘솔) / ASTC·ETC2(모바일) | 쿠킹 단계에서 플랫폼별 변환 |
 | UDP 불가 | 웹 | 네트워크 전송 계층을 트레이트 뒤에 (§4.12) |
 | wgpu 콘솔 미지원, Rust 콘솔 타깃 비공식 | 콘솔 | 규칙: wgpu 타입은 `engine_render` 밖으로 노출 금지, OS 의존 코드는 `engine_platform`에만 (UE의 RHI·HAL 경계에 해당). 콘솔 백엔드 방식은 키트 확보 시 결정 |
-| Luau의 wasm 빌드 | 웹 | **미검증 위험** — M5 전에 스파이크 |
+| Luau의 wasm 빌드 | 웹 | **확인 (2026-11-24)**: wasm32-unknown-unknown에서 동작. 조건: wasm 예외(exnref), WASI 가져오기 8개 JS 제공, Rust·libc 할당자 공유 (`docs/spikes/luau.md`) |
 | 개발 전용 기능 | subsecond, 원격 제어 | 데스크톱 개발 빌드 전용. 모바일 기기는 포트 포워딩으로 원격 제어 |
 
 ### 4.12 멀티플레이 — 지원 (2026-11-23 확정)
@@ -709,7 +709,7 @@ rustengine/
 | **M2** 명령 + 원격 제어 ✅ | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), **`FrameStats`·Tracy 연결·`profile.capture`·할당 집계**, JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
 | **M3** 2D 렌더 + 사람용 도구 ✅ | **시스템 매개변수(`Query`/`Res` 인자, v0.7에서 이동)**, Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
 | M4 ✅ | 에셋 시스템: UID, `.meta` 사이드카, 임포트 캐시, 핫 리로드, `rengine asset mv`, `TestApp` 시나리오 테스트 | 텍스처 이름을 바꿔도 씬 참조가 유지됨 |
-| M5 ✅ | (사전: Luau wasm 스파이크 — **보류**: wasm 툴체인 설치 승인 대기, `docs/spikes/luau.md`) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
+| M5 ✅ | (사전: Luau wasm 스파이크 — **완료**, wasm32-unknown-unknown + wasm-bindgen에서 동작, `docs/spikes/luau.md`) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
 | M6 | **첫 2D 게임** + 명령 기록 재생으로 버그 재현 + `port.skeleton`/`port.difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 |
 | **M7** 멀티플레이 | (사전 조사) `engine_net`: 복제, NetId, net_event, 클라이언트 예측, 데디케이티드 서버, `net.*` 명령, 지연·손실 시뮬레이션 | M6 게임을 2인 플레이로. 서버 + 클라이언트 2개를 헤드리스로 띄운 자동 테스트 통과 |
 | M8 | 3D 렌더러: 메시, PBR, glTF, `render.graph` | |

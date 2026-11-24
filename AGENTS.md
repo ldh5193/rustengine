@@ -120,7 +120,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M5 완료 (Luau 스크립팅·리로드, 라이브 코딩 2단 `rengine live` + 1단 dx 핫패치). 웹(wasm) Luau 스파이크는 툴체인 설치 승인 대기. 다음은 M6: 첫 2D 게임 + 스크립트 승격. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M5 완료 (Luau 스크립팅·리로드, 라이브 코딩 2단 `rengine live` + 1단 dx 핫패치). 웹(wasm) Luau 스파이크 완료 (`docs/spikes/luau.md`). 다음은 M6: 첫 2D 게임 + 스크립트 승격. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 
