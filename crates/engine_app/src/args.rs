@@ -8,6 +8,10 @@
 //! --log-dir <DIR>       JSON 로그 디렉터리 (기본 saved/logs)
 //! --crash-dir <DIR>     크래시 리포트 디렉터리 (기본 saved/crashes)
 //! --export-schema <P>   시작 시 컴포넌트 스키마를 JSON으로 내보냄 (예: .engine/schema.json)
+//! --remote <PORT>       원격 제어(JSON-RPC) 서버를 127.0.0.1:PORT에 연다. 0이면 빈 포트 자동 선택
+//! --remote-info <P>     원격 서버 주소를 적을 파일 (기본 .engine/remote.json, MCP 브리지가 읽음)
+//! --journal-dir <DIR>   상태를 바꾼 명령의 기록 디렉터리 (기본 saved/journal)
+//! --replay <P>          저널 파일을 읽어 기록된 프레임에 같은 명령을 다시 실행
 //! ```
 //! 엔진이 모르는 인자는 [`AppArgs::rest`]에 남겨 게임이 직접 해석한다.
 
@@ -30,6 +34,14 @@ pub struct AppArgs {
     pub crash_dir: PathBuf,
     /// 스키마를 내보낼 경로.
     pub export_schema: Option<PathBuf>,
+    /// 원격 제어 포트. `Some(0)`이면 자동 선택.
+    pub remote: Option<u16>,
+    /// 원격 서버 주소를 적을 파일.
+    pub remote_info: PathBuf,
+    /// 명령 저널 디렉터리.
+    pub journal_dir: PathBuf,
+    /// 재생할 저널 파일.
+    pub replay: Option<PathBuf>,
     /// 엔진이 해석하지 않은 나머지 인자.
     pub rest: Vec<String>,
 }
@@ -44,6 +56,10 @@ impl Default for AppArgs {
             log_dir: PathBuf::from("saved/logs"),
             crash_dir: PathBuf::from("saved/crashes"),
             export_schema: None,
+            remote: None,
+            remote_info: PathBuf::from(".engine/remote.json"),
+            journal_dir: PathBuf::from("saved/journal"),
+            replay: None,
             rest: Vec::new(),
         }
     }
@@ -97,6 +113,17 @@ impl AppArgs {
                 "--export-schema" => {
                     out.export_schema = Some(PathBuf::from(value("--export-schema")?));
                 }
+                "--remote" => {
+                    let port = parse_u64("--remote", value("--remote")?)?;
+                    out.remote =
+                        Some(u16::try_from(port).map_err(|_| ArgsError::InvalidNumber {
+                            flag: "--remote".into(),
+                            value: port.to_string(),
+                        })?);
+                }
+                "--remote-info" => out.remote_info = PathBuf::from(value("--remote-info")?),
+                "--journal-dir" => out.journal_dir = PathBuf::from(value("--journal-dir")?),
+                "--replay" => out.replay = Some(PathBuf::from(value("--replay")?)),
                 _ => out.rest.push(arg),
             }
         }

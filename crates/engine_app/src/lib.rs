@@ -4,8 +4,10 @@
 //!
 //! ```text
 //! 매 프레임 (App::update):
-//!   Time 갱신 → 프레임 번호 기록
+//!   프레임 번호 증가
 //!   Startup     (첫 프레임에 한 번)
+//!   Commands    (원격·저널 명령 실행 — 일시정지·단계 진행이 이번 프레임부터 적용되도록 시간 갱신 전)
+//!   Time 갱신   (일시정지·배속·단계 진행 반영)
 //!   First
 //!   FixedUpdate (누적 시간만큼 0~N회, 기본 60Hz)
 //!   Update
@@ -14,7 +16,7 @@
 //!   Render
 //!   Last        (진단 통계)
 //! ```
-//! M0의 시스템은 `FnMut(&mut World)`이다. M1에서 `Query`/`Res` 매개변수를 받는 시스템으로 바뀐다.
+//! 시스템은 `FnMut(&mut World)`이다. `Query`/`Res` 매개변수를 받는 시스템은 M3에서 추가한다.
 
 mod args;
 mod rng;
@@ -31,6 +33,8 @@ pub use rng::Rng;
 /// 프레임 안의 실행 단계. 선언 순서대로 실행된다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stage {
+    /// 프레임 맨 앞, 게임 시간 갱신 전: 명령 처리 전용 (`engine_command`). 게임 코드는 쓰지 않는다.
+    Commands,
     /// 프레임 시작: 입력·시간 같은 기반 상태 갱신.
     First,
     /// 고정 간격 시뮬레이션 (게임플레이·물리·네트워크). 프레임당 0~N회.
@@ -49,7 +53,8 @@ pub enum Stage {
 
 impl Stage {
     /// 실행 순서대로 나열한 모든 스테이지.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
+        Self::Commands,
         Self::First,
         Self::FixedUpdate,
         Self::Update,
@@ -61,13 +66,14 @@ impl Stage {
 
     fn index(self) -> usize {
         match self {
-            Self::First => 0,
-            Self::FixedUpdate => 1,
-            Self::Update => 2,
-            Self::PostUpdate => 3,
-            Self::Extract => 4,
-            Self::Render => 5,
-            Self::Last => 6,
+            Self::Commands => 0,
+            Self::First => 1,
+            Self::FixedUpdate => 2,
+            Self::Update => 3,
+            Self::PostUpdate => 4,
+            Self::Extract => 5,
+            Self::Render => 6,
+            Self::Last => 7,
         }
     }
 }
@@ -148,7 +154,7 @@ impl SystemEntry {
 pub struct App {
     world: World,
     startup: Vec<SystemEntry>,
-    stages: [Vec<SystemEntry>; 7],
+    stages: [Vec<SystemEntry>; 8],
     plugins: Vec<String>,
     runner: Option<Runner>,
     clock: ClockMode,
@@ -261,11 +267,10 @@ impl App {
             }
             ClockMode::Fixed(step) => step,
         };
-        let Some(time) = self.world.resource_mut::<Time>() else {
-            engine_check_no_entry!("Time 리소스가 사라졌습니다");
-        };
-        time.advance(delta);
-        let frame = time.frame();
+        let frame = self.time_mut().map_or(0, |time| {
+            time.begin_frame();
+            time.frame()
+        });
         engine_diag::set_frame(frame);
         engine_diag::profile_scope!("frame", frame);
 
@@ -274,7 +279,14 @@ impl App {
                 system.run(&mut self.world);
             }
         }
+        self.run_stage(Stage::Commands);
+        if let Some(time) = self.time_mut() {
+            time.apply_delta(delta);
+        }
         for stage in Stage::ALL {
+            if stage == Stage::Commands {
+                continue;
+            }
             if stage == Stage::FixedUpdate {
                 while self
                     .world
@@ -287,6 +299,14 @@ impl App {
                 self.run_stage(stage);
             }
         }
+    }
+
+    fn time_mut(&mut self) -> Option<&mut Time> {
+        let time = self.world.resource_mut::<Time>();
+        if time.is_none() {
+            engine_check_no_entry!("Time 리소스가 사라졌습니다");
+        }
+        time
     }
 
     fn run_stage(&mut self, stage: Stage) {

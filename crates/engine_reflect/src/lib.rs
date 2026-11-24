@@ -18,6 +18,7 @@
 mod error;
 mod impls;
 mod info;
+pub mod json;
 pub mod ron;
 mod value;
 

@@ -12,6 +12,7 @@
 //! ```
 
 mod defaults;
+pub mod diff;
 mod doc;
 mod registry;
 pub mod schema;

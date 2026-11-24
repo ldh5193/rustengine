@@ -16,6 +16,8 @@ pub struct Time {
     fixed_tick: u64,
     max_delta: Duration,
     paused: bool,
+    scale: f64,
+    pending_steps: u32,
 }
 
 impl Default for Time {
@@ -29,6 +31,8 @@ impl Default for Time {
             fixed_tick: 0,
             max_delta: Duration::from_millis(250),
             paused: false,
+            scale: 1.0,
+            pending_steps: 0,
         }
     }
 }
@@ -44,12 +48,32 @@ impl Time {
     ///
     /// `real_delta`가 `max_delta`(기본 250ms)보다 크면 잘라낸다. 디버거에 멈춰 있다가 돌아왔을 때
     /// 고정 틱이 수백 번 몰아서 실행되는 것("죽음의 나선")을 막기 위해서다.
+    ///
+    /// | 상태 | 이번 프레임의 게임 시간 |
+    /// |---|---|
+    /// | 진행 중 | `real_delta` × 배속 (최대 `max_delta`) |
+    /// | 일시정지 + 단계 진행 대기 | 고정 틱 1개 (`step`마다 정확히 `FixedUpdate` 1회) |
+    /// | 일시정지 | 0 |
     pub fn advance(&mut self, real_delta: Duration) {
+        self.begin_frame();
+        self.apply_delta(real_delta);
+    }
+
+    /// 프레임 번호만 올린다. 게임 루프는 이것 → 명령 처리 → [`Time::apply_delta`] 순으로 부른다
+    /// (명령이 이번 프레임의 시간 진행 방식을 정할 수 있도록).
+    pub fn begin_frame(&mut self) {
         self.frame += 1;
-        let delta = if self.paused {
-            Duration::ZERO
+    }
+
+    /// 이번 프레임의 경과 시간을 적용한다 ([`Time::advance`] 표 참고).
+    pub fn apply_delta(&mut self, real_delta: Duration) {
+        let delta = if !self.paused {
+            real_delta.min(self.max_delta).mul_f64(self.scale)
+        } else if self.pending_steps > 0 {
+            self.pending_steps -= 1;
+            Duration::from_nanos(self.fixed_step_nanos)
         } else {
-            real_delta.min(self.max_delta)
+            Duration::ZERO
         };
         self.delta = delta;
         self.elapsed_secs += delta.as_secs_f64();
@@ -106,8 +130,40 @@ impl Time {
     }
 
     /// 일시정지를 켜거나 끈다. 일시정지 중에도 프레임 번호는 증가한다 (렌더·도구는 계속 동작).
+    /// 일시정지를 풀면 남은 단계 진행 요청은 버린다.
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+        if !paused {
+            self.pending_steps = 0;
+        }
+    }
+
+    /// 일시정지 상태에서 다음 `frames`개 프레임을 고정 틱 하나씩 진행하도록 예약한다.
+    /// 일시정지 중이 아니면 먼저 일시정지한다. UE 대응: 에디터의 "Advance Single Frame".
+    pub fn request_steps(&mut self, frames: u32) {
+        self.paused = true;
+        self.pending_steps = self.pending_steps.saturating_add(frames);
+    }
+
+    /// 아직 진행하지 않은 단계 수.
+    #[must_use]
+    pub fn pending_steps(&self) -> u32 {
+        self.pending_steps
+    }
+
+    /// 배속. 1.0이 실제 속도.
+    #[must_use]
+    pub fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    /// 배속을 바꾼다 (0~100). UE 대응: `slomo`.
+    pub fn set_scale(&mut self, scale: f64) {
+        self.scale = if scale.is_finite() {
+            scale.clamp(0.0, 100.0)
+        } else {
+            1.0
+        };
     }
 }
 
@@ -141,6 +197,26 @@ mod tests {
         time.advance(Duration::from_secs(10));
         // 250ms까지만 인정 → 15틱
         assert_eq!(drain(&mut time), 15);
+    }
+
+    #[test]
+    fn steps_advance_one_fixed_tick_each_while_paused() {
+        let mut time = Time::default();
+        time.request_steps(2);
+        assert!(time.is_paused());
+        for expected in [1, 1, 0] {
+            time.advance(Duration::from_millis(100));
+            assert_eq!(drain(&mut time), expected);
+        }
+        assert_eq!(time.fixed_tick(), 2);
+    }
+
+    #[test]
+    fn scale_multiplies_delta() {
+        let mut time = Time::default();
+        time.set_scale(0.5);
+        time.advance(Duration::from_millis(200));
+        assert!((time.elapsed_secs() - 0.1).abs() < 1e-9);
     }
 
     #[test]

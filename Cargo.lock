@@ -398,6 +398,7 @@ name = "engine"
 version = "0.1.0"
 dependencies = [
  "engine_app",
+ "engine_command",
  "engine_diag",
  "engine_ecs",
  "engine_platform",
@@ -429,6 +430,21 @@ dependencies = [
  "engine_scene",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "engine_command"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_diag",
+ "engine_ecs",
+ "engine_platform",
+ "engine_reflect",
+ "engine_scene",
+ "engine_time",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -471,6 +487,7 @@ name = "engine_reflect"
 version = "0.1.0"
 dependencies = [
  "engine_macros",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

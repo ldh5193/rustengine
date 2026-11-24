@@ -41,6 +41,23 @@ impl Entity {
     pub fn to_bits(self) -> u64 {
         (u64::from(self.generation) << 32) | u64::from(self.index)
     }
+
+    /// 인덱스와 세대로 ID를 만든다. 도구가 `3v0` 같은 문자열을 되돌릴 때 쓴다.
+    /// 살아 있는 엔티티인지는 [`World::contains`](crate::World::contains)로 확인해야 한다.
+    #[must_use]
+    pub fn from_raw(index: u32, generation: u32) -> Self {
+        Self { index, generation }
+    }
+
+    /// `3v0` 형식(표시 형식)을 해석한다.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (index, generation) = text.split_once('v')?;
+        Some(Self::from_raw(
+            index.parse().ok()?,
+            generation.parse().ok()?,
+        ))
+    }
 }
 
 impl fmt::Debug for Entity {

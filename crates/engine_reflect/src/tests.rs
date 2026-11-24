@@ -164,3 +164,122 @@ fn float_edge_cases() {
     }
     assert_eq!(ron::to_string(&Value::F64(f64::NAN)), "NaN");
 }
+
+mod json_bridge {
+    use super::{Health, Loadout, Name, State};
+    use crate::json::{from_json, schema, set_path, to_json};
+    use crate::{Reflect, ReflectError};
+    use serde_json::json;
+
+    fn loadout() -> Loadout {
+        Loadout {
+            slots: vec!["검".into()],
+            offset: [0.1, 0.0, -2.5],
+            pet: None,
+            state: State::Attack {
+                target: "Slime".into(),
+                power: 7,
+            },
+            stats: Health {
+                current: 21.999_893,
+                max: 30.0,
+            },
+            cache: 0,
+        }
+    }
+
+    #[test]
+    fn json_round_trip_keeps_shape_and_short_floats() {
+        let value = loadout();
+        let info = Loadout::type_info();
+        let json = to_json(&value.to_value(), &info);
+        assert_eq!(
+            json,
+            json!({
+                "slots": ["검"],
+                "offset": [0.1, 0.0, -2.5],
+                "pet": null,
+                "state": { "Attack": { "target": "Slime", "power": 7 } },
+                "stats": { "current": 21.999_893, "max": 30.0 },
+            })
+        );
+        let back = Loadout::from_value(&from_json(&json, &info).unwrap()).unwrap();
+        assert_eq!(back, value);
+
+        // 필드 하나짜리 튜플 구조체는 감싸지 않는다.
+        let name = Name("Slime".into());
+        assert_eq!(
+            to_json(&name.to_value(), &Name::type_info()),
+            json!("Slime")
+        );
+        let state = State::Walk(1.5);
+        assert_eq!(
+            to_json(&state.to_value(), &State::type_info()),
+            json!({"Walk": 1.5})
+        );
+    }
+
+    #[test]
+    fn json_errors_name_the_path() {
+        let info = Loadout::type_info();
+        let mut json = to_json(&loadout().to_value(), &info);
+        json["stats"]["curent"] = json!(1.0);
+        let err = from_json(&json, &info).unwrap_err();
+        assert!(
+            matches!(&err, ReflectError::UnknownField { field, expected, .. }
+                if field == "curent" && expected == "current, max"),
+            "{err}"
+        );
+
+        let err = from_json(&json!({"Run": 1}), &State::type_info()).unwrap_err();
+        assert!(matches!(err, ReflectError::UnknownVariant { .. }));
+
+        let err =
+            from_json(&json!({"current": "많이", "max": 1}), &Health::type_info()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "current: 숫자을(를) 기대했지만 문자열이(가) 왔습니다"
+        );
+    }
+
+    #[test]
+    fn set_path_changes_one_field() {
+        let info = Loadout::type_info();
+        let mut value = loadout().to_value();
+        set_path(&mut value, &info, "stats.max", &json!(50)).unwrap();
+        set_path(&mut value, &info, "offset.2", &json!(1.0)).unwrap();
+        set_path(&mut value, &info, "state.Attack.power", &json!(9)).unwrap();
+        let back = Loadout::from_value(&value).unwrap();
+        assert!((back.stats.max - 50.0).abs() < f32::EPSILON);
+        assert!((back.offset[2] - 1.0).abs() < f32::EPSILON);
+        assert_eq!(
+            back.state,
+            State::Attack {
+                target: "Slime".into(),
+                power: 9
+            }
+        );
+
+        let err = set_path(&mut value, &info, "stats.hp", &json!(1)).unwrap_err();
+        assert!(matches!(err, ReflectError::UnknownField { .. }), "{err}");
+    }
+
+    #[test]
+    fn schema_describes_fields_with_docs() {
+        let s = schema(&Health::type_info());
+        assert_eq!(s["type"], "object");
+        assert_eq!(s["description"], "체력. 0이 되면 쓰러진다.");
+        assert_eq!(s["properties"]["max"]["type"], "number");
+        assert_eq!(s["properties"]["max"]["description"], "최대 체력");
+        assert_eq!(s["required"], json!(["current", "max"]));
+
+        let s = schema(&Loadout::type_info());
+        assert_eq!(
+            s["required"],
+            json!(["slots", "offset", "state", "stats"]),
+            "Option은 선택"
+        );
+        assert_eq!(s["properties"]["offset"]["items"]["type"], "number");
+        assert_eq!(s["properties"]["state"]["oneOf"][0]["const"], "Idle");
+    }
+}

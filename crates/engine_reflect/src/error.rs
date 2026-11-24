@@ -21,6 +21,16 @@ pub enum ReflectError {
         /// 필드 이름.
         field: &'static str,
     },
+    /// 타입에 없는 필드 이름.
+    #[error("`{type_name}`에 `{field}` 필드가 없습니다 (있는 필드: {expected})")]
+    UnknownField {
+        /// 타입 이름.
+        type_name: &'static str,
+        /// 받은 필드 이름.
+        field: String,
+        /// 쓸 수 있는 필드 목록.
+        expected: String,
+    },
     /// 알 수 없는 enum 변형.
     #[error("{type_name}에 `{variant}` 변형이 없습니다")]
     UnknownVariant {

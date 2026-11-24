@@ -18,14 +18,12 @@
     reason = "CLI 도구: 표준 출력이 곧 사용자 인터페이스"
 )]
 
-mod diff;
-
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use engine_scene::schema::{KindSchema, Schema};
-use engine_scene::{SceneDoc, SceneError};
+use engine_scene::{SceneDoc, SceneError, diff};
 use serde::Serialize;
 
 struct Options {

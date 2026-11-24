@@ -11,6 +11,7 @@ use engine_reflect::{Reflect, ReflectError, TypeInfo, Value};
 type GetFn = fn(&World, Entity) -> Option<Value>;
 type HasFn = fn(&World, Entity) -> bool;
 type InsertFn = fn(&mut World, Entity, &Value) -> Result<(), ReflectError>;
+type RemoveFn = fn(&mut World, Entity) -> bool;
 
 /// 등록된 컴포넌트 하나.
 pub struct ComponentRegistration {
@@ -19,6 +20,7 @@ pub struct ComponentRegistration {
     get: GetFn,
     has: HasFn,
     insert: InsertFn,
+    remove: RemoveFn,
 }
 
 impl ComponentRegistration {
@@ -63,6 +65,11 @@ impl ComponentRegistration {
         value: &Value,
     ) -> Result<(), ReflectError> {
         (self.insert)(world, entity, value)
+    }
+
+    /// 엔티티에서 이 컴포넌트를 뗀다. 없었으면 `false`.
+    pub fn remove(&self, world: &mut World, entity: Entity) -> bool {
+        (self.remove)(world, entity)
     }
 }
 
@@ -113,6 +120,7 @@ impl TypeRegistry {
                     world.insert(entity, component);
                     Ok(())
                 },
+                remove: |world, entity| world.remove::<T>(entity).is_some(),
             },
         );
         self

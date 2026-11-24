@@ -12,6 +12,7 @@
 //! ```
 
 pub use engine_app as app;
+pub use engine_command as command;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
 pub use engine_reflect as reflect;
@@ -32,6 +33,9 @@ use engine_time::Time;
 pub mod prelude {
     pub use crate::DefaultPlugins;
     pub use engine_app::{App, AppArgs, AppExit, Plugin, Rng, Stage, request_exit};
+    pub use engine_command::{
+        Access, Command, CommandAppExt, CommandContext, CommandError, Json, json,
+    };
     pub use engine_diag::{engine_check, engine_check_no_entry, engine_debug_check, engine_ensure};
     pub use engine_ecs::{
         ChildOf, Children, Commands, Component, Entity, Name, With, Without, World,
@@ -48,7 +52,7 @@ pub mod prelude {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seed(pub u64);
 
-/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → (창 모드면) 창 + 렌더.
+/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → 씬 → 명령 → (창 모드면) 창 + 렌더.
 ///
 /// | 모드 | 시계 | 창·GPU |
 /// |---|---|---|
@@ -111,7 +115,8 @@ impl Plugin for DefaultPlugins {
             .insert_resource(Seed(args.seed))
             .insert_resource(Rng::new(args.seed))
             .set_frame_limit(args.frames)
-            .add_plugins(engine_scene::ScenePlugin);
+            .add_plugins(engine_scene::ScenePlugin)
+            .add_plugins(engine_command::CommandPlugin);
 
         let headless = args.headless || !cfg!(feature = "window");
         if headless && !args.headless {
