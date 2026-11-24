@@ -31,11 +31,13 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | MCP 브리지 (AI 에이전트용) | `.mcp.json`에 등록됨 → Claude Code가 `cargo run -q -p engine_mcp`로 띄운다 |
 | 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` |
 | 예제 실행 (창) | `cargo run -p hello` |
+| M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
+| 창 없이 GPU로 그리기 (스크린숏) | `cargo run -p dodge -- --headless --offscreen --remote 0` → `render.screenshot` |
 | 헤드리스 N프레임 | `cargo run -p hello -- --headless --frames 120` |
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
 | 로그 상세도 | `--log debug` 또는 환경 변수 `RUST_LOG=engine_app=trace` |
 
-엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`.
+엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`.
 
 ## 실행 중인 게임 조작 (MCP / 원격 제어)
 
@@ -46,6 +48,8 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 5. 엔티티는 이름(`Slime`), 씬 키(`hero/pet`), ID(`3v0`) 중 아무것으로 가리킨다.
 6. 실패하면 `code`(예: `ENTITY_NOT_FOUND`)와 `hint`를 읽는다.
 7. 직접 붙을 때: TCP `127.0.0.1:<port>`에 한 줄에 JSON-RPC 2.0 메시지 하나.
+8. 화면 확인: `render_screenshot` → PNG 경로 (UI는 찍히지 않음). 위치 짚기: `debug_draw`. 사람에게 보여 주기: `devtools_select`.
+9. 입력: `input_key {"key": "Space"}`(한 프레임 누름), `{"mode": "Press"}`/`"Release"`로 누른 채 유지. 실제 키보드와 같은 경로라 저널에 남는다.
 
 ## 실행 결과 읽기
 
@@ -72,11 +76,16 @@ crates/
   engine_app        App, Plugin, Stage, 게임 루프, 명령줄 인자, 헤드리스 러너, FrameStats·SystemStats·캡처
   engine_command    명령 레지스트리, 기본 명령(engine/cmd/time/world/entity/component/log/stats/profile), 저널·재생
   engine_remote     원격 제어 서버 (TCP 줄 단위 JSON-RPC 2.0, 127.0.0.1)
-  engine_ecs        World, Entity, 아키타입 저장소, Query, Commands, Name, ChildOf/Children
+  engine_ecs        World, Entity, 아키타입 저장소, Query, Commands, Name, ChildOf/Children, 시스템 매개변수
+  engine_transform  Transform(f64 위치)·GlobalTransform, 계층 전파
+  engine_input      키보드·마우스, ActionMap/Actions, input.* 명령 (실제·합성 입력 같은 경로)
+  engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, debug.draw·render.screenshot 명령 (wgpu 없음)
+  engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)
+  engine_devtools   월드 트리·인스펙터·콘솔·통계 오버레이 (F1/F2), devtools.select
   engine_time       Time, 고정 틱, 일시정지·단계 진행·배속
   engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure, profile_scope!·Tracy
-  engine_window     winit 창 + 이벤트 루프 러너
-  engine_render     wgpu (M0: 화면 지우기)
+  engine_window     winit 창 + 이벤트 루프 러너, 입력 전달, 이벤트 훅
+  engine_render     wgpu: 스프라이트 일괄 처리·디버그 선·egui·스크린숏·GPU 타임스탬프, --offscreen
   engine_platform   OS 의존 코드 (파일 출력, 시계, 스레드, 할당 집계)
   engine_reflect    Reflect 트레이트, Value 트리, RON 읽기·쓰기 (직접 구현)
   engine_macros     #[derive(Component, Reflect)]
@@ -87,7 +96,8 @@ examples/hello      M0 예제 (창 + 렌더)
 examples/server     창·렌더 기능 없이 빌드하는 예제
 examples/scene_demo 텍스트 씬 로드 → 시뮬레이션 → 저장
 examples/ecs_bench  ECS 성능 측정
-assets/             텍스트 에셋 (씬)
+examples/dodge      M3 데모 게임 (스프라이트·입력·계층·개발 도구, 일부러 심은 버그: 보이지 않는 Ghost)
+assets/             텍스트 에셋 (씬, 이미지). 스키마는 게임마다 다르므로 씬은 그 게임의 스키마로 검사한다
 xtask               cargo xtask (검사 도구)
 docs/               설계, 코딩 표준, 커리큘럼
 learning/           학습용 코드 (코딩 표준 적용 제외)
@@ -95,7 +105,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M2 완료 (명령 + 원격 제어 + MCP + 통계·캡처). 다음은 M3: 2D 렌더 + 사람용 도구. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M3 완료 (시스템 매개변수, Transform 계층, 입력, 2D 렌더, egui 개발 도구). 다음은 M4: 에셋 시스템. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

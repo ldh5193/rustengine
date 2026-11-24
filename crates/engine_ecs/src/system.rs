@@ -323,7 +323,7 @@ pub struct Query<'w, D: QueryData, F: QueryFilter = ()> {
 
 /// `Query`의 상태: 필요한 컴포넌트 번호.
 pub struct QueryState {
-    required: Vec<ComponentId>,
+    required: crate::query::ComponentList,
 }
 
 impl<D: QueryData + 'static, F: QueryFilter + 'static> SystemParam for Query<'_, D, F> {
@@ -332,7 +332,7 @@ impl<D: QueryData + 'static, F: QueryFilter + 'static> SystemParam for Query<'_,
 
     fn init(world: &mut World, access: &mut Access) -> Self::State {
         D::access(world.components_mut(), access);
-        let mut required = Vec::new();
+        let mut required = crate::query::ComponentList::new();
         D::required(world.components(), &mut required);
         QueryState { required }
     }

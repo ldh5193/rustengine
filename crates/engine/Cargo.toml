@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 engine_app.workspace = true
 engine_command.workspace = true
+engine_devtools = { workspace = true, optional = true }
 engine_diag.workspace = true
 engine_ecs.workspace = true
 engine_graphics.workspace = true
@@ -20,17 +21,22 @@ engine_scene.workspace = true
 engine_render = { workspace = true, optional = true }
 engine_time.workspace = true
 engine_transform.workspace = true
+engine_ui = { workspace = true, optional = true }
 engine_window = { workspace = true, optional = true }
 tracing.workspace = true
 
 [features]
 # 창·렌더를 빼면 wgpu·winit이 빌드에서 통째로 빠진다 (데디케이티드 서버, CI 도구).
-default = ["render", "remote"]
+default = ["render", "remote", "devtools"]
 window = ["dep:engine_window"]
 render = ["window", "dep:engine_render"]
 profiling = ["engine_diag/profiling", "engine_platform/alloc-stats"]
 # 원격 제어 서버 (`--remote <PORT>`, MCP 브리지가 붙는 곳). 출시 빌드에서는 빼는 것을 권장 (설계 §5.6).
 remote = ["dep:engine_remote"]
+# 즉시 모드 UI (egui): 게임 UI·개발 도구의 기반. 창 모드에서만 보인다.
+ui = ["render", "dep:engine_ui", "engine_render/ui"]
+# 사람용 개발 도구: 월드 트리·인스펙터·콘솔·통계 (F1/F2). AI의 MCP와 같은 명령을 쓴다.
+devtools = ["ui", "dep:engine_devtools"]
 # Tracy 뷰어로 실시간 CPU 타임라인 (profiling 포함). 뷰어를 띄운 뒤 게임을 실행하면 자동 연결된다.
 tracy = ["profiling", "engine_diag/tracy"]
 

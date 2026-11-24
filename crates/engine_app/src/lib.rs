@@ -282,7 +282,7 @@ impl App {
     /// 한 프레임을 실행한다.
     pub fn update(&mut self) {
         let frame_start = Instant::now();
-        let allocations_before = engine_platform::alloc::stats().map(|s| s.allocations);
+        let allocations_before = engine_platform::alloc::thread_allocations();
         let delta = match self.clock {
             ClockMode::Real => {
                 let now = Instant::now();
@@ -333,8 +333,8 @@ impl App {
             }
         }
         let allocations = allocations_before
-            .zip(engine_platform::alloc::stats())
-            .map(|(before, after)| after.allocations - before);
+            .zip(engine_platform::alloc::thread_allocations())
+            .map(|(before, after)| after - before);
         self.finish_frame(frame_start, allocations);
     }
 
@@ -351,7 +351,9 @@ impl App {
             stats.stage_ns = self.recorder.stage_ns;
             stats.fixed_steps = self.recorder.fixed_steps;
             stats.allocations = allocations;
-            stats.push(nanos(end - frame_start), wall_ns);
+            // 기록은 "일한 시간": 렌더러가 수직 동기화로 기다린 시간은 뺀다 (그래프·평균이 대기로 부풀지 않게).
+            let work = nanos(end - frame_start).saturating_sub(stats.present_wait_ns);
+            stats.push(work, wall_ns);
         }
         if let Some(stats) = self.world.resource_mut::<SystemStats>() {
             let count: usize = self.stages.iter().map(Vec::len).sum();

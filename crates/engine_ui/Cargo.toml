@@ -1,0 +1,19 @@
+[package]
+name = "engine_ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# egui 통합: 컨텍스트, 창 입력, 그리기 결과 전달. GPU 코드는 없다 (그리기는 engine_render의 `ui` 기능).
+[dependencies]
+egui.workspace = true
+egui-winit = { workspace = true, features = ["clipboard"] }
+engine_app.workspace = true
+engine_ecs.workspace = true
+engine_window.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

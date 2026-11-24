@@ -23,6 +23,9 @@ use crate::component::{Component, ComponentId, Components};
 use crate::entity::Entity;
 use crate::system::Access;
 
+/// 쿼리에 필요한 컴포넌트 번호 목록 (8개까지는 힙 할당 없음).
+pub type ComponentList = smallvec::SmallVec<[ComponentId; 8]>;
+
 /// 쿼리로 가져올 수 있는 것: `&T`, `&mut T`, `Entity`, 그리고 이들의 튜플(최대 8개).
 ///
 /// 한 아키타입에서 꺼낸 열 묶음이 [`QueryData::Slices`]이고, 그것을 순회하면 [`QueryData::Item`]이 나온다.
@@ -35,7 +38,7 @@ pub trait QueryData {
     type Iter<'w>: Iterator<Item = Self::Item<'w>>;
 
     /// 필요한 컴포넌트 번호를 `out`에 넣는다. 등록조차 안 된 타입이면 `false` (결과 없음).
-    fn required(components: &Components, out: &mut Vec<ComponentId>) -> bool;
+    fn required(components: &Components, out: &mut ComponentList) -> bool;
 
     /// 컴포넌트를 등록하고 읽기·쓰기 접근을 기록한다 (시스템 등록 시 충돌 검사용).
     fn access(components: &mut Components, access: &mut Access);
@@ -71,7 +74,7 @@ impl<T: Component> QueryData for &T {
     type Slices<'w> = &'w [T];
     type Iter<'w> = std::slice::Iter<'w, T>;
 
-    fn required(components: &Components, out: &mut Vec<ComponentId>) -> bool {
+    fn required(components: &Components, out: &mut ComponentList) -> bool {
         components.id::<T>().map(|id| out.push(id)).is_some()
     }
 
@@ -112,7 +115,7 @@ impl<T: Component> QueryData for &mut T {
     type Slices<'w> = &'w mut [T];
     type Iter<'w> = std::slice::IterMut<'w, T>;
 
-    fn required(components: &Components, out: &mut Vec<ComponentId>) -> bool {
+    fn required(components: &Components, out: &mut ComponentList) -> bool {
         components.id::<T>().map(|id| out.push(id)).is_some()
     }
 
@@ -147,7 +150,7 @@ impl QueryData for Entity {
     type Slices<'w> = &'w [Entity];
     type Iter<'w> = std::iter::Copied<std::slice::Iter<'w, Entity>>;
 
-    fn required(_components: &Components, _out: &mut Vec<ComponentId>) -> bool {
+    fn required(_components: &Components, _out: &mut ComponentList) -> bool {
         true
     }
 
@@ -187,7 +190,7 @@ macro_rules! tuple_query {
             type Slices<'w> = ($($name::Slices<'w>,)+);
             type Iter<'w> = TupleIter<($($name::Iter<'w>,)+)>;
 
-            fn required(components: &Components, out: &mut Vec<ComponentId>) -> bool {
+            fn required(components: &Components, out: &mut ComponentList) -> bool {
                 $( $name::required(components, out) )&&+
             }
 
@@ -304,9 +307,9 @@ pub(crate) fn archetype_matches<F: QueryFilter>(
 pub struct QueryIter<'w, Q: QueryData, F: QueryFilter = ()> {
     archetypes: std::slice::IterMut<'w, crate::archetype::Archetype>,
     components: &'w Components,
-    /// 아키타입마다 다시 채워 쓰는 대여 상태 버퍼.
-    slots: Vec<Slot<'w>>,
-    required: Vec<ComponentId>,
+    /// 아키타입마다 다시 채워 쓰는 대여 상태 버퍼 (열 8개까지는 힙 할당 없음).
+    slots: smallvec::SmallVec<[Slot<'w>; 8]>,
+    required: ComponentList,
     current: Option<Q::Iter<'w>>,
     _filter: PhantomData<F>,
 }
@@ -316,7 +319,7 @@ impl<'w, Q: QueryData, F: QueryFilter> QueryIter<'w, Q, F> {
         archetypes: &'w mut [crate::archetype::Archetype],
         components: &'w Components,
     ) -> Self {
-        let mut required = Vec::new();
+        let mut required = ComponentList::new();
         // 등록조차 안 된 컴포넌트를 요청하면 맞는 아키타입이 있을 수 없다 → 빈 순회.
         let archetypes = if Q::required(components, &mut required) {
             archetypes
@@ -326,7 +329,7 @@ impl<'w, Q: QueryData, F: QueryFilter> QueryIter<'w, Q, F> {
         Self {
             archetypes: archetypes.iter_mut(),
             components,
-            slots: Vec::new(),
+            slots: smallvec::SmallVec::new(),
             required,
             current: None,
             _filter: PhantomData,
@@ -346,7 +349,7 @@ impl<'w, Q: QueryData, F: QueryFilter> Iterator for QueryIter<'w, Q, F> {
             }
             let archetype = self.archetypes.next()?;
             self.slots.clear();
-            let view = archetype.lend(&mut self.slots);
+            let view = archetype.lend(0, &mut self.slots);
             let mut parts = view.parts(&mut self.slots);
             if !archetype_matches::<F>(&parts, &self.required, self.components) {
                 self.current = None;

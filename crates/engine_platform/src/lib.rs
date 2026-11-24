@@ -99,6 +99,20 @@ pub mod alloc {
         pub deallocations: u64,
     }
 
+    /// 이 스레드가 지금까지 한 힙 할당 횟수. 다른 스레드(원격 서버, 테스트 하네스)의 할당이 섞이지 않는다.
+    /// 이 빌드에 집계 기능이 없으면 `None`.
+    #[must_use]
+    pub fn thread_allocations() -> Option<u64> {
+        #[cfg(feature = "alloc-stats")]
+        {
+            Some(counting::thread_allocations())
+        }
+        #[cfg(not(feature = "alloc-stats"))]
+        {
+            None
+        }
+    }
+
     /// 현재 통계. 이 빌드에 집계 기능이 없으면 `None`.
     #[must_use]
     pub fn stats() -> Option<AllocStats> {
@@ -119,6 +133,7 @@ pub mod alloc {
     )]
     mod counting {
         use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
         use std::sync::atomic::{AtomicU64, Ordering};
 
         use super::AllocStats;
@@ -127,6 +142,11 @@ pub mod alloc {
         static PEAK: AtomicU64 = AtomicU64::new(0);
         static ALLOCS: AtomicU64 = AtomicU64::new(0);
         static FREES: AtomicU64 = AtomicU64::new(0);
+
+        thread_local! {
+            // const 초기화라 첫 접근에도 할당하지 않는다 (할당자 안에서 써도 안전).
+            static THREAD_ALLOCS: Cell<u64> = const { Cell::new(0) };
+        }
 
         struct Counting;
 
@@ -138,6 +158,12 @@ pub mod alloc {
             let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
             PEAK.fetch_max(live, Ordering::Relaxed);
             ALLOCS.fetch_add(1, Ordering::Relaxed);
+            // 스레드 종료 중이면 셀이 이미 없을 수 있다 — 그때는 세지 않는다.
+            let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
+        }
+
+        pub fn thread_allocations() -> u64 {
+            THREAD_ALLOCS.try_with(Cell::get).unwrap_or(0)
         }
 
         fn removed(size: usize) {
@@ -191,6 +217,39 @@ pub mod alloc {
                 deallocations: FREES.load(Ordering::Relaxed),
             }
         }
+    }
+}
+
+pub mod fonts {
+    //! OS에 설치된 글꼴 찾기. 개발 도구 UI(egui)의 기본 글꼴에는 한글이 없어서 OS 글꼴을 보조로 쓴다.
+
+    use std::path::Path;
+
+    /// 한중일 문자가 들어 있는 시스템 글꼴 파일 후보 (먼저 있는 것을 쓴다).
+    #[cfg(target_os = "windows")]
+    const CJK_FONTS: &[&str] = &["C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/gulim.ttc"];
+    /// 한중일 문자가 들어 있는 시스템 글꼴 파일 후보 (먼저 있는 것을 쓴다).
+    #[cfg(target_os = "macos")]
+    const CJK_FONTS: &[&str] = &[
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
+    ];
+    /// 한중일 문자가 들어 있는 시스템 글꼴 파일 후보 (먼저 있는 것을 쓴다).
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    const CJK_FONTS: &[&str] = &[
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    ];
+
+    /// 한글이 들어 있는 시스템 글꼴의 (경로, 바이트). 찾지 못하면 `None`.
+    #[must_use]
+    pub fn system_cjk_font() -> Option<(&'static str, Vec<u8>)> {
+        CJK_FONTS.iter().find_map(|path| {
+            std::fs::read(Path::new(path))
+                .ok()
+                .map(|bytes| (*path, bytes))
+        })
     }
 }
 

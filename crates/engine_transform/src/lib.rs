@@ -152,14 +152,23 @@ pub struct TransformPlugin;
 
 impl Plugin for TransformPlugin {
     fn build(&self, app: &mut App) {
-        let mut stack = Vec::new();
-        app.register_component::<Transform>().add_systems(
-            Stage::PostUpdate,
-            move |world: &mut World| {
-                propagate_transforms(world, &mut stack);
-            },
-        );
+        app.register_component::<Transform>()
+            .insert_resource(PropagateStack::default())
+            .add_systems(Stage::PostUpdate, propagate_system);
     }
+}
+
+/// 전파용 재사용 버퍼 (매 프레임 할당 금지).
+#[derive(Default)]
+struct PropagateStack(Vec<(Entity, GlobalTransform)>);
+
+/// `PostUpdate`: 전역 트랜스폼 전파 (시스템 이름이 통계에 그대로 보이도록 함수로 둔다).
+fn propagate_system(world: &mut World) {
+    let mut stack = world
+        .remove_resource::<PropagateStack>()
+        .unwrap_or_default();
+    propagate_transforms(world, &mut stack.0);
+    world.insert_resource(stack);
 }
 
 /// 루트(부모 없는 엔티티)부터 내려가며 `GlobalTransform`을 계산한다. `stack`은 프레임 사이 재사용 버퍼.

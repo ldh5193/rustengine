@@ -13,6 +13,8 @@
 
 pub use engine_app as app;
 pub use engine_command as command;
+#[cfg(feature = "devtools")]
+pub use engine_devtools as devtools;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
 pub use engine_graphics as graphics;
@@ -25,6 +27,8 @@ pub use engine_render as render;
 pub use engine_scene as scene;
 pub use engine_time as time;
 pub use engine_transform as transform;
+#[cfg(feature = "ui")]
+pub use engine_ui as ui;
 #[cfg(feature = "window")]
 pub use engine_window as window;
 
@@ -52,6 +56,8 @@ pub mod prelude {
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     pub use engine_time::Time;
     pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
+    #[cfg(feature = "ui")]
+    pub use engine_ui::{UiContext, egui};
     pub use tracing::{debug, error, info, trace, warn};
 }
 
@@ -163,6 +169,10 @@ impl DefaultPlugins {
             });
         #[cfg(feature = "render")]
         app.add_plugins(engine_render::RenderPlugin::default());
+        #[cfg(feature = "ui")]
+        app.add_plugins(engine_ui::UiPlugin);
+        #[cfg(feature = "devtools")]
+        app.add_plugins(engine_devtools::DevtoolsPlugin);
     }
 
     /// 헤드리스 오프스크린 렌더 (스크린숏·CI). render 기능이 없으면 경고만.

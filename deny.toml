@@ -19,8 +19,15 @@ allow = [
     "Zlib",
     "Unicode-3.0",
     "MPL-2.0",
+    # Boost: MIT 수준의 허용형, 바이너리 배포 시 고지 의무도 없음 (egui 클립보드: clipboard-win, error-code)
+    "BSL-1.0",
 ]
 confidence-threshold = 0.9
+
+# 글꼴 라이선스는 글꼴을 담은 크레이트에만 허용한다 (egui 기본 글꼴 — 개발 도구 UI).
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
 
 [licenses.private]
 # 워크스페이스 내부 크레이트(publish = false)는 검사 제외

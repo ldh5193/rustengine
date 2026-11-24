@@ -68,13 +68,11 @@ pub struct RenderInfo {
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
-        let target = self.target;
         app.insert_resource(ExtractedFrame::default())
             .insert_resource(RendererAvailable)
+            .insert_resource(self.target)
             .add_systems(Stage::Extract, extract::extract)
-            .add_systems(Stage::Render, move |world: &mut World| {
-                render_frame(world, target);
-            });
+            .add_systems(Stage::Render, render_frame);
     }
 }
 
@@ -115,7 +113,11 @@ fn init(world: &mut World, target: RenderTarget) -> bool {
     }
 }
 
-fn render_frame(world: &mut World, target: RenderTarget) {
+fn render_frame(world: &mut World) {
+    let target = world
+        .resource::<RenderTarget>()
+        .copied()
+        .unwrap_or(RenderTarget::Window);
     if !init(world, target) {
         return;
     }
@@ -124,19 +126,43 @@ fn render_frame(world: &mut World, target: RenderTarget) {
     let Some(frame) = world.remove_resource::<ExtractedFrame>() else {
         return;
     };
+    let mut ui = take_ui(world);
     if let Some(renderer) = world.resource_mut::<Renderer>() {
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }
-        renderer.render(&frame, screenshot.as_deref());
+        renderer.render(&frame, screenshot.as_deref(), ui.as_mut());
         let gpu_ns = renderer.gpu_ns();
+        let wait_ns = renderer.present_wait_ns();
         let render_size = renderer.size();
         if let Some(stats) = world.resource_mut::<FrameStats>() {
             stats.gpu_ns = gpu_ns;
+            stats.present_wait_ns = wait_ns;
         }
         if let Some(info) = world.resource_mut::<RenderInfo>() {
             info.size = render_size;
         }
     }
     world.insert_resource(frame);
+    put_ui(world, ui);
 }
+
+#[cfg(feature = "ui")]
+fn take_ui(world: &mut World) -> Option<renderer::UiInput> {
+    world.remove_resource::<engine_ui::UiFrame>()
+}
+
+#[cfg(feature = "ui")]
+fn put_ui(world: &mut World, ui: Option<renderer::UiInput>) {
+    if let Some(ui) = ui {
+        world.insert_resource(ui);
+    }
+}
+
+#[cfg(not(feature = "ui"))]
+fn take_ui(_world: &mut World) -> Option<renderer::UiInput> {
+    None
+}
+
+#[cfg(not(feature = "ui"))]
+fn put_ui(_world: &mut World, _ui: Option<renderer::UiInput>) {}

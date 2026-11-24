@@ -1,9 +1,10 @@
-# rustengine 아키텍처 설계 — v0.7.1
+# rustengine 아키텍처 설계 — v0.8
 
 > 상태: **확정 (2026-11-23)** — 이후 변경은 버전을 올리고 변경 사유를 기록
 > 전제: ① 2D·3D 모두 지원 ② 학습용으로 직접 만든 뒤 실사용으로 전환 ③ ECS 기반
 > ④ **디버깅·개발 도구는 초반부터 핵심 기능** ⑤ **사람과 AI 에이전트가 똑같이 조작·디버깅 가능**
 >
+> v0.8 변경 (2026-11-24): M3 구현 결정 — ① 시스템 매개변수(`Res`/`ResMut`/`Query`/`&mut Commands`)를 **unsafe 없이**: 시스템 실행마다 월드를 열 단위 대여 상태로 쪼개 쓰기=하나·읽기=여럿을 실행 중 강제, 충돌은 등록 시 에러, 실행당 힙 할당 0 ② 크레이트 분리: `engine_graphics`(Sprite·Camera2d·Color·DebugDraw — wgpu 없음, 서버 빌드도 씬 저장 가능), `engine_ui`(egui 컨텍스트·입력, wgpu 없음), `engine_devtools`(인스펙터·콘솔·통계), `engine_input`, `engine_transform` ③ 렌더는 메인 텍스처에 그린 뒤 창으로 복사 — 헤드리스 `--offscreen`과 같은 코드, 스크린숏에 UI가 안 찍힘 ④ 통계의 CPU 시간에서 vsync 대기를 뺌 ⑤ `devtools.select`: AI가 사람의 인스펙터에서 엔티티를 가리킴 ⑥ 보류: CI 웹·Android·iOS 빌드(대상 툴체인 미설치, 원격 CI 없음), 화면 클릭으로 엔티티 고르기, 변경 감지 기반 트랜스폼 전파
 > v0.7.1 변경 (2026-11-24): 경량성보다 목표 기능 우선 (§4.15), 예산 상향 — 실행 파일 서버형 2 → 4MB·창 모드 10 → 20MB, 의존성 서버형 50 → 80·창 모드 130 → 220(M3 egui 대비)·engine_app 45 → 60
 > v0.7 변경 (2026-11-24): M2 구현 결정 — ① 원격 제어 전송을 WebSocket → **TCP 위 줄 단위 JSON-RPC 2.0**으로 (표준 라이브러리만, 의존성 0, P14) ② MCP는 `rmcp` SDK 대신 직접 구현(stdio 메시지 3종) ③ 프레임 맨 앞에 `Stage::Commands` 신설: **명령 → 시간 갱신 → First** 순서 (`time.pause`가 그 프레임부터 적용) ④ `time.step`·`profile.capture` 뒤 명령은 장벽으로 대기 ⑤ 크레이트: `engine_command`(레지스트리·저널), `engine_remote`(서버), `tools/engine_mcp`. `engine_devtools`는 M3 인스펙터 전용 ⑥ 시스템 매개변수(`Query<..>` 인자)는 M3으로 — M2 완료 기준과 무관하고, 게임 시스템이 늘어나는 M3에서 실제 사용 패턴을 보고 설계 ⑦ 접속 토큰은 보류 (127.0.0.1 전용 바인딩만)
 > v0.6.2 변경 (2026-11-24): M1 구현 결정 — 아키타입 저장소 unsafe 없이(열 = `Vec<T>` + `Any`), RON 읽기·쓰기 직접 구현(`ron` 크레이트는 enum 변형 이름을 잃음), 매크로 크레이트 하나(`engine_macros`)로 통합, 시스템 매개변수(`Query<..>` 인자)는 M2로
@@ -704,7 +705,7 @@ rustengine/
 | **M0** 기반 + 관찰성 ✅ | **코딩 표준 강제 장치(lints, rustfmt, cargo-deny, `cargo xtask check`, CI: Windows·Linux·macOS)**, 워크스페이스, App, 게임 루프, winit 창, wgpu 화면 지우기, **구조화 로그(콘솔/JSON/링버퍼), 프레임 번호, 크래시 리포트, `--headless`/`--frames`**, AGENTS.md | 창 모드·헤드리스 모드 모두 실행되고, 로그가 JSON으로 남음 |
 | **M1** ECS + 리플렉션 + 씬 포맷 ✅ | ECS, `derive(Component, Reflect)`, 타입 레지스트리, `Name`, `world.snapshot`, **RON 씬 저장/로드, 스키마 내보내기, `rengine asset check/show/diff`** | 씬을 저장 → 텍스트로 수정 → 다시 로드한 결과가 일치. 엔진 없이 CLI로 검증·diff |
 | **M2** 명령 + 원격 제어 ✅ | Command 레지스트리, 기본 명령(meta/time/world/entity/log/stats), **`FrameStats`·Tracy 연결·`profile.capture`·할당 집계**, JSON-RPC 서버, **engine_mcp**, 명령 저널 | **AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인** |
-| **M3** 2D 렌더 + 사람용 도구 | **시스템 매개변수(`Query`/`Res` 인자, v0.7에서 이동)**, Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
+| **M3** 2D 렌더 + 사람용 도구 ✅ | **시스템 매개변수(`Query`/`Res` 인자, v0.7에서 이동)**, Transform 계층(§4.14), 카메라 상대 렌더링, 액션 입력 매핑, **CI에 웹·Android·iOS 빌드 추가**, 스프라이트 렌더러, 입력(+합성 입력), debug_draw, `render.screenshot`, **egui 인스펙터·콘솔·통계 오버레이, GPU 타임스탬프** | **같은 디버깅 시나리오를 사람(인스펙터)과 AI(MCP)가 각각 수행** |
 | M4 | 에셋 시스템: UID, `.meta` 사이드카, 임포트 캐시, 핫 리로드, `rengine asset mv`, `TestApp` 시나리오 테스트 | 텍스처 이름을 바꿔도 씬 참조가 유지됨 |
 | M5 | (사전: Luau wasm 스파이크) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
 | M6 | **첫 2D 게임** + 명령 기록 재생으로 버그 재현 + `port.skeleton`/`port.difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 |

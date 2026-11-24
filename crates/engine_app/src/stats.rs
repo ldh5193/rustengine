@@ -32,6 +32,8 @@ pub struct FrameStats {
     pub wall_ns: u64,
     /// 그 프레임의 힙 할당 횟수 (`profiling` 빌드만, 아니면 `None`).
     pub allocations: Option<u64>,
+    /// 화면 표시(수직 동기화)를 기다린 시간 (ns). `cpu_ns`에 포함돼 있다 — 실제 작업 시간은 `cpu_ns - present_wait_ns`.
+    pub present_wait_ns: u64,
     /// GPU가 그리는 데 걸린 시간 (ns). 렌더러가 타임스탬프를 지원할 때만, 몇 프레임 늦게 도착한 값.
     pub gpu_ns: Option<u64>,
     cpu_history: [u64; HISTORY],
@@ -50,6 +52,7 @@ impl Default for FrameStats {
             wall_ns: 0,
             allocations: None,
             gpu_ns: None,
+            present_wait_ns: 0,
             cpu_history: [0; HISTORY],
             wall_history: [0; HISTORY],
             len: 0,

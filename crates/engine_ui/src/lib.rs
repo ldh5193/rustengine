@@ -1,0 +1,142 @@
+//! 즉시 모드 UI (egui) 통합. UE의 Slate/ImGui 플러그인에 해당 — 개발 도구와 간단한 게임 UI용.
+//!
+//! ```text
+//! 창 이벤트 ──(훅)──► egui-winit ──► egui가 원하면 소비 (게임 입력으로 안 감: UI 위 클릭이 게임에 새지 않음)
+//! First        ui_begin   RawInput → Context::begin_pass
+//! Update...    아무 시스템이나 Res<UiContext>로 창·패널을 그린다
+//! Extract      ui_end     Context::end_pass → 삼각형 목록(UiFrame) → engine_render가 화면 위에 그림
+//! ```
+//!
+//! ```ignore
+//! fn hud(ui: Res<UiContext>, players: Query<&Player>) {
+//!     egui::Window::new("HUD").show(&ui.0, |ui| { ui.label(format!("동전 {}", ...)); });
+//! }
+//! ```
+//!
+//! 창이 없으면(헤드리스) 아무것도 하지 않는다 — `UiContext`는 있지만 패스가 열리지 않는다.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+pub use egui;
+use engine_app::{App, Plugin, Stage};
+use engine_ecs::World;
+use engine_window::{PrimaryWindow, WindowEventHooks};
+
+/// egui 컨텍스트 리소스. 복제해도 같은 컨텍스트다.
+#[derive(Clone, Default)]
+pub struct UiContext(pub egui::Context);
+
+impl UiContext {
+    /// 이번 프레임에 UI 패스가 열려 있는지 (창 모드에서만 참). 닫혀 있을 때 그리면 무시된다.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        ACTIVE.load(Ordering::Relaxed)
+    }
+}
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 이번 프레임의 UI 그리기 결과. 렌더러가 가져가 그린다.
+#[derive(Default)]
+pub struct UiFrame {
+    /// 잘라낼 사각형이 붙은 삼각형 목록.
+    pub primitives: Vec<egui::ClippedPrimitive>,
+    /// 새로 올리거나 지울 텍스처 (글꼴 아틀라스 등). 렌더러가 그리지 못한 프레임의 것도 쌓인다.
+    pub textures_delta: egui::TexturesDelta,
+    /// 논리 포인트 → 물리 픽셀 배율 (Windows 배율 150%면 1.5).
+    pub pixels_per_point: f32,
+}
+
+impl Drop for UiFrame {
+    /// 렌더러가 적용하지 못한 텍스처 변경이 남아 있어도 종료할 수 있게 비운다 (egui는 적용 안 된 변경을 버리면 패닉).
+    fn drop(&mut self) {
+        self.textures_delta.clear();
+    }
+}
+
+/// 창 입력 상태 (egui-winit). 훅과 시스템이 함께 쓴다.
+#[derive(Clone, Default)]
+struct WinitState(Arc<Mutex<Option<egui_winit::State>>>);
+
+/// UI 기능. 창이 있을 때만 동작한다.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UiPlugin;
+
+impl Plugin for UiPlugin {
+    fn build(&self, app: &mut App) {
+        let context = UiContext::default();
+        let state = WinitState::default();
+        app.insert_resource(context.clone())
+            .insert_resource(state.clone())
+            .add_systems(Stage::First, ui_begin)
+            .add_systems(Stage::Extract, ui_end);
+        let Some(hooks) = app.world_mut().resource_mut::<WindowEventHooks>() else {
+            return; // 창 없는 빌드·헤드리스
+        };
+        hooks.0.push(Box::new(move |_world, window, event| {
+            let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let winit_state = guard.get_or_insert_with(|| {
+                #[expect(clippy::cast_possible_truncation, reason = "화면 배율(1.0~4.0)")]
+                let scale = window.scale_factor() as f32;
+                egui_winit::State::new(
+                    context.0.clone(),
+                    egui::ViewportId::ROOT,
+                    window,
+                    Some(scale),
+                    None,
+                    None,
+                )
+            });
+            winit_state.on_window_event(window, event).consumed
+        }));
+    }
+}
+
+fn ui_begin(world: &mut World) {
+    let (Some(window), Some(state), Some(context)) = (
+        world.resource::<PrimaryWindow>(),
+        world.resource::<WinitState>(),
+        world.resource::<UiContext>(),
+    ) else {
+        return;
+    };
+    let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(winit_state) = guard.as_mut() else {
+        return; // 첫 창 이벤트 전
+    };
+    let input = winit_state.take_egui_input(&window.0);
+    context.0.begin_pass(input);
+    ACTIVE.store(true, Ordering::Relaxed);
+}
+
+fn ui_end(world: &mut World) {
+    if !ACTIVE.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let (Some(window), Some(state), Some(context)) = (
+        world.resource::<PrimaryWindow>().cloned(),
+        world.resource::<WinitState>().cloned(),
+        world.resource::<UiContext>().cloned(),
+    ) else {
+        return;
+    };
+    let output = context.0.end_pass();
+    if let Some(winit_state) = state
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        winit_state.handle_platform_output(&window.0, output.platform_output);
+    }
+    let primitives = context.0.tessellate(output.shapes, output.pixels_per_point);
+    if world.resource::<UiFrame>().is_none() {
+        world.insert_resource(UiFrame::default());
+    }
+    if let Some(frame) = world.resource_mut::<UiFrame>() {
+        frame.primitives = primitives;
+        frame.pixels_per_point = output.pixels_per_point;
+        frame.textures_delta.append(output.textures_delta);
+    }
+}

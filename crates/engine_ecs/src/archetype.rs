@@ -256,8 +256,11 @@ impl Archetype {
     }
 
     /// 이 아키타입을 대여 정보와 열 대여 상태로 나눈다. 대여 상태는 `slots` 끝에 붙인다.
-    pub(crate) fn lend<'w>(&'w mut self, slots: &mut Vec<Slot<'w>>) -> ArchetypeView<'w> {
-        let first_slot = slots.len();
+    pub(crate) fn lend<'w>(
+        &'w mut self,
+        first_slot: usize,
+        slots: &mut impl Extend<Slot<'w>>,
+    ) -> ArchetypeView<'w> {
         let slot_count = self.columns.len();
         slots.extend(self.columns.iter_mut().map(Slot::Free));
         ArchetypeView {

@@ -324,7 +324,8 @@ impl World {
         views.clear();
         slots.clear();
         for archetype in &mut self.archetypes {
-            views.push(archetype.lend(&mut slots));
+            let first = slots.len();
+            views.push(archetype.lend(first, &mut slots));
         }
         crate::system::SystemCtx {
             views,

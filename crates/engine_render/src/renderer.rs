@@ -11,6 +11,13 @@ use engine_window::PrimaryWindow;
 use crate::extract::ExtractedFrame;
 use crate::shaders;
 
+/// UI 그리기 입력 (`ui` 기능이면 egui 결과, 아니면 빈 타입).
+#[cfg(feature = "ui")]
+pub(crate) type UiInput = engine_ui::UiFrame;
+/// UI 그리기 입력 (`ui` 기능이면 egui 결과, 아니면 빈 타입).
+#[cfg(not(feature = "ui"))]
+pub(crate) struct UiInput;
+
 /// 게임 화면 텍스처 형식. sRGB라 셰이더는 선형으로 계산하고 저장 시 감마가 적용된다. PNG로 그대로 읽어낼 수 있다.
 const MAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// 스프라이트 인스턴스 하나의 f32 개수 (`center` 2, `size` 2, `axis` 2, `anchor` 2, `color` 4, `uv_min` 2, `uv_max` 2).
@@ -97,6 +104,11 @@ pub(crate) struct Renderer {
     instance_data: Vec<f32>,
     line_data: Vec<f32>,
     batches: Vec<(u64, u32, u32)>,
+    /// 이번 프레임에 화면 표시를 기다린 시간 (수직 동기화, ns).
+    present_wait_ns: u64,
+    /// egui 렌더러 (`ui` 기능). 첫 UI 프레임에 만든다.
+    #[cfg(feature = "ui")]
+    ui: Option<egui_wgpu::Renderer>,
     /// 어댑터 이름·백엔드 (진단용).
     pub adapter: String,
 }
@@ -186,6 +198,9 @@ impl Renderer {
             instance_data: Vec::new(),
             line_data: Vec::new(),
             batches: Vec::new(),
+            present_wait_ns: 0,
+            #[cfg(feature = "ui")]
+            ui: None,
             adapter: adapter_name,
         };
         renderer.rebind_blit();
@@ -239,6 +254,11 @@ impl Renderer {
         (self.main.width, self.main.height)
     }
 
+    /// 이번 프레임에 수직 동기화로 기다린 시간 (ns). CPU 시간에서 빼야 실제 작업 시간이다.
+    pub(crate) fn present_wait_ns(&self) -> u64 {
+        self.present_wait_ns
+    }
+
     /// 최근 측정된 GPU 시간 (ns).
     pub(crate) fn gpu_ns(&self) -> Option<u64> {
         self.timer.as_ref().and_then(|t| t.latest_ns)
@@ -273,8 +293,13 @@ impl Renderer {
         self.textures.get(&key)
     }
 
-    /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다.
-    pub(crate) fn render(&mut self, frame: &ExtractedFrame, screenshot: Option<&Path>) {
+    /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다 (UI는 찍히지 않는다).
+    pub(crate) fn render(
+        &mut self,
+        frame: &ExtractedFrame,
+        screenshot: Option<&Path>,
+        ui: Option<&mut UiInput>,
+    ) {
         self.timer_poll();
         let (width, height) = self.size();
         let zoom = frame.zoom;
@@ -300,13 +325,23 @@ impl Renderer {
         self.draw_main(&mut encoder, frame, !has_blit);
         let readback = screenshot.map(|_| self.copy_main(&mut encoder));
 
+        let acquire = std::time::Instant::now();
         let surface_frame = self.blit_to_surface(&mut encoder);
+        let mut waited = acquire.elapsed();
+        let mut extra = Vec::new();
+        if let (Some(target), Some(ui)) = (&surface_frame, ui) {
+            extra = self.paint_ui(&mut encoder, &target.texture, ui);
+        }
         self.timer_resolve(&mut encoder);
-        self.queue.submit([encoder.finish()]);
+        self.queue
+            .submit(extra.into_iter().chain([encoder.finish()]));
         self.timer_after_submit();
         if let Some(frame) = surface_frame {
+            let present = std::time::Instant::now();
             self.queue.present(frame);
+            waited += present.elapsed();
         }
+        self.present_wait_ns = u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX);
         if let (Some(path), Some((buffer, padded))) = (screenshot, readback) {
             match self.save_readback(&buffer, padded, path) {
                 Ok(()) => tracing::info!(path = %path.display(), width, height, "스크린숏 저장"),
@@ -513,6 +548,74 @@ impl Renderer {
         }
         drop(pass);
         Some(frame)
+    }
+
+    /// UI(egui)를 창 서피스 위에 그린다. egui 콜백이 만든 명령 버퍼를 돌려준다 (먼저 제출해야 함).
+    #[cfg(feature = "ui")]
+    fn paint_ui(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        surface: &wgpu::Texture,
+        ui: &mut UiInput,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let Target::Surface { config, .. } = &self.target else {
+            return Vec::new();
+        };
+        let format = config.format.remove_srgb_suffix();
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [config.width, config.height],
+            pixels_per_point: ui.pixels_per_point.max(0.1),
+        };
+        let device = &self.device;
+        let queue = &self.queue;
+        let renderer = self.ui.get_or_insert_with(|| {
+            egui_wgpu::Renderer::new(device, format, egui_wgpu::RendererOptions::default())
+        });
+        let mut delta = std::mem::take(&mut ui.textures_delta);
+        for (id, images) in &delta.set {
+            for image in images {
+                renderer.update_texture(device, queue, *id, image);
+            }
+        }
+        let extra = renderer.update_buffers(device, queue, encoder, &ui.primitives, &screen);
+        let view = surface.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(format),
+            ..Default::default()
+        });
+        {
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("ui"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            renderer.render(&mut pass.forget_lifetime(), &ui.primitives, &screen);
+        }
+        for id in &delta.free {
+            renderer.free_texture(id);
+        }
+        // egui 규칙: 적용한 변경 목록은 clear 후 버린다 (적용 안 된 채 버리면 패닉).
+        delta.clear();
+        ui.primitives.clear();
+        extra
+    }
+
+    #[cfg(not(feature = "ui"))]
+    #[expect(clippy::unused_self, reason = "ui 기능이 있는 빌드와 같은 시그니처")]
+    fn paint_ui(
+        &mut self,
+        _encoder: &mut wgpu::CommandEncoder,
+        _surface: &wgpu::Texture,
+        _ui: &mut UiInput,
+    ) -> Vec<wgpu::CommandBuffer> {
+        Vec::new()
     }
 
     /// 메인 텍스처를 읽기용 버퍼로 복사한다. 행 길이는 256바이트 배수여야 한다 (GPU 복사 규칙).
@@ -772,6 +875,8 @@ fn make_target(
                 .ok_or(RenderError::UnsupportedSurface)?;
             // 백엔드마다 기본 표시 모드가 달라(M0: Vulkan=Fifo, DX12=Mailbox) 수직 동기화로 고정한다.
             config.present_mode = wgpu::PresentMode::AutoVsync;
+            // UI(egui)는 감마 공간 출력을 기대하므로 sRGB가 아닌 보기도 만들 수 있게 한다.
+            config.view_formats = vec![config.format.remove_srgb_suffix()];
             surface.configure(device, &config);
             tracing::info!(format = ?config.format, present_mode = ?config.present_mode, "서피스 구성");
             let blit = Blit::new(device, config.format);

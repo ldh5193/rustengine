@@ -18,7 +18,7 @@ use serde_json::{Value as Json, json};
 use crate::{cargo, path_str, single_file};
 
 /// 테스트가 실패해도 게임 프로세스가 남지 않게 한다.
-struct KillOnDrop(Child);
+pub(crate) struct KillOnDrop(pub(crate) Child);
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
@@ -27,7 +27,7 @@ impl Drop for KillOnDrop {
     }
 }
 
-struct Mcp {
+pub(crate) struct Mcp {
     _child: KillOnDrop,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
@@ -35,7 +35,7 @@ struct Mcp {
 }
 
 impl Mcp {
-    fn request(&mut self, method: &str, params: &Json) -> Result<Json> {
+    pub(crate) fn request(&mut self, method: &str, params: &Json) -> Result<Json> {
         let id = self.next_id;
         self.next_id += 1;
         let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
@@ -57,7 +57,7 @@ impl Mcp {
         }
     }
 
-    fn notify(&mut self, method: &str) -> Result<()> {
+    pub(crate) fn notify(&mut self, method: &str) -> Result<()> {
         writeln!(
             self.stdin,
             "{}",
@@ -67,7 +67,7 @@ impl Mcp {
     }
 
     /// 도구를 호출하고 결과 JSON(structuredContent)을 돌려준다. 실패면 에러.
-    fn tool(&mut self, name: &str, arguments: &Json) -> Result<Json> {
+    pub(crate) fn tool(&mut self, name: &str, arguments: &Json) -> Result<Json> {
         let result = self.request(
             "tools/call",
             &json!({ "name": name, "arguments": arguments }),
@@ -79,13 +79,13 @@ impl Mcp {
     }
 }
 
-fn exe(root: &Path, name: &str) -> PathBuf {
+pub(crate) fn exe(root: &Path, name: &str) -> PathBuf {
     root.join("target")
         .join("debug")
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
-fn wait_for(path: &Path, timeout: Duration) -> Result<()> {
+pub(crate) fn wait_for(path: &Path, timeout: Duration) -> Result<()> {
     let started = Instant::now();
     while !path.exists() {
         if started.elapsed() > timeout {
@@ -156,7 +156,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     replay_matches(root, &paths, &out)
 }
 
-fn start_bridge(root: &Path, info: &Path) -> Result<Mcp> {
+pub(crate) fn start_bridge(root: &Path, info: &Path) -> Result<Mcp> {
     let mut bridge = Command::new(exe(root, "engine_mcp"))
         .args(["--info", path_str(info)?])
         .current_dir(root)

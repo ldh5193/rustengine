@@ -28,6 +28,7 @@
 ```
 cargo run -p hello                                  # 창 모드 예제
 cargo run -p hello -- --headless --frames 120       # 창 없이 120프레임
+cargo run -p dodge                                  # M3 데모 게임 (WASD, F1 개발 도구, F2 통계)
 cargo run -p scene_demo -- --headless --remote 0    # 원격 제어로 띄우기 → Claude Code가 MCP로 조작
 cargo xtask check                                   # 전체 검사 (커밋 전 필수)
 ```
@@ -39,7 +40,8 @@ cargo xtask check                                   # 전체 검사 (커밋 전 
 | M0 기반 + 관찰성 | 완료 (2026-11-24) |
 | M1 ECS + 리플렉션 + RON 씬 | 완료 (2026-11-24) |
 | M2 명령 + 원격 제어 + MCP | 완료 (2026-11-24) |
-| M3 2D 렌더 + 사람용 도구 | 다음 |
+| M3 2D 렌더 + 사람용 도구 | 완료 (2026-11-24) |
+| M4 에셋 시스템 | 다음 |
 
 ## 라이선스
 

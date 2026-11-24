@@ -1,0 +1,29 @@
+[package]
+name = "engine_devtools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 사람용 개발 도구: 인스펙터, 콘솔, 통계 오버레이 (egui). AI용 MCP와 같은 명령 레지스트리를 쓴다.
+[dependencies]
+engine_app.workspace = true
+engine_command.workspace = true
+engine_diag.workspace = true
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_input.workspace = true
+engine_platform.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_transform.workspace = true
+engine_ui.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+engine_time.workspace = true
+
+[lints]
+workspace = true

@@ -46,6 +46,8 @@ fn stage_label(stage: Stage) -> &'static str {
 }
 
 /// 프레임 시간 통계 (UE `stat unit`): 마지막 프레임과 최근 120프레임의 평균·최대 CPU 시간, FPS, 스테이지별 시간.
+///
+/// CPU 시간은 엔진이 일한 시간이다 — 수직 동기화로 기다린 시간(`vsync_wait_ms`)은 빠져 있다.
 #[derive(Reflect, Default)]
 pub struct StatsFrame;
 
@@ -76,7 +78,8 @@ impl Command for StatsFrame {
             "stages_ms": stages,
             "allocations": stats.allocations,
             "gpu_ms": stats.gpu_ns.map(ms),
-            "note": "cpu = 엔진이 프레임을 처리한 시간, fps = 벽시계 기준 (vsync·대기 포함)",
+            "vsync_wait_ms": ms(stats.present_wait_ns),
+            "note": "cpu = 엔진이 일한 시간 (vsync 대기 제외), fps = 벽시계 기준",
         }))
     }
 }
