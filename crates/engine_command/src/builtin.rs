@@ -604,11 +604,7 @@ fn set_component(
         set_path(&mut value, info, path, &args.value.0)
     };
     applied.map_err(|e| {
-        CommandError::new(
-            codes::INVALID_VALUE,
-            format!("{}.{path}: {e}", args.component),
-        )
-        .hint(format!(
+        CommandError::new(codes::INVALID_VALUE, format!("{}.{e}", args.component)).hint(format!(
             "entity.get으로 현재 값을, cmd.describe나 rengine schema {}로 필드를 확인하세요",
             args.component
         ))
