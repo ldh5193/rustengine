@@ -36,6 +36,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | MCP 브리지 (AI 에이전트용) | `.mcp.json`에 등록됨 → Claude Code가 `cargo run -q -p engine_mcp`로 띄운다 |
 | 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` (창 모드 판은 실제 입력·프레임 시간까지 재생. `--remote 0`을 붙이면 끝에서 멈춰 조사) |
 | M6 게임 | `cargo run -p swarm` (WASD 이동, 방향키 사격, R 재시작). 일부러 남긴 버그: 같은 프레임 두 발 → 이중 처치 |
+| 2D 물리 샌드박스 | `cargo run -p physics_sandbox` (Space 상자, B 공, F3 콜라이더, R 처음부터). 강체: `(Collider::rect(20.0, 20.0), RigidBody::dynamic())`, 키네마틱은 `Velocity`로 움직임 |
 | 2D 물리 조사 (MCP) | `physics_contacts {"entity": "Player"}`(닿은 쌍·콜라이더·레이어), `physics_raycast {"x":0,"y":0,"dx":1,"dy":0}`, `physics_overlap {"x":0,"y":0,"r":30}`, `physics_debug {"colliders": true}` → `render_screenshot` |
 | 스크립트 → Rust 승격 | `port_skeleton {"script": "scripts/chaser.luau"}` → 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 (`cargo test -p swarm chaser_port`) |
 | 예제 실행 (창) | `cargo run -p hello` |
@@ -95,7 +96,7 @@ crates/
   engine_input      키보드·마우스, ActionMap/Actions, input.* 명령 (실제·합성 입력 같은 경로)
   engine_asset      AssetRef(uid+path), .meta, AssetIndex, 로딩(동기·백그라운드), 임포트 캐시, 핫 리로드, asset.* 명령
   engine_script     Luau(mlua): Script 컴포넌트, 비헤이비어 층(self.Transform..), 리로드, script.* 명령, .d.luau 생성, 확장(add_script_function·콜백)
-  engine_physics_2d 2D 물리 (f64): Collider(원·상자, 레이어), 고정 틱 겹침 판정, CollisionEvents·PhysicsWorld(touching·raycast), physics.* 명령, Luau on_collision_start
+  engine_physics_2d 2D 물리 (f64): Collider(원·상자, 레이어), 고정 틱 겹침 판정, CollisionEvents·PhysicsWorld(touching·raycast), 강체(RigidBody·Velocity·PhysicsMaterial, 순차 충격량 + 블록 해법, 섬 잠자기), physics.* 명령, Luau on_collision_start
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, debug.draw·render.screenshot 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)
@@ -116,6 +117,7 @@ examples/server     창·렌더 기능 없이 빌드하는 예제
 examples/scene_demo 텍스트 씬 로드 → 시뮬레이션 → 저장
 examples/ecs_bench  ECS 성능 측정
 examples/dodge      M3 데모 게임 (스프라이트·입력·계층·개발 도구, 일부러 심은 버그: 보이지 않는 Ghost)
+examples/physics_sandbox M7 물리 샌드박스 (10단 쌓기, 피라미드, 공, 경사면, 움직이는 발판, `--bodies N` 성능 측정)
 examples/swarm      M6 첫 게임 (Rust + Luau, wait() 웨이브, chaser.luau → Rust 승격, 일부러 남긴 버그: 이중 처치)
 assets/             텍스트 에셋 (씬, 이미지). 스키마는 게임마다 다르므로 씬은 그 게임의 스키마로 검사한다
 xtask               cargo xtask (검사 도구)

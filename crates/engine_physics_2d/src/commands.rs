@@ -131,6 +131,8 @@ impl Command for PhysicsContacts {
             "steps": physics.steps(),
             "bodies": physics.bodies().len(),
             "candidate_pairs": physics.candidate_pairs(),
+            "awake_bodies": physics.awake_bodies(),
+            "solved_contacts": physics.solved_contacts(),
             "contacts": contacts,
         });
         if let Some(target) = target {

@@ -1,4 +1,6 @@
-//! 2D 물리 (M7, 계획 `docs/plans/physics.md`): 콜라이더, 겹침 이벤트, 광선·겹침 질의.
+//! 2D 물리 (M7, 계획 `docs/plans/physics.md`): 콜라이더, 겹침 이벤트, 광선·겹침 질의, 강체([`dynamics`]).
+//!
+//! 강체: `(Collider::rect(20.0, 20.0), RigidBody::dynamic())`를 붙이면 중력으로 떨어지고 쌓인다.
 //!
 //! ```ignore
 //! commands.spawn((Transform::from_xyz(0.0, 0.0, 0.0), Collider::circle(7.0).layers(ENEMY, PLAYER | BULLET)));
@@ -27,6 +29,7 @@
 
 mod broad;
 mod commands;
+pub mod dynamics;
 pub mod geometry;
 #[cfg(feature = "script")]
 mod script;
@@ -43,9 +46,11 @@ use engine_transform::{GlobalTransform, Transform};
 use glam::{DVec2, DVec3, Quat, Vec3};
 
 pub use commands::{PhysicsContacts, PhysicsDebug, PhysicsOverlap, PhysicsRaycast};
+pub use dynamics::{BodyKind, PhysicsMaterial, RigidBody, SleepState, SolverSettings, Velocity};
 pub use geometry::{Aabb, ContactPoint, Manifold, RayHit, WorldShape};
 
 use crate::broad::Grid;
+use crate::dynamics::Solver;
 
 /// 콜라이더 모양 (엔티티 기준, `Transform`의 회전·스케일이 적용된다).
 #[derive(Reflect, Debug, Clone, Copy, PartialEq)]
@@ -233,6 +238,8 @@ pub struct PhysicsSettings {
     pub cell_size: f64,
     /// 콜라이더·접촉점을 디버그 선으로 그린다 (`physics.debug`)
     pub debug_colliders: bool,
+    /// 강체 계산 (중력, 반복 횟수, 잠자기 등)
+    pub solver: SolverSettings,
 }
 
 impl Default for PhysicsSettings {
@@ -240,6 +247,7 @@ impl Default for PhysicsSettings {
         Self {
             cell_size: 64.0,
             debug_colliders: false,
+            solver: SolverSettings::default(),
         }
     }
 }
@@ -268,6 +276,9 @@ pub struct PhysicsWorld {
     pairs: Vec<(u32, u32)>,
     contacts: Vec<Collision>,
     previous: Vec<Collision>,
+    /// 센서가 아닌 접촉 (강체 계산 입력)
+    manifolds: Vec<(usize, usize, Manifold, (u64, u64))>,
+    solver: Solver,
     steps: u64,
 }
 
@@ -301,6 +312,18 @@ impl PhysicsWorld {
     #[must_use]
     pub fn candidate_pairs(&self) -> usize {
         self.pairs.len()
+    }
+
+    /// 깨어 있는 동적 강체 수 (통계).
+    #[must_use]
+    pub fn awake_bodies(&self) -> usize {
+        self.solver.awake_count()
+    }
+
+    /// 마지막 틱에 강체 계산이 푼 접촉 수 (통계).
+    #[must_use]
+    pub fn solved_contacts(&self) -> usize {
+        self.solver.contact_count()
     }
 
     /// 광선을 쏴서 가장 가까운 물체 (`LineTraceByChannel`). `dir`은 길이가 0이 아니면 된다.
@@ -384,6 +407,7 @@ impl PhysicsWorld {
         self.grid.pairs(&self.aabbs, cell_size, &mut self.pairs);
         std::mem::swap(&mut self.previous, &mut self.contacts);
         self.contacts.clear();
+        self.manifolds.clear();
         for &(i, j) in &self.pairs {
             let (Some(a), Some(b)) = (self.bodies.get(i as usize), self.bodies.get(j as usize))
             else {
@@ -393,6 +417,14 @@ impl PhysicsWorld {
                 continue;
             }
             if let Some(manifold) = geometry::collide(&a.shape, &b.shape) {
+                if !a.sensor && !b.sensor {
+                    self.manifolds.push((
+                        i as usize,
+                        j as usize,
+                        manifold,
+                        (a.entity.to_bits(), b.entity.to_bits()),
+                    ));
+                }
                 self.contacts.push(Collision {
                     a: a.entity,
                     b: b.entity,
@@ -432,7 +464,7 @@ impl PhysicsWorld {
     }
 }
 
-/// `FixedUpdate`: 콜라이더를 모아 겹침을 판정하고 이벤트를 쌓는다.
+/// `FixedUpdate`: 콜라이더를 모아 겹침을 판정하고 이벤트를 쌓은 뒤, 강체를 한 틱 움직인다.
 pub fn physics_step(world: &mut World) {
     let Some(mut physics) = world.remove_resource::<PhysicsWorld>() else {
         return;
@@ -440,12 +472,26 @@ pub fn physics_step(world: &mut World) {
     let mut events = world
         .remove_resource::<CollisionEvents>()
         .unwrap_or_default();
-    let cell_size = world
+    let settings = world
         .resource::<PhysicsSettings>()
-        .map_or(64.0, |s| s.cell_size);
+        .cloned()
+        .unwrap_or_default();
+    let dt = world
+        .resource::<engine_time::Time>()
+        .map_or(0.0, engine_time::Time::fixed_delta_secs_f64);
     let (started_before, ended_before) = (events.started.len(), events.ended.len());
+    Solver::prepare(world);
     physics.gather(world);
-    physics.detect(cell_size, &mut events);
+    physics.detect(settings.cell_size, &mut events);
+    let PhysicsWorld {
+        bodies,
+        manifolds,
+        solver,
+        ..
+    } = &mut physics;
+    solver.gather(world, bodies);
+    solver.step(dt, &settings.solver, manifolds);
+    solver.write_back(world, bodies);
     #[cfg(feature = "script")]
     script::queue_callbacks(
         world,
@@ -504,6 +550,10 @@ pub struct PhysicsPlugin;
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.register_component::<Collider>()
+            .register_component::<RigidBody>()
+            .register_component::<Velocity>()
+            .register_component::<PhysicsMaterial>()
+            .register_component::<SleepState>()
             .insert_resource(PhysicsSettings::default())
             .insert_resource(PhysicsWorld::default())
             .insert_resource(CollisionEvents::default())

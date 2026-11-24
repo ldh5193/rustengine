@@ -117,6 +117,16 @@ impl Time {
         Duration::from_nanos(self.fixed_step_nanos).as_secs_f32()
     }
 
+    /// 고정 틱 간격(초, f64). 물리처럼 f64로 적분하는 곳에서 쓴다 (정수 나노초에서 바로 계산 = 결정적).
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "틱 간격 나노초는 2^53보다 훨씬 작다"
+    )]
+    pub fn fixed_delta_secs_f64(&self) -> f64 {
+        self.fixed_step_nanos as f64 / 1e9
+    }
+
     /// 지금까지 실행된 고정 틱 수. 네트워크·리플레이의 시간 기준이 된다.
     #[must_use]
     pub fn fixed_tick(&self) -> u64 {

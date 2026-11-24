@@ -14,6 +14,9 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 
 const FRAMES: u32 = 1_000_000;
+/// 물리 측정: 강체 수와 프레임 수 (떨어져 쌓이는 구간 — 잠들기 전이 가장 무겁다).
+const PHYSICS_BODIES: u32 = 1000;
+const PHYSICS_FRAMES: u32 = 300;
 
 pub fn check(root: &Path) -> Result<()> {
     let budget = read_budget(root)?;
@@ -50,6 +53,10 @@ pub fn check(root: &Path) -> Result<()> {
 
     let ns = headless_frame_cost(root)?;
     println!("    헤드리스 프레임 비용 {ns:>8.0} ns/frame (server, {FRAMES}프레임, 보고만)");
+    let us = physics_frame_cost(root)?;
+    println!(
+        "    2D 물리 강체 {PHYSICS_BODIES}개 {us:>8.0} µs/frame (physics_sandbox, {PHYSICS_FRAMES}프레임 = 쏟아져 쌓이는 동안, 보고만)"
+    );
 
     if over.is_empty() {
         Ok(())
@@ -121,6 +128,38 @@ fn headless_frame_cost(root: &Path) -> Result<f64> {
             bail!("server 실행 실패: {status}");
         }
         best = best.min(started.elapsed().as_secs_f64() * 1e9 / f64::from(FRAMES));
+    }
+    Ok(best)
+}
+
+/// `physics_sandbox --bodies 1000`을 헤드리스로 돌려 프레임당 시간(µs)을 잰다 (시작·종료 포함, 3번 중 최소).
+fn physics_frame_cost(root: &Path) -> Result<f64> {
+    crate::cargo(
+        root,
+        &["build", "--quiet", "--release", "-p", "physics_sandbox"],
+    )?;
+    let exe = root
+        .join("target")
+        .join("release")
+        .join(format!("physics_sandbox{}", std::env::consts::EXE_SUFFIX));
+    let out_dir = root.join("target").join("budget");
+    let mut best = f64::MAX;
+    for _ in 0..3 {
+        let started = Instant::now();
+        let status = Command::new(&exe)
+            .args(["--headless", "--frames", &PHYSICS_FRAMES.to_string()])
+            .args(["--bodies", &PHYSICS_BODIES.to_string(), "--log", "warn"])
+            .arg("--log-dir")
+            .arg(&out_dir)
+            .arg("--journal-dir")
+            .arg(&out_dir)
+            .current_dir(root)
+            .stderr(Stdio::null())
+            .status()?;
+        if !status.success() {
+            bail!("physics_sandbox 실행 실패: {status}");
+        }
+        best = best.min(started.elapsed().as_secs_f64() * 1e6 / f64::from(PHYSICS_FRAMES));
     }
     Ok(best)
 }

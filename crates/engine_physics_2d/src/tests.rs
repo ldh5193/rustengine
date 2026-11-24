@@ -304,3 +304,270 @@ fn many_bodies_match_brute_force() {
     );
     assert_eq!(found, brute);
 }
+
+// ---------------------------------------------------------------- 강체 (A2)
+
+mod bodies {
+    use engine_ecs::{Entity, Name};
+    use engine_transform::Transform;
+    use glam::DVec2;
+
+    use super::app;
+    use crate::{Collider, PhysicsMaterial, PhysicsWorld, RigidBody, SleepState, Velocity};
+
+    fn floor(app: &mut engine_app::App) -> Entity {
+        // 윗면이 y = 0인 넓은 바닥 (RigidBody 없음 = 정적)
+        app.world_mut().spawn((
+            Name::new("Floor"),
+            Transform::from_xyz(0.0, -10.0, 0.0),
+            Collider::rect(2000.0, 20.0),
+        ))
+    }
+
+    fn pos(app: &engine_app::App, e: Entity) -> DVec2 {
+        app.world()
+            .get::<Transform>(e)
+            .unwrap()
+            .translation
+            .truncate()
+    }
+
+    fn run(app: &mut engine_app::App, frames: u32) {
+        for _ in 0..frames {
+            app.update();
+        }
+    }
+
+    #[test]
+    fn falling_box_lands_on_floor() {
+        let mut app = app();
+        floor(&mut app);
+        let b = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 100.0, 0.0),
+            Collider::rect(20.0, 20.0),
+            RigidBody::dynamic(),
+        ));
+        run(&mut app, 120);
+        let p = pos(&app, b);
+        assert!((p.y - 10.0).abs() < 1.0, "바닥 위에 선다: {p}");
+        assert!(p.x.abs() < 1e-3, "곧게 떨어진다: {p}");
+    }
+
+    /// 계획 A2 완료 기준: 상자 10개 쌓기가 10초 동안 무너지지 않고 잠든다.
+    #[test]
+    fn stack_of_ten_holds_and_sleeps() {
+        let mut app = app();
+        floor(&mut app);
+        let boxes: Vec<Entity> = (0..10)
+            .map(|i| {
+                app.world_mut().spawn((
+                    Transform::from_xyz(0.0, 10.0 + 20.0 * f64::from(i), 0.0),
+                    Collider::rect(20.0, 20.0),
+                    RigidBody::dynamic(),
+                ))
+            })
+            .collect();
+        run(&mut app, 600);
+        for (i, &b) in boxes.iter().enumerate() {
+            let p = pos(&app, b);
+            #[expect(clippy::cast_precision_loss, reason = "테스트")]
+            let expected = 10.0 + 20.0 * i as f64;
+            assert!(p.x.abs() < 1.0, "{i}번 상자가 옆으로 밀림: {p}");
+            // 접촉마다 여유(slop)만큼 파묻힐 수 있다 → 위로 갈수록 누적
+            #[expect(clippy::cast_precision_loss, reason = "테스트")]
+            let allowed = 0.3 * (i + 1) as f64 + 0.3;
+            assert!(
+                (p.y - expected).abs() < allowed,
+                "{i}번 상자 높이 {p} (기대 {expected} ± {allowed})"
+            );
+            let angle = app.world().get::<Transform>(b).unwrap().angle_z();
+            assert!(angle.abs() < 0.02, "{i}번 상자 기울어짐 {angle}");
+        }
+        let physics = app.world().resource::<PhysicsWorld>().unwrap();
+        assert_eq!(physics.awake_bodies(), 0, "10초 뒤엔 모두 잠든다");
+        assert!(app.world().get::<SleepState>(boxes[9]).unwrap().asleep);
+    }
+
+    /// 반발 계수 e로 높이 h에서 떨어뜨리면 e²·h까지 튀어 오른다.
+    #[test]
+    fn bounce_height_follows_restitution() {
+        let mut app = app();
+        let f = floor(&mut app);
+        app.world_mut().insert(
+            f,
+            PhysicsMaterial {
+                restitution: 0.8,
+                ..PhysicsMaterial::default()
+            },
+        );
+        let ball = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 205.0, 0.0),
+            Collider::circle(5.0),
+            RigidBody::dynamic(),
+            PhysicsMaterial {
+                restitution: 0.8,
+                ..PhysicsMaterial::default()
+            },
+        ));
+        let mut bounced = false;
+        let mut peak: f64 = 0.0;
+        for _ in 0..240 {
+            app.update();
+            let v = app.world().get::<Velocity>(ball).unwrap().linear.y;
+            if v > 0.0 {
+                bounced = true;
+            }
+            if bounced {
+                peak = peak.max(pos(&app, ball).y - 5.0);
+                if v < 0.0 {
+                    break;
+                }
+            }
+        }
+        let expected = 0.8 * 0.8 * 200.0;
+        assert!(bounced);
+        assert!(
+            (peak - expected).abs() < expected * 0.12,
+            "튀어 오른 높이 {peak} (기대 {expected})"
+        );
+    }
+
+    /// 마찰 μ로 미끄러지면 v²/(2μg)만큼 가서 선다.
+    #[test]
+    fn sliding_box_stops_by_friction() {
+        let mut app = app();
+        floor(&mut app);
+        let b = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 10.0, 0.0),
+            Collider::rect(20.0, 20.0),
+            RigidBody {
+                lock_rotation: true,
+                ..RigidBody::dynamic()
+            },
+            Velocity {
+                linear: DVec2::new(300.0, 0.0),
+                angular: 0.0,
+            },
+        ));
+        run(&mut app, 120);
+        let expected = 300.0 * 300.0 / (2.0 * 0.5 * 980.0);
+        let x = pos(&app, b).x;
+        assert!(
+            (x - expected).abs() < expected * 0.1,
+            "미끄러진 거리 {x} (기대 {expected})"
+        );
+        assert!(app.world().get::<Velocity>(b).unwrap().linear.x.abs() < 1e-6);
+    }
+
+    /// 키네마틱은 속도대로 움직이고 밀리지 않으며, 위에 놓인 상자를 밀어 올린다.
+    #[test]
+    fn kinematic_platform_lifts_box() {
+        let mut app = app();
+        let platform = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            Collider::rect(100.0, 10.0),
+            RigidBody::kinematic(),
+            Velocity {
+                linear: DVec2::new(0.0, 30.0),
+                angular: 0.0,
+            },
+        ));
+        let b = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 15.0, 0.0),
+            Collider::rect(20.0, 20.0),
+            RigidBody::dynamic(),
+        ));
+        run(&mut app, 120);
+        let p = pos(&app, platform);
+        assert!((p.y - 60.0).abs() < 1e-3, "2초 × 30 = 60: {p}");
+        let top = pos(&app, b).y;
+        assert!((top - (p.y + 15.0)).abs() < 1.5, "상자는 발판 위에: {top}");
+    }
+
+    /// 잠든 상자 위에 다른 상자가 떨어지면 깨어서 함께 움직이고, 게임이 속도를 주면 깬다.
+    #[test]
+    fn sleeping_bodies_wake_on_impact_and_on_velocity() {
+        let mut app = app();
+        floor(&mut app);
+        let low = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 10.0, 0.0),
+            Collider::rect(20.0, 20.0),
+            RigidBody::dynamic(),
+        ));
+        run(&mut app, 60);
+        assert!(app.world().get::<SleepState>(low).unwrap().asleep);
+        app.world_mut().spawn((
+            Transform::from_xyz(0.0, 200.0, 0.0),
+            Collider::rect(20.0, 20.0),
+            RigidBody::dynamic(),
+        ));
+        let mut woke = false;
+        for _ in 0..60 {
+            app.update();
+            woke |= !app.world().get::<SleepState>(low).unwrap().asleep;
+        }
+        assert!(woke, "떨어진 상자에 맞아 깸");
+        run(&mut app, 120);
+        assert!(
+            app.world().get::<SleepState>(low).unwrap().asleep,
+            "다시 잠듦"
+        );
+        app.world_mut().get_mut::<Velocity>(low).unwrap().linear.x = 50.0;
+        app.update();
+        assert!(
+            !app.world().get::<SleepState>(low).unwrap().asleep,
+            "속도를 주면 깸"
+        );
+        assert!(pos(&app, low).x > 0.0);
+    }
+
+    /// 엇갈려 쌓은 피라미드(15개)도 무너지지 않는다 (마찰·블록 해법).
+    #[test]
+    fn pyramid_holds() {
+        let mut app = app();
+        floor(&mut app);
+        let mut boxes = Vec::new();
+        for row in 0..5u32 {
+            for col in 0..(5 - row) {
+                let x = (f64::from(col) - f64::from(4 - row) * 0.5) * 21.0;
+                let y = 10.0 + 20.0 * f64::from(row);
+                boxes.push((
+                    app.world_mut().spawn((
+                        Transform::from_xyz(x, y, 0.0),
+                        Collider::rect(20.0, 20.0),
+                        RigidBody::dynamic(),
+                    )),
+                    DVec2::new(x, y),
+                ));
+            }
+        }
+        run(&mut app, 600);
+        for (b, start) in boxes {
+            let p = pos(&app, b);
+            assert!(
+                (p.x - start.x).abs() < 1.0 && (p.y - start.y).abs() < 2.0,
+                "{start} → {p}"
+            );
+        }
+    }
+
+    /// 기울어진 채 떨어진 상자는 굴러서 면으로 눕고 잠든다.
+    #[test]
+    fn tilted_box_settles_flat() {
+        let mut app = app();
+        floor(&mut app);
+        let b = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 60.0, 0.0).with_rotation(glam::Quat::from_rotation_z(0.5)),
+            Collider::rect(30.0, 20.0),
+            RigidBody::dynamic(),
+        ));
+        run(&mut app, 600);
+        let t = *app.world().get::<Transform>(b).unwrap();
+        let angle = f64::from(t.angle_z());
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let off = (angle / quarter - (angle / quarter).round()).abs() * quarter;
+        assert!(off < 0.02, "면으로 누움: 각도 {angle}");
+        assert!(t.translation.y < 16.0, "바닥 위: {}", t.translation.y);
+        assert!(app.world().get::<SleepState>(b).unwrap().asleep);
+    }
+}
