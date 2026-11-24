@@ -179,12 +179,16 @@ pub fn apply_fixes(file: &Path, issues: &mut [RefIssue]) -> Result<usize> {
         std::fs::read_to_string(file).with_context(|| format!("{} 읽기", file.display()))?;
     let mut fixed = 0;
     for issue in issues.iter_mut() {
-        if let Some((from, to)) = &issue.fix
-            && text.contains(from.as_str())
-        {
+        let Some((from, to)) = &issue.fix else {
+            continue;
+        };
+        if text.contains(from.as_str()) {
             text = text.replace(from.as_str(), to);
             issue.fixed = true;
             fixed += 1;
+        } else if text.contains(to.as_str()) {
+            // 같은 참조가 여러 번 나오면 첫 수정이 모두 바꿨다
+            issue.fixed = true;
         }
     }
     if fixed > 0 {

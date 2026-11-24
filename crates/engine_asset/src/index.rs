@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::meta::{ImageSettings, MetaFile};
 
 /// `.meta`가 필요한(임포터가 있는) 소스 확장자.
-const SOURCE_EXTENSIONS: &[&str] = &["png"];
+const SOURCE_EXTENSIONS: &[&str] = &["png", "luau"];
 
 /// 색인 항목 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +102,7 @@ impl AssetIndex {
                     }
                 }
             } else if create_missing {
-                let meta = MetaFile::new_image(&rel);
+                let meta = MetaFile::new_for(&rel);
                 if let Err(error) =
                     engine_platform::fs::write_output_file(&meta_file, meta.to_text().as_bytes())
                 {

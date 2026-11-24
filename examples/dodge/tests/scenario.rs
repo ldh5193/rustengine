@@ -54,3 +54,22 @@ fn invisible_ghost_hits_the_player() {
     app.step(60 * 8); // 가만히 있으면 추적자가 와서 때린다
     assert!(app.get::<Player>("Player").hits > 0);
 }
+
+#[test]
+fn coin_script_animates_the_coins() {
+    let mut app = game();
+    app.step(1);
+    let before = app.get::<Transform>("Coin 1");
+    app.step(20);
+    let after = app.get::<Transform>("Coin 1");
+    assert!(
+        (after.scale.x - before.scale.x).abs() > 0.01,
+        "Luau 스크립트(scripts/coin.luau)가 크기를 바꾼다: {} → {}",
+        before.scale.x,
+        after.scale.x
+    );
+    assert!(
+        (after.translation.x - before.translation.x).abs() < 1e-9,
+        "스크립트가 건드리지 않은 위치는 그대로"
+    );
+}

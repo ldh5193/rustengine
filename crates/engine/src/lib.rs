@@ -26,6 +26,8 @@ pub use engine_remote as remote;
 #[cfg(feature = "render")]
 pub use engine_render as render;
 pub use engine_scene as scene;
+#[cfg(feature = "script")]
+pub use engine_script as script;
 pub use engine_time as time;
 pub use engine_transform as transform;
 #[cfg(feature = "ui")]
@@ -56,6 +58,8 @@ pub mod prelude {
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
     pub use engine_reflect::Reflect;
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
+    #[cfg(feature = "script")]
+    pub use engine_script::Script;
     pub use engine_time::Time;
     pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
     #[cfg(feature = "ui")]
@@ -67,7 +71,7 @@ pub mod prelude {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seed(pub u64);
 
-/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → 씬 → 명령 → (창 모드면) 창 + 렌더.
+/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → 씬 → 명령 → 트랜스폼·입력·에셋·그래픽 → (있으면) 스크립트 → (창 모드면) 창 + 렌더.
 ///
 /// | 모드 | 시계 | 창·GPU |
 /// |---|---|---|
@@ -148,6 +152,8 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_input::InputPlugin)
             .add_plugins(engine_asset::AssetPlugin)
             .add_plugins(engine_graphics::GraphicsPlugin);
+        #[cfg(feature = "script")]
+        app.add_plugins(engine_script::ScriptPlugin);
         #[cfg(feature = "remote")]
         app.add_plugins(engine_remote::RemotePlugin);
         #[cfg(not(feature = "remote"))]

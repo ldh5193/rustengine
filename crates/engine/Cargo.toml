@@ -19,6 +19,7 @@ engine_platform.workspace = true
 engine_reflect.workspace = true
 engine_remote = { workspace = true, optional = true }
 engine_scene.workspace = true
+engine_script = { workspace = true, optional = true }
 engine_render = { workspace = true, optional = true }
 engine_time.workspace = true
 engine_transform.workspace = true
@@ -28,7 +29,7 @@ tracing.workspace = true
 
 [features]
 # 창·렌더를 빼면 wgpu·winit이 빌드에서 통째로 빠진다 (데디케이티드 서버, CI 도구).
-default = ["render", "remote", "devtools"]
+default = ["render", "remote", "devtools", "script"]
 window = ["dep:engine_window"]
 render = ["window", "dep:engine_render"]
 profiling = ["engine_diag/profiling", "engine_platform/alloc-stats"]
@@ -38,6 +39,8 @@ remote = ["dep:engine_remote"]
 ui = ["render", "dep:engine_ui", "engine_render/ui"]
 # 사람용 개발 도구: 월드 트리·인스펙터·콘솔·통계 (F1/F2). AI의 MCP와 같은 명령을 쓴다.
 devtools = ["ui", "dep:engine_devtools"]
+# Luau 스크립팅: 엔티티에 `.luau`를 붙인다 (`Script` 컴포넌트, `script.*` 명령). Luau(C++)를 소스에서 빌드한다.
+script = ["dep:engine_script"]
 # Tracy 뷰어로 실시간 CPU 타임라인 (profiling 포함). 뷰어를 띄운 뒤 게임을 실행하면 자동 연결된다.
 tracy = ["profiling", "engine_diag/tracy"]
 

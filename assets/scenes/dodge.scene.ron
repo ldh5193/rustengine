@@ -54,6 +54,7 @@
             components: {
                 "Coin": (),
                 "Name": ("Coin 1"),
+                "Script": (source: (uid: "scr_655b4357", path: "scripts/coin.luau")),
                 "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (x: -90.0, y: -20.0)),
             },
@@ -62,6 +63,7 @@
             components: {
                 "Coin": (),
                 "Name": ("Coin 2"),
+                "Script": (source: (uid: "scr_655b4357", path: "scripts/coin.luau")),
                 "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (x: 90.0, y: -10.0)),
             },
@@ -70,6 +72,7 @@
             components: {
                 "Coin": (),
                 "Name": ("Coin 3"),
+                "Script": (source: (uid: "scr_655b4357", path: "scripts/coin.luau")),
                 "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (x: 0.0, y: 40.0)),
             },

@@ -62,6 +62,21 @@ pub struct MetaFile {
 }
 
 impl MetaFile {
+    /// 소스 확장자에 맞는 새 메타 (새 UID): `.luau` → 스크립트(`scr_`), 나머지 → 이미지(`img_`).
+    #[must_use]
+    pub fn new_for(path: &str) -> Self {
+        if path.to_ascii_lowercase().ends_with(".luau") {
+            Self {
+                format: META_FORMAT,
+                uid: new_uid("scr", path),
+                importer: "script".to_owned(),
+                settings: ImageSettings::default(),
+            }
+        } else {
+            Self::new_image(path)
+        }
+    }
+
     /// 새 이미지 메타 (새 UID).
     #[must_use]
     pub fn new_image(seed: &str) -> Self {
@@ -97,6 +112,18 @@ impl MetaFile {
     /// 파일로 쓸 텍스트 (필드마다 한 줄 — diff 친화).
     #[must_use]
     pub fn to_text(&self) -> String {
+        if self.importer != "image" {
+            // 이미지 설정은 이미지에만 의미가 있다.
+            return format!(
+                "(
+    format: {},
+    uid: \"{}\",
+    importer: \"{}\",
+)
+",
+                self.format, self.uid, self.importer
+            );
+        }
         let settings = ron::to_string(&self.settings.to_value());
         format!(
             "(\n    format: {},\n    uid: \"{}\",\n    importer: \"{}\",\n    settings: {settings},\n)\n",
@@ -165,5 +192,13 @@ mod tests {
         assert!(short.settings.srgb, "빠진 필드는 기본값");
         assert_eq!(short.settings.filter, Filter::Linear);
         assert!(MetaFile::parse("(format: 1)").is_err(), "uid 필수");
+
+        let script = MetaFile::new_for("scripts/coin.luau");
+        assert!(script.uid.starts_with("scr_"), "{}", script.uid);
+        assert!(
+            !script.to_text().contains("settings"),
+            "스크립트 메타에는 이미지 설정이 없다"
+        );
+        assert_eq!(MetaFile::parse(&script.to_text()).unwrap(), script);
     }
 }

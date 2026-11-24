@@ -219,6 +219,8 @@ pub struct AssetServer {
     loader: Option<Loader>,
     watcher: Option<Watcher>,
     warned: HashSet<String>,
+    /// 이미지가 아닌 에셋(스크립트 등) 중 바뀐 것 — 그 에셋을 쓰는 기능이 [`AssetServer::take_changed`]로 가져간다.
+    changed: Vec<AssetId>,
 }
 
 impl AssetServer {
@@ -252,6 +254,7 @@ impl AssetServer {
             loader: None,
             watcher: if watch { Watcher::start() } else { None },
             warned: HashSet::new(),
+            changed: Vec::new(),
         }
     }
 
@@ -321,6 +324,42 @@ impl AssetServer {
 
     fn entry_for(&self, id: AssetId) -> Option<&IndexEntry> {
         self.index.iter().find(|e| AssetId::from_uid(&e.uid) == id)
+    }
+
+    /// 에셋 번호의 색인 항목 (UID·현재 경로·임포터).
+    #[must_use]
+    pub fn entry(&self, id: AssetId) -> Option<&IndexEntry> {
+        self.entry_for(id)
+    }
+
+    /// 에셋의 원본 텍스트를 읽는다 (스크립트 등). 감시 중이면 핫 리로드 대상에 넣는다.
+    ///
+    /// # Errors
+    /// 색인에 없거나 파일을 읽을 수 없으면 원인.
+    pub fn read_text(&mut self, id: AssetId) -> Result<String, String> {
+        let entry = self
+            .entry_for(id)
+            .ok_or_else(|| "색인에 없는 에셋".to_owned())?;
+        let path = self.root.join(&entry.path);
+        if let Some(watcher) = &self.watcher {
+            watcher.watch(id, path.clone());
+        }
+        engine_platform::fs::read_text(&path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// 바뀐 에셋 중 `importer`(예: `"script"`)인 것을 가져간다 (핫 리로드).
+    pub fn take_changed(&mut self, importer: &str) -> Vec<AssetId> {
+        let mut taken = Vec::new();
+        let mut index = 0;
+        while index < self.changed.len() {
+            let id = self.changed[index];
+            if self.entry_for(id).is_some_and(|e| e.importer == importer) {
+                taken.push(self.changed.swap_remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        taken
     }
 
     /// 아직 불러오지 않았으면 불러온다 (동기 모드는 바로, 비동기는 백그라운드로).
@@ -429,8 +468,10 @@ impl AssetServer {
             self.rescan();
         }
         for id in changed {
-            if self.entry_for(id).is_some() {
-                self.reload(id, images);
+            match self.entry_for(id).map(|e| e.importer.as_str()) {
+                Some("image") => self.reload(id, images),
+                Some(_) if !self.changed.contains(&id) => self.changed.push(id),
+                _ => {}
             }
         }
     }
