@@ -51,8 +51,11 @@ struct HitCooldown(f32);
 const TOUCH: f64 = 12.0;
 
 fn load(world: &mut World) {
-    let path = std::path::Path::new("assets/scenes/dodge.scene.ron");
-    match load_scene_file(world, path) {
+    let path = world.resource::<AssetServer>().map_or_else(
+        || std::path::PathBuf::from("assets/scenes/dodge.scene.ron"),
+        |assets| assets.path("scenes/dodge.scene.ron"),
+    );
+    match load_scene_file(world, &path) {
         Ok(report) => info!(entities = report.entities.len(), "dodge 씬 로드"),
         Err(error) => {
             error!(%error, "씬 로드 실패");

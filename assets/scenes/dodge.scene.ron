@@ -14,7 +14,7 @@
             components: {
                 "Name": ("Player"),
                 "Player": (),
-                "Sprite": (image: "images/ship.png", size: (x: 16.0, y: 16.0)),
+                "Sprite": (image: (uid: "img_1246db78", path: "images/ship.png"), size: (x: 16.0, y: 16.0)),
                 "Transform": (translation: (x: 0.0, y: -60.0, z: 2.0)),
             },
         ),
@@ -30,7 +30,7 @@
             components: {
                 "Chaser": (speed: 18.0),
                 "Name": ("Slime A"),
-                "Sprite": (image: "images/slime.png", size: (x: 16.0, y: 16.0)),
+                "Sprite": (image: (uid: "img_757097bd", path: "images/slime.png"), size: (x: 16.0, y: 16.0)),
                 "Transform": (translation: (x: -150.0, y: 70.0, z: 1.0)),
             },
         ),
@@ -38,7 +38,7 @@
             components: {
                 "Chaser": (speed: 14.0),
                 "Name": ("Slime B"),
-                "Sprite": (image: "images/slime.png", size: (x: 16.0, y: 16.0)),
+                "Sprite": (image: (uid: "img_757097bd", path: "images/slime.png"), size: (x: 16.0, y: 16.0)),
                 "Transform": (translation: (x: 150.0, y: 80.0, z: 1.0)),
             },
         ),
@@ -46,7 +46,7 @@
             components: {
                 "Chaser": (speed: 22.0),
                 "Name": ("Ghost"),
-                "Sprite": (color: (r: 1.0, g: 1.0, b: 1.0, a: 0.0), image: "images/slime.png", size: (x: 16.0, y: 16.0)),
+                "Sprite": (color: (r: 1.0, g: 1.0, b: 1.0, a: 0.0), image: (uid: "img_757097bd", path: "images/slime.png"), size: (x: 16.0, y: 16.0)),
                 "Transform": (translation: (x: 0.0, y: 100.0, z: 1.0)),
             },
         ),
@@ -54,7 +54,7 @@
             components: {
                 "Coin": (),
                 "Name": ("Coin 1"),
-                "Sprite": (image: "images/coin.png", size: (x: 12.0, y: 12.0)),
+                "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (x: -90.0, y: -20.0)),
             },
         ),
@@ -62,7 +62,7 @@
             components: {
                 "Coin": (),
                 "Name": ("Coin 2"),
-                "Sprite": (image: "images/coin.png", size: (x: 12.0, y: 12.0)),
+                "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (x: 90.0, y: -10.0)),
             },
         ),
@@ -70,7 +70,7 @@
             components: {
                 "Coin": (),
                 "Name": ("Coin 3"),
-                "Sprite": (image: "images/coin.png", size: (x: 12.0, y: 12.0)),
+                "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (x: 0.0, y: 40.0)),
             },
         ),

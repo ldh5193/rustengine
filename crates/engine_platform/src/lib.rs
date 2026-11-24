@@ -49,6 +49,56 @@ pub mod fs {
         fs::read(path)
     }
 
+    /// 파일 크기와 수정 시각 (핫 리로드·임포트 캐시가 "바뀌었는지" 판단). 없으면 `None`.
+    #[must_use]
+    pub fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+        let meta = fs::metadata(path).ok()?;
+        Some((meta.len(), meta.modified().ok()?))
+    }
+
+    /// 파일이 있는지.
+    #[must_use]
+    pub fn exists(path: &Path) -> bool {
+        path.is_file()
+    }
+
+    /// `root` 아래의 모든 파일 (하위 폴더 포함, 경로순). 숨김 폴더(`.`로 시작)는 건너뛴다.
+    ///
+    /// # Errors
+    /// `root`를 읽을 수 없으면 I/O 에러.
+    pub fn list_files(root: &Path) -> io::Result<Vec<std::path::PathBuf>> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir)? {
+                let path = entry?.path();
+                let hidden = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with('.'));
+                if hidden {
+                    continue;
+                }
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// 파일을 옮긴다 (부모 디렉터리는 만든다).
+    ///
+    /// # Errors
+    /// 옮길 수 없으면 I/O 에러.
+    pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+        ensure_parent(to)?;
+        fs::rename(from, to)
+    }
+
     /// 부모 디렉터리를 만든 뒤 바이트를 파일에 통째로 쓴다.
     ///
     /// # Errors

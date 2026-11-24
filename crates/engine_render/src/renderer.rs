@@ -1,12 +1,14 @@
 //! GPU 렌더러: 메인 텍스처에 스프라이트·디버그 선을 그리고, 창 서피스로 복사한다.
 
-use std::collections::{HashMap, HashSet};
-use std::io::{BufWriter, Cursor};
+use std::collections::HashMap;
+use std::io::BufWriter;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use engine_window::PrimaryWindow;
+
+use engine_asset::{AssetId, Assets, Filter, Image};
 
 use crate::extract::ExtractedFrame;
 use crate::shaders;
@@ -95,8 +97,9 @@ pub(crate) struct Renderer {
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     white: GpuTexture,
-    textures: HashMap<u64, GpuTexture>,
-    failed: HashSet<u64>,
+    /// 이미지 번호 → (GPU 텍스처, 올린 버전). 버전이 바뀌면(핫 리로드) 다시 올린다.
+    textures: HashMap<u64, (GpuTexture, u32)>,
+    linear_sampler: wgpu::Sampler,
     instances: wgpu::Buffer,
     line_pipeline: wgpu::RenderPipeline,
     lines: wgpu::Buffer,
@@ -169,7 +172,16 @@ impl Renderer {
         });
         let sprite_pipeline = sprite_pipeline(&device, &camera_layout, &texture_layout);
         let line_pipeline = line_pipeline(&device, &camera_layout);
-        let white = upload_texture(&device, &queue, &texture_layout, &sampler, 1, 1, &[255; 4]);
+        let white = upload_texture(
+            &device,
+            &queue,
+            &texture_layout,
+            &sampler,
+            (1, 1),
+            true,
+            &[255; 4],
+        );
+        let linear_sampler = device_linear_sampler(&device);
         let main = MainTexture::new(&device, width, height);
         let timer = timestamps.then(|| GpuTimer::new(&device, &queue));
 
@@ -192,7 +204,7 @@ impl Renderer {
             sampler,
             white,
             textures: HashMap::new(),
-            failed: HashSet::new(),
+            linear_sampler,
             line_pipeline,
             timer,
             instance_data: Vec::new(),
@@ -264,39 +276,40 @@ impl Renderer {
         self.timer.as_ref().and_then(|t| t.latest_ns)
     }
 
-    fn texture_for(&mut self, key: u64, frame: &ExtractedFrame) -> Option<&GpuTexture> {
+    /// 이미지 번호의 GPU 텍스처. 처음 보거나 버전이 바뀌었으면 올린다. 없으면 `None`.
+    fn texture_for(&mut self, key: u64, images: &Assets<Image>) -> Option<&GpuTexture> {
         if key == 0 {
             return Some(&self.white);
         }
-        if !self.textures.contains_key(&key) && !self.failed.contains(&key) {
-            let path = frame.images.get(&key).cloned().unwrap_or_default();
-            match load_png(&Path::new("assets").join(&path)) {
-                Ok((width, height, pixels)) => {
-                    let texture = upload_texture(
-                        &self.device,
-                        &self.queue,
-                        &self.texture_layout,
-                        &self.sampler,
-                        width,
-                        height,
-                        &pixels,
-                    );
-                    tracing::debug!(path, width, height, "텍스처 로드");
-                    self.textures.insert(key, texture);
-                }
-                Err(error) => {
-                    tracing::warn!(path, %error, "이미지를 읽을 수 없어 자홍색으로 그립니다");
-                    self.failed.insert(key);
-                }
-            }
+        let image = images.get(AssetId(key))?;
+        let stale = self
+            .textures
+            .get(&key)
+            .is_none_or(|(_, v)| *v != image.version);
+        if stale {
+            let sampler = match image.settings.filter {
+                Filter::Nearest => &self.sampler,
+                Filter::Linear => &self.linear_sampler,
+            };
+            let texture = upload_texture(
+                &self.device,
+                &self.queue,
+                &self.texture_layout,
+                sampler,
+                (image.width, image.height),
+                image.settings.srgb,
+                &image.rgba,
+            );
+            self.textures.insert(key, (texture, image.version));
         }
-        self.textures.get(&key)
+        self.textures.get(&key).map(|(t, _)| t)
     }
 
     /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다 (UI는 찍히지 않는다).
     pub(crate) fn render(
         &mut self,
         frame: &ExtractedFrame,
+        images: &Assets<Image>,
         screenshot: Option<&Path>,
         ui: Option<&mut UiInput>,
     ) {
@@ -313,7 +326,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(&scale));
 
-        self.build_instances(frame);
+        self.build_instances(frame, images);
         self.build_lines(frame);
 
         let mut encoder = self
@@ -350,11 +363,16 @@ impl Renderer {
         }
     }
 
-    fn build_instances(&mut self, frame: &ExtractedFrame) {
+    fn build_instances(&mut self, frame: &ExtractedFrame, images: &Assets<Image>) {
         self.instance_data.clear();
         self.batches.clear();
         for (index, sprite) in frame.sprites.iter().enumerate() {
-            let (texture_key, size, color) = match self.texture_for(sprite.image, frame) {
+            let found = if sprite.missing {
+                None
+            } else {
+                self.texture_for(sprite.image, images)
+            };
+            let (texture_key, size, color) = match found {
                 Some(texture) => {
                     #[expect(clippy::cast_precision_loss, reason = "이미지 크기는 f32로 정확")]
                     let image_size = [texture.width as f32, texture.height as f32];
@@ -477,7 +495,7 @@ impl Renderer {
                 let texture = if key == 0 {
                     Some(&self.white)
                 } else {
-                    self.textures.get(&key)
+                    self.textures.get(&key).map(|(t, _)| t)
                 };
                 pass.set_bind_group(1, &texture.unwrap_or(&self.white).bind_group, &[]);
                 pass.draw(0..6, start..end);
@@ -1087,8 +1105,8 @@ fn upload_texture(
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
+    srgb: bool,
     rgba: &[u8],
 ) -> GpuTexture {
     let size = wgpu::Extent3d {
@@ -1102,7 +1120,12 @@ fn upload_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        // sRGB 그림은 샘플링할 때 선형으로 바뀐다. 데이터 텍스처(.meta srgb: false)는 그대로.
+        format: if srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        },
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -1143,33 +1166,11 @@ fn upload_texture(
     }
 }
 
-/// PNG를 RGBA8로 읽는다 (팔레트·회색조·16비트도 8비트 RGBA로 바꾼다).
-fn load_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let bytes =
-        engine_platform::fs::read_bytes(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut decoder = png::Decoder::new(Cursor::new(bytes));
-    decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let size = reader.output_buffer_size().ok_or("이미지가 너무 큽니다")?;
-    let mut buffer = vec![0; size];
-    let info = reader.next_frame(&mut buffer).map_err(|e| e.to_string())?;
-    buffer.truncate(info.buffer_size());
-    let rgba = match info.color_type {
-        png::ColorType::Rgba => buffer,
-        png::ColorType::Rgb => buffer
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .flat_map(|&[r, g, b]| [r, g, b, 255])
-            .collect(),
-        png::ColorType::GrayscaleAlpha => buffer
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .flat_map(|&[g, a]| [g, g, g, a])
-            .collect(),
-        png::ColorType::Grayscale => buffer.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::Indexed => return Err("팔레트 변환 실패".to_owned()),
-    };
-    Ok((info.width, info.height, rgba))
+fn device_linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("linear sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    })
 }

@@ -21,6 +21,7 @@ mod shaders;
 use std::path::PathBuf;
 
 use engine_app::{App, AppExit, FrameStats, Plugin, Stage, request_exit};
+use engine_asset::{Assets, Image};
 use engine_ecs::World;
 use engine_graphics::{RendererAvailable, ScreenshotRequest};
 use engine_window::{PrimaryWindow, WindowSize};
@@ -127,11 +128,12 @@ fn render_frame(world: &mut World) {
         return;
     };
     let mut ui = take_ui(world);
+    let images = world.remove_resource::<Assets<Image>>().unwrap_or_default();
     if let Some(renderer) = world.resource_mut::<Renderer>() {
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }
-        renderer.render(&frame, screenshot.as_deref(), ui.as_mut());
+        renderer.render(&frame, &images, screenshot.as_deref(), ui.as_mut());
         let gpu_ns = renderer.gpu_ns();
         let wait_ns = renderer.present_wait_ns();
         let render_size = renderer.size();
@@ -144,6 +146,7 @@ fn render_frame(world: &mut World) {
         }
     }
     world.insert_resource(frame);
+    world.insert_resource(images);
     put_ui(world, ui);
 }
 

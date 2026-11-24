@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 engine_app.workspace = true
+engine_asset.workspace = true
 engine_command.workspace = true
 engine_devtools = { workspace = true, optional = true }
 engine_diag.workspace = true

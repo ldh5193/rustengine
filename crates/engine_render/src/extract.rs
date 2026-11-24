@@ -3,8 +3,7 @@
 //! 정밀도 규칙(§4.13)을 여기서 적용한다: 위치를 **f64로 카메라 위치를 뺀 뒤** f32로 줄인다.
 //! 그래서 카메라가 원점에서 아무리 멀리 있어도 화면 근처의 물체는 떨리지 않는다.
 
-use std::collections::HashMap;
-
+use engine_asset::{AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Query, Res, ResMut};
 use engine_graphics::{Camera2d, ClearColor, Color, DebugDraw, Sprite};
 use engine_transform::{DVec3, GlobalTransform, Vec3};
@@ -21,8 +20,10 @@ pub(crate) struct SpriteData {
     pub color: [f32; 4],
     pub flip_x: bool,
     pub z: f32,
-    /// 이미지 키 (`images`의 키). 0 = 단색.
+    /// 이미지 번호 (`AssetId`). 0 = 단색.
     pub image: u64,
+    /// 이미지를 찾거나 읽지 못함 → 자홍색으로 그린다.
+    pub missing: bool,
 }
 
 /// 한 프레임의 렌더 데이터. 프레임마다 내용만 바꾸고 할당은 재사용한다.
@@ -33,17 +34,6 @@ pub(crate) struct ExtractedFrame {
     pub sprites: Vec<SpriteData>,
     /// (시작, 끝, 색) — 카메라 기준.
     pub lines: Vec<([f32; 2], [f32; 2], [f32; 4])>,
-    /// 이미지 키 → 경로. 처음 본 경로만 추가된다 (매 프레임 문자열 복사 없음).
-    pub images: HashMap<u64, String>,
-}
-
-/// 경로 → 키 (FNV-1a). 0은 "이미지 없음"으로 쓰므로 피한다.
-fn image_key(path: &str) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in path.bytes() {
-        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-    }
-    hash.max(1)
 }
 
 #[expect(
@@ -60,6 +50,8 @@ pub(crate) fn extract(
     cameras: Query<(&Camera2d, &GlobalTransform)>,
     debug: Res<DebugDraw>,
     clear: Res<ClearColor>,
+    mut server: ResMut<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
     mut frame: ResMut<ExtractedFrame>,
 ) {
     let (zoom, camera) = cameras
@@ -73,11 +65,23 @@ pub(crate) fn extract(
     frame.clear = clear.0;
     frame.sprites.clear();
     for (sprite, global) in &sprites {
-        let image = sprite.image.as_deref().map_or(0, |path| {
-            let key = image_key(path);
-            frame.images.entry(key).or_insert_with(|| path.to_owned());
-            key
-        });
+        // 이미지: UID(없으면 경로)로 찾아 요청한다. 읽는 중이면 이번 프레임은 그리지 않는다.
+        let (image, missing) = match &sprite.image {
+            None => (0, false),
+            Some(reference) => match server.resolve(reference) {
+                None => (0, true),
+                Some(id) => {
+                    server.request(id, &mut images);
+                    if images.get(id).is_some() {
+                        (id.0, false)
+                    } else if matches!(server.state(id), Some(LoadState::Failed(_))) {
+                        (0, true)
+                    } else {
+                        continue;
+                    }
+                }
+            },
+        };
         let x_axis = global.rotation * Vec3::X;
         let axis = glam::Vec2::new(x_axis.x, x_axis.y).normalize_or(glam::Vec2::X);
         #[expect(clippy::cast_possible_truncation, reason = "z는 그리기 순서용")]
@@ -92,6 +96,7 @@ pub(crate) fn extract(
             flip_x: sprite.flip_x,
             z,
             image,
+            missing,
         });
     }
     // 그리는 순서: z가 작은 것부터. 같은 z면 이미지끼리 모아 그리기 호출을 줄인다.

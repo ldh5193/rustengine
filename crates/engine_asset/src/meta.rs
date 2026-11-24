@@ -1,0 +1,169 @@
+//! `.meta` 사이드카: 소스 에셋(PNG 등) 옆에 놓는 텍스트 파일. UID와 임포트 설정을 담는다.
+//!
+//! ```ron
+//! // assets/images/ship.png.meta
+//! (
+//!     format: 1,
+//!     uid: "img_91be04d2",
+//!     importer: "image",
+//!     settings: (srgb: true, filter: Nearest),
+//! )
+//! ```
+//!
+//! UE 대응: `.uasset` 안의 패키지 GUID와 임포트 설정. 차이점: 원본 PNG는 그대로 두고 설정만 옆 파일에 둔다
+//! (유니티 `.meta`, 고도 `.import` 방식). 파일을 옮길 때 `.meta`도 같이 옮기면 UID가 유지된다.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use engine_reflect::{Reflect, ReflectError, Value, ron};
+
+/// `.meta` 형식 버전.
+pub const META_FORMAT: u32 = 1;
+
+/// 텍스처 샘플링 방식.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filter {
+    /// 가장 가까운 텍셀 (픽셀 아트)
+    #[default]
+    Nearest,
+    /// 선형 보간 (부드러운 그림)
+    Linear,
+}
+
+/// 이미지 임포트 설정.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageSettings {
+    /// 색 데이터가 sRGB인지 (사진·그림은 true, 노멀맵 같은 데이터는 false)
+    pub srgb: bool,
+    /// 확대·축소 시 샘플링
+    pub filter: Filter,
+}
+
+impl Default for ImageSettings {
+    fn default() -> Self {
+        Self {
+            srgb: true,
+            filter: Filter::Nearest,
+        }
+    }
+}
+
+/// `.meta` 파일 하나.
+#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
+pub struct MetaFile {
+    /// 형식 버전
+    pub format: u32,
+    /// 바뀌지 않는 에셋 ID (`img_91be04d2`)
+    pub uid: String,
+    /// 임포터 이름 (`image`)
+    pub importer: String,
+    /// 임포트 설정
+    pub settings: ImageSettings,
+}
+
+impl MetaFile {
+    /// 새 이미지 메타 (새 UID).
+    #[must_use]
+    pub fn new_image(seed: &str) -> Self {
+        Self {
+            format: META_FORMAT,
+            uid: new_uid("img", seed),
+            importer: "image".to_owned(),
+            settings: ImageSettings::default(),
+        }
+    }
+
+    /// `.meta` 텍스트를 읽는다. 빠진 `settings` 필드는 기본값으로 채운다.
+    ///
+    /// # Errors
+    /// 문법 오류나 타입 불일치.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let value = ron::from_str(text).map_err(|e| e.to_string())?;
+        let defaults = Self {
+            format: META_FORMAT,
+            uid: String::new(),
+            importer: "image".to_owned(),
+            settings: ImageSettings::default(),
+        }
+        .to_value();
+        let merged = merge(defaults, value);
+        let meta = Self::from_value(&merged).map_err(|e: ReflectError| e.to_string())?;
+        if meta.uid.is_empty() {
+            return Err("uid가 없습니다".to_owned());
+        }
+        Ok(meta)
+    }
+
+    /// 파일로 쓸 텍스트 (필드마다 한 줄 — diff 친화).
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let settings = ron::to_string(&self.settings.to_value());
+        format!(
+            "(\n    format: {},\n    uid: \"{}\",\n    importer: \"{}\",\n    settings: {settings},\n)\n",
+            self.format, self.uid, self.importer
+        )
+    }
+}
+
+/// 기본값 구조체에 주어진 필드를 덮어쓴다 (중첩 구조체도 같은 규칙).
+fn merge(defaults: Value, given: Value) -> Value {
+    // `Name(a: 1)`처럼 이름을 붙여 쓴 구조체만 푼다 (기본값이 구조체일 때). enum 값은 그대로 둔다.
+    let given = match (&defaults, given) {
+        (Value::Struct(_), Value::Enum { data, .. }) if matches!(*data, Value::Struct(_)) => *data,
+        (_, other) => other,
+    };
+    match (defaults, given) {
+        (Value::Struct(mut base), Value::Struct(fields)) => {
+            for (key, value) in fields {
+                if let Some(slot) = base.iter_mut().find(|(k, _)| *k == key) {
+                    let old = std::mem::replace(&mut slot.1, Value::Unit);
+                    slot.1 = merge(old, value);
+                } else {
+                    base.push((key, value));
+                }
+            }
+            Value::Struct(base)
+        }
+        (_, given) => given,
+    }
+}
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// 새 UID: `<종류>_<16진 8자리>`. 경로·시각·순번을 섞어 겹치지 않게 한다.
+#[must_use]
+pub fn new_uid(kind: &str, seed: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let nanos = engine_platform::clock::unix_millis();
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    for byte in seed
+        .bytes()
+        .chain(nanos.to_le_bytes())
+        .chain(count.to_le_bytes())
+    {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{kind}_{:08x}", (hash >> 32) ^ (hash & 0xffff_ffff))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Filter, MetaFile};
+
+    #[test]
+    fn meta_round_trips_and_fills_defaults() {
+        let meta = MetaFile::new_image("images/ship.png");
+        assert!(
+            meta.uid.starts_with("img_") && meta.uid.len() == 12,
+            "{}",
+            meta.uid
+        );
+        let back = MetaFile::parse(&meta.to_text()).unwrap();
+        assert_eq!(back, meta);
+
+        let short = MetaFile::parse("(uid: \"img_00000001\", settings: (filter: Linear))").unwrap();
+        assert!(short.settings.srgb, "빠진 필드는 기본값");
+        assert_eq!(short.settings.filter, Filter::Linear);
+        assert!(MetaFile::parse("(format: 1)").is_err(), "uid 필수");
+    }
+}

@@ -15,6 +15,7 @@ mod commands;
 mod debug_draw;
 
 use engine_app::{App, Plugin, Stage};
+use engine_asset::AssetRef;
 use engine_command::CommandAppExt;
 use engine_ecs::{Component, Res, ResMut};
 use engine_reflect::Reflect;
@@ -126,8 +127,8 @@ pub struct Sprite {
     pub color: Color,
     /// 크기 (월드 단위). 0이면 이미지 크기 그대로
     pub size: Vec2,
-    /// 이미지 경로 (`assets/` 기준, PNG). 없으면 단색
-    pub image: Option<String>,
+    /// 이미지 (UID + 경로, PNG). 없으면 단색
+    pub image: Option<AssetRef>,
     /// 좌우 뒤집기
     pub flip_x: bool,
     /// 기준점 (0,0 = 왼쪽 아래, 0.5,0.5 = 가운데)
@@ -157,11 +158,11 @@ impl Sprite {
         }
     }
 
-    /// 이미지 스프라이트 (크기는 이미지 크기).
+    /// 이미지 스프라이트 (크기는 이미지 크기). 경로는 에셋 폴더 기준 — UID는 로드할 때 찾는다.
     #[must_use]
     pub fn image(path: impl Into<String>) -> Self {
         Self {
-            image: Some(path.into()),
+            image: Some(AssetRef::path(path)),
             size: Vec2::ZERO,
             ..Self::default()
         }

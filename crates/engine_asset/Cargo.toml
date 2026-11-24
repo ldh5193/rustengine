@@ -1,0 +1,24 @@
+[package]
+name = "engine_asset"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 에셋 시스템: UID + 경로 참조, .meta 사이드카, 로딩(동기·백그라운드), 임포트 캐시, 핫 리로드.
+# GPU 코드는 없다 — 이미지는 CPU 메모리(RGBA)까지만, 업로드는 engine_render가 한다.
+[dependencies]
+engine_app.workspace = true
+engine_command.workspace = true
+engine_ecs.workspace = true
+engine_platform.workspace = true
+engine_reflect.workspace = true
+png.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+engine_scene.workspace = true
+
+[lints]
+workspace = true

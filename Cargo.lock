@@ -583,6 +583,7 @@ name = "engine"
 version = "0.1.0"
 dependencies = [
  "engine_app",
+ "engine_asset",
  "engine_command",
  "engine_devtools",
  "engine_diag",
@@ -610,6 +611,20 @@ dependencies = [
  "engine_platform",
  "engine_time",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "engine_asset"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_command",
+ "engine_ecs",
+ "engine_platform",
+ "engine_reflect",
+ "engine_scene",
+ "png",
  "tracing",
 ]
 
@@ -689,6 +704,7 @@ name = "engine_graphics"
 version = "0.1.0"
 dependencies = [
  "engine_app",
+ "engine_asset",
  "engine_command",
  "engine_ecs",
  "engine_platform",
@@ -763,6 +779,7 @@ dependencies = [
  "bytemuck",
  "egui-wgpu",
  "engine_app",
+ "engine_asset",
  "engine_ecs",
  "engine_graphics",
  "engine_platform",

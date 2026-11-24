@@ -15,6 +15,7 @@ publish = false
 [workspace.dependencies]
 engine = { path = "crates/engine", default-features = false }
 engine_app = { path = "crates/engine_app" }
+engine_asset = { path = "crates/engine_asset" }
 engine_command = { path = "crates/engine_command" }
 engine_diag = { path = "crates/engine_diag" }
 engine_graphics = { path = "crates/engine_graphics" }

@@ -12,6 +12,7 @@
 //! ```
 
 pub use engine_app as app;
+pub use engine_asset as asset;
 pub use engine_command as command;
 #[cfg(feature = "devtools")]
 pub use engine_devtools as devtools;
@@ -42,6 +43,7 @@ use engine_time::Time;
 pub mod prelude {
     pub use crate::DefaultPlugins;
     pub use engine_app::{App, AppArgs, AppExit, Plugin, Rng, Stage, request_exit};
+    pub use engine_asset::{AssetRef, AssetServer};
     pub use engine_command::{
         Access, Command, CommandAppExt, CommandContext, CommandError, Json, json,
     };
@@ -132,6 +134,7 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_command::CommandPlugin)
             .add_plugins(engine_transform::TransformPlugin)
             .add_plugins(engine_input::InputPlugin)
+            .add_plugins(engine_asset::AssetPlugin)
             .add_plugins(engine_graphics::GraphicsPlugin);
         #[cfg(feature = "remote")]
         app.add_plugins(engine_remote::RemotePlugin);
