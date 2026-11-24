@@ -15,6 +15,7 @@
 )]
 
 mod budget;
+mod mcp_smoke;
 mod policy;
 
 use std::path::{Path, PathBuf};
@@ -160,7 +161,8 @@ fn smoke(root: &Path) -> Result<()> {
     }
     println!("    크래시 실행: {status}, 리포트 {}", report.display());
 
-    scene_smoke(root, &out)
+    scene_smoke(root, &out)?;
+    mcp_smoke::run(root, &out)
 }
 
 /// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.
