@@ -208,7 +208,9 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
             .output()
             .context("rengine 실행 실패")
     };
-    let check = rengine(&["asset", "check", "assets"])?;
+    // 스키마는 게임마다 다르다 (등록한 컴포넌트가 다름): 각 씬을 그 게임의 스키마로 검사한다.
+    check_with_game_schema(root, out, "dodge", "assets/scenes/dodge.scene.ron")?;
+    let check = rengine(&["asset", "check", "assets/scenes/demo.scene.ron"])?;
     if !check.status.success() {
         bail!(
             "rengine asset check 실패:\n{}",
@@ -229,6 +231,50 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
         "    씬 왕복: 로드 → 120프레임 → 저장, rengine check 통과, diff = {}",
         diff_text.trim()
     );
+    Ok(())
+}
+
+/// 게임을 1프레임 돌려 스키마를 내보낸 뒤 그 스키마로 씬을 검사한다.
+fn check_with_game_schema(root: &Path, out: &Path, game: &str, scene: &str) -> Result<()> {
+    let schema = out.join(format!("{game}.schema.json"));
+    let status = Command::new(env!("CARGO"))
+        .args([
+            "run",
+            "--quiet",
+            "-p",
+            game,
+            "--",
+            "--headless",
+            "--frames",
+            "1",
+        ])
+        .args(["--log-dir", path_str(&out.join(format!("{game}_logs")))?])
+        .args(["--export-schema", path_str(&schema)?])
+        .current_dir(root)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .with_context(|| format!("{game} 실행 실패"))?;
+    let check = Command::new(env!("CARGO"))
+        .args([
+            "run",
+            "--quiet",
+            "-p",
+            "engine_cli",
+            "--",
+            "asset",
+            "check",
+            scene,
+        ])
+        .args(["--schema", path_str(&schema)?])
+        .current_dir(root)
+        .output()
+        .context("rengine 실행 실패")?;
+    if !status.success() || !check.status.success() {
+        bail!(
+            "{scene} 검사 실패 ({game} {status}):\n{}",
+            String::from_utf8_lossy(&check.stdout)
+        );
+    }
     Ok(())
 }
 

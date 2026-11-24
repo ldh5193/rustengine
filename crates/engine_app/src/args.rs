@@ -12,6 +12,8 @@
 //! --remote-info <P>     원격 서버 주소를 적을 파일 (기본 .engine/remote.json, MCP 브리지가 읽음)
 //! --journal-dir <DIR>   상태를 바꾼 명령의 기록 디렉터리 (기본 saved/journal)
 //! --replay <P>          저널 파일을 읽어 기록된 프레임에 같은 명령을 다시 실행
+//! --offscreen           헤드리스에서도 GPU로 그린다 (창 없이 텍스처에, 스크린숏용)
+//! --size <WxH>          창·오프스크린 크기 (기본 1280x720)
 //! ```
 //! 엔진이 모르는 인자는 [`AppArgs::rest`]에 남겨 게임이 직접 해석한다.
 
@@ -42,6 +44,10 @@ pub struct AppArgs {
     pub journal_dir: PathBuf,
     /// 재생할 저널 파일.
     pub replay: Option<PathBuf>,
+    /// 헤드리스에서도 오프스크린 텍스처에 그린다.
+    pub offscreen: bool,
+    /// 창·오프스크린 크기 (픽셀).
+    pub size: (u32, u32),
     /// 엔진이 해석하지 않은 나머지 인자.
     pub rest: Vec<String>,
 }
@@ -60,6 +66,8 @@ impl Default for AppArgs {
             remote_info: PathBuf::from(".engine/remote.json"),
             journal_dir: PathBuf::from("saved/journal"),
             replay: None,
+            offscreen: false,
+            size: (1280, 720),
             rest: Vec::new(),
         }
     }
@@ -124,11 +132,24 @@ impl AppArgs {
                 "--remote-info" => out.remote_info = PathBuf::from(value("--remote-info")?),
                 "--journal-dir" => out.journal_dir = PathBuf::from(value("--journal-dir")?),
                 "--replay" => out.replay = Some(PathBuf::from(value("--replay")?)),
+                "--offscreen" => out.offscreen = true,
+                "--size" => out.size = parse_size(value("--size")?)?,
                 _ => out.rest.push(arg),
             }
         }
         Ok(out)
     }
+}
+
+fn parse_size(value: String) -> Result<(u32, u32), ArgsError> {
+    let parsed = value
+        .split_once(['x', 'X'])
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .filter(|&(w, h): &(u32, u32)| w > 0 && h > 0);
+    parsed.ok_or(ArgsError::InvalidNumber {
+        flag: "--size".into(),
+        value,
+    })
 }
 
 fn parse_u64(flag: &str, value: String) -> Result<u64, ArgsError> {

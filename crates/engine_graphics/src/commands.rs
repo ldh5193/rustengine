@@ -1,0 +1,130 @@
+//! 그리기 관련 명령: 디버그 도형, 스크린숏.
+
+use std::path::PathBuf;
+
+use engine_command::{
+    Access, Command, CommandBarrier, CommandContext, CommandError, Json, codes, json,
+};
+use engine_reflect::Reflect;
+use glam::DVec2;
+
+use crate::{Color, DebugDraw, DebugShape};
+
+/// 디버그 도형 종류.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub enum DebugDrawShape {
+    /// 선분: `x`,`y` → `x2`,`y2`
+    #[default]
+    Line,
+    /// 사각형: 가운데 `x`,`y`, 크기 `w`,`h`
+    Rect,
+    /// 원: 가운데 `x`,`y`, 반지름 `r`
+    Circle,
+}
+
+/// 월드 좌표에 디버그 도형을 그린다 (선·사각형·원). 사람과 AI가 같은 화면을 보며 위치를 짚을 때 쓴다.
+#[derive(Reflect, Default)]
+pub struct DebugDrawCommand {
+    /// `Line`, `Rect`, `Circle`
+    shape: DebugDrawShape,
+    /// x (선의 시작, 사각형·원의 가운데)
+    x: f64,
+    /// y
+    y: f64,
+    /// 선의 끝 x
+    x2: Option<f64>,
+    /// 선의 끝 y
+    y2: Option<f64>,
+    /// 사각형 너비
+    w: Option<f64>,
+    /// 사각형 높이
+    h: Option<f64>,
+    /// 원 반지름
+    r: Option<f64>,
+    /// 색 (선형 RGBA, 기본 노랑)
+    color: Option<Color>,
+    /// 유지 시간 초 (기본 3)
+    duration_secs: Option<f32>,
+}
+
+impl Command for DebugDrawCommand {
+    const NAME: &'static str = "debug.draw";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let at = DVec2::new(self.x, self.y);
+        let shape = match self.shape {
+            DebugDrawShape::Line => DebugShape::Line {
+                from: at,
+                to: DVec2::new(self.x2.unwrap_or(self.x), self.y2.unwrap_or(self.y)),
+            },
+            DebugDrawShape::Rect => DebugShape::Rect {
+                center: at,
+                size: DVec2::new(self.w.unwrap_or(32.0), self.h.unwrap_or(32.0)),
+            },
+            DebugDrawShape::Circle => DebugShape::Circle {
+                center: at,
+                radius: self.r.unwrap_or(16.0),
+            },
+        };
+        let secs = self.duration_secs.unwrap_or(3.0);
+        let draw = ctx.world.resource_mut::<DebugDraw>().ok_or_else(|| {
+            CommandError::new(
+                codes::INTERNAL,
+                "DebugDraw가 없습니다 (GraphicsPlugin 필요)",
+            )
+        })?;
+        draw.shape_for(shape, self.color.unwrap_or(Color::YELLOW), secs);
+        Ok(json!({ "shapes": draw.len(), "duration_secs": secs }))
+    }
+}
+
+/// 스크린숏 요청 리소스. 렌더러가 이번 프레임을 그린 뒤 PNG로 저장하고 지운다.
+#[derive(Debug, Clone)]
+pub struct ScreenshotRequest {
+    /// 저장 경로.
+    pub path: PathBuf,
+}
+
+/// 이번 프레임 화면을 PNG로 저장한다. 다음 명령은 파일이 써진 뒤 실행된다. 헤드리스는 `--offscreen`일 때만.
+#[derive(Reflect, Default)]
+pub struct RenderScreenshot {
+    /// 저장 경로 (기본 `saved/screenshots/shot-<유닉스ms>.png`)
+    path: Option<String>,
+}
+
+impl Command for RenderScreenshot {
+    const NAME: &'static str = "render.screenshot";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        if !ctx.world.contains_resource::<RendererAvailable>() {
+            return Err(CommandError::new(
+                codes::UNSUPPORTED,
+                "렌더러가 없어 스크린숏을 찍을 수 없습니다",
+            )
+            .hint(
+                "창 모드로 실행하거나, 헤드리스라면 --offscreen을 주세요 (render 기능이 있는 빌드)",
+            ));
+        }
+        let path = self.path.map_or_else(
+            || {
+                PathBuf::from(format!(
+                    "saved/screenshots/shot-{}.png",
+                    engine_platform::clock::unix_millis()
+                ))
+            },
+            PathBuf::from,
+        );
+        let frame = ctx.frame();
+        ctx.world
+            .insert_resource(ScreenshotRequest { path: path.clone() });
+        ctx.world
+            .insert_resource(CommandBarrier { until_frame: frame });
+        Ok(json!({ "path": path.display().to_string(), "frame": frame }))
+    }
+}
+
+/// 렌더러가 있다는 표시 리소스 (`engine_render`가 넣는다).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RendererAvailable;

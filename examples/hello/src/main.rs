@@ -53,10 +53,10 @@ fn animate_clear_color(world: &mut World) {
     let Some(t) = world.resource::<Time>().map(Time::elapsed_secs) else {
         return;
     };
-    if let Some(color) = world.resource_mut::<ClearColor>() {
-        color.r = (0.5 + 0.5 * t.sin()) as f32 * 0.3;
-        color.g = (0.5 + 0.5 * (t * 0.7).sin()) as f32 * 0.3;
-        color.b = 0.25;
+    if let Some(clear) = world.resource_mut::<ClearColor>() {
+        clear.0.r = (0.5 + 0.5 * t.sin()) as f32 * 0.3;
+        clear.0.g = (0.5 + 0.5 * (t * 0.7).sin()) as f32 * 0.3;
+        clear.0.b = 0.25;
     }
 }
 

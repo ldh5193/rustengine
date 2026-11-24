@@ -15,6 +15,7 @@ pub use engine_app as app;
 pub use engine_command as command;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
+pub use engine_graphics as graphics;
 pub use engine_input as input;
 pub use engine_reflect as reflect;
 #[cfg(feature = "remote")]
@@ -45,10 +46,9 @@ pub mod prelude {
         ChildOf, Children, Commands, Component, Entity, Name, Query, Res, ResMut, With, Without,
         World,
     };
+    pub use engine_graphics::{Camera2d, ClearColor, Color, DebugDraw, Sprite};
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
     pub use engine_reflect::Reflect;
-    #[cfg(feature = "render")]
-    pub use engine_render::ClearColor;
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     pub use engine_time::Time;
     pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
@@ -125,7 +125,8 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_scene::ScenePlugin)
             .add_plugins(engine_command::CommandPlugin)
             .add_plugins(engine_transform::TransformPlugin)
-            .add_plugins(engine_input::InputPlugin);
+            .add_plugins(engine_input::InputPlugin)
+            .add_plugins(engine_graphics::GraphicsPlugin);
         #[cfg(feature = "remote")]
         app.add_plugins(engine_remote::RemotePlugin);
         #[cfg(not(feature = "remote"))]
@@ -139,6 +140,9 @@ impl Plugin for DefaultPlugins {
         }
         if headless {
             app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP));
+            if args.offscreen {
+                Self::add_offscreen(app, args.size);
+            }
         } else {
             self.add_presentation(app);
         }
@@ -153,11 +157,25 @@ impl DefaultPlugins {
             .add_plugins(engine_window::WindowPlugin {
                 settings: engine_window::WindowSettings {
                     title: self.title.clone(),
-                    ..Default::default()
+                    width: self.args.size.0,
+                    height: self.args.size.1,
                 },
             });
         #[cfg(feature = "render")]
-        app.add_plugins(engine_render::RenderPlugin);
+        app.add_plugins(engine_render::RenderPlugin::default());
+    }
+
+    /// 헤드리스 오프스크린 렌더 (스크린숏·CI). render 기능이 없으면 경고만.
+    #[cfg(feature = "render")]
+    fn add_offscreen(app: &mut App, (width, height): (u32, u32)) {
+        app.add_plugins(engine_render::RenderPlugin {
+            target: engine_render::RenderTarget::Offscreen { width, height },
+        });
+    }
+
+    #[cfg(not(feature = "render"))]
+    fn add_offscreen(_app: &mut App, _size: (u32, u32)) {
+        tracing::warn!("이 빌드에는 렌더 기능(`render` feature)이 없어 --offscreen을 무시합니다");
     }
 
     #[cfg(not(feature = "window"))]

@@ -41,6 +41,14 @@ pub mod fs {
         fs::read_to_string(path)
     }
 
+    /// 바이너리 파일을 통째로 읽는다 (임시: M4부터 에셋은 `AssetReader`).
+    ///
+    /// # Errors
+    /// 파일을 읽을 수 없으면 I/O 에러.
+    pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+        fs::read(path)
+    }
+
     /// 부모 디렉터리를 만든 뒤 바이트를 파일에 통째로 쓴다.
     ///
     /// # Errors

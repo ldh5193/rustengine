@@ -75,6 +75,7 @@ impl Command for StatsFrame {
             "fixed_steps": stats.fixed_steps,
             "stages_ms": stages,
             "allocations": stats.allocations,
+            "gpu_ms": stats.gpu_ns.map(ms),
             "note": "cpu = 엔진이 프레임을 처리한 시간, fps = 벽시계 기준 (vsync·대기 포함)",
         }))
     }
