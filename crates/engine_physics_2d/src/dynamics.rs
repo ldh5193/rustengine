@@ -610,6 +610,17 @@ impl Solver {
         }
     }
 
+    /// 되감기용: 웜 스타트 충격량을 담은 지난 틱 접촉 목록.
+    pub(crate) fn saved_contacts(&self) -> Vec<SolverContact> {
+        self.contacts.clone()
+    }
+
+    /// 되감기: 지난 틱 접촉 목록을 되돌린다.
+    pub(crate) fn restore_contacts(&mut self, contacts: &[SolverContact]) {
+        self.contacts.clear();
+        self.contacts.extend_from_slice(contacts);
+    }
+
     /// 깨어 있는 동적 강체 수 (통계).
     pub(crate) fn awake_count(&self) -> usize {
         self.motions

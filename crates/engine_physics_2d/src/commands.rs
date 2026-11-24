@@ -2,12 +2,15 @@
 //!
 //! 질의는 마지막 물리 틱의 상태를 본다 (멈춘 상태면 지금 화면과 같다).
 
+use std::collections::BTreeMap;
+
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
 use engine_ecs::{Entity, Name, World};
 use engine_reflect::Reflect;
+use engine_scene::{TypeRegistry, WorldState, capture_state, restore_state};
 use glam::DVec2;
 
-use crate::{Collision, PhysicsSettings, PhysicsWorld, WorldShape};
+use crate::{Collision, PhysicsSettings, PhysicsState, PhysicsWorld, WorldShape};
 
 fn name_of(world: &World, entity: Entity) -> Json {
     world
@@ -178,5 +181,99 @@ impl Command for PhysicsDebug {
         })?;
         settings.debug_colliders = self.colliders.unwrap_or(!settings.debug_colliders);
         Ok(json!({ "colliders": settings.debug_colliders }))
+    }
+}
+
+/// `physics.snapshot`이 저장한 상태들 (이름 → 월드 컴포넌트, 물리 내부 상태, 저장한 프레임).
+#[derive(Debug, Default)]
+pub struct SavedStates(pub BTreeMap<String, (WorldState, PhysicsState, u64)>);
+
+fn frame_of(world: &World) -> u64 {
+    world
+        .resource::<engine_time::Time>()
+        .map_or(0, engine_time::Time::frame)
+}
+
+/// 시뮬레이션 상태를 메모리에 저장한다: 등록된 컴포넌트 전체 + 물리 내부 상태 (되감기, UE 네트워크 물리의 resim).
+/// `physics.restore`로 되돌리면 같은 입력에서 비트 단위로 같은 결과가 나온다.
+#[derive(Reflect, Default)]
+pub struct PhysicsSnapshot {
+    /// 저장 이름 (기본 "default")
+    name: Option<String>,
+}
+
+impl Command for PhysicsSnapshot {
+    const NAME: &'static str = "physics.snapshot";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let name = self.name.unwrap_or_else(|| "default".to_owned());
+        let world = &mut *ctx.world;
+        let registry = world.resource::<TypeRegistry>().ok_or_else(|| {
+            CommandError::new(
+                codes::INTERNAL,
+                "TypeRegistry가 없습니다 (ScenePlugin 필요)",
+            )
+        })?;
+        let state = capture_state(world, registry);
+        let physics = world
+            .resource::<PhysicsWorld>()
+            .map_or_else(PhysicsState::default, PhysicsWorld::save_state);
+        let frame = frame_of(world);
+        let entities = state.len();
+        world
+            .resource_mut::<SavedStates>()
+            .ok_or_else(|| {
+                CommandError::new(
+                    codes::INTERNAL,
+                    "SavedStates가 없습니다 (PhysicsPlugin 필요)",
+                )
+            })?
+            .0
+            .insert(name.clone(), (state, physics, frame));
+        Ok(json!({ "name": name, "frame": frame, "entities": entities }))
+    }
+}
+
+/// `physics.snapshot`으로 저장한 상태로 되돌린다. 저장 뒤에 생긴 엔티티는 지우고, 지워졌던 엔티티는 되살리지 못한다(`lost`).
+#[derive(Reflect, Default)]
+pub struct PhysicsRestore {
+    /// 저장 이름 (기본 "default")
+    name: Option<String>,
+}
+
+impl Command for PhysicsRestore {
+    const NAME: &'static str = "physics.restore";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let name = self.name.unwrap_or_else(|| "default".to_owned());
+        let world = &mut *ctx.world;
+        let Some((state, physics, frame)) = world
+            .resource::<SavedStates>()
+            .and_then(|s| s.0.get(&name))
+            .cloned()
+        else {
+            return Err(CommandError::new(
+                codes::SNAPSHOT_NOT_FOUND,
+                format!("저장된 상태 `{name}`이 없습니다"),
+            )
+            .hint("먼저 physics.snapshot {\"name\": ...}"));
+        };
+        let Some(registry) = world.remove_resource::<TypeRegistry>() else {
+            return Err(CommandError::new(
+                codes::INTERNAL,
+                "TypeRegistry가 없습니다",
+            ));
+        };
+        let report = restore_state(world, &registry, &state);
+        world.insert_resource(registry);
+        if let Some(world_physics) = world.resource_mut::<PhysicsWorld>() {
+            world_physics.restore_state(&physics);
+        }
+        Ok(json!({
+            "name": name, "saved_frame": frame, "restored": report.restored,
+            "despawned": report.despawned, "lost": report.lost,
+        }))
     }
 }

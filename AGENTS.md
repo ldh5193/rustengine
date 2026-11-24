@@ -37,7 +37,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 명령 저널 재생 | `cargo run -p scene_demo -- --headless --replay saved/journal/<파일>.jsonl` (창 모드 판은 실제 입력·프레임 시간까지 재생. `--remote 0`을 붙이면 끝에서 멈춰 조사) |
 | M6 게임 | `cargo run -p swarm` (WASD 이동, 방향키 사격, R 재시작). 일부러 남긴 버그: 같은 프레임 두 발 → 이중 처치 |
 | 2D 물리 샌드박스 | `cargo run -p physics_sandbox` (Space 상자, B 공, F3 콜라이더, R 처음부터). 강체: `(Collider::rect(20.0, 20.0), RigidBody::dynamic())`, 키네마틱은 `Velocity`로 움직임 |
-| 2D 물리 조사 (MCP) | `physics_contacts {"entity": "Player"}`(닿은 쌍·콜라이더·레이어), `physics_raycast {"x":0,"y":0,"dx":1,"dy":0}`, `physics_overlap {"x":0,"y":0,"r":30}`, `physics_debug {"colliders": true}` → `render_screenshot` |
+| 2D 물리 조사 (MCP) | `physics_contacts {"entity": "Player"}`(닿은 쌍·콜라이더·레이어), `physics_raycast {"x":0,"y":0,"dx":1,"dy":0}`, `physics_overlap {"x":0,"y":0,"r":30}`, `physics_debug {"colliders": true}` → `render_screenshot`, 되감기 `physics_snapshot {"name": "a"}` / `physics_restore {"name": "a"}` (같은 입력이면 비트 단위로 같은 결과) |
 | 스크립트 → Rust 승격 | `port_skeleton {"script": "scripts/chaser.luau"}` → 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 (`cargo test -p swarm chaser_port`) |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
@@ -127,7 +127,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M6 완료 (첫 게임 swarm, 버그 재현용 세션 녹화·재생, Luau `wait()`, 스크립트 승격 `port.skeleton`/`port_difftest`). 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M7: 2D 물리 (계획 `docs/plans/physics.md`), 그 뒤 M8 멀티플레이. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M7 완료 (2D 물리: 콜라이더·겹침 이벤트·광선, 강체·쌓기·잠자기, 결정성·되감기 `physics.snapshot`/`restore`; 결과 `docs/plans/physics.md` §6). 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M8: 멀티플레이 (사전 조사부터). 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

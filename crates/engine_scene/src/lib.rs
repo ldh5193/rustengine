@@ -15,6 +15,7 @@ mod defaults;
 pub mod diff;
 mod doc;
 mod registry;
+mod rollback;
 pub mod schema;
 mod world_io;
 
@@ -27,6 +28,7 @@ use engine_reflect::Reflect;
 pub use defaults::{fill_defaults, strip_defaults};
 pub use doc::{FORMAT, SceneDoc, SceneEntityDoc, SceneError};
 pub use registry::{ComponentRegistration, TypeRegistry};
+pub use rollback::{RestoreReport, WorldState, capture_state, restore_state};
 pub use schema::Schema;
 pub use world_io::{LoadReport, SceneKey, clear_scene_entities, snapshot, spawn_scene};
 

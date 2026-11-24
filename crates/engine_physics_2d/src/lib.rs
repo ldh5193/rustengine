@@ -29,6 +29,8 @@
 
 mod broad;
 mod commands;
+#[cfg(test)]
+mod determinism_tests;
 pub mod dynamics;
 pub mod geometry;
 #[cfg(feature = "script")]
@@ -45,12 +47,15 @@ use engine_scene::SceneAppExt;
 use engine_transform::{GlobalTransform, Transform};
 use glam::{DVec2, DVec3, Quat, Vec3};
 
-pub use commands::{PhysicsContacts, PhysicsDebug, PhysicsOverlap, PhysicsRaycast};
+pub use commands::{
+    PhysicsContacts, PhysicsDebug, PhysicsOverlap, PhysicsRaycast, PhysicsRestore, PhysicsSnapshot,
+    SavedStates,
+};
 pub use dynamics::{BodyKind, PhysicsMaterial, RigidBody, SleepState, SolverSettings, Velocity};
 pub use geometry::{Aabb, ContactPoint, Manifold, RayHit, WorldShape};
 
 use crate::broad::Grid;
-use crate::dynamics::Solver;
+use crate::dynamics::{Solver, SolverContact};
 
 /// 콜라이더 모양 (엔티티 기준, `Transform`의 회전·스케일이 적용된다).
 #[derive(Reflect, Debug, Clone, Copy, PartialEq)]
@@ -267,6 +272,18 @@ pub struct Body {
     pub sensor: bool,
 }
 
+/// 되감기용 물리 내부 상태: 마지막 틱의 물체·접촉 목록, 웜 스타트 충격량 (컴포넌트 밖에 있는 것 전부).
+///
+/// 월드의 컴포넌트(`Transform`, `Velocity`, `SleepState` ...)는 `engine_scene::capture_state`가 따로 저장한다.
+/// 둘을 함께 되돌리면 같은 입력에서 비트 단위로 같은 결과가 나온다 (계획 A3, M8 예측의 기반).
+#[derive(Debug, Clone, Default)]
+pub struct PhysicsState {
+    bodies: Vec<Body>,
+    contacts: Vec<Collision>,
+    solver: Vec<SolverContact>,
+    steps: u64,
+}
+
 /// 물리 상태 리소스: 마지막 틱의 물체·접촉 목록과 질의 함수. 틱 사이 버퍼를 재사용한다.
 #[derive(Debug, Default)]
 pub struct PhysicsWorld {
@@ -283,6 +300,25 @@ pub struct PhysicsWorld {
 }
 
 impl PhysicsWorld {
+    /// 되감기용 내부 상태를 저장한다.
+    #[must_use]
+    pub fn save_state(&self) -> PhysicsState {
+        PhysicsState {
+            bodies: self.bodies.clone(),
+            contacts: self.contacts.clone(),
+            solver: self.solver.saved_contacts(),
+            steps: self.steps,
+        }
+    }
+
+    /// 저장한 내부 상태로 되돌린다 (월드 컴포넌트는 `engine_scene::restore_state`로 함께 되돌린다).
+    pub fn restore_state(&mut self, state: &PhysicsState) {
+        self.bodies.clone_from(&state.bodies);
+        self.contacts.clone_from(&state.contacts);
+        self.solver.restore_contacts(&state.solver);
+        self.steps = state.steps;
+    }
+
     /// 지금 닿아 있는 쌍 전체 (엔티티 번호순).
     #[must_use]
     pub fn contacts(&self) -> &[Collision] {
@@ -563,7 +599,10 @@ impl Plugin for PhysicsPlugin {
             .register_command::<PhysicsRaycast>()
             .register_command::<PhysicsOverlap>()
             .register_command::<PhysicsContacts>()
-            .register_command::<PhysicsDebug>();
+            .register_command::<PhysicsDebug>()
+            .register_command::<PhysicsSnapshot>()
+            .register_command::<PhysicsRestore>()
+            .insert_resource(SavedStates::default());
         #[cfg(feature = "script")]
         script::install(app);
     }
