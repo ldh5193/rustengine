@@ -10,5 +10,8 @@ publish.workspace = true
 anyhow.workspace = true
 engine = { workspace = true, features = ["render", "remote", "devtools"] }
 
+[dev-dependencies]
+engine_test.workspace = true
+
 [lints]
 workspace = true

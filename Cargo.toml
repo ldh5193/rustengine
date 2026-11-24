@@ -27,6 +27,7 @@ engine_reflect = { path = "crates/engine_reflect" }
 engine_remote = { path = "crates/engine_remote" }
 engine_render = { path = "crates/engine_render" }
 engine_scene = { path = "crates/engine_scene" }
+engine_test = { path = "crates/engine_test" }
 engine_time = { path = "crates/engine_time" }
 engine_transform = { path = "crates/engine_transform" }
 engine_ui = { path = "crates/engine_ui" }

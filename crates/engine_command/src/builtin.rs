@@ -39,6 +39,8 @@ pub fn register_all(registry: &mut CommandRegistry) {
         .register::<ComponentRemove>()
         .register::<EntitySetParent>()
         .register::<WorldTree>()
+        .register::<SceneSave>()
+        .register::<SceneLoad>()
         .register::<LogTail>()
         .register::<crate::diag::StatsFrame>()
         .register::<crate::diag::StatsSystems>()
@@ -737,6 +739,69 @@ impl Command for WorldTree {
             .map(|&r| tree_node(ctx.world, r, 0, &mut text))
             .collect();
         Ok(json!({ "text": text, "roots": nodes }))
+    }
+}
+
+// ---------------------------------------------------------------- 씬
+
+/// 지금 월드를 씬 파일(RON)로 저장한다 (등록된 컴포넌트만, 기본값은 생략).
+#[derive(Reflect, Default)]
+pub struct SceneSave {
+    /// 저장 경로 (예: `assets/scenes/debug.scene.ron`)
+    path: String,
+}
+
+impl Command for SceneSave {
+    const NAME: &'static str = "scene.save";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        engine_scene::save_scene_file(ctx.world, &PathBuf::from(&self.path))
+            .map_err(|e| CommandError::new(codes::IO, e))?;
+        Ok(json!({ "path": self.path, "frame": ctx.frame() }))
+    }
+}
+
+/// 씬 파일을 불러와 엔티티를 만든다. `replace`면 먼저 씬에서 온 엔티티(씬 키가 있는 것)를 지운다.
+#[derive(Reflect, Default)]
+pub struct SceneLoad {
+    /// 씬 경로 (예: `assets/scenes/dodge.scene.ron`)
+    path: String,
+    /// 기존 씬 엔티티를 지우고 불러오기 (기본 false: 추가)
+    replace: Option<bool>,
+}
+
+impl Command for SceneLoad {
+    const NAME: &'static str = "scene.load";
+    const ACCESS: Access = Access::Destructive;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let mut removed = 0;
+        if self.replace.unwrap_or(false) {
+            let roots: Vec<Entity> = ctx
+                .world
+                .query::<(Entity, &engine_scene::SceneKey)>()
+                .map(|(e, _)| e)
+                .collect();
+            for entity in roots {
+                if ctx.world.contains(entity) {
+                    let before = ctx.world.entity_count();
+                    ctx.world.despawn_recursive(entity);
+                    removed += before - ctx.world.entity_count();
+                }
+            }
+        }
+        let report =
+            engine_scene::load_scene_file(ctx.world, &PathBuf::from(&self.path)).map_err(|e| {
+                CommandError::new(codes::INVALID_VALUE, e)
+                    .hint("rengine asset check로 씬 파일을 검사하세요")
+            })?;
+        Ok(json!({
+            "path": self.path,
+            "spawned": report.entities.len(),
+            "removed": removed,
+            "warnings": report.warnings,
+        }))
     }
 }
 

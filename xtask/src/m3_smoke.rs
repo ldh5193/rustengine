@@ -130,7 +130,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 }
 
 /// PNG의 한 픽셀 (RGBA).
-fn pixel(path: &Path, x: u32, y: u32) -> Result<[u8; 4]> {
+pub(crate) fn pixel(path: &Path, x: u32, y: u32) -> Result<[u8; 4]> {
     let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
     let decoder = png::Decoder::new(BufReader::new(file));
     let mut reader = decoder.read_info()?;

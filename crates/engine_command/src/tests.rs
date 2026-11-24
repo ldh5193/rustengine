@@ -368,3 +368,33 @@ fn stats_and_profile_capture() {
         assert_eq!(memory.unwrap_err().code, codes::UNSUPPORTED);
     }
 }
+
+#[test]
+fn scene_save_and_load_replace() {
+    let mut app = app();
+    let path = std::env::temp_dir().join(format!(
+        "rustengine-scene-cmd-{}.scene.ron",
+        std::process::id()
+    ));
+    let path_text = path.display().to_string();
+    call(&mut app, "scene.save", &json!({"path": path_text})).unwrap();
+    call(
+        &mut app,
+        "component.set",
+        &json!({"entity": "Slime", "component": "Health", "path": "max", "value": 999}),
+    )
+    .unwrap();
+    // 저장한 씬을 추가로 불러오면 Slime이 둘
+    call(&mut app, "scene.load", &json!({"path": path_text})).unwrap();
+    let err = call(&mut app, "entity.get", &json!({"entity": "Slime"})).unwrap_err();
+    assert_eq!(err.code, codes::AMBIGUOUS_ENTITY);
+    // replace: 씬에서 온 엔티티를 지우고 다시 — 원래 Slime(씬 키 없음)은 남고 새 Slime 하나 추가
+    let loaded = call(
+        &mut app,
+        "scene.load",
+        &json!({"path": path_text, "replace": true}),
+    )
+    .unwrap();
+    assert_eq!(loaded["removed"], 1);
+    assert_eq!(loaded["spawned"], 1);
+}

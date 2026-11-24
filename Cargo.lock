@@ -472,6 +472,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "engine",
+ "engine_test",
 ]
 
 [[package]]
@@ -633,6 +634,7 @@ name = "engine_cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "engine_asset",
  "engine_reflect",
  "engine_scene",
  "serde",
@@ -807,6 +809,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "engine_test"
+version = "0.1.0"
+dependencies = [
+ "engine",
 ]
 
 [[package]]

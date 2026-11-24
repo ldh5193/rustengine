@@ -1,12 +1,15 @@
 //! `rengine` — 엔진을 켜지 않고 에셋을 검증·조회·비교하는 CLI (설계 §4.7.6).
 //!
 //! ```text
-//! rengine asset check [경로..]      씬 파일 문법 + 스키마 검증 (기본 경로: assets)
+//! rengine asset check [경로..]      씬 문법 + 스키마 검증 + 에셋 참조(UID·경로) 검사 (기본 경로: assets)
+//!         --fix                     바뀐 경로·빠진 UID를 씬 파일에 반영 (주석·줄 배치는 그대로)
+//! rengine asset mv <from> <to>      에셋 이름 바꾸기: 파일 + .meta를 옮기고 모든 씬의 경로를 고친다
+//!         --dry-run                 바꿀 내용만 보여 준다
 //! rengine asset show <파일>         기본값까지 채운 전체 내용
 //! rengine asset diff <a> <b>        의미 단위 비교 ("player  Health.max: 100.0 → 120.0")
 //! rengine schema [타입]             컴포넌트·타입 스키마 조회
 //!
-//! 공통 옵션: --schema <경로> (기본 .engine/schema.json), --json (AI·도구용 출력)
+//! 공통 옵션: --schema <경로> (기본 .engine/schema.json), --assets <폴더> (기본 assets), --json (AI·도구용 출력)
 //! 종료 코드: 0 문제 없음, 1 문제 있음(검사 실패·차이 있음), 2 사용법·입출력 오류
 //! ```
 //!
@@ -18,6 +21,8 @@
     reason = "CLI 도구: 표준 출력이 곧 사용자 인터페이스"
 )]
 
+mod assets;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -28,20 +33,32 @@ use serde::Serialize;
 
 struct Options {
     schema_path: PathBuf,
+    assets: PathBuf,
     json: bool,
+    fix: bool,
+    dry_run: bool,
     positional: Vec<String>,
 }
 
 fn parse_options(args: &[String]) -> Result<Options> {
     let mut options = Options {
         schema_path: engine_scene::default_schema_path(),
+        assets: PathBuf::from("assets"),
         json: false,
+        fix: false,
+        dry_run: false,
         positional: Vec::new(),
     };
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--json" => options.json = true,
+            "--fix" => options.fix = true,
+            "--dry-run" => options.dry_run = true,
+            "--assets" => {
+                options.assets =
+                    PathBuf::from(iter.next().context("--assets 뒤에 폴더가 필요합니다")?);
+            }
             "--schema" => {
                 options.schema_path =
                     PathBuf::from(iter.next().context("--schema 뒤에 경로가 필요합니다")?);
@@ -54,7 +71,8 @@ fn parse_options(args: &[String]) -> Result<Options> {
 }
 
 const USAGE: &str = "사용법:
-  rengine asset check [경로..] [--schema <파일>] [--json]
+  rengine asset check [경로..] [--fix] [--assets <폴더>] [--schema <파일>] [--json]
+  rengine asset mv <from> <to> [--dry-run] [--assets <폴더>] [--json]
   rengine asset show <파일> [--schema <파일>] [--json]
   rengine asset diff <a> <b> [--schema <파일>] [--json]
   rengine schema [타입] [--schema <파일>] [--json]";
@@ -68,6 +86,7 @@ fn main() -> ExitCode {
         .as_slice()
     {
         ["asset", "check", ..] => parse_options(&args[2..]).and_then(|o| check(&o)),
+        ["asset", "mv", ..] => parse_options(&args[2..]).and_then(|o| move_cmd(&o)),
         ["asset", "show", ..] => parse_options(&args[2..]).and_then(|o| show(&o)),
         ["asset", "diff", ..] => parse_options(&args[2..]).and_then(|o| diff_files(&o)),
         ["schema", ..] => parse_options(&args[1..]).and_then(|o| schema_cmd(&o)),
@@ -129,8 +148,44 @@ struct CheckIssue {
     message: String,
 }
 
+fn move_cmd(options: &Options) -> Result<bool> {
+    let [from, to] = options.positional.as_slice() else {
+        bail!("옮길 경로 두 개가 필요합니다\n{USAGE}");
+    };
+    let mut scenes = Vec::new();
+    scene_files(&options.assets, &mut scenes)?;
+    let report = assets::move_asset(&options.assets, from, to, &scenes, options.dry_run)?;
+    if options.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        let verb = if report.applied {
+            "옮김"
+        } else {
+            "옮길 예정 (--dry-run)"
+        };
+        println!(
+            "{verb}: {} → {}  (UID {}, .meta 포함)",
+            report.from, report.to, report.uid
+        );
+        for (file, count) in &report.updated {
+            println!("  {file}: 참조 {count}개 경로 갱신");
+        }
+        if report.updated.is_empty() {
+            println!("  이 에셋을 경로로 가리키는 씬이 없습니다");
+        }
+    }
+    Ok(true)
+}
+
 fn check(options: &Options) -> Result<bool> {
     let schema = load_schema(&options.schema_path)?;
+    // 에셋 색인 (.meta). 검사는 읽기만 한다 — 없는 .meta를 만들지 않는다.
+    let index = options
+        .assets
+        .is_dir()
+        .then(|| engine_asset::AssetIndex::scan(&options.assets, false))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
     let roots = if options.positional.is_empty() {
         vec!["assets".to_owned()]
     } else {
@@ -163,9 +218,36 @@ fn check(options: &Options) -> Result<bool> {
                         message: i.message,
                     }));
                 }
+                if let Some(index) = &index {
+                    let mut ref_issues = assets::check_refs(&name, &doc, index);
+                    if options.fix {
+                        assets::apply_fixes(file, &mut ref_issues)?;
+                    }
+                    issues.extend(ref_issues.into_iter().map(|i| CheckIssue {
+                        file: i.file,
+                        path: i.at,
+                        message: if i.fixed {
+                            format!("{} → 고침", i.message)
+                        } else {
+                            i.message
+                        },
+                    }));
+                }
             }
         }
     }
+    if let Some(index) = &index {
+        let root = options.assets.display().to_string();
+        issues.extend(index.issues.iter().map(|i| CheckIssue {
+            file: format!("{root}/{}", i.path),
+            path: String::new(),
+            message: i.message.clone(),
+        }));
+    }
+    let unfixed = issues
+        .iter()
+        .filter(|i| !i.message.ends_with("→ 고침"))
+        .count();
     if options.json {
         println!(
             "{}",
@@ -185,9 +267,18 @@ fn check(options: &Options) -> Result<bool> {
         for issue in &issues {
             println!("{}: {}: {}", issue.file, issue.path, issue.message);
         }
-        println!("파일 {}개 검사, 문제 {}건", files.len(), issues.len());
+        let fixed = issues.len() - unfixed;
+        if fixed > 0 {
+            println!(
+                "파일 {}개 검사, 문제 {}건 (그중 {fixed}건 고침)",
+                files.len(),
+                issues.len()
+            );
+        } else {
+            println!("파일 {}개 검사, 문제 {}건", files.len(), issues.len());
+        }
     }
-    Ok(issues.is_empty())
+    Ok(unfixed == 0)
 }
 
 fn show(options: &Options) -> Result<bool> {

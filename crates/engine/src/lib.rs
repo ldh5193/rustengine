@@ -77,6 +77,7 @@ pub struct Seed(pub u64);
 pub struct DefaultPlugins {
     args: AppArgs,
     title: String,
+    diagnostics: bool,
 }
 
 impl DefaultPlugins {
@@ -86,7 +87,16 @@ impl DefaultPlugins {
         Self {
             args,
             title: "rustengine".to_owned(),
+            diagnostics: true,
         }
+    }
+
+    /// 전역 로깅·크래시 핸들러를 설치하지 않는다 (테스트용: 한 프로세스에서 앱을 여러 개 만들고,
+    /// 테스트 프레임워크가 패닉을 직접 다루도록).
+    #[must_use]
+    pub fn without_diagnostics(mut self) -> Self {
+        self.diagnostics = false;
+        self
     }
 
     /// 창 제목을 바꾼다.
@@ -112,11 +122,13 @@ impl Plugin for DefaultPlugins {
             json_path: Some(log_path.clone()),
             ..LogConfig::default()
         };
-        if let Err(error) = engine_diag::init_logging(&config) {
-            // 로깅 자체가 실패했으므로 stderr에 직접 쓴다. stderr 쓰기 실패는 더 알릴 곳이 없다.
-            let _ = writeln!(std::io::stderr(), "[engine] 로깅 초기화 실패: {error}");
+        if self.diagnostics {
+            if let Err(error) = engine_diag::init_logging(&config) {
+                // 로깅 자체가 실패했으므로 stderr에 직접 쓴다. stderr 쓰기 실패는 더 알릴 곳이 없다.
+                let _ = writeln!(std::io::stderr(), "[engine] 로깅 초기화 실패: {error}");
+            }
+            engine_diag::install_crash_handler(args.crash_dir.clone());
         }
-        engine_diag::install_crash_handler(args.crash_dir.clone());
 
         tracing::info!(
             headless = args.headless,
