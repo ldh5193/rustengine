@@ -32,6 +32,11 @@ const PLATFORM_ONLY: &[Rule] = &[
         pattern: "thread::Builder",
         message: "스레드 생성은 engine_platform::thread::spawn_named(또는 M11 잡 시스템)를 거쳐야 합니다",
     },
+    // 게임 네트워크 소켓 (M8). 개발 도구용 TCP(원격 제어)는 대상이 아니다.
+    Rule {
+        pattern: "UdpSocket",
+        message: "UDP 소켓은 engine_platform을 거쳐야 합니다 (engine_net은 Socket 트레이트로 받는다)",
+    },
     Rule {
         pattern: "cfg(target_os",
         message: "플랫폼 분기는 engine_platform에만 둡니다",

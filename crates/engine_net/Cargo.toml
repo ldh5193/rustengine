@@ -1,0 +1,22 @@
+[package]
+name = "engine_net"
+description = "멀티플레이: 전송(메모리·UDP), 링크 조건기, 바이너리 직렬화, 복제·예측 (M8)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine_app.workspace = true
+engine_reflect.workspace = true
+renet.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+engine_transform.workspace = true
+glam.workspace = true
+
+[lints]
+workspace = true

@@ -36,6 +36,9 @@ engine_ui = { path = "crates/engine_ui" }
 engine_devtools = { path = "crates/engine_devtools" }
 engine_window = { path = "crates/engine_window" }
 
+# 멀티플레이 신뢰성 계층 (M8, docs/plans/multiplayer.md): 소켓 없는 상태 기계. 기본 기능(bevy 등) 끔.
+renet = { version = "2", default-features = false }
+
 anyhow = "1"
 glam = "0.34"
 # Luau 스크립팅 (설계 §4.9). `send`: 실행기를 리소스(Send + Sync)로 둔다. Luau는 C++ 소스에서 빌드된다.
