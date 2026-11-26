@@ -17,6 +17,7 @@ engine_reflect.workspace = true
 engine_scene.workspace = true
 engine_time.workspace = true
 glam.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

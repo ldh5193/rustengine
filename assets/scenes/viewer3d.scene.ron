@@ -1,0 +1,237 @@
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera3d": (exposure_ev100: 10.7),
+                "Name": ("Camera"),
+                "Orbit": (),
+                "Transform": (
+                                 translation: (
+                                     x: 5.592737913131714,
+                                     y: 5.584620732069015,
+                                     z: 8.174882054328918,
+                                 ),
+                                 rotation: (
+                                     x: -0.21314164,
+                                     y: 0.2880714,
+                                     z: 0.065932445,
+                                     w: 0.9312564,
+                                 ),
+                             ),
+            },
+        ),
+        "sun": (
+            components: {
+                "DirectionalLight": (),
+                "Name": ("Sun"),
+                "Transform": (
+                                 translation: (x: -7.0, y: 8.0, z: 2.0),
+                                 rotation: (
+                                     x: -0.32279044,
+                                     y: -0.550778,
+                                     z: -0.24348131,
+                                     w: 0.7301828,
+                                 ),
+                             ),
+            },
+        ),
+        "lamp": (
+            components: {
+                "Name": ("Lamp"),
+                "PointLight": (
+                                  color: (g: 0.55, b: 0.2),
+                                  intensity: 250000.0,
+                                  range: 8.0,
+                              ),
+                "Transform": (translation: (x: -3.0, y: 1.5, z: 2.5)),
+            },
+        ),
+        "sky": (
+            components: {
+                "AmbientLight": (color: (r: 0.55, g: 0.7), brightness: 400.0),
+                "Name": ("Sky"),
+            },
+        ),
+        "floor": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.45, g: 0.45, b: 0.45),
+                                  roughness: 0.9,
+                              ),
+                "Mesh3d": (source: Plane(size: 20.0)),
+                "Name": ("Floor"),
+                "Transform": (),
+            },
+        ),
+        "pillar": (
+            components: {
+                "Material3d": (base_color: (r: 0.8, g: 0.15, b: 0.1)),
+                "Mesh3d": (),
+                "Name": ("Pillar"),
+                "Transform": (
+                                 translation: (x: -2.5, y: 1.5, z: -1.5),
+                                 scale: (y: 3.0),
+                             ),
+            },
+        ),
+        "crate": (
+            components: {
+                "Material3d": (base_color: (r: 0.2, g: 0.35, b: 0.8)),
+                "Mesh3d": (),
+                "Name": ("Crate"),
+                "Transform": (
+                                 translation: (x: 2.8, y: 0.5, z: 1.8),
+                                 rotation: (y: 0.24740396, w: 0.9689124),
+                             ),
+            },
+        ),
+        "ball00": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  roughness: 0.1,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball00"),
+                "Transform": (translation: (x: -1.65, y: 0.45, z: -1.1)),
+            },
+        ),
+        "ball01": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 0.33333334,
+                                  roughness: 0.1,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball01"),
+                "Transform": (
+                                 translation: (x: -0.5499999999999998, y: 0.45, z: -1.1),
+                             ),
+            },
+        ),
+        "ball02": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 0.6666667,
+                                  roughness: 0.1,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball02"),
+                "Transform": (
+                                 translation: (x: 0.5500000000000003, y: 0.45, z: -1.1),
+                             ),
+            },
+        ),
+        "ball03": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 1.0,
+                                  roughness: 0.1,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball03"),
+                "Transform": (
+                                 translation: (x: 1.6500000000000004, y: 0.45, z: -1.1),
+                             ),
+            },
+        ),
+        "ball10": (
+            components: {
+                "Material3d": (base_color: (r: 0.95, g: 0.75, b: 0.3)),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball10"),
+                "Transform": (translation: (x: -1.65, y: 0.45)),
+            },
+        ),
+        "ball11": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 0.33333334,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball11"),
+                "Transform": (translation: (x: -0.5499999999999998, y: 0.45)),
+            },
+        ),
+        "ball12": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 0.6666667,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball12"),
+                "Transform": (translation: (x: 0.5500000000000003, y: 0.45)),
+            },
+        ),
+        "ball13": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 1.0,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball13"),
+                "Transform": (translation: (x: 1.6500000000000004, y: 0.45)),
+            },
+        ),
+        "ball20": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  roughness: 0.90000004,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball20"),
+                "Transform": (translation: (x: -1.65, y: 0.45, z: 1.1)),
+            },
+        ),
+        "ball21": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 0.33333334,
+                                  roughness: 0.90000004,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball21"),
+                "Transform": (
+                                 translation: (x: -0.5499999999999998, y: 0.45, z: 1.1),
+                             ),
+            },
+        ),
+        "ball22": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 0.6666667,
+                                  roughness: 0.90000004,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball22"),
+                "Transform": (
+                                 translation: (x: 0.5500000000000003, y: 0.45, z: 1.1),
+                             ),
+            },
+        ),
+        "ball23": (
+            components: {
+                "Material3d": (
+                                  base_color: (r: 0.95, g: 0.75, b: 0.3),
+                                  metallic: 1.0,
+                                  roughness: 0.90000004,
+                              ),
+                "Mesh3d": (source: Sphere(radius: 0.45, segments: 32)),
+                "Name": ("Ball23"),
+                "Transform": (
+                                 translation: (x: 1.6500000000000004, y: 0.45, z: 1.1),
+                             ),
+            },
+        ),
+    },
+)

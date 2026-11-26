@@ -15,8 +15,13 @@
 //! (UE의 "dynamic instancing"과 같은 발상).
 
 mod extract;
+mod graph;
+mod render3d;
 mod renderer;
 mod shaders;
+
+#[cfg(test)]
+mod gpu_tests;
 
 use std::path::PathBuf;
 
@@ -73,6 +78,7 @@ impl Plugin for RenderPlugin {
             .insert_resource(RendererAvailable)
             .insert_resource(self.target)
             .add_systems(Stage::Extract, extract::extract)
+            .add_systems(Stage::Extract, extract::extract_3d)
             .add_systems(Stage::Render, render_frame);
     }
 }
@@ -129,11 +135,13 @@ fn render_frame(world: &mut World) {
     };
     let mut ui = take_ui(world);
     let images = world.remove_resource::<Assets<Image>>().unwrap_or_default();
+    let mut report = None;
     if let Some(renderer) = world.resource_mut::<Renderer>() {
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }
         renderer.render(&frame, &images, screenshot.as_deref(), ui.as_mut());
+        report = Some(renderer.report.clone());
         let gpu_ns = renderer.gpu_ns();
         let wait_ns = renderer.present_wait_ns();
         let render_size = renderer.size();
@@ -144,6 +152,12 @@ fn render_frame(world: &mut World) {
         if let Some(info) = world.resource_mut::<RenderInfo>() {
             info.size = render_size;
         }
+    }
+    if let Some(mut report) = report {
+        report.frame = world
+            .resource::<engine_time::Time>()
+            .map_or(0, engine_time::Time::frame);
+        world.insert_resource(report);
     }
     world.insert_resource(frame);
     world.insert_resource(images);

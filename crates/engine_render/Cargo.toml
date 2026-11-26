@@ -15,6 +15,7 @@ engine_asset.workspace = true
 engine_ecs.workspace = true
 engine_graphics.workspace = true
 engine_platform.workspace = true
+engine_time.workspace = true
 engine_transform.workspace = true
 engine_window.workspace = true
 glam.workspace = true

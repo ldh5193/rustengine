@@ -107,3 +107,194 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return textureSample(source, source_sampler, in.uv);
 }
 ";
+
+/// 3D PBR (M9): 금속성·거칠기 워크플로, Cook-Torrance (GGX 분포 + 높이 상관 Smith 가시성 + Schlick 프레넬) + 램버트 확산.
+/// 식은 Filament 문서 "Physically Based Rendering in Filament" 4장과 같다. 위치는 카메라 기준 상대 좌표(카메라 = 원점).
+///
+/// 출력은 **노출을 곱한 선형 HDR** (톤매핑 전). unlit은 기본색 그대로.
+pub const PBR: &str = r"
+const MAX_DIR: u32 = 4u;
+const MAX_POINT: u32 = 16u;
+const PI: f32 = 3.14159265;
+
+struct Frame {
+    view_proj: mat4x4<f32>,
+    ambient: vec4<f32>,            // rgb = 색 × 밝기(cd/m²)
+    params: vec4<f32>,             // x = 노출, y = 해 수, z = 점광원 수
+    dir_dirs: array<vec4<f32>, 4>, // 빛이 오는 쪽(표면 → 빛), 길이 1
+    dir_colors: array<vec4<f32>, 4>, // 색 × lux
+    point_pos: array<vec4<f32>, 16>, // xyz = 카메라 기준 위치, w = 범위
+    point_colors: array<vec4<f32>, 16>, // 색 × 광도(cd = lm / 4π)
+    shadow_view_proj: mat4x4<f32>, // 해 그림자 (G3)
+    shadow_params: vec4<f32>,      // x = 켬, y = 바이어스, z = 텍셀 크기
+};
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var shadow_map: texture_depth_2d;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+
+struct Object {
+    model: mat4x4<f32>,
+    normal: mat4x4<f32>,
+    base_color: vec4<f32>,
+    emissive: vec4<f32>,
+    params: vec4<f32>,            // x = 금속성, y = 거칠기, z = unlit
+};
+@group(1) @binding(0) var<uniform> object: Object;
+@group(2) @binding(0) var base_tex: texture_2d<f32>;
+@group(2) @binding(1) var base_samp: sampler;
+@group(3) @binding(0) var mr_tex: texture_2d<f32>;
+@group(3) @binding(1) var mr_samp: sampler;
+
+struct VsIn {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+};
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(in: VsIn) -> VsOut {
+    let world = object.model * vec4(in.position, 1.0);
+    var out: VsOut;
+    out.clip = frame.view_proj * world;
+    out.world = world.xyz;
+    out.normal = (object.normal * vec4(in.normal, 0.0)).xyz;
+    out.uv = in.uv;
+    return out;
+}
+
+fn d_ggx(noh: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let f = (noh * a2 - noh) * noh + 1.0;
+    return a2 / (PI * f * f);
+}
+
+fn v_smith(nov: f32, nol: f32, a: f32) -> f32 {
+    let a2 = a * a;
+    let gv = nol * sqrt(nov * nov * (1.0 - a2) + a2);
+    let gl = nov * sqrt(nol * nol * (1.0 - a2) + a2);
+    return 0.5 / max(gv + gl, 1e-5);
+}
+
+fn f_schlick(voh: f32, f0: vec3<f32>) -> vec3<f32> {
+    return f0 + (vec3(1.0) - f0) * pow(1.0 - voh, 5.0);
+}
+
+/// 빛 하나: BRDF × cos (빛 세기는 밖에서 곱한다)
+fn shade(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, f0: vec3<f32>, a: f32) -> vec3<f32> {
+    let h = normalize(v + l);
+    let nol = clamp(dot(n, l), 0.0, 1.0);
+    let nov = clamp(abs(dot(n, v)), 1e-4, 1.0);
+    let noh = clamp(dot(n, h), 0.0, 1.0);
+    let voh = clamp(dot(v, h), 0.0, 1.0);
+    let specular = d_ggx(noh, a) * v_smith(nov, nol, a) * f_schlick(voh, f0);
+    return (diffuse / PI + specular) * nol;
+}
+
+/// 해 그림자: 3×3 PCF (비교 샘플러가 2×2를 하드웨어로 섞는다)
+fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (frame.shadow_params.x < 0.5) {
+        return 1.0;
+    }
+    // 법선 방향으로 살짝 밀어 그림자 여드름(acne) 방지
+    let p = frame.shadow_view_proj * vec4(world + n * frame.shadow_params.y, 1.0);
+    let uv = vec2(p.x * 0.5 + 0.5, -p.y * 0.5 + 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || p.z > 1.0 || p.z < 0.0) {
+        return 1.0;
+    }
+    let texel = frame.shadow_params.z;
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2(f32(x), f32(y)) * texel, p.z);
+        }
+    }
+    return lit / 9.0;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let base = object.base_color * textureSample(base_tex, base_samp, in.uv);
+    if (object.params.z > 0.5) {
+        return vec4(base.rgb, 1.0);
+    }
+    let mr = textureSample(mr_tex, mr_samp, in.uv);
+    let metallic = clamp(object.params.x * mr.b, 0.0, 1.0);
+    let roughness = clamp(object.params.y * mr.g, 0.045, 1.0);
+    let a = roughness * roughness;
+    let n = normalize(in.normal);
+    let v = normalize(-in.world);
+    let diffuse = base.rgb * (1.0 - metallic);
+    let f0 = mix(vec3(0.04), base.rgb, metallic);
+
+    var color = vec3(0.0);
+    let dirs = u32(frame.params.y);
+    for (var i = 0u; i < min(dirs, MAX_DIR); i++) {
+        var light = frame.dir_colors[i].rgb * shade(n, v, frame.dir_dirs[i].xyz, diffuse, f0, a);
+        if (i == 0u) {
+            light *= sun_visibility(in.world, n);
+        }
+        color += light;
+    }
+    let points = u32(frame.params.z);
+    for (var i = 0u; i < min(points, MAX_POINT); i++) {
+        let to_light = frame.point_pos[i].xyz - in.world;
+        let d2 = max(dot(to_light, to_light), 1e-4);
+        let range = frame.point_pos[i].w;
+        let ratio = d2 / (range * range);
+        let window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
+        let attenuation = window * window / d2;
+        color += frame.point_colors[i].rgb * attenuation * shade(n, v, to_light / sqrt(d2), diffuse, f0, a);
+    }
+    // 하늘빛: 확산 + 간단한 정반사 근사
+    color += frame.ambient.rgb * (diffuse + f0 * (1.0 - roughness) * 0.5);
+    color += object.emissive.rgb;
+    return vec4(color * frame.params.x, 1.0);
+}
+";
+
+/// 그림자 맵: 깊이만 쓴다 (해 시점 직교 투영).
+pub const SHADOW: &str = r"
+struct Shadow { view_proj: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> shadow: Shadow;
+struct Object {
+    model: mat4x4<f32>,
+    normal: mat4x4<f32>,
+    base_color: vec4<f32>,
+    emissive: vec4<f32>,
+    params: vec4<f32>,
+};
+@group(1) @binding(0) var<uniform> object: Object;
+
+@vertex
+fn vs_main(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return shadow.view_proj * object.model * vec4(position, 1.0);
+}
+";
+
+/// 톤매핑: HDR(노출 적용됨) → ACES 근사(Narkowicz 2015) → sRGB 메인 텍스처에 알파 합성 (3D가 없는 곳은 투명 → 배경색).
+pub const TONEMAP: &str = r"
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    // 화면을 덮는 삼각형 하나
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = textureLoad(hdr, vec2<i32>(position.xy), 0);
+    return vec4(aces(c.rgb), c.a);
+}
+";

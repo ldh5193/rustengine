@@ -70,6 +70,18 @@ impl Transform {
         self
     }
 
+    /// `target`을 바라보게 돌린 사본 (-Z가 대상 쪽, `up`이 대략 위). 3D 카메라·해 방향 잡기 (UE `FindLookAtRotation`).
+    #[must_use]
+    pub fn looking_at(mut self, target: DVec3, up: Vec3) -> Self {
+        let forward = (target - self.translation)
+            .as_vec3()
+            .normalize_or(Vec3::NEG_Z);
+        let right = forward.cross(up).normalize_or(Vec3::X);
+        let up = right.cross(forward);
+        self.rotation = Quat::from_mat3(&glam::Mat3::from_cols(right, up, -forward)).normalize();
+        self
+    }
+
     /// 스케일을 바꾼 사본.
     #[must_use]
     pub fn with_scale(mut self, scale: Vec3) -> Self {
@@ -210,6 +222,21 @@ pub fn propagate_transforms(world: &mut World, stack: &mut Vec<(Entity, GlobalTr
 mod tests {
     use engine_ecs::World;
     use glam::{DVec3, Quat, Vec3};
+
+    #[test]
+    fn looking_at_points_minus_z_at_target() {
+        let t = super::Transform::from_xyz(3.0, 4.0, 5.0).looking_at(DVec3::ZERO, Vec3::Y);
+        let forward = t.rotation * Vec3::NEG_Z;
+        let expected = (-DVec3::new(3.0, 4.0, 5.0)).normalize().as_vec3();
+        assert!(
+            (forward - expected).length() < 1e-5,
+            "{forward} vs {expected}"
+        );
+        let up = t.rotation * Vec3::Y;
+        assert!(up.y > 0.0, "위는 위");
+        assert!((t.rotation.length() - 1.0).abs() < 1e-5);
+        let _ = Quat::IDENTITY;
+    }
 
     use super::{GlobalTransform, Transform, propagate_transforms};
 

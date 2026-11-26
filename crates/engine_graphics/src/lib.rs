@@ -8,11 +8,13 @@
 //! | [`Sprite`] | `UPaperSpriteComponent` (`Paper2D`) |
 //! | [`Camera2d`] | `UCameraComponent` (Orthographic) |
 //! | [`DebugDraw`] | `DrawDebugLine` / `DrawDebugBox` / `DrawDebugCircle` |
+//! | [`Camera3d`], [`Mesh3d`], [`Material3d`], 광원 (M9) | 카메라, `StaticMesh`, 머티리얼, 라이트 |
 //!
 //! 좌표: 월드 단위 1 = 줌 1에서 화면 1픽셀. y는 위가 +.
 
 mod commands;
 mod debug_draw;
+mod three;
 
 use engine_app::{App, Plugin, Stage};
 use engine_asset::AssetRef;
@@ -24,9 +26,14 @@ use engine_time::Time;
 pub use glam::Vec2;
 
 pub use commands::{
-    DebugDrawCommand, DebugDrawShape, RenderScreenshot, RendererAvailable, ScreenshotRequest,
+    DebugDrawCommand, DebugDrawShape, PassReport, RenderGraph, RenderGraphReport, RenderScreenshot,
+    RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
+pub use three::{
+    AmbientLight, Camera3d, DirectionalLight, Material3d, Mesh3d, MeshData, MeshError, MeshSource,
+    PointLight,
+};
 
 /// 선형(linear) RGBA 색, 각 성분 0..1. 셰이더가 받는 값 그대로다.
 ///
@@ -197,7 +204,14 @@ impl Plugin for GraphicsPlugin {
             .insert_resource(DebugDraw::default())
             .register_component::<Sprite>()
             .register_component::<Camera2d>()
+            .register_component::<Camera3d>()
+            .register_component::<Mesh3d>()
+            .register_component::<Material3d>()
+            .register_component::<DirectionalLight>()
+            .register_component::<PointLight>()
+            .register_component::<AmbientLight>()
             .register_command::<DebugDrawCommand>()
+            .register_command::<RenderGraph>()
             .register_command::<RenderScreenshot>()
             .add_systems(Stage::Last, age_debug_shapes);
     }

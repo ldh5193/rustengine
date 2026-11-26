@@ -59,7 +59,10 @@ pub mod prelude {
         ChildOf, Children, Commands, Component, Entity, Name, Query, Res, ResMut, With, Without,
         World,
     };
-    pub use engine_graphics::{Camera2d, ClearColor, Color, DebugDraw, Sprite};
+    pub use engine_graphics::{
+        AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
+        Material3d, Mesh3d, PointLight, Sprite,
+    };
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
     #[cfg(feature = "physics")]
     pub use engine_physics_2d::{Collider, Collision, CollisionEvents, PhysicsWorld, Shape};

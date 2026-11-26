@@ -919,6 +919,7 @@ dependencies = [
  "engine_scene",
  "engine_time",
  "glam",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1049,6 +1050,7 @@ dependencies = [
  "engine_ecs",
  "engine_graphics",
  "engine_platform",
+ "engine_time",
  "engine_transform",
  "engine_ui",
  "engine_window",
@@ -3535,6 +3537,15 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "viewer3d"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine",
+ "engine_test",
+]
 
 [[package]]
 name = "walkdir"

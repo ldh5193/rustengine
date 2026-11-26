@@ -128,3 +128,66 @@ impl Command for RenderScreenshot {
 /// 렌더러가 있다는 표시 리소스 (`engine_render`가 넣는다).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RendererAvailable;
+
+/// 렌더러가 마지막 프레임에 실행한 패스 그래프 (`engine_render`가 채운다, `render.graph`가 읽는다).
+#[derive(Debug, Clone, Default)]
+pub struct RenderGraphReport {
+    /// 프레임 번호
+    pub frame: u64,
+    /// 실행 순서대로: (이름, 읽은 자원, 쓴 자원, 그리기 호출 수)
+    pub passes: Vec<PassReport>,
+    /// 선언됐지만 빠진 패스: (이름, 이유)
+    pub culled: Vec<(String, String)>,
+    /// 자원: (이름, 설명 — 형식·크기)
+    pub resources: Vec<(String, String)>,
+}
+
+/// 실행된 패스 하나.
+#[derive(Debug, Clone, Default)]
+pub struct PassReport {
+    /// 이름
+    pub name: String,
+    /// 읽은 자원
+    pub reads: Vec<String>,
+    /// 쓴 자원 (처음 쓰는 패스가 지운다)
+    pub writes: Vec<String>,
+    /// 그리기 호출 수
+    pub draws: u32,
+}
+
+/// 렌더 그래프: 마지막 프레임의 패스 실행 순서, 각 패스가 읽고 쓴 자원, 그리기 수, 빠진 패스와 이유 (UE `r.RDG.Debug`).
+#[derive(Reflect, Default)]
+pub struct RenderGraph {}
+
+impl Command for RenderGraph {
+    const NAME: &'static str = "render.graph";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let Some(report) = ctx.world.resource::<RenderGraphReport>() else {
+            return Err(CommandError::new(
+                codes::UNSUPPORTED,
+                "아직 그린 프레임이 없습니다 (렌더러가 없거나 첫 프레임 전)",
+            )
+            .hint("창 모드 또는 --offscreen으로 실행하세요"));
+        };
+        let passes: Vec<Json> = report
+            .passes
+            .iter()
+            .map(|p| json!({ "name": p.name, "reads": p.reads, "writes": p.writes, "draws": p.draws }))
+            .collect();
+        let culled: Vec<Json> = report
+            .culled
+            .iter()
+            .map(|(name, why)| json!({ "name": name, "reason": why }))
+            .collect();
+        let resources: Vec<Json> = report
+            .resources
+            .iter()
+            .map(|(name, desc)| json!({ "name": name, "desc": desc }))
+            .collect();
+        Ok(
+            json!({ "rendered_frame": report.frame, "passes": passes, "culled": culled, "resources": resources }),
+        )
+    }
+}

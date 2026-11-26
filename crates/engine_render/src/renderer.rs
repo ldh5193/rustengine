@@ -1,4 +1,5 @@
-//! GPU 렌더러: 메인 텍스처에 스프라이트·디버그 선을 그리고, 창 서피스로 복사한다.
+//! GPU 렌더러: 렌더 그래프(`graph`)가 정한 순서로 3D(그림자 → PBR → 톤매핑)와 2D(스프라이트·디버그 선)를
+//! 메인 텍스처에 그리고, 창 서피스로 복사한다.
 
 use std::collections::HashMap;
 use std::io::BufWriter;
@@ -10,7 +11,11 @@ use engine_window::PrimaryWindow;
 
 use engine_asset::{AssetId, Assets, Filter, Image};
 
+use engine_graphics::{PassReport, RenderGraphReport};
+
 use crate::extract::ExtractedFrame;
+use crate::graph::{Pass, schedule};
+use crate::render3d::{Renderer3d, frame_uniform};
 use crate::shaders;
 
 /// UI 그리기 입력 (`ui` 기능이면 egui 결과, 아니면 빈 타입).
@@ -112,6 +117,10 @@ pub(crate) struct Renderer {
     /// egui 렌더러 (`ui` 기능). 첫 UI 프레임에 만든다.
     #[cfg(feature = "ui")]
     ui: Option<egui_wgpu::Renderer>,
+    /// 3D 패스 (M9)
+    three: Renderer3d,
+    /// 마지막 프레임의 렌더 그래프 (`render.graph`)
+    pub report: RenderGraphReport,
     /// 어댑터 이름·백엔드 (진단용).
     pub adapter: String,
 }
@@ -184,6 +193,7 @@ impl Renderer {
         let linear_sampler = device_linear_sampler(&device);
         let main = MainTexture::new(&device, width, height);
         let timer = timestamps.then(|| GpuTimer::new(&device, &queue));
+        let three = Renderer3d::new(&device, &texture_layout);
 
         let mut renderer = Self {
             instances: buffer(
@@ -213,6 +223,8 @@ impl Renderer {
             present_wait_ns: 0,
             #[cfg(feature = "ui")]
             ui: None,
+            three,
+            report: RenderGraphReport::default(),
             adapter: adapter_name,
         };
         renderer.rebind_blit();
@@ -328,18 +340,56 @@ impl Renderer {
 
         self.build_instances(frame, images);
         self.build_lines(frame);
+        #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
+        let aspect = width as f32 / height.max(1) as f32;
+        let uniform = frame_uniform(&frame.three, aspect);
+        let objects = self.three.prepare(
+            &self.device,
+            &self.queue,
+            &frame.three,
+            &uniform,
+            (width, height),
+        );
+        let keys: Vec<u64> = self
+            .three
+            .draws
+            .iter()
+            .flat_map(|d| [d.base_texture, d.mr_texture])
+            .collect();
+        for key in keys {
+            let _ = self.texture_for(key, images);
+        }
+
+        let has_blit = matches!(self.target, Target::Surface { .. });
+        let passes = self.declare_passes(objects, screenshot.is_some(), has_blit);
+        let outputs: &[&str] = if has_blit {
+            &["surface", "readback"]
+        } else {
+            &["main", "readback"]
+        };
+        let plan = schedule(&passes, &[], outputs);
+        let c = frame.clear;
+        let clear = wgpu::Color {
+            r: f64::from(c.r),
+            g: f64::from(c.g),
+            b: f64::from(c.b),
+            a: 1.0,
+        };
 
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let has_blit = matches!(self.target, Target::Surface { .. });
-        self.draw_main(&mut encoder, frame, !has_blit);
-        let readback = screenshot.map(|_| self.copy_main(&mut encoder));
+        let readback = self.run_passes(&mut encoder, &passes, &plan, clear, has_blit);
+        self.report = self.graph_report(&passes, &plan);
 
         let acquire = std::time::Instant::now();
-        let surface_frame = self.blit_to_surface(&mut encoder);
+        let surface_frame = if plan.order.iter().any(|i| passes[*i].name == "present") {
+            self.blit_to_surface(&mut encoder)
+        } else {
+            None
+        };
         let mut waited = acquire.elapsed();
         let mut extra = Vec::new();
         if let (Some(target), Some(ui)) = (&surface_frame, ui) {
@@ -454,37 +504,141 @@ impl Renderer {
         self.queue.write_buffer(&self.lines, 0, bytes);
     }
 
+    /// 계획대로 패스를 기록한다. 스크린숏 복사 버퍼를 돌려준다.
+    fn run_passes(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        passes: &[Pass],
+        plan: &crate::graph::Schedule,
+        clear: wgpu::Color,
+        has_blit: bool,
+    ) -> Option<(wgpu::Buffer, u32)> {
+        let first_gpu = plan.order.first().copied();
+        let stamp = |index: usize, end: bool| {
+            self.timer.as_ref().and_then(|t| {
+                let begin = first_gpu == Some(index);
+                (begin || end).then_some(wgpu::RenderPassTimestampWrites {
+                    query_set: &t.queries,
+                    beginning_of_pass_write_index: begin.then_some(0),
+                    end_of_pass_write_index: end.then_some(1),
+                })
+            })
+        };
+        let mut readback = None;
+        for &index in &plan.order {
+            match passes[index].name {
+                "shadow" => self.three.draw_shadow(encoder, stamp(index, false)),
+                "opaque3d" => {
+                    let white = &self.white.bind_group;
+                    let textures = &self.textures;
+                    self.three.draw_opaque(encoder, stamp(index, false), |key| {
+                        textures.get(&key).map_or(white, |(t, _)| &t.bind_group)
+                    });
+                }
+                "tonemap" => self.three.draw_tonemap(
+                    encoder,
+                    &self.main.view,
+                    plan.clears(index, "main").then_some(clear),
+                    stamp(index, false),
+                ),
+                "main2d" => self.draw_main(
+                    encoder,
+                    plan.clears(index, "main").then_some(clear),
+                    stamp(index, !has_blit),
+                ),
+                "screenshot" => readback = Some(self.copy_main(encoder)),
+                _ => {}
+            }
+        }
+        readback
+    }
+
+    /// 이번 프레임의 패스 선언 (렌더 그래프 입력).
+    fn declare_passes(&self, objects: u32, screenshot: bool, has_blit: bool) -> Vec<Pass> {
+        let shadows = self.three.shadows && objects > 0;
+        let mut opaque = Pass::new("opaque3d")
+            .writes(&["hdr", "depth"])
+            .draws(objects)
+            .optional();
+        if shadows {
+            opaque = opaque.reads(&["shadow_map"]);
+        }
+        let draws_2d = u32::try_from(self.batches.len()).unwrap_or(u32::MAX)
+            + u32::from(!self.line_data.is_empty());
+        vec![
+            Pass::new("shadow")
+                .writes(&["shadow_map"])
+                .draws(if shadows { objects } else { 0 })
+                .optional(),
+            opaque,
+            Pass::new("tonemap")
+                .reads(&["hdr"])
+                .writes(&["main"])
+                .draws(1),
+            Pass::new("main2d").writes(&["main"]).draws(draws_2d),
+            Pass::new("screenshot")
+                .reads(&["main"])
+                .writes(&["readback"])
+                .draws(u32::from(screenshot))
+                .optional(),
+            Pass::new("present")
+                .reads(&["main"])
+                .writes(&["surface"])
+                .draws(u32::from(has_blit))
+                .optional(),
+        ]
+    }
+
+    /// `render.graph`용 보고.
+    fn graph_report(&self, passes: &[Pass], plan: &crate::graph::Schedule) -> RenderGraphReport {
+        RenderGraphReport {
+            frame: 0,
+            passes: plan
+                .order
+                .iter()
+                .map(|i| PassReport {
+                    name: passes[*i].name.to_owned(),
+                    reads: passes[*i].reads.iter().map(|r| (*r).to_owned()).collect(),
+                    writes: passes[*i].writes.iter().map(|w| (*w).to_owned()).collect(),
+                    draws: passes[*i].draws,
+                })
+                .collect(),
+            culled: plan
+                .culled
+                .iter()
+                .map(|(i, why)| (passes[*i].name.to_owned(), why.clone()))
+                .collect(),
+            resources: self.describe_resources(),
+        }
+    }
+
+    /// 자원 설명 (`render.graph`).
+    fn describe_resources(&self) -> Vec<(String, String)> {
+        let (w, h) = self.size();
+        let mut out = vec![("main".to_owned(), format!("Rgba8UnormSrgb {w}×{h}"))];
+        out.extend(self.three.describe());
+        out
+    }
+
+    /// 2D: 스프라이트·디버그 선 → 메인 텍스처 (3D가 없으면 지우고 시작, 있으면 톤매핑 결과 위에).
     fn draw_main(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        frame: &ExtractedFrame,
-        last_pass: bool,
+        clear: Option<wgpu::Color>,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
-        let c = frame.clear;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("main pass"),
+            label: Some("main2d pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &self.main.view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: f64::from(c.r),
-                        g: f64::from(c.g),
-                        b: f64::from(c.b),
-                        a: 1.0,
-                    }),
+                    load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            timestamp_writes: self
-                .timer
-                .as_ref()
-                .map(|t| wgpu::RenderPassTimestampWrites {
-                    query_set: &t.queries,
-                    beginning_of_pass_write_index: Some(0),
-                    end_of_pass_write_index: last_pass.then_some(1),
-                }),
+            timestamp_writes: timestamps,
             ..Default::default()
         });
         if !self.batches.is_empty() {
@@ -1010,7 +1164,7 @@ fn texture_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
     })
 }
 
-fn alpha_target() -> [Option<wgpu::ColorTargetState>; 1] {
+pub(crate) fn alpha_target() -> [Option<wgpu::ColorTargetState>; 1] {
     [Some(wgpu::ColorTargetState {
         format: MAIN_FORMAT,
         blend: Some(wgpu::BlendState::ALPHA_BLENDING),

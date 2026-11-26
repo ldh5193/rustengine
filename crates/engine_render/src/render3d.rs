@@ -1,0 +1,740 @@
+//! 3D 패스 (M9): 그림자 맵 → 불투명 PBR(HDR + 깊이) → 톤매핑(메인 텍스처에 합성).
+//!
+//! 깊이는 **reverse-Z 무한 원평면** (가까이 1, 멀리 0): f32 깊이의 정밀도가 먼 곳에서도 고르다.
+//! 물체마다 유니폼 256바이트 한 칸 (동적 오프셋) — 1000개면 그리기 호출 1000번. 인스턴싱은 측정 후.
+
+use std::collections::HashMap;
+
+use bytemuck::{Pod, Zeroable};
+use engine_graphics::MeshData;
+
+use crate::extract::{Frame3d, MeshKey};
+use crate::shaders;
+
+pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// 그림자 맵 한 변 (텍셀).
+pub(crate) const SHADOW_SIZE: u32 = 2048;
+/// 물체 유니폼 한 칸 (동적 오프셋 정렬 256).
+const OBJECT_STRIDE: u64 = 256;
+/// 정점: 위치 3 + 법선 3 + UV 2.
+const VERTEX_FLOATS: usize = 8;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct FrameUniform {
+    pub view_proj: [[f32; 4]; 4],
+    pub ambient: [f32; 4],
+    pub params: [f32; 4],
+    pub dir_dirs: [[f32; 4]; 4],
+    pub dir_colors: [[f32; 4]; 4],
+    pub point_pos: [[f32; 4]; 16],
+    pub point_colors: [[f32; 4]; 16],
+    pub shadow_view_proj: [[f32; 4]; 4],
+    pub shadow_params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(crate) struct ObjectUniform {
+    pub model: [[f32; 4]; 4],
+    pub normal: [[f32; 4]; 4],
+    pub base_color: [f32; 4],
+    pub emissive: [f32; 4],
+    pub params: [f32; 4],
+    pub _pad: [[f32; 4]; 5],
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+
+/// 한 물체의 그리기 (물체 번호 = 유니폼 칸 번호).
+pub(crate) struct Draw {
+    pub mesh: MeshKey,
+    pub base_texture: u64,
+    pub mr_texture: u64,
+}
+
+pub(crate) struct Renderer3d {
+    pipeline: wgpu::RenderPipeline,
+    shadow_pipeline: wgpu::RenderPipeline,
+    tonemap_pipeline: wgpu::RenderPipeline,
+    frame_buffer: wgpu::Buffer,
+    frame_group: wgpu::BindGroup,
+    shadow_buffer: wgpu::Buffer,
+    shadow_group: wgpu::BindGroup,
+    shadow_view: wgpu::TextureView,
+    object_layout: wgpu::BindGroupLayout,
+    objects: wgpu::Buffer,
+    object_group: wgpu::BindGroup,
+    object_data: Vec<ObjectUniform>,
+    tonemap_layout: wgpu::BindGroupLayout,
+    tonemap_group: Option<wgpu::BindGroup>,
+    hdr: Option<(wgpu::TextureView, wgpu::TextureView, u32, u32)>,
+    meshes: HashMap<MeshKey, GpuMesh>,
+    pub draws: Vec<Draw>,
+    pub shadows: bool,
+}
+
+fn uniform_entry(
+    binding: u32,
+    dynamic: bool,
+    stages: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: stages,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: dynamic,
+            min_binding_size: None,
+        },
+        count: None,
+    }
+}
+
+fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn object_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("3d objects"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(OBJECT_STRIDE),
+            }),
+        }],
+    })
+}
+
+/// 3D 바인드 그룹 레이아웃들: (프레임, 물체, 그림자, 톤매핑).
+fn layouts(device: &wgpu::Device) -> [wgpu::BindGroupLayout; 4] {
+    let all = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("3d frame layout"),
+        entries: &[
+            uniform_entry(0, false, all),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+        ],
+    });
+    let object_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("3d object layout"),
+        entries: &[uniform_entry(0, true, all)],
+    });
+    let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("shadow layout"),
+        entries: &[uniform_entry(0, false, wgpu::ShaderStages::VERTEX)],
+    });
+    let tonemap_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("tonemap layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    });
+
+    [frame_layout, object_layout, shadow_layout, tonemap_layout]
+}
+
+impl Renderer3d {
+    pub(crate) fn new(device: &wgpu::Device, texture_layout: &wgpu::BindGroupLayout) -> Self {
+        let [frame_layout, object_layout, shadow_layout, tonemap_layout] = layouts(device);
+        let frame_buffer = uniform_buffer(
+            device,
+            "3d frame",
+            std::mem::size_of::<FrameUniform>() as u64,
+        );
+        let shadow_buffer = uniform_buffer(device, "shadow frame", 64);
+        let shadow_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sun shadow map"),
+            size: wgpu::Extent3d {
+                width: SHADOW_SIZE,
+                height: SHADOW_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let shadow_view = shadow_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("3d frame"),
+            layout: &frame_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+        let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow frame"),
+            layout: &shadow_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: shadow_buffer.as_entire_binding(),
+            }],
+        });
+        let objects = uniform_buffer(device, "3d objects", OBJECT_STRIDE * 64);
+        let object_group = object_group(device, &object_layout, &objects);
+
+        Self {
+            pipeline: pbr_pipeline(
+                device,
+                &[
+                    &frame_layout,
+                    &object_layout,
+                    texture_layout,
+                    texture_layout,
+                ],
+            ),
+            shadow_pipeline: shadow_pipeline(device, &[&shadow_layout, &object_layout]),
+            tonemap_pipeline: tonemap_pipeline(device, &tonemap_layout),
+            frame_buffer,
+            frame_group,
+            shadow_buffer,
+            shadow_group,
+            shadow_view,
+            object_layout,
+            objects,
+            object_group,
+            object_data: Vec::new(),
+            tonemap_layout,
+            tonemap_group: None,
+            hdr: None,
+            meshes: HashMap::new(),
+            draws: Vec::new(),
+            shadows: false,
+        }
+    }
+
+    /// HDR·깊이 대상을 화면 크기에 맞춘다.
+    fn ensure_targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if self
+            .hdr
+            .as_ref()
+            .is_some_and(|(_, _, w, h)| *w == width && *h == height)
+        {
+            return;
+        }
+        let make = |label, format, usage| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let hdr = make(
+            "hdr color",
+            HDR_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let depth = make(
+            "depth",
+            DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
+        self.tonemap_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tonemap"),
+            layout: &self.tonemap_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&hdr),
+            }],
+        }));
+        self.hdr = Some((hdr, depth, width, height));
+    }
+
+    fn ensure_mesh(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &MeshKey,
+        data: Option<&MeshData>,
+    ) -> bool {
+        if self.meshes.contains_key(key) {
+            return true;
+        }
+        let built;
+        let data = match data {
+            Some(d) => d,
+            None => match key.primitive() {
+                Some(d) => {
+                    built = d;
+                    &built
+                }
+                None => return false,
+            },
+        };
+        if let Err(error) = data.validate() {
+            tracing::warn!(?key, %error, "메시를 그릴 수 없습니다");
+            return false;
+        }
+        let mut vertices: Vec<f32> = Vec::with_capacity(data.vertex_count() * VERTEX_FLOATS);
+        for i in 0..data.vertex_count() {
+            vertices.extend_from_slice(&data.positions[i]);
+            vertices.extend_from_slice(&data.normals[i]);
+            vertices.extend_from_slice(&data.uvs[i]);
+        }
+        let make = |label, bytes: &[u8], usage| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (bytes.len() as u64).max(4),
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buffer, 0, bytes);
+            buffer
+        };
+        let mesh = GpuMesh {
+            vertices: make(
+                "mesh vertices",
+                bytemuck::cast_slice(&vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: make(
+                "mesh indices",
+                bytemuck::cast_slice(&data.indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            count: u32::try_from(data.indices.len()).unwrap_or(0),
+        };
+        self.meshes.insert(key.clone(), mesh);
+        true
+    }
+
+    /// 이번 프레임 데이터를 올린다. 그릴 물체 수.
+    pub(crate) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame3d,
+        uniform: &FrameUniform,
+        (width, height): (u32, u32),
+    ) -> u32 {
+        self.draws.clear();
+        self.object_data.clear();
+        if !frame.active {
+            return 0;
+        }
+        self.ensure_targets(device, width, height);
+        for object in &frame.objects {
+            if !self.ensure_mesh(
+                device,
+                queue,
+                &object.mesh,
+                frame.mesh_data.get(&object.mesh),
+            ) {
+                continue;
+            }
+            self.object_data.push(object.uniform);
+            self.draws.push(Draw {
+                mesh: object.mesh.clone(),
+                base_texture: object.base_texture,
+                mr_texture: object.mr_texture,
+            });
+        }
+        let needed = OBJECT_STRIDE * self.object_data.len().max(1) as u64;
+        if self.objects.size() < needed {
+            self.objects = uniform_buffer(device, "3d objects", needed.next_power_of_two());
+            self.object_group = object_group(device, &self.object_layout, &self.objects);
+        }
+        queue.write_buffer(&self.objects, 0, bytemuck::cast_slice(&self.object_data));
+        queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(uniform));
+        queue.write_buffer(
+            &self.shadow_buffer,
+            0,
+            bytemuck::bytes_of(&uniform.shadow_view_proj),
+        );
+        self.shadows = uniform.shadow_params[0] > 0.5;
+        u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
+    }
+
+    fn offset(index: usize) -> u32 {
+        u32::try_from(index as u64 * OBJECT_STRIDE).unwrap_or(0)
+    }
+
+    /// 해 그림자 맵 (깊이만).
+    pub(crate) fn draw_shadow(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shadow pass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.shadow_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: timestamps,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.shadow_pipeline);
+        pass.set_bind_group(0, &self.shadow_group, &[]);
+        for (index, draw) in self.draws.iter().enumerate() {
+            let Some(mesh) = self.meshes.get(&draw.mesh) else {
+                continue;
+            };
+            pass.set_bind_group(1, &self.object_group, &[Self::offset(index)]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, 0..1);
+        }
+    }
+
+    /// 불투명 물체 → HDR. `texture`는 이미지 번호의 (텍스처 + 샘플러) 바인드 그룹.
+    pub(crate) fn draw_opaque<'a>(
+        &'a self,
+        encoder: &mut wgpu::CommandEncoder,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        texture: impl Fn(u64) -> &'a wgpu::BindGroup,
+    ) {
+        let Some((hdr, depth, ..)) = &self.hdr else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("opaque3d pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: hdr,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0), // reverse-Z: 0 = 무한히 먼 곳
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: timestamps,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.frame_group, &[]);
+        for (index, draw) in self.draws.iter().enumerate() {
+            let Some(mesh) = self.meshes.get(&draw.mesh) else {
+                continue;
+            };
+            pass.set_bind_group(1, &self.object_group, &[Self::offset(index)]);
+            pass.set_bind_group(2, texture(draw.base_texture), &[]);
+            pass.set_bind_group(3, texture(draw.mr_texture), &[]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, 0..1);
+        }
+    }
+
+    /// HDR → 톤매핑 → 메인 텍스처 (지우고 시작하면 `clear` 색으로).
+    pub(crate) fn draw_tonemap(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        main: &wgpu::TextureView,
+        clear: Option<wgpu::Color>,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let Some(group) = &self.tonemap_group else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("tonemap pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: main,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            timestamp_writes: timestamps,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.tonemap_pipeline);
+        pass.set_bind_group(0, group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// 자원 설명 (`render.graph`).
+    pub(crate) fn describe(&self) -> Vec<(String, String)> {
+        let mut out = vec![(
+            "shadow_map".to_owned(),
+            format!("Depth32Float {SHADOW_SIZE}×{SHADOW_SIZE}"),
+        )];
+        if let Some((_, _, w, h)) = &self.hdr {
+            out.push(("hdr".to_owned(), format!("Rgba16Float {w}×{h}")));
+            out.push((
+                "depth".to_owned(),
+                format!("Depth32Float {w}×{h} (reverse-Z)"),
+            ));
+        }
+        out.push((
+            "meshes".to_owned(),
+            format!("{}개 GPU에 올라감", self.meshes.len()),
+        ));
+        out
+    }
+}
+
+/// 그림자가 덮는 범위 (카메라 주변 반경, m)와 해 쪽으로 물러선 거리.
+const SHADOW_RADIUS: f32 = 25.0;
+const SHADOW_DEPTH: f32 = 100.0;
+
+/// 프레임 유니폼: 카메라(회전만 — 카메라가 원점), 광원, 해 그림자 행렬.
+pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
+    use glam::Vec3;
+    use glam::camera::rh::proj::directx::{orthographic, perspective_infinite_reverse};
+    use glam::camera::rh::view::look_at_mat4;
+    let proj =
+        perspective_infinite_reverse(frame.fov.max(0.01), aspect.max(1e-4), frame.near.max(1e-4));
+    let mut uniform = FrameUniform::zeroed();
+    uniform.view_proj = (proj * frame.view).to_cols_array_2d();
+    uniform.ambient = frame.ambient.extend(0.0).to_array();
+    #[expect(clippy::cast_precision_loss, reason = "광원 수는 작다")]
+    let counts = (
+        frame.suns.len().min(4) as f32,
+        frame.points.len().min(16) as f32,
+    );
+    uniform.params = [frame.exposure, counts.0, counts.1, 0.0];
+    for (i, (toward, color, _)) in frame.suns.iter().take(4).enumerate() {
+        uniform.dir_dirs[i] = toward.extend(0.0).to_array();
+        uniform.dir_colors[i] = color.extend(0.0).to_array();
+    }
+    for (i, (pos, color, range)) in frame.points.iter().take(16).enumerate() {
+        uniform.point_pos[i] = pos.extend(*range).to_array();
+        uniform.point_colors[i] = color.extend(0.0).to_array();
+    }
+    // 해 그림자: 첫 해가 그림자를 켰으면, 카메라 앞 영역을 해 쪽에서 직교 투영
+    if let Some((toward, _, true)) = frame.suns.first() {
+        let forward = frame.view.inverse().transform_vector3(Vec3::NEG_Z);
+        let focus = forward * (SHADOW_RADIUS * 0.5);
+        let up = if toward.y.abs() > 0.99 {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        };
+        let eye = focus + *toward * (SHADOW_DEPTH * 0.5);
+        let view = look_at_mat4(eye, focus, up);
+        let r = SHADOW_RADIUS;
+        let ortho = orthographic(-r, r, -r, r, 0.0, SHADOW_DEPTH);
+        uniform.shadow_view_proj = (ortho * view).to_cols_array_2d();
+        #[expect(clippy::cast_precision_loss, reason = "그림자 맵 크기는 작다")]
+        let texel = 1.0 / SHADOW_SIZE as f32;
+        uniform.shadow_params = [1.0, 0.02, texel, 0.0];
+    }
+    uniform
+}
+
+fn module(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    })
+}
+
+fn vertex_layout() -> [wgpu::VertexAttribute; 3] {
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2]
+}
+
+fn pbr_pipeline(device: &wgpu::Device, layouts: &[&wgpu::BindGroupLayout]) -> wgpu::RenderPipeline {
+    let shader = module(device, "pbr", shaders::PBR);
+    let groups: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(|l| Some(*l)).collect();
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("pbr"),
+        bind_group_layouts: &groups,
+        immediate_size: 0,
+    });
+    let attributes = vertex_layout();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("pbr"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: (VERTEX_FLOATS * 4) as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attributes,
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Greater),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: HDR_FORMAT,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn shadow_pipeline(
+    device: &wgpu::Device,
+    layouts: &[&wgpu::BindGroupLayout],
+) -> wgpu::RenderPipeline {
+    let shader = module(device, "shadow", shaders::SHADOW);
+    let groups: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(|l| Some(*l)).collect();
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("shadow"),
+        bind_group_layouts: &groups,
+        immediate_size: 0,
+    });
+    let attributes = vertex_layout();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("shadow"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: (VERTEX_FLOATS * 4) as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attributes,
+            })],
+        },
+        // 앞면을 버리고 뒷면으로 그림자를 만든다: 빛을 받는 면의 여드름(acne)이 줄어든다
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Front),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            },
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: None,
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn tonemap_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+    let shader = module(device, "tonemap", shaders::TONEMAP);
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("tonemap"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("tonemap"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &crate::renderer::alpha_target(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
