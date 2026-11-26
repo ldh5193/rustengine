@@ -227,6 +227,7 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
     // 스키마는 게임마다 다르다 (등록한 컴포넌트가 다름): 각 씬을 그 게임의 스키마로 검사한다.
     check_with_game_schema(root, out, "dodge", "assets/scenes/dodge.scene.ron")?;
     check_with_game_schema(root, out, "swarm", "assets/scenes/swarm.scene.ron")?;
+    check_with_game_schema(root, out, "viewer3d", "assets/scenes/viewer3d.scene.ron")?;
     let check = rengine(&["asset", "check", "assets/scenes/demo.scene.ron"])?;
     if !check.status.success() {
         bail!(

@@ -68,7 +68,7 @@ fn center_pixel(renderer: &mut Renderer, frame: &ExtractedFrame, name: &str) -> 
     let path =
         std::env::temp_dir().join(format!("rustengine-gpu-{name}-{}.png", std::process::id()));
     let images = Assets::<Image>::default();
-    renderer.render(frame, &images, Some(&path), None);
+    renderer.render(frame, &images, &Assets::default(), Some(&path), None);
     let bytes = engine_platform::fs::read_bytes(&path).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let mut reader = decoder.read_info().unwrap();

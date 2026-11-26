@@ -290,7 +290,23 @@ impl AssetServer {
     }
 
     /// 참조를 에셋 번호로 바꾼다: UID 우선, 없으면 경로. 찾지 못하면 `None` (경고는 한 번만).
+    ///
+    /// 하위 에셋: `uid#이름` / `경로#이름` (예: glTF 안의 이미지 `mdl_1234abcd#image0`)은 바깥 에셋이 있으면
+    /// `AssetId::from_uid("<바깥 UID>#이름")`이 된다. 내용은 바깥 에셋을 읽는 쪽이 `Assets`에 넣는다 (UE: 패키지 안의 서브오브젝트).
     pub fn resolve(&mut self, reference: &AssetRef) -> Option<AssetId> {
+        if let Some((outer_path, name)) = reference.path.split_once('#') {
+            let outer = AssetRef {
+                uid: reference
+                    .uid
+                    .as_ref()
+                    .and_then(|u| u.split_once('#'))
+                    .map(|(u, _)| u.to_owned()),
+                path: outer_path.to_owned(),
+            };
+            let outer_id = self.resolve(&outer)?;
+            let uid = self.entry_for(outer_id)?.uid.clone();
+            return Some(AssetId::from_uid(&format!("{uid}#{name}")));
+        }
         if let Some(uid) = &reference.uid
             && let Some(entry) = self.index.by_uid(uid)
         {
@@ -346,6 +362,23 @@ impl AssetServer {
             watcher.watch(id, path.clone());
         }
         engine_platform::fs::read_text(&path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// 에셋의 원본 바이트를 읽는다 (glTF 등). 감시 중이면 핫 리로드 대상에 넣는다.
+    ///
+    /// # Errors
+    /// 색인에 없거나 파일을 읽을 수 없으면 원인.
+    pub fn read_bytes(&mut self, id: AssetId) -> Result<(Vec<u8>, PathBuf), String> {
+        let entry = self
+            .entry_for(id)
+            .ok_or_else(|| "색인에 없는 에셋".to_owned())?;
+        let path = self.root.join(&entry.path);
+        if let Some(watcher) = &self.watcher {
+            watcher.watch(id, path.clone());
+        }
+        let bytes = engine_platform::fs::read_bytes(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok((bytes, path))
     }
 
     /// 바뀐 에셋 중 `importer`(예: `"script"`)인 것을 가져간다 (핫 리로드).

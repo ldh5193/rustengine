@@ -14,6 +14,7 @@
 
 mod commands;
 mod debug_draw;
+mod gltf;
 mod three;
 
 use engine_app::{App, Plugin, Stage};
@@ -30,6 +31,7 @@ pub use commands::{
     RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
+pub use gltf::{GltfImage, GltfMaterial, GltfModel, GltfNode, GltfPart, GltfScene, parse_gltf};
 pub use three::{
     AmbientLight, Camera3d, DirectionalLight, Material3d, Mesh3d, MeshData, MeshError, MeshSource,
     PointLight,
@@ -210,6 +212,9 @@ impl Plugin for GraphicsPlugin {
             .register_component::<DirectionalLight>()
             .register_component::<PointLight>()
             .register_component::<AmbientLight>()
+            .register_component::<GltfScene>()
+            .insert_resource(engine_asset::Assets::<GltfModel>::default())
+            .add_systems(Stage::Update, gltf::expand_gltf_scenes)
             .register_command::<DebugDrawCommand>()
             .register_command::<RenderGraph>()
             .register_command::<RenderScreenshot>()

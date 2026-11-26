@@ -40,6 +40,8 @@ engine_window = { path = "crates/engine_window" }
 renet = { version = "2", default-features = false }
 # 연결·암호화 핸드셰이크 (netcode 1.02, M8 N4). 소켓은 우리가 준다.
 renetcode = { version = "2", default-features = false }
+# glTF 2.0 읽기 (M9 G2). `import`(image·base64 크레이트) 기능은 끄고 버퍼·PNG는 직접 읽는다.
+gltf = { version = "1", default-features = false, features = ["utils", "names", "KHR_materials_unlit", "KHR_materials_emissive_strength"] }
 engine_net = { path = "crates/engine_net" }
 
 anyhow = "1"

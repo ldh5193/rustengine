@@ -322,6 +322,7 @@ impl Renderer {
         &mut self,
         frame: &ExtractedFrame,
         images: &Assets<Image>,
+        models: &Assets<engine_graphics::GltfModel>,
         screenshot: Option<&Path>,
         ui: Option<&mut UiInput>,
     ) {
@@ -347,6 +348,7 @@ impl Renderer {
             &self.device,
             &self.queue,
             &frame.three,
+            models,
             &uniform,
             (width, height),
         );

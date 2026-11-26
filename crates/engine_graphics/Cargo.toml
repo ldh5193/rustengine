@@ -17,7 +17,13 @@ engine_reflect.workspace = true
 engine_scene.workspace = true
 engine_time.workspace = true
 glam.workspace = true
+gltf.workspace = true
+engine_transform.workspace = true
+tracing.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 # 3D 렌더러 마일스톤 계획 (M9)
 
-> 날짜: 2026-11-26 · 상태: **진행 중** — G0·G1 완료
+> 날짜: 2026-11-26 · 상태: **진행 중** — G0·G1·G2 완료
 > 근거: `docs/DESIGN.md` §4.5 (2D + 3D 통합: 오른손 Y-up, 트랜스폼 공유, `Projection`), §4.13 (카메라 기준 상대 좌표), §5 (`render.graph`), §9 "M9 이후" 미결정 (렌더링 방식, 색 공간·HDR·톤매핑, 셰이더 언어)
 
 ## 1. 목표와 완료 기준
@@ -78,6 +78,14 @@ UE 비교: StaticMeshComponent + Material Instance(기본 PBR 머티리얼), Dir
 | 단계 | 결과 |
 |---|---|
 | G0 + G1 (+ 해 그림자 핵심) | 통과. `Camera3d`·`Mesh3d`(상자·구·바닥)·`Material3d`·`DirectionalLight`·`PointLight`·`AmbientLight` (모두 씬 컴포넌트), reverse-Z 깊이, HDR(`Rgba16Float`) → 노출 → ACES → sRGB, 2D는 그 위에. 렌더 그래프: 선언 → 선택 패스·입력 없는 패스·출력에 닿지 않는 패스 제거 → 처음 쓰는 패스가 지움 (단위 테스트 3개), `render_graph` 명령. **GPU 테스트**: 정면 판을 오프스크린으로 그려 가운데 픽셀이 CPU로 계산한 PBR → 노출 → ACES → sRGB 값과 4가지 재질에서 ±2/255 안 (GPU가 없으면 건너뜀). 정밀도: 카메라·물체가 원점에서 1e7 m 떨어져도 GPU로 가는 상대 위치가 원점 근처와 비트 단위로 같음. `examples/viewer3d` + `assets/scenes/viewer3d.scene.ron` |
+
+| G2 | 통과. `gltf` 크레이트(이미지·base64 기능 끔) + 직접: data URI base64, 외부 `.bin`, GLB, PNG 이미지(`decode_png`), 법선이 없으면 면 법선 평균. `.gltf`/`.glb` → `.meta`(`importer: gltf`, UID `mdl_`). 이미지는 **하위 에셋** `mdl_…#image0` (`AssetServer::resolve`가 `uid#이름`·`경로#이름`을 앎). `GltfScene { asset }` → 노드 계층을 자식(`Transform` + 프리미티브마다 `Mesh3d` + `Material3d`)으로 펼침, 자식은 새 `Transient` 표시라 씬 저장·재시작 정리에서 빠짐 (씬 파일에는 `GltfScene` 한 줄). 파일이 바뀌면 다시 읽고 버전을 올려 다시 펼침 (렌더러 메시 캐시 키에 버전). 테스트 모델 `assets/models/lantern.gltf`는 `make_lantern.py`로 직접 만듦 (체커 텍스처 상자 + 발광 팔면체 자식). 테스트: `.gltf`·GLB 같은 결과, 깨진 파일 거부, 펼치기·하위 에셋 이미지·씬 저장 제외. viewer3d 장면을 `rengine asset check --schema`로 검사하도록 `xtask` 추가 |
+
+### G2 메모
+- **glTF 발광이 거의 안 보인다:** glTF의 발광은 "1 = 화면 최대 밝기" 같은 상대값인데, 엔진은 물리 단위(cd/m²) × 노출이라 EV100 10.7에서 0.0005배가 된다. 변환 배율(예: 노출 보정)은 G3 이후 결정.
+- 핫 리로드 경로(`take_changed("gltf")` → 다시 읽기·펼치기)는 있지만 자동 테스트는 없다 (파일 감시가 필요).
+- JPEG·KTX2 이미지, 스키닝·애니메이션, 정점 색, 두 번째 UV, `KHR_texture_transform`은 아직 없다.
+- 의존성: `gltf`가 GPU 없는 `engine_graphics`에 들어가 서버 빌드도 커짐 (실행 파일 2.9 → 3.6MB / 예산 4.0, 의존성 60 → 65 / 80). 예산에 가까워지면 `gltf`를 기능으로 분리.
 
 ### G0·G1에서 바꾼 것
 - 그림자 맵(해 1개, 2048², 3×3 PCF, 법선 방향 밀기 + 깊이 바이어스, 앞면 버리기)을 G3에서 하지 않고 셰이더를 만들 때 함께 넣었다 — 같은 셰이더를 두 번 고치지 않으려고. G3에는 그림자 품질(가장자리 계단)과 예제·스모크·예산이 남는다.

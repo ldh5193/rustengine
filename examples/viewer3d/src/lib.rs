@@ -6,9 +6,10 @@
 //! | 휠 | 가까이·멀리 |
 //! | R | 카메라 처음 위치 |
 //!
-//! 장면: 바닥, 상자 기둥, 금속성(가로) × 거칠기(세로) 구 격자, 해(그림자), 주황 점광원, 하늘빛.
+//! 장면: 바닥, 상자 기둥, glTF 랜턴(`assets/models/lantern.gltf`), 금속성(가로) × 거칠기(세로) 구 격자, 해(그림자), 주황 점광원, 하늘빛.
 //! `--write-scene`으로 실행하면 코드로 만든 장면을 RON으로 저장한다 (씬 파일을 다시 만들 때).
 
+use engine::graphics::GltfScene;
 use engine::prelude::*;
 
 /// 씬 파일 (에셋 폴더 기준).
@@ -120,6 +121,14 @@ pub fn build_scene(world: &mut World) {
         Mesh3d::cube(1.0),
         Material3d::color(Color::rgba(0.2, 0.35, 0.8, 1.0)),
         Transform::from_xyz(2.8, 0.5, 1.8).with_rotation(Quat::from_rotation_y(0.5)),
+    ));
+    // glTF 모델: 체커 받침(텍스처 기본색 + 금속성·거칠기 텍스처) 위에 빛나는 팔면체 (자식 노드)
+    world.spawn((
+        Name::new("Lantern"),
+        Transform::from_xyz(2.4, 0.0, -1.8).with_scale(Vec3::splat(1.6)),
+        GltfScene {
+            asset: AssetRef::path("models/lantern.gltf"),
+        },
     ));
     // 구 격자: 가로 = 금속성 0 → 1, 세로(앞 → 뒤) = 거칠기 0.1 → 0.9
     for row in 0..3u8 {

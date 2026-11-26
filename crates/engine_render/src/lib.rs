@@ -135,12 +135,15 @@ fn render_frame(world: &mut World) {
     };
     let mut ui = take_ui(world);
     let images = world.remove_resource::<Assets<Image>>().unwrap_or_default();
+    let models = world
+        .remove_resource::<Assets<engine_graphics::GltfModel>>()
+        .unwrap_or_default();
     let mut report = None;
     if let Some(renderer) = world.resource_mut::<Renderer>() {
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }
-        renderer.render(&frame, &images, screenshot.as_deref(), ui.as_mut());
+        renderer.render(&frame, &images, &models, screenshot.as_deref(), ui.as_mut());
         report = Some(renderer.report.clone());
         let gpu_ns = renderer.gpu_ns();
         let wait_ns = renderer.present_wait_ns();
@@ -161,6 +164,7 @@ fn render_frame(world: &mut World) {
     }
     world.insert_resource(frame);
     world.insert_resource(images);
+    world.insert_resource(models);
     put_ui(world, ui);
 }
 

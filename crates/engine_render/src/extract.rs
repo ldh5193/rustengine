@@ -3,13 +3,11 @@
 //! 정밀도 규칙(§4.13)을 여기서 적용한다: 위치를 **f64로 카메라 위치를 뺀 뒤** f32로 줄인다.
 //! 그래서 카메라가 원점에서 아무리 멀리 있어도 화면 근처의 물체는 떨리지 않는다.
 
-use std::collections::HashMap;
-
 use engine_asset::{AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
-    AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight, Material3d,
-    Mesh3d, MeshData, MeshSource, PointLight, Sprite,
+    AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight, GltfModel,
+    Material3d, Mesh3d, MeshData, MeshSource, PointLight, Sprite,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
@@ -40,11 +38,16 @@ pub(crate) enum MeshKey {
     Cube(u32),
     Sphere(u32, u32),
     Plane(u32),
-    Gltf(u64, u32, u32),
+    /// (모델 에셋, 모델 버전, 메시, 프리미티브) — 파일이 바뀌면 버전이 올라 다시 올린다
+    Gltf(u64, u32, u32, u32),
 }
 
 impl MeshKey {
-    fn of(source: &MeshSource, server: &mut AssetServer) -> Option<Self> {
+    fn of(
+        source: &MeshSource,
+        server: &mut AssetServer,
+        models: &Assets<GltfModel>,
+    ) -> Option<Self> {
         Some(match source {
             MeshSource::Cube { size } => Self::Cube(size.to_bits()),
             MeshSource::Sphere { radius, segments } => Self::Sphere(radius.to_bits(), *segments),
@@ -53,7 +56,10 @@ impl MeshKey {
                 asset,
                 mesh,
                 primitive,
-            } => Self::Gltf(server.resolve(asset)?.0, *mesh, *primitive),
+            } => {
+                let id = server.resolve(asset)?;
+                Self::Gltf(id.0, models.get(id)?.version, *mesh, *primitive)
+            }
         })
     }
 
@@ -99,8 +105,6 @@ pub(crate) struct Frame3d {
     /// (카메라 기준 위치, 색 × cd, 범위)
     pub points: Vec<(Vec3, Vec3, f32)>,
     pub ambient: Vec3,
-    /// glTF 메시 데이터 (G2). 기본 도형은 렌더러가 만든다
-    pub mesh_data: HashMap<MeshKey, MeshData>,
 }
 
 /// 한 프레임의 렌더 데이터. 프레임마다 내용만 바꾸고 할당은 재사용한다.
@@ -218,13 +222,17 @@ pub(crate) fn extract_3d(world: &mut World) {
     };
     let server = world.remove_resource::<AssetServer>();
     let images = world.remove_resource::<Assets<Image>>();
+    let models = world
+        .remove_resource::<Assets<GltfModel>>()
+        .unwrap_or_default();
     if let (Some(mut server), Some(mut images)) = (server, images) {
-        fill_3d(world, &mut frame.three, &mut server, &mut images);
+        fill_3d(world, &mut frame.three, &mut server, &mut images, &models);
         world.insert_resource(server);
         world.insert_resource(images);
     } else {
         frame.three.active = false;
     }
+    world.insert_resource(models);
     world.insert_resource(frame);
 }
 
@@ -233,6 +241,7 @@ fn fill_3d(
     three: &mut Frame3d,
     server: &mut AssetServer,
     images: &mut Assets<Image>,
+    models: &Assets<GltfModel>,
 ) {
     three.objects.clear();
     three.suns.clear();
@@ -257,7 +266,7 @@ fn fill_3d(
         .collect();
     let defaults = Material3d::default();
     for (entity, source, global) in found {
-        let Some(key) = MeshKey::of(&source, server) else {
+        let Some(key) = MeshKey::of(&source, server, models) else {
             continue;
         };
         let m = world.get::<Material3d>(entity).unwrap_or(&defaults).clone();

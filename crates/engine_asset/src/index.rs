@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::meta::{ImageSettings, MetaFile};
 
 /// `.meta`가 필요한(임포터가 있는) 소스 확장자.
-const SOURCE_EXTENSIONS: &[&str] = &["png", "luau"];
+const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb"];
 
 /// 색인 항목 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -30,7 +30,15 @@ pub struct LoadReport {
     pub warnings: Vec<String>,
 }
 
+/// 실행 중에 만들어지는 엔티티 표시: 씬 저장·`clear_scene_entities`에서 빠진다 (예: glTF를 펼친 자식들 —
+/// 저장하면 다시 로드할 때 두 벌이 된다). UE의 `Transient` 플래그.
+#[derive(engine_ecs::Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Transient;
+
 fn is_scene_entity(world: &World, registry: &TypeRegistry, entity: Entity) -> bool {
+    if world.has::<Transient>(entity) {
+        return false;
+    }
     world.has::<SceneKey>(entity)
         || world.has::<ChildOf>(entity)
         || world.has::<Children>(entity)

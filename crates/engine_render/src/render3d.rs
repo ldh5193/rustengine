@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
-use engine_graphics::MeshData;
+use engine_asset::{AssetId, Assets};
+use engine_graphics::{GltfModel, MeshData};
 
 use crate::extract::{Frame3d, MeshKey};
 use crate::shaders;
@@ -376,6 +377,7 @@ impl Renderer3d {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &Frame3d,
+        models: &Assets<GltfModel>,
         uniform: &FrameUniform,
         (width, height): (u32, u32),
     ) -> u32 {
@@ -386,12 +388,15 @@ impl Renderer3d {
         }
         self.ensure_targets(device, width, height);
         for object in &frame.objects {
-            if !self.ensure_mesh(
-                device,
-                queue,
-                &object.mesh,
-                frame.mesh_data.get(&object.mesh),
-            ) {
+            let gltf = match &object.mesh {
+                MeshKey::Gltf(asset, _, mesh, primitive) => models
+                    .get(AssetId(*asset))
+                    .and_then(|m| m.meshes.get(*mesh as usize))
+                    .and_then(|p| p.get(*primitive as usize))
+                    .map(|(data, _)| data),
+                _ => None,
+            };
+            if !self.ensure_mesh(device, queue, &object.mesh, gltf) {
                 continue;
             }
             self.object_data.push(object.uniform);
