@@ -131,7 +131,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M8 완료 (멀티플레이: 서버 권한 복제·입력·보간·클라이언트 예측, UDP + netcode, swarm 2인; 결과 `docs/plans/multiplayer.md` §6·§7). M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M9: 3D 렌더러. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M10: 도메인 그래프 (상태 머신 또는 비헤이비어 트리). 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

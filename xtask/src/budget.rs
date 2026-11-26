@@ -58,6 +58,13 @@ pub fn check(root: &Path) -> Result<()> {
         "    2D 물리 강체 {PHYSICS_BODIES}개 {us:>8.0} µs/frame (physics_sandbox, {PHYSICS_FRAMES}프레임 = 쏟아져 쌓이는 동안, 보고만)"
     );
 
+    match render3d_frame_cost(root) {
+        Ok((base, per)) => println!(
+            "    3D 상자 {CUBES}개 {per:>8.0} µs/frame 추가 (viewer3d 오프스크린 {RENDER_FRAMES}프레임, 기본 장면 {base:.0} µs/frame, GPU 포함, 보고만)"
+        ),
+        Err(error) => println!("    3D 프레임 비용: 건너뜀 ({error})"),
+    }
+
     if over.is_empty() {
         Ok(())
     } else {
@@ -162,4 +169,49 @@ fn physics_frame_cost(root: &Path) -> Result<f64> {
         best = best.min(started.elapsed().as_secs_f64() * 1e6 / f64::from(PHYSICS_FRAMES));
     }
     Ok(best)
+}
+
+const CUBES: u32 = 1000;
+const RENDER_FRAMES: u32 = 300;
+
+/// `viewer3d --offscreen`을 상자 0개 / 1000개로 돌려 (기본 장면 µs/frame, 상자 1000개가 더하는 µs/frame).
+/// 시작 비용(GPU 초기화·파이프라인)은 둘의 차이에서 빠진다. GPU가 없으면 에러 → 건너뜀.
+fn render3d_frame_cost(root: &Path) -> Result<(f64, f64)> {
+    crate::cargo(root, &["build", "--quiet", "--release", "-p", "viewer3d"])?;
+    let exe = root
+        .join("target")
+        .join("release")
+        .join(format!("viewer3d{}", std::env::consts::EXE_SUFFIX));
+    let out_dir = root.join("target").join("budget");
+    let run = |cubes: u32, frames: u32| -> Result<f64> {
+        let mut best = f64::MAX;
+        for _ in 0..3 {
+            let started = Instant::now();
+            let status = Command::new(&exe)
+                .args(["--headless", "--offscreen", "--size", "1280x720"])
+                .args(["--frames", &frames.to_string(), "--log", "warn"])
+                .args(["--cubes", &cubes.to_string()])
+                .arg("--log-dir")
+                .arg(&out_dir)
+                .arg("--journal-dir")
+                .arg(&out_dir)
+                .current_dir(root)
+                .stderr(Stdio::null())
+                .status()?;
+            if !status.success() {
+                bail!("viewer3d 실행 실패: {status}");
+            }
+            best = best.min(started.elapsed().as_secs_f64() * 1e6);
+        }
+        Ok(best)
+    };
+    // 프레임 수를 달리해 시작 비용을 뺀다: (긴 실행 - 짧은 실행) / 프레임 차이
+    let per_frame = |cubes: u32| -> Result<f64> {
+        let short = run(cubes, 10)?;
+        let long = run(cubes, RENDER_FRAMES + 10)?;
+        Ok((long - short) / f64::from(RENDER_FRAMES))
+    };
+    let base = per_frame(0)?;
+    let with = per_frame(CUBES)?;
+    Ok((base, with - base))
 }

@@ -196,7 +196,7 @@ fn shade(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, f0: vec3<
     return (diffuse / PI + specular) * nol;
 }
 
-/// 해 그림자: 3×3 PCF (비교 샘플러가 2×2를 하드웨어로 섞는다)
+/// 해 그림자 (그림자 맵 + PCF)
 fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if (frame.shadow_params.x < 0.5) {
         return 1.0;
@@ -207,14 +207,16 @@ fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || p.z > 1.0 || p.z < 0.0) {
         return 1.0;
     }
+    // 4×4 PCF: 반 텍셀 어긋난 자리를 비교 샘플러(하드웨어 2×2 섞기)로 → 계단 없이 부드러운 가장자리
     let texel = frame.shadow_params.z;
     var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2(f32(x), f32(y)) * texel, p.z);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            let offset = (vec2(f32(x), f32(y)) - 1.5) * texel;
+            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, p.z);
         }
     }
-    return lit / 9.0;
+    return lit / 16.0;
 }
 
 @fragment

@@ -558,7 +558,7 @@ impl Renderer3d {
 }
 
 /// 그림자가 덮는 범위 (카메라 주변 반경, m)와 해 쪽으로 물러선 거리.
-const SHADOW_RADIUS: f32 = 25.0;
+const SHADOW_RADIUS: f32 = 12.0;
 const SHADOW_DEPTH: f32 = 100.0;
 
 /// 프레임 유니폼: 카메라(회전만 — 카메라가 원점), 광원, 해 그림자 행렬.

@@ -351,6 +351,13 @@ fn load_model(
 
 /// `Stage::Update`: `GltfScene`을 펼친다 (처음, 또는 파일이 바뀌어 버전이 오르면).
 pub(crate) fn expand_gltf_scenes(world: &mut World) {
+    // 할 일이 없으면 리소스를 꺼내지 않는다 (서버 빌드 빈 프레임 비용)
+    let loaded = world
+        .resource::<Assets<GltfModel>>()
+        .is_some_and(|m| !m.is_empty());
+    if !loaded && world.query::<&GltfScene>().next().is_none() {
+        return;
+    }
     let (Some(mut server), Some(mut models), Some(mut images)) = (
         world.remove_resource::<AssetServer>(),
         world.remove_resource::<Assets<GltfModel>>(),

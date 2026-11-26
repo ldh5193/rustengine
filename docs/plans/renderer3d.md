@@ -1,6 +1,6 @@
 # 3D 렌더러 마일스톤 계획 (M9)
 
-> 날짜: 2026-11-26 · 상태: **진행 중** — G0·G1·G2 완료
+> 날짜: 2026-11-26 · 상태: **M9 완료 (2026-11-26)** — 결과는 §6
 > 근거: `docs/DESIGN.md` §4.5 (2D + 3D 통합: 오른손 Y-up, 트랜스폼 공유, `Projection`), §4.13 (카메라 기준 상대 좌표), §5 (`render.graph`), §9 "M9 이후" 미결정 (렌더링 방식, 색 공간·HDR·톤매핑, 셰이더 언어)
 
 ## 1. 목표와 완료 기준
@@ -80,6 +80,13 @@ UE 비교: StaticMeshComponent + Material Instance(기본 PBR 머티리얼), Dir
 | G0 + G1 (+ 해 그림자 핵심) | 통과. `Camera3d`·`Mesh3d`(상자·구·바닥)·`Material3d`·`DirectionalLight`·`PointLight`·`AmbientLight` (모두 씬 컴포넌트), reverse-Z 깊이, HDR(`Rgba16Float`) → 노출 → ACES → sRGB, 2D는 그 위에. 렌더 그래프: 선언 → 선택 패스·입력 없는 패스·출력에 닿지 않는 패스 제거 → 처음 쓰는 패스가 지움 (단위 테스트 3개), `render_graph` 명령. **GPU 테스트**: 정면 판을 오프스크린으로 그려 가운데 픽셀이 CPU로 계산한 PBR → 노출 → ACES → sRGB 값과 4가지 재질에서 ±2/255 안 (GPU가 없으면 건너뜀). 정밀도: 카메라·물체가 원점에서 1e7 m 떨어져도 GPU로 가는 상대 위치가 원점 근처와 비트 단위로 같음. `examples/viewer3d` + `assets/scenes/viewer3d.scene.ron` |
 
 | G2 | 통과. `gltf` 크레이트(이미지·base64 기능 끔) + 직접: data URI base64, 외부 `.bin`, GLB, PNG 이미지(`decode_png`), 법선이 없으면 면 법선 평균. `.gltf`/`.glb` → `.meta`(`importer: gltf`, UID `mdl_`). 이미지는 **하위 에셋** `mdl_…#image0` (`AssetServer::resolve`가 `uid#이름`·`경로#이름`을 앎). `GltfScene { asset }` → 노드 계층을 자식(`Transform` + 프리미티브마다 `Mesh3d` + `Material3d`)으로 펼침, 자식은 새 `Transient` 표시라 씬 저장·재시작 정리에서 빠짐 (씬 파일에는 `GltfScene` 한 줄). 파일이 바뀌면 다시 읽고 버전을 올려 다시 펼침 (렌더러 메시 캐시 키에 버전). 테스트 모델 `assets/models/lantern.gltf`는 `make_lantern.py`로 직접 만듦 (체커 텍스처 상자 + 발광 팔면체 자식). 테스트: `.gltf`·GLB 같은 결과, 깨진 파일 거부, 펼치기·하위 에셋 이미지·씬 저장 제외. viewer3d 장면을 `rengine asset check --schema`로 검사하도록 `xtask` 추가 |
+
+| G3 | 통과. 그림자: 범위 ±25 → ±12 m (텍셀 2.4 → 1.2 cm), 3×3 → 4×4 PCF(반 텍셀 어긋나게 + 비교 샘플러) → 상자 그림자 가장자리 계단이 사라짐 (스크린숏으로 확인). AI 스모크(`cargo xtask smoke`의 M9 단계): `render_graph` 순서 shadow → opaque3d → tonemap → main2d (물체 17), glTF 프리미티브 `Glow#0`, 해 그림자 켬/끔 화면 비교 — 켠 쪽만 어두운 픽셀 9531개·밝아진 픽셀 0개, 끄면 shadow 패스가 "그릴 것 없음"으로 빠짐, 해를 끄면 평균 밝기 133 → 56. 예산(`cargo xtask budget`, 보고만): 상자 1000개가 프레임당 약 1.07 ms 추가 (오프스크린 1280×720, 그림자 포함 그리기 2000번, GPU 포함), 기본 장면 174 µs |
+
+### G3 메모
+- 3D가 없는 서버 빌드의 빈 프레임 비용이 969 → 1147 ns로 늘었던 원인: glTF 펼치기 시스템이 할 일이 없어도 리소스 셋을 꺼냈다 넣었다 → 할 일이 없으면 바로 돌아가게 고쳐 1015 ns (측정 오차 수준).
+- 카메라가 움직이면 그림자 가장자리가 반짝일 수 있다 (그림자 맵 원점을 텍셀 격자에 맞추지 않음 — 카메라 기준 좌표라 월드 고정 격자가 필요). 캐스케이드와 함께 할 일.
+- 물체마다 그리기 호출 1번 (인스턴싱 없음) — 1000개에서 1 ms. 같은 메시·머티리얼을 묶는 인스턴싱은 필요할 때.
 
 ### G2 메모
 - **glTF 발광이 거의 안 보인다:** glTF의 발광은 "1 = 화면 최대 밝기" 같은 상대값인데, 엔진은 물리 단위(cd/m²) × 노출이라 EV100 10.7에서 0.0005배가 된다. 변환 배율(예: 노출 보정)은 G3 이후 결정.

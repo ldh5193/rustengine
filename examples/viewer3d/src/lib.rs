@@ -8,6 +8,7 @@
 //!
 //! 장면: 바닥, 상자 기둥, glTF 랜턴(`assets/models/lantern.gltf`), 금속성(가로) × 거칠기(세로) 구 격자, 해(그림자), 주황 점광원, 하늘빛.
 //! `--write-scene`으로 실행하면 코드로 만든 장면을 RON으로 저장한다 (씬 파일을 다시 만들 때).
+//! `--cubes N`이면 상자 N개를 더 놓는다 (`cargo xtask budget`의 3D 프레임 비용 측정).
 
 use engine::graphics::GltfScene;
 use engine::prelude::*;
@@ -190,4 +191,27 @@ fn load(world: &mut World) {
             build_scene(world);
         }
     }
+    let cubes = world.resource::<AppArgs>().and_then(|a| {
+        let at = a.rest.iter().position(|r| r == "--cubes")?;
+        a.rest.get(at + 1)?.parse::<u32>().ok()
+    });
+    if let Some(count) = cubes {
+        spawn_cubes(world, count);
+    }
+}
+
+/// 측정용 상자 격자 (카메라 앞 바닥 위, 서로 다른 색).
+pub fn spawn_cubes(world: &mut World, count: u32) {
+    // 정수 제곱근 (올림): 격자 한 변
+    let side = (1..=count).find(|s| s * s >= count).unwrap_or(1);
+    for i in 0..count {
+        let (x, z) = (f64::from(i % side), f64::from(i / side));
+        let shade = f32::from(u16::try_from(i % 7).unwrap_or(0)) / 7.0;
+        world.spawn((
+            Mesh3d::cube(0.3),
+            Material3d::color(Color::rgba(0.3 + shade * 0.6, 0.4, 0.9 - shade * 0.6, 1.0)),
+            Transform::from_xyz(x * 0.4 - 6.0, 0.15, z * 0.4 - 6.0),
+        ));
+    }
+    info!(count, "측정용 상자");
 }
