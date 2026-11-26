@@ -1,0 +1,77 @@
+# 3D 렌더러 마일스톤 계획 (M9)
+
+> 날짜: 2026-11-26 · 상태: **진행 중**
+> 근거: `docs/DESIGN.md` §4.5 (2D + 3D 통합: 오른손 Y-up, 트랜스폼 공유, `Projection`), §4.13 (카메라 기준 상대 좌표), §5 (`render.graph`), §9 "M9 이후" 미결정 (렌더링 방식, 색 공간·HDR·톤매핑, 셰이더 언어)
+
+## 1. 목표와 완료 기준
+
+텍스트 씬(RON) 또는 glTF로 만든 3D 장면을 **PBR 조명과 그림자**로 그린다. 2D 스프라이트·디버그 선·UI는 그 위에 그대로 얹힌다.
+
+- `examples/viewer3d`: glTF 모델 + 기본 도형(상자·구·바닥) + 해·점광원 + 그림자, 마우스로 궤도 카메라.
+- AI 스모크: 오프스크린 스크린숏의 픽셀로 "빛을 받는 면이 반대 면보다 밝다", "그림자 자리가 어둡다"를 확인하고, `render_graph`로 이번 프레임의 패스 순서·그리기 수를 읽는다.
+- 예산: 상자 1000개 장면의 CPU 프레임 비용을 `cargo xtask budget`에 추가.
+
+UE 비교: StaticMeshComponent + Material Instance(기본 PBR 머티리얼), Directional/Point Light, 포워드 셰이딩 경로, 노출·톤매퍼(ACES), `r.Shadow`, `ProfileGPU`/RDG 패스 목록.
+
+## 2. 결정 (§9 "M9 이후" 미결정 해소)
+
+| 항목 | 결정 | 이유 |
+|---|---|---|
+| 렌더링 방식 | **포워드** (클러스터 없이 광원 수 제한: 해 1~4, 점광원 16) | 구조가 단순하고 투명·MSAA가 쉽다. 광원이 많아지면 포워드+(타일·클러스터)로 확장 |
+| 색 공간 | 선형 HDR(`Rgba16Float`)에서 조명 → 노출 → **ACES 근사 톤매핑** → sRGB | 물리 단위 광원(lux, lumen)을 쓰려면 HDR이 필요 |
+| 셰이더 언어 | **WGSL 고정** | wgpu 기본, 도구 추가 없음. Slang은 필요가 생기면 |
+| 메시 표현 | 컴포넌트 `Mesh3d { source }`: `Cube`/`Sphere`/`Plane` 기본 도형 또는 glTF 안의 메시 | 텍스트 씬에서 바로 쓸 수 있게 (에셋 없이 상자 하나) |
+| 머티리얼 | 컴포넌트 `Material3d` (glTF metallic-roughness와 같은 값) | glTF를 그대로 옮기고, 텍스트로 고칠 수 있게 |
+| 렌더 그래프 | 프레임마다 패스(읽기·쓰기 자원)를 선언 → 의존 순서 정렬 + 쓰이지 않는 패스 제거 → `render.graph`로 덤프 | UE RDG의 핵심(선언 → 정렬·컬링 → 실행)만. 자원 별칭·비동기 컴퓨트는 나중 |
+| 정밀도 | 모델 행렬의 이동은 **f64로 카메라 위치를 뺀 뒤** f32 (2D와 같은 규칙) | §4.13 |
+
+## 3. 단계
+
+### G0. 3D 기반
+| 항목 | 내용 | UE 대응 |
+|---|---|---|
+| `Camera3d` | 원근(fov, near, far) / 직교, `order`. 위치는 `Transform`(f64) | CameraComponent |
+| `Mesh3d` | `source: Cube(size) / Sphere(radius, segments) / Plane(size) / Gltf(asset, mesh, primitive)` | StaticMeshComponent |
+| 메시 데이터 | `engine_graphics::MeshData` (위치·법선·UV·인덱스, wgpu 없음) — 도형 생성 함수 + 검증 | FStaticMeshLODResources |
+| 패스 | 깊이 버퍼, 불투명 3D 패스 → 기존 2D 패스가 위에 | 기본 패스 |
+| 렌더 그래프 | `RenderGraph` 선언·정렬·컬링, `render.graph` 명령 | RDG, `r.RDG.Debug` |
+
+- 완료: 텍스트 씬의 상자·구가 원근 카메라로 깊이 순서대로 그려지고, 카메라를 원점에서 1e7 떨어뜨려도 떨리지 않는다(스크린숏 비교). `render_graph`가 패스 목록을 돌려준다.
+
+### G1. PBR과 HDR
+| 항목 | 내용 |
+|---|---|
+| `Material3d` | base_color(+텍스처), metallic, roughness(+텍스처), emissive, unlit, alpha 모드(불투명·마스크) |
+| 광원 | `DirectionalLight`(lux), `PointLight`(lumen, range), `AmbientLight` 리소스 |
+| BRDF | Cook-Torrance: GGX 분포 + Smith 가시성 + Schlick 프레넬, 램버트 확산 (learnopengl / Filament 문서 식) |
+| HDR | `Rgba16Float` 3D 대상 → 노출(EV100) → ACES 근사 → sRGB 메인 텍스처 |
+
+- 완료: 금속도·거칠기를 바꾼 구 격자가 기대대로 보인다 (거칠수록 하이라이트가 넓고 어둡다 — 스크린숏 픽셀로 확인). CPU에 같은 BRDF를 구현해 몇 점의 값을 셰이더 결과와 비교.
+
+### G2. glTF
+| 항목 | 내용 |
+|---|---|
+| 임포트 | `gltf` 크레이트 (.gltf + .bin / .glb, 임베디드 이미지) → `MeshData`들 + 머티리얼 + 노드 계층 |
+| 에셋 | `.meta` 사이드카(`importer: gltf`), UID, 핫 리로드 (M4 경로 그대로) |
+| 씬에 놓기 | `GltfScene { asset }` 컴포넌트 → 로드되면 자식 엔티티(`Mesh3d`+`Material3d`+`Transform`)로 펼침 | UE: 레벨에 StaticMesh 액터를 놓기 |
+| 좌표 | glTF는 오른손 Y-up = 엔진과 같다 (변환 없음) |
+
+- 완료: 저장소에 넣은 작은 glTF(직접 생성, 라이선스 문제 없음)가 씬에서 그려지고, `rengine asset check`가 참조를 확인한다.
+
+### G3. 그림자, 예제, 측정
+| 항목 | 내용 |
+|---|---|
+| 그림자 | 해(DirectionalLight) 1개의 그림자 맵(직교 투영, 카메라 주변 영역), 3×3 PCF, 깊이 바이어스 | `r.Shadow.*` |
+| 예제 | `examples/viewer3d` — 궤도 카메라(마우스 드래그·휠), F3 디버그 |
+| AI 스모크 | 위 §1 |
+| 예산 | 상자 1000개 CPU 프레임 비용 |
+
+## 4. 하지 않는 것 (M9)
+스켈레탈 애니메이션, 노멀맵(탄젠트 생성 포함), IBL·환경맵, 캐스케이드 그림자, 점광원 그림자, 투명 정렬(반투명), 포스트 프로세스(블룸 등), GPU 컬링·인스턴싱 최적화, LOD. 필요해지는 순서대로.
+
+## 5. 위험
+- **CI에 GPU가 없다**: 렌더 결과는 로컬 스모크(오프스크린 스크린숏)로만 확인된다. CPU 쪽(메시 생성, glTF 파싱, 그래프 정렬, BRDF 기준값)은 단위 테스트로.
+- `gltf` 크레이트 의존성 크기 → 예산 확인 (`hello`·`server` 예산은 3D 기능을 켜지 않으면 영향 없게 기능으로 분리).
+
+## 6. 결과
+(단계마다 채운다)
