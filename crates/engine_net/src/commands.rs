@@ -44,6 +44,7 @@ impl Command for NetStats {
             let s = server.stats;
             return Ok(json!({
                 "role": "server", "tick": server.tick(), "clients": clients,
+                "address": server.endpoint.local_addr().map(|a| a.to_string()),
                 "entities": server.entities().count(),
                 "updates": s.updates, "mutations": s.mutations, "resent": s.resent,
             }));
@@ -59,6 +60,8 @@ impl Command for NetStats {
                 "received_bytes_per_sec": renet.bytes_received_per_sec(),
                 "updates": s.updates, "mutations": s.mutations, "stale": s.stale,
                 "buffered": s.buffered, "errors": s.errors, "mismatch": client.mismatch,
+                "client_id": client.client_id(), "input_ack": client.input_ack(),
+                "corrections": client.corrections(),
             }));
         }
         Ok(json!({ "role": "offline" }))
@@ -109,22 +112,33 @@ impl Command for NetConditioner {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let Some(NetLink(net)) = ctx.world.resource::<NetLink>() else {
-            return Err(CommandError::new(
-                codes::UNSUPPORTED,
-                "가상 네트워크가 아닙니다 (UDP 조건기는 N4)",
-            ));
-        };
         let conditioner = LinkConditioner::new(
             u64::from(self.latency_ms.unwrap_or(0)),
             self.loss.unwrap_or(0.0),
         )
         .with_jitter(u64::from(self.jitter_ms.unwrap_or(0)))
         .with_burst(self.burst.unwrap_or(1.0));
-        net.set_conditioner(conditioner);
+        // 가상 네트워크면 모든 링크에, 실제 UDP면 이 프로세스가 **보내는** 패킷에 (양쪽에 걸면 왕복)
+        let applied = if let Some(NetLink(net)) = ctx.world.resource::<NetLink>() {
+            net.set_conditioner(conditioner);
+            "memory"
+        } else if let Some(server) = ctx.world.resource_mut::<NetServer>()
+            && server.endpoint.set_conditioner(conditioner)
+        {
+            "udp-server-outgoing"
+        } else if let Some(client) = ctx.world.resource_mut::<NetClient>()
+            && client.endpoint.set_conditioner(conditioner)
+        {
+            "udp-client-outgoing"
+        } else {
+            return Err(CommandError::new(
+                codes::UNSUPPORTED,
+                "네트워크 역할이 없습니다 (--serve / --connect)",
+            ));
+        };
         Ok(json!({
             "latency_ms": conditioner.latency.as_millis(), "jitter_ms": conditioner.jitter.as_millis(),
-            "loss": conditioner.loss, "burst": conditioner.burst,
+            "loss": conditioner.loss, "burst": conditioner.burst, "applied": applied,
         }))
     }
 }

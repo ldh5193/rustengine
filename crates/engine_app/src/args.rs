@@ -9,6 +9,8 @@
 //! --crash-dir <DIR>     크래시 리포트 디렉터리 (기본 saved/crashes)
 //! --export-schema <P>   시작 시 컴포넌트 스키마를 JSON으로 내보냄 (예: .engine/schema.json)
 //! --remote <PORT>       원격 제어(JSON-RPC) 서버를 127.0.0.1:PORT에 연다. 0이면 빈 포트 자동 선택
+//! --serve <PORT>        멀티플레이 서버로 UDP 0.0.0.0:PORT에서 기다린다 (`net` 기능). 0이면 자동
+//! --connect <ADDR>      멀티플레이 클라이언트로 ADDR(예: 127.0.0.1:5000)에 붙는다 (`net` 기능)
 //! --remote-info <P>     원격 서버 주소를 적을 파일 (기본 .engine/remote.json, MCP 브리지가 읽음)
 //! --journal-dir <DIR>   상태를 바꾼 명령의 기록 디렉터리 (기본 saved/journal)
 //! --replay <P>          저널 파일을 읽어 기록된 프레임에 같은 명령을 다시 실행
@@ -54,6 +56,10 @@ pub struct AppArgs {
     pub offscreen: bool,
     /// 창·오프스크린 크기 (픽셀).
     pub size: (u32, u32),
+    /// 멀티플레이 서버 UDP 포트 (`--serve`).
+    pub serve: Option<u16>,
+    /// 멀티플레이 서버 주소 (`--connect`).
+    pub connect: Option<String>,
     /// 엔진이 해석하지 않은 나머지 인자.
     pub rest: Vec<String>,
 }
@@ -69,6 +75,8 @@ impl Default for AppArgs {
             crash_dir: PathBuf::from("saved/crashes"),
             export_schema: None,
             remote: None,
+            serve: None,
+            connect: None,
             remote_info: PathBuf::from(".engine/remote.json"),
             journal_dir: PathBuf::from("saved/journal"),
             replay: None,
@@ -137,6 +145,15 @@ impl AppArgs {
                             value: port.to_string(),
                         })?);
                 }
+                "--serve" => {
+                    let port = parse_u64("--serve", value("--serve")?)?;
+                    out.serve =
+                        Some(u16::try_from(port).map_err(|_| ArgsError::InvalidNumber {
+                            flag: "--serve".into(),
+                            value: port.to_string(),
+                        })?);
+                }
+                "--connect" => out.connect = Some(value("--connect")?.clone()),
                 "--remote-info" => out.remote_info = PathBuf::from(value("--remote-info")?),
                 "--journal-dir" => out.journal_dir = PathBuf::from(value("--journal-dir")?),
                 "--replay" => out.replay = Some(PathBuf::from(value("--replay")?)),
@@ -189,6 +206,18 @@ mod tests {
         assert_eq!(args.frames, Some(120));
         assert_eq!(args.seed, 42);
         assert_eq!(args.rest, vec!["--crash-at-frame", "30"]);
+    }
+
+    #[test]
+    fn parses_multiplayer_roles() {
+        let server = AppArgs::parse(["--serve", "5000"]).unwrap();
+        assert_eq!((server.serve, server.connect), (Some(5000), None));
+        let client = AppArgs::parse(["--connect", "127.0.0.1:5000"]).unwrap();
+        assert_eq!(client.connect.as_deref(), Some("127.0.0.1:5000"));
+        assert!(matches!(
+            AppArgs::parse(["--serve", "70000"]),
+            Err(ArgsError::InvalidNumber { .. })
+        ));
     }
 
     #[test]

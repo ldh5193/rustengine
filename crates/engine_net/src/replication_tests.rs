@@ -356,3 +356,59 @@ fn different_component_sets_are_detected() {
     assert!(c.mismatch, "사전이 다르면 알아챈다");
     assert_eq!(c.entities().count(), 0, "복제를 멈춘다");
 }
+
+/// N4: 실제 UDP(127.0.0.1) + netcode 연결로 서버 1 + 클라이언트 2. 연결되고, 복제되고, 서버가 준 번호 = netcode 번호.
+#[test]
+fn udp_clients_connect_and_replicate() {
+    use crate::{UdpClientSocket, UdpServerSocket, protocol_id};
+    let protocol = protocol_id("replication-test");
+    let socket = UdpServerSocket::bind("127.0.0.1:0".parse().unwrap(), protocol).unwrap();
+    let addr = crate::Socket::local_addr(&socket).unwrap();
+    let mut server = base(args("udp-server"));
+    server
+        .insert_resource(NetServer::new(ServerEndpoint::new(socket)))
+        .insert_resource(Frozen(false))
+        .replicate::<Mover>()
+        .replicate_exclude("Secret")
+        .add_systems(Stage::Update, server_game);
+    let mut ids = Vec::new();
+    let mut clients: Vec<App> = (1..=2)
+        .map(|seed| {
+            let socket = UdpClientSocket::connect(addr, protocol, seed).unwrap();
+            ids.push(socket.client_id());
+            let mut app = base(args(&format!("udp-client{seed}")));
+            app.insert_resource(NetClient::new(ClientEndpoint::connect(
+                socket,
+                crate::SERVER_PEER,
+            )));
+            app
+        })
+        .collect();
+    for _ in 0..240 {
+        server.update();
+        for client in &mut clients {
+            client.update();
+        }
+        // 실제 소켓: 같은 프로세스여도 OS를 거치므로 아주 잠깐 양보
+        std::thread::yield_now();
+    }
+    let s = server.world().resource::<NetServer>().unwrap();
+    assert_eq!(s.clients().len(), 2, "둘 다 연결");
+    let expected = s.entities().count();
+    assert!(expected > 20);
+    for (client, id) in clients.iter_mut().zip(&ids) {
+        let c = client.world().resource::<NetClient>().unwrap();
+        assert!(c.endpoint.renet.is_connected());
+        assert_eq!(
+            c.client_id(),
+            Some(*id),
+            "서버가 부르는 번호 = netcode 번호"
+        );
+        assert_eq!(c.stats.errors, 0);
+        let seen = c.entities().count();
+        assert!(
+            seen.abs_diff(expected) <= 2,
+            "복제: 서버 {expected} / 클라이언트 {seen}"
+        );
+    }
+}

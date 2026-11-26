@@ -365,4 +365,67 @@ pub mod clock {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis())
     }
+
+    /// 유닉스 시각 (네트워크 연결 토큰의 만료 시각 계산용).
+    #[must_use]
+    pub fn unix_time() -> std::time::Duration {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+    }
+}
+
+pub mod net {
+    //! UDP 소켓 (게임 네트워크, M8). 논블로킹: 받을 것이 없으면 바로 돌아온다 (게임 루프를 멈추지 않는다).
+
+    use std::io;
+    use std::net::{SocketAddr, UdpSocket};
+
+    /// 한 패킷의 최대 크기 (netcode 1400바이트 + 여유).
+    pub const MAX_DATAGRAM: usize = 1500;
+
+    /// 논블로킹 UDP 소켓.
+    #[derive(Debug)]
+    pub struct Udp {
+        socket: UdpSocket,
+    }
+
+    impl Udp {
+        /// 주소에 묶는다 (`"0.0.0.0:5000"`, 포트 0 = 자동).
+        ///
+        /// # Errors
+        /// 주소를 쓸 수 없으면 (이미 사용 중 등).
+        pub fn bind(addr: SocketAddr) -> io::Result<Self> {
+            let socket = UdpSocket::bind(addr)?;
+            socket.set_nonblocking(true)?;
+            Ok(Self { socket })
+        }
+
+        /// 실제로 묶인 주소 (포트 0으로 묶었을 때 배정된 포트 확인).
+        ///
+        /// # Errors
+        /// OS가 주소를 알려 주지 못하면.
+        pub fn local_addr(&self) -> io::Result<SocketAddr> {
+            self.socket.local_addr()
+        }
+
+        /// 보낸다. 실패(버퍼 가득 등)는 UDP답게 잃은 패킷으로 본다 → 에러만 돌려준다.
+        ///
+        /// # Errors
+        /// OS가 보내기를 거부하면.
+        pub fn send_to(&self, bytes: &[u8], to: SocketAddr) -> io::Result<()> {
+            self.socket.send_to(bytes, to).map(|_| ())
+        }
+
+        /// 도착한 패킷 하나 (없으면 `None`). Windows는 상대가 닫힌 포트로 보낸 뒤 `ConnectionReset`을 주는데, 이것도 건너뛴다.
+        pub fn recv_from(&self, buffer: &mut [u8]) -> Option<(usize, SocketAddr)> {
+            loop {
+                match self.socket.recv_from(buffer) {
+                    Ok(received) => return Some(received),
+                    Err(e) if e.kind() == io::ErrorKind::ConnectionReset => {}
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
 }

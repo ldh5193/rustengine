@@ -20,6 +20,7 @@ mod m4_smoke;
 mod m5_smoke;
 mod m6_smoke;
 mod m7_smoke;
+mod m8_smoke;
 mod mcp_smoke;
 mod policy;
 
@@ -36,6 +37,10 @@ fn main() -> Result<()> {
         "check" => check(&root),
         "policy" => step("policy", || policy::check(&root)),
         "smoke" => step("smoke", || smoke(&root)),
+        // 멀티플레이 스모크만 (반복 실행용)
+        "smoke-m8" => step("smoke-m8", || {
+            m8_smoke::run(&root, &root.join("target").join("smoke"))
+        }),
         "budget" => step("budget", || budget::check(&root)),
         _ => {
             eprintln!("사용법: cargo xtask <check|policy|smoke|budget>");
@@ -172,7 +177,8 @@ fn smoke(root: &Path) -> Result<()> {
     m4_smoke::run(root, &out)?;
     m5_smoke::run(root, &out)?;
     m6_smoke::run(root, &out)?;
-    m7_smoke::run(root, &out)
+    m7_smoke::run(root, &out)?;
+    m8_smoke::run(root, &out)
 }
 
 /// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.

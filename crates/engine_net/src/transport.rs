@@ -24,6 +24,26 @@ pub trait Socket: Send + Sync {
     fn send(&mut self, now: Duration, to: PeerId, bytes: &[u8]);
     /// `now`까지 도착한 패킷을 `out`에 넣는다.
     fn recv(&mut self, now: Duration, out: &mut Vec<(PeerId, Vec<u8>)>);
+    /// (클라이언트) 전송 계층 연결이 끝났는지. 메모리 전송은 처음부터 연결.
+    fn is_connected(&self) -> bool {
+        true
+    }
+    /// (클라이언트) 전송 계층이 끊겼는지 (서버 시간 초과·거부).
+    fn is_disconnected(&self) -> bool {
+        false
+    }
+    /// (서버) 전송 계층에서 끊긴 상대 (시간 초과·연결 끊기 패킷). 꺼내면 비워진다.
+    fn take_disconnects(&mut self) -> Vec<PeerId> {
+        Vec::new()
+    }
+    /// 묶인 주소 (UDP).
+    fn local_addr(&self) -> Option<std::net::SocketAddr> {
+        None
+    }
+    /// 보내는 패킷에 링크 조건을 건다. 지원하지 않으면 `false` (메모리 전송은 [`MemoryNetwork::set_conditioner`]).
+    fn set_conditioner(&mut self, _conditioner: LinkConditioner) -> bool {
+        false
+    }
 }
 
 #[derive(Debug)]
@@ -200,6 +220,17 @@ impl ServerEndpoint {
         }
     }
 
+    /// 묶인 주소 (UDP).
+    #[must_use]
+    pub fn local_addr(&self) -> Option<std::net::SocketAddr> {
+        self.socket.local_addr()
+    }
+
+    /// 보내는 패킷에 링크 조건 (지원하는 소켓만).
+    pub fn set_conditioner(&mut self, conditioner: LinkConditioner) -> bool {
+        self.socket.set_conditioner(conditioner)
+    }
+
     /// 지금 시각 (받은 `dt`의 합).
     #[must_use]
     pub fn now(&self) -> Duration {
@@ -211,6 +242,9 @@ impl ServerEndpoint {
         self.now += dt;
         self.renet.update(dt);
         self.socket.recv(self.now, &mut self.buffer);
+        for gone in self.socket.take_disconnects() {
+            self.renet.remove_connection(gone);
+        }
         for (from, bytes) in self.buffer.drain(..) {
             if !self.renet.is_connected(from) {
                 if self.renet.disconnections_id_iter().any(|id| id == from) {
@@ -219,7 +253,7 @@ impl ServerEndpoint {
                 self.renet.add_connection(from);
             }
             if bytes.is_empty() {
-                continue; // 메모리 전송의 인사 패킷
+                continue; // 인사 (메모리 전송의 첫 패킷, UDP 연결 완료)
             }
             if let Err(error) = self.renet.process_packet_from(&bytes, from) {
                 tracing::debug!(from, %error, "패킷 처리 실패");
@@ -263,6 +297,25 @@ impl std::fmt::Debug for ClientEndpoint {
 }
 
 impl ClientEndpoint {
+    /// 소켓으로 서버에 붙는다 (UDP 등): 전송 계층 연결이 끝나면 renet도 연결 상태가 된다.
+    #[must_use]
+    pub fn connect(socket: impl Socket + 'static, server: PeerId) -> Self {
+        let mut renet = RenetClient::new(connection_config());
+        renet.set_connecting();
+        Self {
+            renet,
+            socket: Box::new(socket),
+            server,
+            now: Duration::ZERO,
+            buffer: Vec::new(),
+        }
+    }
+
+    /// 보내는 패킷에 링크 조건 (지원하는 소켓만).
+    pub fn set_conditioner(&mut self, conditioner: LinkConditioner) -> bool {
+        self.socket.set_conditioner(conditioner)
+    }
+
     /// 메모리 전송으로 서버에 붙는다: 인사 패킷을 보내고 바로 연결 상태가 된다.
     #[must_use]
     pub fn connect_memory(socket: MemorySocket, server: PeerId) -> Self {
@@ -290,6 +343,12 @@ impl ClientEndpoint {
         self.now += dt;
         self.renet.update(dt);
         self.socket.recv(self.now, &mut self.buffer);
+        if self.renet.is_connecting() && self.socket.is_connected() {
+            self.renet.set_connected();
+        }
+        if self.socket.is_disconnected() && !self.renet.is_disconnected() {
+            self.renet.disconnect_due_to_transport();
+        }
         for (from, bytes) in self.buffer.drain(..) {
             if from == self.server && !bytes.is_empty() {
                 self.renet.process_packet(&bytes);

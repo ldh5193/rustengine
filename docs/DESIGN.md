@@ -712,7 +712,7 @@ rustengine/
 | M5 ✅ | (사전: Luau wasm 스파이크 — **완료**, wasm32-unknown-unknown + wasm-bindgen에서 동작, `docs/spikes/luau.md`) **반복 속도**: 라이브 코딩 2단(`live.apply` 스냅샷 재시작) + 1단(subsecond 핫패치, dirty-schema), Luau 스크립팅(`--!strict`, `.d.luau`, 리로드) | 실행 중 시스템 본문 수정이 즉시 반영, 컴포넌트 필드 추가 시 월드 유지한 채 재시작 |
 | M6 ✅ | **첫 2D 게임**(`examples/swarm`) + 명령 기록 재생으로 버그 재현(창 모드 실제 입력·프레임 시간도 저널에 녹화) + Luau `wait()` + `port.skeleton`/`port_difftest`로 스크립트 1개 Rust 승격 | 엔진의 부족한 점 목록 → `docs/notes/M6-gaps.md` |
 | M7 ✅ 2D 물리 | (계획·결과 `docs/plans/physics.md`, 2026-11-24 순서 변경: 멀티플레이 전) A0 쿼리 필터 배타 검사 → A1 콜라이더·겹침 이벤트·레이캐스트·Luau 충돌 콜백 → A2 강체(순차 충격량) → A3 결정성·되감기(스냅샷·복원) | swarm이 충돌 이벤트를 씀, 상자 쌓기 안정, 저장→진행→복원→재진행이 비트 단위 동일 |
-| **M8** 멀티플레이 | (조사 `docs/notes/net-research.md`, 계획 `docs/plans/multiplayer.md`) `engine_net`: 복제, NetId, net_event, 클라이언트 예측(M7 되감기 사용), 데디케이티드 서버, `net.*` 명령, 지연·손실 시뮬레이션 | M6 게임을 2인 플레이로. 서버 + 클라이언트 2개를 헤드리스로 띄운 자동 테스트 통과 |
+| M8 ✅ 멀티플레이 | (조사 `docs/notes/net-research.md`, 계획 `docs/plans/multiplayer.md`) `engine_net`: 복제, NetId, net_event, 클라이언트 예측(M7 되감기 사용), 데디케이티드 서버, `net.*` 명령, 지연·손실 시뮬레이션 | M6 게임을 2인 플레이로. 서버 + 클라이언트 2개를 헤드리스로 띄운 자동 테스트 통과 |
 | M9 | 3D 렌더러: 메시, PBR, glTF, `render.graph` | |
 | M10 | 도메인 그래프 인프라 + 첫 그래프(상태 머신 또는 비헤이비어 트리), egui-snarl 뷰 | RON 그래프 diff·`graph check` 동작 |
 | M11 | 3D 물리(`rapier3d`, M7과 같은 컴포넌트), 오디오 | |

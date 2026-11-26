@@ -46,7 +46,7 @@ cargo xtask check                                   # 전체 검사 (커밋 전 
 | M5 라이브 코딩 + Luau 스크립팅 | 완료 (2026-11-24, 웹 wasm 스파이크 통과) |
 | M6 첫 2D 게임 + 스크립트 승격 | 완료 (2026-11-24, 부족한 점: `docs/notes/M6-gaps.md`) |
 | M7 2D 물리 | 완료 (2026-11-24, 결과: `docs/plans/physics.md` §6) |
-| M8 멀티플레이 | 다음 |
+| M8 멀티플레이 | 완료 (2026-11-26, 결과: `docs/plans/multiplayer.md` §6) |
 
 ## 라이선스
 

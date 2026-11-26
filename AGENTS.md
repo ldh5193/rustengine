@@ -38,7 +38,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | M6 게임 | `cargo run -p swarm` (WASD 이동, 방향키 사격, R 재시작). 일부러 남긴 버그: 같은 프레임 두 발 → 이중 처치. 입력은 플레이어의 `SwarmInput` 컴포넌트로 (혼자 = 키보드, 서버 = 클라이언트 입력) |
 | 2D 물리 샌드박스 | `cargo run -p physics_sandbox` (Space 상자, B 공, F3 콜라이더, R 처음부터). 강체: `(Collider::rect(20.0, 20.0), RigidBody::dynamic())`, 키네마틱은 `Velocity`로 움직임 |
 | 2D 물리 조사 (MCP) | `physics_contacts {"entity": "Player"}`(닿은 쌍·콜라이더·레이어), `physics_raycast {"x":0,"y":0,"dx":1,"dy":0}`, `physics_overlap {"x":0,"y":0,"r":30}`, `physics_debug {"colliders": true}` → `render_screenshot`, 되감기 `physics_snapshot {"name": "a"}` / `physics_restore {"name": "a"}` (같은 입력이면 비트 단위로 같은 결과) |
-| 멀티플레이 (M8 진행 중) | 한 프로세스 서버+클라이언트 2: `cargo test -p swarm --test net`. 서버 `insert_resource(NetServer::new(ServerEndpoint::new(net.socket(0))))` + `app.replicate::<Enemy>()`, 클라이언트 `NetClient::new(ClientEndpoint::connect_memory(net.socket(1), 0))`. 조사: `net_stats`(RTT·손실·대역폭), `net_entities`, `net_conditioner {"latency_ms":100,"loss":0.05}` |
+| 멀티플레이 (M8) | 실제 2인: `cargo run -p swarm -- --headless --serve 5000` + `cargo run -p swarm -- --connect 127.0.0.1:5000` (창 둘). 한 프로세스 서버+클라이언트 2: `cargo test -p swarm --test net`. 서버 `insert_resource(NetServer::new(ServerEndpoint::new(net.socket(0))))` + `app.replicate::<Enemy>()`, 클라이언트 `NetClient::new(ClientEndpoint::connect_memory(net.socket(1), 0))`. 조사: `net_stats`(RTT·손실·대역폭), `net_entities`, `net_conditioner {"latency_ms":100,"loss":0.05}` |
 | 스크립트 → Rust 승격 | `port_skeleton {"script": "scripts/chaser.luau"}` → 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 (`cargo test -p swarm chaser_port`) |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
@@ -47,7 +47,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
 | 로그 상세도 | `--log debug` 또는 환경 변수 `RUST_LOG=engine_app=trace` |
 
-엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`, `--restore PATH`(라이브 스냅샷으로 시작).
+엔진 공통 인자 (멀티플레이 `--serve PORT`, `--connect ADDR`): `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`, `--restore PATH`(라이브 스냅샷으로 시작).
 
 ## 실행 중인 게임 조작 (MCP / 원격 제어)
 
@@ -98,7 +98,7 @@ crates/
   engine_asset      AssetRef(uid+path), .meta, AssetIndex, 로딩(동기·백그라운드), 임포트 캐시, 핫 리로드, asset.* 명령
   engine_script     Luau(mlua): Script 컴포넌트, 비헤이비어 층(self.Transform..), 리로드, script.* 명령, .d.luau 생성, 확장(add_script_function·콜백)
   engine_physics_2d 2D 물리 (f64): Collider(원·상자, 레이어), 고정 틱 겹침 판정, CollisionEvents·PhysicsWorld(touching·raycast), 강체(RigidBody·Velocity·PhysicsMaterial, 순차 충격량 + 블록 해법, 섬 잠자기), physics.* 명령, Luau on_collision_start
-  engine_net        멀티플레이 (M8 진행 중): renet 신뢰성 계층, MemoryNetwork(프로세스 안 가상망)·LinkConditioner(지연·버스트 손실, 시드 고정), Value 바이너리 코덱(비트 보존, 이름 사전), 복제(NetServer/NetClient 리소스, NetId, replicate::<T>(), ack 기반 변경분), 입력(set_input·take_inputs), 보간, 예측(predict::<I>(step) — 서버와 같은 이동 함수), net.* 명령
+  engine_net        멀티플레이 (M8): UDP + netcode 연결(`--serve`/`--connect`), renet 신뢰성 계층, MemoryNetwork(프로세스 안 가상망)·LinkConditioner(지연·버스트 손실, 시드 고정), Value 바이너리 코덱(비트 보존, 이름 사전), 복제(NetServer/NetClient 리소스, NetId, replicate::<T>(), ack 기반 변경분), 입력(set_input·take_inputs), 보간, 예측(predict::<I>(step) — 서버와 같은 이동 함수), net.* 명령
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, debug.draw·render.screenshot 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)
@@ -129,7 +129,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M7 완료 (2D 물리: 콜라이더·겹침 이벤트·광선, 강체·쌓기·잠자기, 결정성·되감기 `physics.snapshot`/`restore`; 결과 `docs/plans/physics.md` §6). 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M8: 멀티플레이 (사전 조사부터). 마일스톤 전체는 `docs/DESIGN.md` §8.
+M8 완료 (멀티플레이: 서버 권한 복제·입력·보간·클라이언트 예측, UDP + netcode, swarm 2인; 결과 `docs/plans/multiplayer.md` §6·§7). M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M9: 3D 렌더러. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

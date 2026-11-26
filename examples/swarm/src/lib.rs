@@ -267,7 +267,7 @@ fn clone_player(world: &mut World) -> Option<Entity> {
         transform.translation.x += 30.0 * f64::from(slot);
     }
     if let Some(sprite) = world.get_mut::<Sprite>(ship) {
-        sprite.color = Color::rgba(0.55, 1.0, 0.7, 1.0);
+        sprite.color = Color::rgba(1.0, 0.65, 0.3, 1.0); // 주황 (초록 슬라임과 구분)
     }
     Some(ship)
 }

@@ -21,11 +21,12 @@ mod predict;
 pub mod protocol;
 mod server;
 mod transport;
+mod udp;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use engine_app::{App, FrameClock, Plugin, Stage};
+use engine_app::{App, AppArgs, AppExit, FrameClock, Plugin, Stage, request_exit};
 use engine_command::CommandAppExt;
 use engine_ecs::{Component, Entity, With, Without, World};
 use engine_reflect::Reflect;
@@ -41,6 +42,7 @@ pub use server::{NetServer, ServerStats};
 pub use transport::{
     ClientEndpoint, LinkStats, MemoryNetwork, MemorySocket, PeerId, ServerEndpoint, Socket,
 };
+pub use udp::{MAX_CLIENTS, SERVER_PEER, UdpClientSocket, UdpError, UdpServerSocket, protocol_id};
 
 /// 네트워크 엔티티 ID. 서버가 1부터 발급하고 재사용하지 않는다 (UE: `NetGUID`).
 /// 서버·클라이언트 양쪽 엔티티에 붙는다 (등록 컴포넌트가 아니라 복제·씬 저장 대상은 아니다).
@@ -136,8 +138,58 @@ impl Plugin for NetPlugin {
             .register_command::<NetStats>()
             .register_command::<NetEntities>()
             .register_command::<NetConditioner>();
+        start_from_args(app);
     }
 }
+
+/// `--serve PORT` / `--connect ADDR`: UDP 서버·클라이언트 리소스를 만든다. 실패하면 로그를 남기고 종료 코드 4로 끝낸다.
+fn start_from_args(app: &mut App) {
+    let Some(args) = app.world().resource::<AppArgs>().cloned() else {
+        return;
+    };
+    let protocol = protocol_id(PROTOCOL);
+    if args.headless && (args.serve.is_some() || args.connect.is_some()) {
+        // 헤드리스는 기본적으로 최대 속도로 돈다. 상대가 실시간으로 도는 네트워크에서는 실시간으로
+        app.set_headless_pacing(Some(Duration::from_nanos(
+            engine_time::Time::DEFAULT_FIXED_STEP_NANOS,
+        )));
+    }
+    if let Some(port) = args.serve {
+        let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
+        match UdpServerSocket::bind(addr, protocol) {
+            Ok(socket) => {
+                let local = Socket::local_addr(&socket);
+                tracing::info!(addr = ?local, "멀티플레이 서버 (UDP)");
+                app.insert_resource(NetServer::new(ServerEndpoint::new(socket)));
+            }
+            Err(error) => {
+                tracing::error!(%error, "멀티플레이 서버를 열 수 없습니다");
+                request_exit(app.world_mut(), AppExit::Error(4));
+            }
+        }
+    }
+    if let Some(text) = &args.connect {
+        let addr = text
+            .parse::<std::net::SocketAddr>()
+            .map_err(|e| e.to_string())
+            .and_then(|addr| {
+                UdpClientSocket::connect(addr, protocol, args.seed).map_err(|e| e.to_string())
+            });
+        match addr {
+            Ok(socket) => {
+                tracing::info!(server = %text, client_id = socket.client_id(), "멀티플레이 클라이언트 (UDP)");
+                app.insert_resource(NetClient::new(ClientEndpoint::connect(socket, SERVER_PEER)));
+            }
+            Err(error) => {
+                tracing::error!(%error, server = %text, "서버에 붙을 수 없습니다 (주소 형식: 127.0.0.1:5000)");
+                request_exit(app.world_mut(), AppExit::Error(4));
+            }
+        }
+    }
+}
+
+/// netcode 프로토콜 이름 (엔진 버전과 함께 해시). 게임 구분은 연결 뒤 사전 해시가 맡는다.
+const PROTOCOL: &str = "rustengine";
 
 /// 복제 상태 요약: `NetId` 순으로 (ID, 이름, [(컴포넌트, 인코딩된 바이트)]). 제외 규칙을 따른다.
 pub type ReplicatedState = Vec<(NetId, Option<String>, Vec<(&'static str, Vec<u8>)>)>;
