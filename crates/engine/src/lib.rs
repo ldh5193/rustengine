@@ -58,7 +58,7 @@ pub mod prelude {
     pub use crate::DefaultPlugins;
     #[cfg(feature = "ai")]
     pub use engine_ai::{BbValue, BehaviorTree, Blackboard, BtAction, BtAppExt, BtContext, Status};
-    pub use engine_app::{App, AppArgs, AppExit, Plugin, Rng, Stage, request_exit};
+    pub use engine_app::{App, AppArgs, AppExit, JobSettings, Plugin, Rng, Stage, request_exit};
     pub use engine_asset::{AssetRef, AssetServer};
     #[cfg(feature = "audio")]
     pub use engine_audio::{Audio, AudioListener, AudioSettings, AudioSource, PlayRequest};
@@ -161,10 +161,12 @@ impl Plugin for DefaultPlugins {
             engine_diag::install_crash_handler(args.crash_dir.clone());
         }
 
+        let threads = app.set_threads(args.threads);
         tracing::info!(
             headless = args.headless,
             frames = ?args.frames,
             seed = args.seed,
+            threads,
             log = %log_path.display(),
             "엔진 시작"
         );

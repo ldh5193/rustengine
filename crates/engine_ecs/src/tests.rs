@@ -245,7 +245,7 @@ mod system_params {
 
     fn run<M>(world: &mut World, system: impl IntoSystem<M>) {
         let mut system = system.into_system(world);
-        (system.run)(world);
+        system.run(world);
     }
 
     fn movement(dt: Res<Dt>, mut q: Query<(&mut Pos, &Vel), Without<Frozen>>) {

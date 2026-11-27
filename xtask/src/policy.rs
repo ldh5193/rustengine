@@ -26,11 +26,11 @@ const PLATFORM_ONLY: &[Rule] = &[
     // `engine_platform::thread::spawn_named(`는 허용 — 직접 생성(`thread::spawn(`, `Builder`)만 막는다.
     Rule {
         pattern: "thread::spawn(",
-        message: "스레드 생성은 engine_platform::thread::spawn_named(또는 M11 잡 시스템)를 거쳐야 합니다",
+        message: "스레드 생성은 engine_platform::thread::spawn_named(병렬 작업은 engine_platform::jobs)를 거쳐야 합니다",
     },
     Rule {
         pattern: "thread::Builder",
-        message: "스레드 생성은 engine_platform::thread::spawn_named(또는 M11 잡 시스템)를 거쳐야 합니다",
+        message: "스레드 생성은 engine_platform::thread::spawn_named(병렬 작업은 engine_platform::jobs)를 거쳐야 합니다",
     },
     // 게임 네트워크 소켓 (M8). 개발 도구용 TCP(원격 제어)는 대상이 아니다.
     Rule {

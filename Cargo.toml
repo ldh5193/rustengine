@@ -71,6 +71,8 @@ bytemuck = "1"
 proc-macro2 = { version = "1", default-features = false, features = ["proc-macro"] }
 quote = { version = "1", default-features = false, features = ["proc-macro"] }
 smallvec = "1"
+# 잡 시스템 워커 풀 (M12). engine_platform::jobs만 직접 쓴다.
+rayon = "1.12"
 serde = { version = "1", default-features = false, features = ["std", "derive"] }
 syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }

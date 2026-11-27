@@ -46,6 +46,8 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 그래프 검사·비교 (엔진 없이) | `cargo run -q -p engine_cli -- graph check assets` / `graph diff a.bt.ron b.bt.ron` / `graph show f` (`--json`). 카탈로그 `.engine/graphs.json`은 게임을 `--export-schema .engine/schema.json`으로 한 번 실행하면 생김 |
 | 3D 물리 + 소리 (M11) | `cargo run -p sandbox3d` (Space 공 던지기, F3 콜라이더, R, 끌기·휠 카메라). 엔진 기능 `physics3d`·`audio`. 강체: `(Collider3d::cuboid(1.0, 1.0, 1.0), RigidBody3d::dynamic())` (단위 m, 중력 -Y, 강체 없는 콜라이더 = 정적), 이벤트 `CollisionEvents3d.started`(`impact_speed` m/s). 소리: `AudioSource::looping("audio/hum.wav")` + 카메라에 `AudioListener`, 한 번 재생 `ResMut<Audio>` → `play("audio/shot.wav")`·`play_at(clip, pos, db)`, Luau `audio.play(clip)`. `.wav`·`.ogg` → UID `snd_`. 효과음은 `cargo xtask gen-sounds`로 합성 |
 | 3D 물리·소리 조사 (MCP) | `physics3d_contacts {"entity": "Box9"}`(종류·질량·잠듦·접촉), `physics3d_raycast {"x":0,"y":30,"z":0,"dx":0,"dy":-1,"dz":0}`, `physics3d_overlap`, `physics3d_debug {"colliders": true}` → `render_screenshot`, `physics3d_snapshot`/`physics3d_restore`. 소리는 듣는 대신 `audio_capture {"seconds": 1, "path": "x.wav"}` → 채널별 `rms`·`peak`, 0.1초 `envelope`, `silent` (헤드리스는 게임 시간 구동이라 결정적), `audio_status`(재생 중 소리·위치·거리), `audio_play {"clip": .., "x":..}`, `audio_volume {"muted": true}` |
+| 잡 시스템 (M12) | `cargo run -p crowd --release` (T = 1 스레드 ↔ 코어 수). 같은 스테이지의 이웃 시스템 중 접근(컴포넌트·리소스 읽기/쓰기)이 겹치지 않는 것끼리 워커에서 동시에 돈다 — 매개변수 시스템만, 독점 `fn(&mut World)`은 혼자, `Commands`를 쓰면 배치가 거기서 끝남. 결과는 `--threads 1`과 비트 단위로 같다. 한 시스템 안 병렬: `q.par_for_each_mut(\|(pos, vel)\| ..)` / `par_for_each` (그 엔티티 값만 바꿀 것). `--threads N`(0 = 코어 수, 1 = 순차), 실행 중 `JobSettings` 리소스 |
+| 병렬 실행 조사 (MCP) | `stats_schedule {"stage": "Update"}` → 배치별 시스템·스레드·`split_reason`(예: "`Transform` (이쪽이 쓰고 저쪽이 읽음) — `steer`와 겹침"), `jobs_threads {"threads": 1}`(다음 프레임부터, 병렬 버그 의심 시), `profile_capture` 트레이스의 `tid` = 워커 트랙, `stats_systems`의 `thread`·`batch` |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
 | 창 없이 GPU로 그리기 (스크린숏) | `cargo run -p dodge -- --headless --offscreen --remote 0` → `render.screenshot` |
@@ -117,7 +119,7 @@ crates/
   engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure, profile_scope!·Tracy
   engine_window     winit 창 + 이벤트 루프 러너, 입력 전달, 이벤트 훅
   engine_render     wgpu: 렌더 그래프, 3D(그림자 → PBR HDR → ACES 톤매핑), 스프라이트 일괄 처리·디버그 선·egui·스크린숏·GPU 타임스탬프, --offscreen
-  engine_platform   OS 의존 코드 (파일 출력, 시계, 스레드, 할당 집계)
+  engine_platform   OS 의존 코드 (파일 출력, 시계, 스레드, 할당 집계, 잡 워커 풀 `jobs`(rayon, worker-N))
   engine_reflect    Reflect 트레이트, Value 트리, RON 읽기·쓰기 (직접 구현)
   engine_macros     #[derive(Component, Reflect)]
   engine_scene      TypeRegistry, 씬 저장·로드, 스키마 내보내기·검증
@@ -133,6 +135,7 @@ examples/physics_sandbox M7 물리 샌드박스 (10단 쌓기, 피라미드, 공
 examples/guard      M10 경비병 (비헤이비어 트리: 순찰 → 추격 → 조사, 감지 시스템, 게임 태스크 NextWaypoint·LookAround·Catch)
 examples/sandbox3d  M11 3D 물리 + 소리 (10단 탑, 경사면 공, 발전기 반복음, Space 던지기, 충돌음)
 examples/viewer3d   M9 3D 뷰어 (PBR 구 격자, 그림자, 점광원, 궤도 카메라)
+examples/crowd      M12 잡 시스템 (2만 에이전트 흐름장, 열 격자, 배치 병렬 + par_for_each_mut)
 examples/swarm      M6 첫 게임 (Rust + Luau, wait() 웨이브, chaser.luau → Rust 승격, 일부러 남긴 버그: 이중 처치)
 assets/             텍스트 에셋 (씬, 이미지). 스키마는 게임마다 다르므로 씬은 그 게임의 스키마로 검사한다
 xtask               cargo xtask (검사 도구)
@@ -142,7 +145,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). M11 완료 (3D 물리 `engine_physics_3d`(rapier3d) + 오디오 `engine_audio`(kira) + `examples/sandbox3d`, swarm 사격·처치음; 결과 `docs/plans/physics3d-audio.md` §6). 다음은 M12: 잡 시스템. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). M11 완료 (3D 물리 `engine_physics_3d`(rapier3d) + 오디오 `engine_audio`(kira) + `examples/sandbox3d`, swarm 사격·처치음; 결과 `docs/plans/physics3d-audio.md` §6). M12 완료 (잡 시스템: 배치 병렬 스케줄, `par_for_each_mut`, `stats.schedule`·`jobs.threads`, 워커 트랙, `examples/crowd`; 결과 `docs/plans/jobs.md` §6). 다음은 M13: 파이프라인 렌더 스레드. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 
@@ -155,7 +158,8 @@ fn cleanup(commands: &mut Commands, q: Query<(Entity, &Health)>) {   // 구조 �
 }
 app.add_systems(Stage::Update, movement);
 ```
-- 매개변수: `Res<T>`, `ResMut<T>`, `Query<D, F>`, `&mut Commands` (최대 8개). 월드 전체가 필요하면 `fn(&mut World)`.
+- 매개변수: `Res<T>`, `ResMut<T>`, `Query<D, F>`, `&mut Commands` (최대 8개). 월드 전체가 필요하면 `fn(&mut World)` (단, 독점 시스템은 병렬 배치에 못 들어간다 — 가능하면 매개변수 시스템으로).
+- 병렬: 접근이 겹치지 않는 이웃 시스템은 자동으로 동시에 돈다. 무거운 순회는 `q.par_for_each_mut(|(pos, vel)| pos.0 += vel.0 * dt)`.
 - 같은 컴포넌트를 `&mut`와 다른 접근으로 동시에 요청하면 `add_systems`에서 바로 실패한다. 단 두 쿼리가 배타적이면(한쪽 `With<X>`·`&X`, 다른 쪽 `Without<X>`) 허용: `Query<&Transform, With<Player>>` + `Query<&mut Transform, Without<Player>>`.
 - 클로저로 쓸 때는 매개변수 타입을 적는다: `|w: &mut World| ...`.
 

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use engine_app::{FrameStats, ProfileCapture, Stage, SystemStats};
+use engine_app::{FrameStats, JobSettings, ProfileCapture, ScheduleInfo, Stage, SystemStats};
 use engine_ecs::World;
 use engine_reflect::Reflect;
 use serde_json::{Value as Json, json};
@@ -114,10 +114,131 @@ impl Command for StatsSystems {
                     "last_us": us(s.last_ns),
                     "max_us": us(s.max_ns),
                     "runs": s.runs,
+                    "batch": s.batch,
+                    "thread": thread_label(s.thread),
                 })
             })
             .collect();
         Ok(json!({ "count": systems.len(), "systems": rows }))
+    }
+}
+
+fn thread_label(thread: u32) -> String {
+    match thread {
+        0 => "main".to_owned(),
+        n => format!("worker-{}", n - 1),
+    }
+}
+
+/// 병렬 스케줄 (M12 잡 시스템): 스테이지마다 함께 실행되는 시스템 묶음(배치)과, 앞 배치와 나뉜 이유.
+///
+/// 같은 배치의 시스템은 워커 스레드에서 동시에 돈다. 나뉜 이유는 접근이 겹치는 컴포넌트·리소스
+/// (예: "`Velocity` (이쪽이 읽고 저쪽이 씀) — `steer`와 겹침"), 독점 시스템, 지연 명령(`Commands`) 중 하나다.
+/// 병렬로 돌게 하려면 겹치는 접근을 없애거나 쿼리에 `Without<..>`를 붙여 배타적으로 만든다.
+#[derive(Reflect, Default)]
+pub struct StatsSchedule {
+    /// 이 스테이지만 (예: "Update"). 없으면 전부
+    stage: Option<String>,
+}
+
+impl Command for StatsSchedule {
+    const NAME: &'static str = "stats.schedule";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let info = ctx
+            .world
+            .resource::<ScheduleInfo>()
+            .ok_or_else(|| CommandError::internal("ScheduleInfo 리소스가 없습니다"))?;
+        let timings = ctx.world.resource::<SystemStats>();
+        let timing = |stage: Stage, name: &str| {
+            timings.and_then(|t| {
+                t.systems
+                    .iter()
+                    .find(|s| s.stage == stage && s.name == name)
+            })
+        };
+        let mut stages = Vec::new();
+        let mut batch_count = 0;
+        let mut parallel = 0;
+        for stage in &info.stages {
+            let label = stage_label(stage.stage);
+            if self
+                .stage
+                .as_deref()
+                .is_some_and(|s| !s.eq_ignore_ascii_case(label))
+            {
+                continue;
+            }
+            let batches: Vec<Json> = stage
+                .batches
+                .iter()
+                .map(|batch| {
+                    batch_count += 1;
+                    if batch.systems.len() > 1 {
+                        parallel += 1;
+                    }
+                    let systems: Vec<Json> = batch
+                        .systems
+                        .iter()
+                        .map(|name| {
+                            let t = timing(stage.stage, name);
+                            json!({
+                                "name": name,
+                                "last_us": t.map(|t| us(t.last_ns)),
+                                "thread": t.map(|t| thread_label(t.thread)),
+                            })
+                        })
+                        .collect();
+                    json!({ "systems": systems, "split_reason": batch.reason })
+                })
+                .collect();
+            stages.push(json!({ "stage": label, "batches": batches }));
+        }
+        Ok(json!({
+            "threads": info.threads,
+            "pool": engine_platform::jobs::pool_size(),
+            "batches": batch_count,
+            "parallel_batches": parallel,
+            "stages": stages,
+            "note": "같은 배치 = 동시에 실행될 수 있음. threads 1이면 모두 메인 스레드에서 차례로",
+        }))
+    }
+}
+
+/// 잡 시스템 스레드 수를 바꾼다 (UE `-onethread`를 실행 중에). 다음 프레임부터 적용.
+///
+/// 1이면 모든 시스템이 메인 스레드에서 차례로 (병렬 버그를 의심할 때), 0이면 코어 수.
+/// 인자 없이 부르면 지금 값만 돌려준다. 결과는 스레드 수와 상관없이 같다.
+#[derive(Reflect, Default)]
+pub struct JobsThreads {
+    /// 새 스레드 수 (0 = 코어 수, 1 = 순차)
+    threads: Option<u32>,
+}
+
+impl Command for JobsThreads {
+    const NAME: &'static str = "jobs.threads";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let settings = ctx
+            .world
+            .resource_mut::<JobSettings>()
+            .ok_or_else(|| CommandError::internal("JobSettings 리소스가 없습니다"))?;
+        let before = settings.threads;
+        if let Some(threads) = self.threads {
+            settings.threads = if threads == 0 {
+                engine_platform::jobs::available()
+            } else {
+                threads as usize
+            };
+        }
+        Ok(json!({
+            "before": before,
+            "threads": settings.threads,
+            "cores": engine_platform::jobs::available(),
+            "applies": "다음 프레임부터",
+        }))
     }
 }
 

@@ -120,6 +120,8 @@ pub mod fs {
     }
 }
 
+pub mod jobs;
+
 pub mod thread {
     //! 스레드 생성. 다른 크레이트는 `std::thread::spawn` 대신 이것을 쓴다
     //! (웹 등 스레드가 없는 플랫폼의 처리를 한곳에 모으기 위해).

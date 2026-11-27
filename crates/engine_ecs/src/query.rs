@@ -33,7 +33,7 @@ pub trait QueryData {
     /// 한 엔티티에 대해 돌려주는 값.
     type Item<'w>;
     /// 한 아키타입에서 빌린 열들 (`&[T]`, `&mut [T]`, ...).
-    type Slices<'w>;
+    type Slices<'w>: Send;
     /// 한 아키타입 안을 순회하는 반복자.
     type Iter<'w>: Iterator<Item = Self::Item<'w>>;
 
@@ -54,6 +54,9 @@ pub trait QueryData {
 
     /// `row`번째 엔티티의 값.
     fn get(slices: Self::Slices<'_>, row: usize) -> Option<Self::Item<'_>>;
+
+    /// 열들을 `mid`행에서 둘로 나눈다 (병렬 순회: 조각마다 다른 워커가 맡는다).
+    fn split_at(slices: Self::Slices<'_>, mid: usize) -> (Self::Slices<'_>, Self::Slices<'_>);
 }
 
 /// 읽기만 하는 쿼리 (`&T`, `Entity`와 그 튜플). `Query::iter(&self)`·`get(&self)`에 쓴다.
@@ -102,6 +105,10 @@ impl<T: Component> QueryData for &T {
     fn get(slices: Self::Slices<'_>, row: usize) -> Option<Self::Item<'_>> {
         slices.get(row)
     }
+
+    fn split_at(slices: Self::Slices<'_>, mid: usize) -> (Self::Slices<'_>, Self::Slices<'_>) {
+        slices.split_at(mid)
+    }
 }
 
 impl<T: Component> ReadOnlyQueryData for &T {
@@ -143,6 +150,10 @@ impl<T: Component> QueryData for &mut T {
     fn get(slices: Self::Slices<'_>, row: usize) -> Option<Self::Item<'_>> {
         slices.get_mut(row)
     }
+
+    fn split_at(slices: Self::Slices<'_>, mid: usize) -> (Self::Slices<'_>, Self::Slices<'_>) {
+        slices.split_at_mut(mid)
+    }
 }
 
 impl QueryData for Entity {
@@ -170,6 +181,10 @@ impl QueryData for Entity {
 
     fn get(slices: Self::Slices<'_>, row: usize) -> Option<Self::Item<'_>> {
         slices.get(row).copied()
+    }
+
+    fn split_at(slices: Self::Slices<'_>, mid: usize) -> (Self::Slices<'_>, Self::Slices<'_>) {
+        slices.split_at(mid)
     }
 }
 
@@ -215,6 +230,12 @@ macro_rules! tuple_query {
             fn get(slices: Self::Slices<'_>, row: usize) -> Option<Self::Item<'_>> {
                 let ($($name,)+) = slices;
                 Some(($($name::get($name, row)?,)+))
+            }
+
+            fn split_at(slices: Self::Slices<'_>, mid: usize) -> (Self::Slices<'_>, Self::Slices<'_>) {
+                let ($($name,)+) = slices;
+                $( let $name = $name::split_at($name, mid); )+
+                (($($name.0,)+), ($($name.1,)+))
             }
         }
 

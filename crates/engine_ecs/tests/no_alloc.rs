@@ -38,10 +38,10 @@ fn param_systems_do_not_allocate_after_warmup() {
         }
     }
     let mut system = movement.into_system(&mut world);
-    (system.run)(&mut world); // 첫 실행: 버퍼 확보
+    system.run(&mut world); // 첫 실행: 버퍼 확보
     let before = engine_platform::alloc::thread_allocations().unwrap();
     for _ in 0..10 {
-        (system.run)(&mut world);
+        system.run(&mut world);
     }
     let after = engine_platform::alloc::thread_allocations().unwrap();
     assert_eq!(

@@ -11,6 +11,7 @@ engine_diag.workspace = true
 engine_ecs.workspace = true
 engine_platform.workspace = true
 engine_time.workspace = true
+smallvec.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

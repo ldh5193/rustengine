@@ -20,6 +20,7 @@
 
 mod args;
 mod rng;
+mod schedule;
 pub mod stats;
 
 use std::any::type_name;
@@ -27,11 +28,14 @@ use std::time::{Duration, Instant};
 
 pub use args::{AppArgs, ArgsError};
 use engine_diag::engine_check_no_entry;
-use engine_ecs::system::BoxedSystem;
 use engine_ecs::{IntoSystem, Resource, World};
 use engine_time::Time;
 pub use rng::Rng;
-pub use stats::{FrameStats, ProfileCapture, SystemStats, SystemTiming, TraceEvent};
+use schedule::{StageSchedule, SystemEntry};
+pub use stats::{
+    BatchInfo, FrameStats, ProfileCapture, ScheduleInfo, StageBatches, SystemStats, SystemTiming,
+    TraceEvent,
+};
 use stats::{Recorder, nanos, stage_name};
 
 /// 프레임 안의 실행 단계. 선언 순서대로 실행된다.
@@ -146,35 +150,21 @@ pub struct FrameClock {
     pub replace_delta: Option<Duration>,
 }
 
-type SystemFn = Box<dyn FnMut(&mut World) + Send>;
 type Runner = Box<dyn FnOnce(App) -> AppExit>;
 
-struct SystemEntry {
-    name: &'static str,
-    run: SystemFn,
-    timing: SystemTiming,
-}
-
-impl SystemEntry {
-    fn new(stage: Stage, system: BoxedSystem) -> Self {
-        Self {
-            name: system.name,
-            run: system.run,
-            timing: SystemTiming::new(stage, system.name, system.hot_patchable),
-        }
-    }
-
-    fn run(&mut self, world: &mut World) {
-        engine_diag::profile_scope!(self.name);
-        (self.run)(world);
-    }
+/// 잡 시스템 설정 리소스. `threads`를 바꾸면 다음 프레임부터 적용된다 (0 = 코어 수, 1 = 순차).
+/// 명령 `jobs.threads`, 명령줄 `--threads`와 같은 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JobSettings {
+    /// 병렬 실행 스레드 수 (적용된 뒤에는 0 대신 실제 수).
+    pub threads: usize,
 }
 
 /// 엔진 애플리케이션. 월드·스케줄·러너를 소유한다.
 pub struct App {
     world: World,
     startup: Vec<SystemEntry>,
-    stages: [Vec<SystemEntry>; 8],
+    stages: [StageSchedule; 8],
     plugins: Vec<String>,
     runner: Option<Runner>,
     clock: ClockMode,
@@ -183,6 +173,7 @@ pub struct App {
     pacing: Option<Duration>,
     recorder: Recorder,
     last_frame_start: Option<Instant>,
+    threads: usize,
 }
 
 impl Default for App {
@@ -199,6 +190,10 @@ impl App {
         world.insert_resource(Time::default());
         world.insert_resource(FrameStats::default());
         world.insert_resource(SystemStats::default());
+        world.insert_resource(ScheduleInfo::default());
+        world.insert_resource(JobSettings {
+            threads: engine_platform::jobs::threads(),
+        });
         world.insert_resource(FrameClock {
             real: true,
             ..FrameClock::default()
@@ -206,7 +201,7 @@ impl App {
         Self {
             world,
             startup: Vec::new(),
-            stages: std::array::from_fn(|_| Vec::new()),
+            stages: std::array::from_fn(|_| StageSchedule::default()),
             plugins: Vec::new(),
             runner: None,
             clock: ClockMode::Real,
@@ -215,6 +210,7 @@ impl App {
             pacing: None,
             recorder: Recorder::new(),
             last_frame_start: None,
+            threads: engine_platform::jobs::threads(),
         }
     }
 
@@ -235,7 +231,8 @@ impl App {
         self
     }
 
-    /// 스테이지에 시스템을 추가한다. 같은 스테이지 안에서는 추가한 순서대로 실행된다.
+    /// 스테이지에 시스템을 추가한다. 같은 스테이지 안에서는 추가한 순서대로 실행된다
+    /// (접근이 겹치지 않는 이웃 시스템끼리는 워커 스레드에서 동시에 — 결과는 순서대로 돈 것과 같다).
     ///
     /// 시스템은 두 모양 중 하나다:
     /// - 매개변수 함수 (권장): `fn movement(time: Res<Time>, mut q: Query<(&mut Pos, &Vel)>)`
@@ -287,6 +284,29 @@ impl App {
         self
     }
 
+    /// 병렬 시스템 실행 스레드 수를 정한다 (`--threads`). 0 = 코어 수, 1 = 한 스레드에서 차례로.
+    /// 정해진 값을 돌려준다. 쿼리 병렬 순회(`par_for_each_mut`)도 같은 값을 따른다 (프로세스 전역).
+    pub fn set_threads(&mut self, threads: usize) -> usize {
+        self.threads = engine_platform::jobs::set_threads(threads);
+        self.dirty_schedule_info();
+        if let Some(settings) = self.world.resource_mut::<JobSettings>() {
+            settings.threads = self.threads;
+        }
+        self.threads
+    }
+
+    /// 병렬 시스템 실행 스레드 수 (1이면 순차).
+    #[must_use]
+    pub fn threads(&self) -> usize {
+        self.threads
+    }
+
+    fn dirty_schedule_info(&mut self) {
+        if let Some(info) = self.world.resource_mut::<ScheduleInfo>() {
+            info.threads = self.threads;
+        }
+    }
+
     /// 헤드리스 루프의 프레임 간격. `None`(기본)이면 쉬지 않고 최대한 빠르게 돈다 (CI·테스트용).
     /// 원격 제어 중에는 실시간 속도로 돌게 해서 CPU를 쉬게 하고, 사람·AI가 따라갈 수 있게 한다.
     pub fn set_headless_pacing(&mut self, pacing: Option<Duration>) -> &mut Self {
@@ -319,6 +339,14 @@ impl App {
             time.frame()
         });
         engine_diag::set_frame(frame);
+        // 게임·명령이 JobSettings를 바꿨으면 이 프레임부터 적용한다.
+        let requested = self.world.resource::<JobSettings>().map(|s| s.threads);
+        if let Some(requested) = requested
+            && requested != self.threads
+        {
+            self.set_threads(requested);
+            tracing::info!(threads = self.threads, "잡 시스템 스레드 수 변경");
+        }
         engine_diag::profile_scope!("frame", frame);
         self.recorder.begin(frame);
 
@@ -362,14 +390,14 @@ impl App {
         }
         let allocations = allocations_before
             .zip(engine_platform::alloc::thread_allocations())
-            .map(|(before, after)| after - before);
+            .map(|(before, after)| after - before + self.recorder.worker_allocations);
         self.finish_frame(frame_start, allocations);
     }
 
     /// 프레임 통계·시스템 통계·캡처를 리소스에 반영한다.
     fn finish_frame(&mut self, frame_start: Instant, allocations: Option<u64>) {
         let end = Instant::now();
-        self.recorder.span("frame", "frame", frame_start, end);
+        self.recorder.span("frame", "frame", frame_start, end, 0);
         let wall_ns = self
             .last_frame_start
             .map_or(0, |last| nanos(frame_start - last));
@@ -384,18 +412,14 @@ impl App {
             stats.push(work, wall_ns);
         }
         if let Some(stats) = self.world.resource_mut::<SystemStats>() {
-            let count: usize = self.stages.iter().map(Vec::len).sum();
+            let count: usize = self.stages.iter().map(|s| s.systems.len()).sum();
+            let all = || self.stages.iter().flat_map(|s| s.systems.iter());
             if stats.systems.len() == count {
-                for (slot, system) in stats.systems.iter_mut().zip(self.stages.iter().flatten()) {
+                for (slot, system) in stats.systems.iter_mut().zip(all()) {
                     slot.clone_from(&system.timing);
                 }
             } else {
-                stats.systems = self
-                    .stages
-                    .iter()
-                    .flatten()
-                    .map(|s| s.timing.clone())
-                    .collect();
+                stats.systems = all().map(|s| s.timing.clone()).collect();
             }
         }
         if self.recorder.capture_origin.is_some()
@@ -416,28 +440,57 @@ impl App {
     }
 
     fn run_stage(&mut self, stage: Stage) {
-        let systems = &mut self.stages[stage.index()];
-        if systems.is_empty() {
+        let schedule = &mut self.stages[stage.index()];
+        if schedule.systems.is_empty() {
             return;
         }
+        if schedule.plan() {
+            self.publish_schedule();
+        }
+        let schedule = &mut self.stages[stage.index()];
         engine_diag::profile_scope!("stage", ?stage);
         let stage_start = Instant::now();
-        let mut start = stage_start;
-        for system in systems.iter_mut() {
-            system.run(&mut self.world);
-            let end = Instant::now();
-            system.timing.record(nanos(end - start));
-            self.recorder.span("system", system.name, start, end);
-            start = end;
-        }
-        self.recorder.stage_ns[stage.index()] += nanos(start - stage_start);
+        let end = schedule.run(
+            &mut self.world,
+            &mut self.recorder,
+            self.threads > 1,
+            stage_start,
+        );
+        self.recorder.stage_ns[stage.index()] += nanos(end - stage_start);
         self.recorder
-            .span("stage", stage_name(stage), stage_start, start);
+            .span("stage", stage_name(stage), stage_start, end, 0);
+    }
+
+    /// 배치 계획을 `ScheduleInfo` 리소스에 적는다 (`stats.schedule`이 읽는다).
+    fn publish_schedule(&mut self) {
+        let stages = Stage::ALL
+            .iter()
+            .zip(&self.stages)
+            .filter(|(_, s)| !s.batches.is_empty())
+            .map(|(&stage, schedule)| StageBatches {
+                stage,
+                batches: schedule
+                    .batches
+                    .iter()
+                    .map(|batch| BatchInfo {
+                        systems: schedule.systems[batch.range.clone()]
+                            .iter()
+                            .map(|s| s.name)
+                            .collect(),
+                        reason: batch.reason.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        self.world.insert_resource(ScheduleInfo {
+            threads: self.threads,
+            stages,
+        });
     }
 
     /// 스테이지에 등록된 시스템 이름 (실행 순서대로). 진단 도구·원격 명령(M2)이 쓴다.
     pub fn system_names(&self, stage: Stage) -> impl Iterator<Item = &'static str> + '_ {
-        self.stages[stage.index()].iter().map(|s| s.name)
+        self.stages[stage.index()].systems.iter().map(|s| s.name)
     }
 
     /// 종료해야 하면 종료 상태를 돌려준다 (종료 요청 또는 프레임 제한 도달).
@@ -521,6 +574,133 @@ mod tests {
             ["startup", "first", "fixed", "fixed", "update", "last"]
         );
         assert_eq!(app.system_names(Stage::Update).count(), 1);
+    }
+
+    mod schedule {
+        use engine_ecs::{Commands, Component, Query, Res, World};
+
+        use crate::{App, ScheduleInfo, Stage, SystemStats};
+
+        #[derive(Component)]
+        struct Pos(f64);
+        #[derive(Component)]
+        struct Vel(f64);
+        #[derive(Component)]
+        struct Hp(u32);
+        struct Dt(f64);
+
+        fn steer(_dt: Res<Dt>, mut q: Query<&mut Vel>) {
+            for v in &mut q {
+                v.0 += 1.0;
+            }
+        }
+        fn heal(mut q: Query<&mut Hp>) {
+            for hp in &mut q {
+                hp.0 += 1;
+            }
+        }
+        fn integrate(dt: Res<Dt>, mut q: Query<(&mut Pos, &Vel)>) {
+            for (p, v) in &mut q {
+                p.0 += v.0 * dt.0;
+            }
+        }
+        fn spawner(commands: &mut Commands, q: Query<&Hp>) {
+            if q.count() < 3 {
+                commands.spawn((Hp(0),));
+            }
+        }
+        fn count_hp(q: Query<&Hp>) {
+            let _ = q.count();
+        }
+
+        fn app(threads: usize) -> App {
+            let mut app = App::new();
+            app.set_threads(threads);
+            app.insert_resource(Dt(0.5));
+            for i in 0..10 {
+                app.world_mut().spawn((Pos(f64::from(i)), Vel(0.0), Hp(0)));
+            }
+            app.add_systems(Stage::Update, steer)
+                .add_systems(Stage::Update, heal)
+                .add_systems(Stage::Update, integrate)
+                .add_systems(Stage::Update, spawner)
+                .add_systems(Stage::Update, count_hp)
+                .add_systems(Stage::Update, |_w: &mut World| {});
+            app
+        }
+
+        #[test]
+        fn batches_keep_order_and_explain_splits() {
+            let mut app = app(4);
+            app.update();
+            let info = app.world().resource::<ScheduleInfo>().unwrap().clone();
+            let update = &info
+                .stages
+                .iter()
+                .find(|s| s.stage == Stage::Update)
+                .unwrap()
+                .batches;
+            let names: Vec<Vec<&str>> = update
+                .iter()
+                .map(|b| {
+                    b.systems
+                        .iter()
+                        .map(|n| n.rsplit("::").next().unwrap())
+                        .collect()
+                })
+                .collect();
+            assert_eq!(
+                names,
+                [
+                    vec!["steer", "heal"],
+                    vec!["integrate", "spawner"],
+                    vec!["count_hp"],
+                    vec!["{{closure}}"]
+                ]
+            );
+            let reasons: Vec<&str> = update
+                .iter()
+                .map(|b| b.reason.as_deref().unwrap_or(""))
+                .collect();
+            assert!(
+                reasons[1].contains("Vel") && reasons[1].contains("steer"),
+                "{reasons:?}"
+            );
+            assert!(reasons[2].contains("Commands"), "{reasons:?}");
+            assert!(reasons[3].contains("독점"), "{reasons:?}");
+            // 같은 배치의 시스템은 워커에서 돌고 기록된다.
+            app.update();
+            let stats = app.world().resource::<SystemStats>().unwrap();
+            let steer = stats
+                .systems
+                .iter()
+                .find(|s| s.name.ends_with("steer"))
+                .unwrap();
+            assert!(steer.thread > 0 && steer.runs == 2, "{steer:?}");
+        }
+
+        #[test]
+        fn one_thread_and_many_threads_give_the_same_world() {
+            let run = |threads| {
+                let mut app = app(threads);
+                for _ in 0..5 {
+                    app.update();
+                }
+                let mut out: Vec<(u32, u64, u32)> = app
+                    .world_mut()
+                    .query::<(engine_ecs::Entity, &Hp)>()
+                    .map(|(e, hp)| (e.index(), 0, hp.0))
+                    .collect();
+                out.extend(
+                    app.world_mut()
+                        .query::<(engine_ecs::Entity, &Pos)>()
+                        .map(|(e, p)| (e.index(), p.0.to_bits(), 0)),
+                );
+                out.sort_unstable();
+                out
+            };
+            assert_eq!(run(1), run(4));
+        }
     }
 
     #[test]

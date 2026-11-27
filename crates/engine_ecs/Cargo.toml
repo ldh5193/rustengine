@@ -10,14 +10,14 @@ publish.workspace = true
 engine_diag.workspace = true
 engine_macros.workspace = true
 engine_reflect.workspace = true
-engine_platform = { workspace = true, optional = true }
+engine_platform.workspace = true
 smallvec.workspace = true
 subsecond = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [features]
 # 시스템을 subsecond `HotFn`으로 호출해 실행 중 본문 교체를 받는다 (라이브 코딩 1단, 개발 빌드 전용).
-hotpatch = ["dep:subsecond", "dep:engine_platform", "engine_platform/hotpatch"]
+hotpatch = ["dep:subsecond", "engine_platform/hotpatch"]
 
 [dev-dependencies]
 # 시스템 실행이 힙 할당을 하지 않는지 테스트에서 센다.

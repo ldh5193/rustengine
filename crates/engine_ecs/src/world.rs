@@ -16,11 +16,14 @@ use crate::type_map::TypeIdMap;
 /// 리소스로 저장할 수 있는 타입: 월드에 하나만 존재하는 전역 데이터 (`Time`, 설정 등).
 pub trait Resource: Any + Send + Sync {}
 
+/// 타입이 지워진 리소스 상자.
+pub(crate) type ResourceBox = Box<dyn Any + Send + Sync>;
+
 impl<T: Any + Send + Sync> Resource for T {}
 
 /// 게임 상태 전체를 소유하는 컨테이너.
 pub struct World {
-    resources: TypeIdMap<Box<dyn Any + Send + Sync>>,
+    resources: TypeIdMap<ResourceBox>,
     entities: Entities,
     components: Components,
     archetypes: Vec<Archetype>,
@@ -330,6 +333,7 @@ impl World {
         crate::system::SystemCtx {
             views,
             slots,
+            resources: Vec::new(),
             entities: &self.entities,
             components: &self.components,
         }
@@ -339,16 +343,19 @@ impl World {
         &mut self.components
     }
 
-    /// 리소스를 상자째 꺼낸다 (시스템 실행 동안 매개변수가 소유).
-    pub(crate) fn take_resource_box<R: Resource>(&mut self) -> Option<Box<R>> {
-        self.resources
-            .remove(&TypeId::of::<R>())
-            .and_then(|r| r.downcast::<R>().ok())
+    /// 시스템 실행 동안 리소스를 상자째 꺼낸다 (배치가 소유하고 시스템들에 빌려준다).
+    pub(crate) fn take_resource_raw(&mut self, id: TypeId) -> Option<ResourceBox> {
+        self.resources.remove(&id)
     }
 
     /// 꺼낸 상자를 되돌린다.
-    pub(crate) fn put_resource_box<R: Resource>(&mut self, value: Box<R>) {
-        self.resources.insert(TypeId::of::<R>(), value);
+    pub(crate) fn put_resource_raw(&mut self, id: TypeId, value: ResourceBox) {
+        self.resources.insert(id, value);
+    }
+
+    /// 타입 번호로 리소스가 있는지.
+    pub(crate) fn has_resource_id(&self, id: TypeId) -> bool {
+        self.resources.contains_key(&id)
     }
 
     /// 리소스를 꺼내 소유권을 돌려받는다.

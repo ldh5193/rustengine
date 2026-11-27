@@ -152,6 +152,10 @@ pub struct SystemTiming {
     pub runs: u64,
     /// 핫패치로 본문을 바꿀 수 있는지 (캡처 있는 클로저 시스템은 false).
     pub hot_patchable: bool,
+    /// 스테이지 안 배치 번호 (같은 번호끼리 함께 실행될 수 있다, `stats.schedule`).
+    pub batch: u32,
+    /// 마지막 실행 스레드: 0 = 메인, N = `worker-(N-1)`.
+    pub thread: u32,
 }
 
 impl SystemTiming {
@@ -160,6 +164,8 @@ impl SystemTiming {
             stage,
             name,
             hot_patchable,
+            batch: 0,
+            thread: 0,
             last_ns: 0,
             avg_ns: 0,
             max_ns: 0,
@@ -167,7 +173,8 @@ impl SystemTiming {
         }
     }
 
-    pub(crate) fn record(&mut self, ns: u64) {
+    pub(crate) fn record(&mut self, ns: u64, thread: Option<u32>) {
+        self.thread = thread.unwrap_or(0);
         self.last_ns = ns;
         self.max_ns = self.max_ns.max(ns);
         self.avg_ns = if self.runs == 0 {
@@ -177,6 +184,33 @@ impl SystemTiming {
         };
         self.runs += 1;
     }
+}
+
+/// 병렬 스케줄 리소스: 스테이지마다 배치 구성과 나뉜 이유 (`stats.schedule`). 시스템이 추가되면 갱신된다.
+#[derive(Debug, Clone, Default)]
+pub struct ScheduleInfo {
+    /// 병렬 실행에 쓰는 스레드 수 (1이면 순차).
+    pub threads: usize,
+    /// 스테이지별 배치 (시스템이 있는 스테이지만).
+    pub stages: Vec<StageBatches>,
+}
+
+/// 한 스테이지의 배치들.
+#[derive(Debug, Clone)]
+pub struct StageBatches {
+    /// 스테이지.
+    pub stage: Stage,
+    /// 실행 순서대로의 배치.
+    pub batches: Vec<BatchInfo>,
+}
+
+/// 배치 하나.
+#[derive(Debug, Clone)]
+pub struct BatchInfo {
+    /// 함께 실행되는 시스템 (등록 순서).
+    pub systems: Vec<&'static str>,
+    /// 앞 배치와 나뉜 이유 (첫 배치는 `None`). 예: "`Velocity` (이쪽이 읽고 저쪽이 씀) — `steer`와 겹침".
+    pub reason: Option<String>,
 }
 
 /// 시스템별 실행 시간 리소스 (스테이지 순서, 스테이지 안에서는 실행 순서).
@@ -199,6 +233,8 @@ pub struct TraceEvent {
     pub duration_ns: u64,
     /// 프레임 번호.
     pub frame: u64,
+    /// 실행 스레드: 0 = 메인, N = `worker-(N-1)`.
+    pub thread: u32,
 }
 
 /// 진행 중인 프로파일 캡처 리소스. 넣으면 게임 루프가 다음 프레임부터 구간을 모은다.
@@ -243,14 +279,31 @@ impl ProfileCapture {
         out.push_str(
             "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":1,\"args\":{\"name\":\"main (game)\"}}",
         );
+        let mut workers: Vec<u32> = self
+            .events
+            .iter()
+            .map(|e| e.thread)
+            .filter(|&t| t > 0)
+            .collect();
+        workers.sort_unstable();
+        workers.dedup();
+        for worker in workers {
+            let _ = write!(
+                out,
+                ",\n{{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":{},\"args\":{{\"name\":\"worker-{}\"}}}}",
+                worker + 1,
+                worker - 1
+            );
+        }
         for event in &self.events {
             let _ = write!(
                 out,
-                ",\n{{\"name\":\"{}\",\"cat\":\"{}\",\"ph\":\"X\",\"ts\":{:.3},\"dur\":{:.3},\"pid\":1,\"tid\":1,\"args\":{{\"frame\":{}}}}}",
+                ",\n{{\"name\":\"{}\",\"cat\":\"{}\",\"ph\":\"X\",\"ts\":{:.3},\"dur\":{:.3},\"pid\":1,\"tid\":{},\"args\":{{\"frame\":{}}}}}",
                 escape(event.name),
                 event.category,
                 ns_f64(event.start_ns) / 1000.0,
                 ns_f64(event.duration_ns) / 1000.0,
+                event.thread + 1,
                 event.frame
             );
         }
@@ -271,6 +324,8 @@ pub(crate) struct Recorder {
     pub events: Vec<TraceEvent>,
     pub stage_ns: [u64; 8],
     pub fixed_steps: u32,
+    /// 워커 스레드에서 일어난 힙 할당 (메인 스레드 집계에 더한다).
+    pub worker_allocations: u64,
 }
 
 impl Recorder {
@@ -281,6 +336,7 @@ impl Recorder {
             events: Vec::new(),
             stage_ns: [0; 8],
             fixed_steps: 0,
+            worker_allocations: 0,
         }
     }
 
@@ -290,6 +346,7 @@ impl Recorder {
         self.events.clear();
         self.stage_ns = [0; 8];
         self.fixed_steps = 0;
+        self.worker_allocations = 0;
     }
 
     pub fn span(
@@ -298,6 +355,7 @@ impl Recorder {
         name: &'static str,
         start: Instant,
         end: Instant,
+        thread: u32,
     ) {
         if let Some(origin) = self.capture_origin {
             self.events.push(TraceEvent {
@@ -306,6 +364,7 @@ impl Recorder {
                 start_ns: nanos(start.saturating_duration_since(origin)),
                 duration_ns: nanos(end - start),
                 frame: self.frame,
+                thread,
             });
         }
     }

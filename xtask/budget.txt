@@ -3,10 +3,11 @@
 # 예산은 기능을 막는 문이 아니라 "왜 늘었는지" 알게 하는 경보. 기준 플랫폼: Windows x64 릴리스 빌드.
 #
 # 항목                 예산      M0     M1     M2     M3     M4 측정값
-exe.server.mb        = 4.0     # 1.2    1.3    1.98   2.3    2.7 (에셋: PNG 디코더)
+exe.server.mb        = 4.5     # 1.2    1.3    1.98   2.3    2.7 (에셋: PNG 디코더). M12: 3.9 → 4.0 (rayon 잡 시스템 워커 풀) → 예산 4.0 → 4.5
 exe.hello.mb         = 20.0    # 7.3    7.4    8.1    9.4    9.7
 deps.server          = 80      # 39     42     44     49     59  (창·렌더 없는 코어 전체, M4: png·압축)
 deps.hello           = 220     # 110    113    115    127    128 (wgpu·winit 포함, egui 미포함)
 deps.engine_app      = 60      # 36     38     38     40     40
 # 헤드리스 프레임 비용 (보고만): M0 54ns → M2 222ns → M3 658ns (입력·트랜스폼·그리기 시스템 추가) → M4 775ns (에셋 폴링) → M5 811ns
 # M5: server 2.9MB·60개, hello 9.9MB·129개 (engine_live 추가). Luau(`script`)·hotpatch는 이 두 예제에 없음 — 쓰는 게임(dodge)만 커진다
+# M12: server 4.0MB·72개(rayon·crossbeam 6개 추가), hello 11.1MB·141개. 헤드리스 프레임 비용 1023 → 약 1160 ns (스케줄 배치·리소스 대여 상태)

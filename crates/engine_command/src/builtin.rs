@@ -44,6 +44,8 @@ pub fn register_all(registry: &mut CommandRegistry) {
         .register::<LogTail>()
         .register::<crate::diag::StatsFrame>()
         .register::<crate::diag::StatsSystems>()
+        .register::<crate::diag::StatsSchedule>()
+        .register::<crate::diag::JobsThreads>()
         .register::<crate::diag::StatsMemory>()
         .register::<crate::diag::ProfileCaptureCommand>();
 }
