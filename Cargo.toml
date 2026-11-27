@@ -57,6 +57,8 @@ mlua = { version = "0.12", default-features = false, features = ["luau", "send"]
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
 egui-winit = { version = "0.37", default-features = false }
 egui-wgpu = { version = "0.37", default-features = false }
+# 노드 그래프 에디터 UI (M10, 설계 §4.10). 개발 도구(F4 그래프 뷰)에서만.
+egui-snarl = { version = "0.13", default-features = false }
 pollster = "1"
 png = "0.18"
 bytemuck = "1"

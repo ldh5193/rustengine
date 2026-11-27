@@ -42,7 +42,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 스크립트 → Rust 승격 | `port_skeleton {"script": "scripts/chaser.luau"}` → 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 (`cargo test -p swarm chaser_port`) |
 | 3D 뷰어 (M9) | `cargo run -p viewer3d` (왼쪽 끌기 회전, 휠 거리, R 처음). 장면 `assets/scenes/viewer3d.scene.ron` (`Mesh3d: (source: Sphere(radius: 0.45, segments: 32))`, `Material3d`, `DirectionalLight`(lux), `PointLight`(lumen), `AmbientLight`, `Camera3d.exposure_ev100`, glTF는 `"GltfScene": (asset: (path: "models/lantern.gltf"))` — 노드가 `Transient` 자식으로 펼쳐짐, 이미지는 하위 에셋 `mdl_…#image0`). 조사: `render_graph`(패스 순서·읽기·쓰기·그리기 수·빠진 패스), `render_screenshot` |
 | 비헤이비어 트리 (M10) | `cargo run -p guard` (WASD, R). 트리 `assets/ai/guard.bt.ron`: `nodes`는 ID → `(kind: "MoveTo", params: (target: "patrol_point", speed: 70.0))`, `edges`는 `(from: "main.0", to: "chase.in")` — 복합 노드 자식 순서 = 출력 핀 번호, `variables` = 블랙보드 키(`Bool`·`Int`·`Float`·`Vec2`·`Entity`). 노드: `Root`, `Selector`, `Sequence`, 데코레이터 `IfSet`·`IfCompare`·`IfBool`(`abort: Never/Itself/LowerPriority/Both`)·`Cooldown`, 태스크 `Wait`·`MoveTo`·`Follow`·`ClearKey`·`SetBool` + 게임 `register_bt_action::<T>()`. 저장하면 다시 컴파일(블랙보드 유지). 엔티티: `BehaviorTree::new("ai/guard.bt.ron")`, 블랙보드는 `Blackboard` 컴포넌트 |
-| 그래프 조사 (MCP) | `bt_status {"entity": "Guard"}`(실행 경로·노드별 결과·블랙보드·최근 전이·컴파일 오류), `graph_check {"path": "ai/guard.bt.ron"}`, `graph_diff {"a": .., "b": ..}`, `graph_catalog {"domain": "behavior_tree"}` |
+| 그래프 조사 (MCP) | 그래프 뷰 열기 `devtools_graph {"path": "ai/guard.bt.ron", "entity": "Guard"}` → `render_screenshot {"ui": true}` (헤드리스 `--offscreen`), `bt_status {"entity": "Guard"}`(실행 경로·노드별 결과·블랙보드·최근 전이·컴파일 오류), `graph_check {"path": "ai/guard.bt.ron"}`, `graph_diff {"a": .., "b": ..}`, `graph_catalog {"domain": "behavior_tree"}` |
 | 그래프 검사·비교 (엔진 없이) | `cargo run -q -p engine_cli -- graph check assets` / `graph diff a.bt.ron b.bt.ron` / `graph show f` (`--json`). 카탈로그 `.engine/graphs.json`은 게임을 `--export-schema .engine/schema.json`으로 한 번 실행하면 생김 |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
@@ -62,7 +62,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 5. 엔티티는 이름(`Slime`), 씬 키(`hero/pet`), ID(`3v0`) 중 아무것으로 가리킨다.
 6. 실패하면 `code`(예: `ENTITY_NOT_FOUND`)와 `hint`를 읽는다.
 7. 직접 붙을 때: TCP `127.0.0.1:<port>`에 한 줄에 JSON-RPC 2.0 메시지 하나.
-8. 화면 확인: `render_screenshot` → PNG 경로 (UI는 찍히지 않음). 위치 짚기: `debug_draw`. 사람에게 보여 주기: `devtools_select`.
+8. 화면 확인: `render_screenshot` → PNG 경로 (UI는 찍히지 않음, 헤드리스 `--offscreen`에서 `{"ui": true}`면 개발 도구·그래프 뷰까지). 위치 짚기: `debug_draw`. 사람에게 보여 주기: `devtools_select`.
 9. 입력: `input_key {"key": "Space"}`(한 프레임 누름), `{"mode": "Press"}`/`"Release"`로 누른 채 유지. 실제 키보드와 같은 경로라 게임은 구분하지 못한다. 둘 다 저널에 남는다 (명령 / `input` 줄).
 
 ## 실행 결과 읽기
@@ -108,7 +108,7 @@ crates/
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, 3D(Camera3d·Mesh3d·Material3d·광원·MeshData), debug.draw·render.screenshot·render.graph 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)
-  engine_devtools   월드 트리·인스펙터·콘솔·통계 오버레이 (F1/F2), devtools.select
+  engine_devtools   월드 트리·인스펙터·콘솔·통계 오버레이 (F1/F2), 그래프 뷰 (F4, egui-snarl: 노드 편집·저장·실행 중 노드 강조), devtools.select·devtools.graph
   engine_time       Time, 고정 틱, 일시정지·단계 진행·배속
   engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure, profile_scope!·Tracy
   engine_window     winit 창 + 이벤트 루프 러너, 입력 전달, 이벤트 훅
@@ -137,7 +137,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 진행 중: 도메인 그래프 인프라(`engine_graph`) + 비헤이비어 트리(`engine_ai`, `examples/guard`) 완료, egui-snarl 뷰(F4)와 AI 스모크 남음 (계획 `docs/plans/graphs.md`). 마일스톤 전체는 `docs/DESIGN.md` §8.
+M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). 다음은 M11: 3D 물리(rapier3d) + 오디오. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

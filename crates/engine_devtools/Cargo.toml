@@ -8,10 +8,13 @@ publish.workspace = true
 
 # 사람용 개발 도구: 인스펙터, 콘솔, 통계 오버레이 (egui). AI용 MCP와 같은 명령 레지스트리를 쓴다.
 [dependencies]
+egui-snarl.workspace = true
+engine_asset.workspace = true
 engine_app.workspace = true
 engine_command.workspace = true
 engine_diag.workspace = true
 engine_ecs.workspace = true
+engine_graph.workspace = true
 engine_graphics.workspace = true
 engine_input.workspace = true
 engine_platform.workspace = true

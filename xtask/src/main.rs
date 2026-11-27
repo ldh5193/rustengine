@@ -16,6 +16,7 @@
 
 mod budget;
 mod graph_smoke;
+mod m10_smoke;
 mod m3_smoke;
 mod m4_smoke;
 mod m5_smoke;
@@ -45,6 +46,9 @@ fn main() -> Result<()> {
         }),
         "smoke-m9" => step("smoke-m9", || {
             m9_smoke::run(&root, &root.join("target").join("smoke"))
+        }),
+        "smoke-m10" => step("smoke-m10", || {
+            m10_smoke::run(&root, &root.join("target").join("smoke"))
         }),
         "budget" => step("budget", || budget::check(&root)),
         _ => {
@@ -185,7 +189,8 @@ fn smoke(root: &Path) -> Result<()> {
     m6_smoke::run(root, &out)?;
     m7_smoke::run(root, &out)?;
     m8_smoke::run(root, &out)?;
-    m9_smoke::run(root, &out)
+    m9_smoke::run(root, &out)?;
+    m10_smoke::run(root, &out)
 }
 
 /// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.

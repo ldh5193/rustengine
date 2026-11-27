@@ -221,11 +221,17 @@ impl DefaultPlugins {
     }
 
     /// 헤드리스 오프스크린 렌더 (스크린숏·CI). render 기능이 없으면 경고만.
+    /// UI·개발 도구도 입력 없이 돌아, `render.screenshot {ui: true}`로 AI가 개발 도구 화면(그래프 뷰 등)을 본다.
     #[cfg(feature = "render")]
     fn add_offscreen(app: &mut App, (width, height): (u32, u32)) {
         app.add_plugins(engine_render::RenderPlugin {
             target: engine_render::RenderTarget::Offscreen { width, height },
         });
+        #[cfg(feature = "ui")]
+        app.insert_resource(engine_ui::OffscreenUi { width, height })
+            .add_plugins(engine_ui::UiPlugin);
+        #[cfg(feature = "devtools")]
+        app.add_plugins(engine_devtools::DevtoolsPlugin);
     }
 
     #[cfg(not(feature = "render"))]

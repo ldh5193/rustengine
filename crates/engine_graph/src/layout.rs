@@ -21,9 +21,9 @@ use engine_reflect::{Value, ron};
 use crate::doc::{GraphDoc, GraphError};
 
 /// 가로 간격 (깊이 한 단계).
-pub const COLUMN: f32 = 240.0;
+pub const COLUMN: f32 = 260.0;
 /// 세로 간격 (잎 하나).
-pub const ROW: f32 = 110.0;
+pub const ROW: f32 = 125.0;
 
 /// 노드 위치들.
 #[derive(Debug, Clone, PartialEq, Default)]

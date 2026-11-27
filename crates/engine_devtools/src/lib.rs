@@ -12,9 +12,13 @@
 //! | 콘솔에 입력 | 입력한 명령 그대로 |
 //! | 통계 오버레이 | `stats.frame`, `stats.systems` |
 //!
-//! 단축키: **F1** 개발 도구 열기·닫기, **F2** 통계 오버레이, **백틱 키** 콘솔 입력으로 이동.
+//! | 그래프 뷰(F4)의 실행 표시 | `bt.status` |
+//!
+//! 단축키: **F1** 개발 도구 열기·닫기, **F2** 통계 오버레이, **F4** 그래프 뷰, **백틱 키** 콘솔 입력으로 이동.
 
 mod editor;
+mod graph_view;
+mod graph_window;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,7 +44,8 @@ impl Plugin for DevtoolsPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(DevtoolsState::default())
             .add_systems(Stage::PostUpdate, devtools_ui)
-            .register_command::<DevtoolsSelect>();
+            .register_command::<DevtoolsSelect>()
+            .register_command::<DevtoolsGraph>();
     }
 }
 
@@ -65,6 +70,45 @@ impl Command for DevtoolsSelect {
         state.open = true;
         state.selected = Some(entity.to_string());
         Ok(json!({ "selected": entity.to_string() }))
+    }
+}
+
+/// 그래프 뷰(F4)를 연다: 그래프 파일을 노드 에디터로 보여 주고, 엔티티의 실행 중 노드를 강조한다 (UE BT 디버거).
+/// AI가 헤드리스 `--offscreen`에서 연 뒤 `render.screenshot {"ui": true}`로 화면을 볼 수 있다.
+#[derive(Reflect, Default)]
+pub struct DevtoolsGraph {
+    /// 에셋 폴더 기준 그래프 파일 (`ai/guard.bt.ron`). 없으면 지금 열린 것 또는 첫 그래프
+    path: Option<String>,
+    /// 실행 상태를 보여 줄 엔티티 (이름, 씬 키, ID). 없으면 이 트리를 쓰는 첫 엔티티
+    entity: Option<String>,
+    /// 참이면 창을 닫는다
+    close: Option<bool>,
+}
+
+impl Command for DevtoolsGraph {
+    const NAME: &'static str = "devtools.graph";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = match &self.entity {
+            Some(text) => Some(ctx.resolve_entity(text)?.to_string()),
+            None => None,
+        };
+        let state = ctx
+            .world
+            .resource_mut::<DevtoolsState>()
+            .ok_or_else(|| CommandError::new(codes::UNSUPPORTED, "개발 도구가 없는 빌드입니다"))?;
+        if self.close == Some(true) {
+            state.graph.open = false;
+            return Ok(json!({ "open": false }));
+        }
+        state.graph.open = true;
+        if self.path.is_some() {
+            state.graph.pending.clone_from(&self.path);
+        }
+        state.graph.entity.clone_from(&entity);
+        let path = self.path.or_else(|| state.graph.path().map(str::to_owned));
+        Ok(json!({ "open": true, "path": path, "entity": entity }))
     }
 }
 
@@ -99,6 +143,7 @@ pub struct DevtoolsState {
     command_names: Vec<String>,
     frame_ms: VecDeque<f32>,
     fonts_ready: bool,
+    graph: graph_window::GraphWindow,
 }
 
 impl Default for DevtoolsState {
@@ -116,6 +161,7 @@ impl Default for DevtoolsState {
             command_names: Vec::new(),
             frame_ms: VecDeque::with_capacity(GRAPH_FRAMES),
             fonts_ready: false,
+            graph: graph_window::GraphWindow::default(),
         }
     }
 }
@@ -184,6 +230,9 @@ fn devtools_ui(world: &mut World) {
         if keys.just_pressed(KeyCode::F2) {
             state.stats = !state.stats;
         }
+        if keys.just_pressed(KeyCode::F4) {
+            state.graph.open = !state.graph.open;
+        }
         if keys.just_pressed(KeyCode::Backquote) {
             state.open = true;
             state.focus_console = true;
@@ -214,6 +263,8 @@ fn devtools_ui(world: &mut World) {
         });
         highlight_selected(world, &state);
     }
+
+    graph_window::graph_window(&ctx, world, &mut state.graph);
 
     flush(world, &state, outbox);
     world.insert_resource(state);

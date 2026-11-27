@@ -84,6 +84,8 @@ impl Command for DebugDrawCommand {
 pub struct ScreenshotRequest {
     /// 저장 경로.
     pub path: PathBuf,
+    /// UI(개발 도구 등)까지 찍는다 (헤드리스 오프스크린에서).
+    pub ui: bool,
 }
 
 /// 이번 프레임 화면을 PNG로 저장한다. 다음 명령은 파일이 써진 뒤 실행된다. 헤드리스는 `--offscreen`일 때만.
@@ -91,6 +93,8 @@ pub struct ScreenshotRequest {
 pub struct RenderScreenshot {
     /// 저장 경로 (기본 `saved/screenshots/shot-<유닉스ms>.png`)
     path: Option<String>,
+    /// 참이면 UI(개발 도구·그래프 뷰)까지 찍는다. 헤드리스 `--offscreen`에서만 (창 모드 UI는 화면에만 그려짐)
+    ui: Option<bool>,
 }
 
 impl Command for RenderScreenshot {
@@ -117,8 +121,10 @@ impl Command for RenderScreenshot {
             PathBuf::from,
         );
         let frame = ctx.frame();
-        ctx.world
-            .insert_resource(ScreenshotRequest { path: path.clone() });
+        ctx.world.insert_resource(ScreenshotRequest {
+            path: path.clone(),
+            ui: self.ui.unwrap_or(false),
+        });
         ctx.world
             .insert_resource(CommandBarrier { until_frame: frame });
         Ok(json!({ "path": path.display().to_string(), "frame": frame }))

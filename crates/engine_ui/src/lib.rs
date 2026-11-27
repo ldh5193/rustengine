@@ -14,6 +14,8 @@
 //! ```
 //!
 //! 창이 없으면(헤드리스) 아무것도 하지 않는다 — `UiContext`는 있지만 패스가 열리지 않는다.
+//! 예외: 헤드리스 `--offscreen`은 [`OffscreenUi`] 크기로 입력 없는 패스를 연다 — AI가 `render.screenshot {ui: true}`로
+//! 개발 도구 화면(그래프 뷰 등)을 볼 수 있게.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -36,6 +38,15 @@ impl UiContext {
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// 창 없이(헤드리스 오프스크린) UI 패스를 여는 화면 크기 (논리 포인트 = 픽셀). 이 리소스가 있으면 창이 없어도 UI가 돈다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OffscreenUi {
+    /// 너비.
+    pub width: u32,
+    /// 높이.
+    pub height: u32,
+}
 
 /// 이번 프레임의 UI 그리기 결과. 렌더러가 가져가 그린다.
 #[derive(Default)]
@@ -94,6 +105,30 @@ impl Plugin for UiPlugin {
 }
 
 fn ui_begin(world: &mut World) {
+    if world.resource::<PrimaryWindow>().is_none()
+        && let (Some(size), Some(context)) = (
+            world.resource::<OffscreenUi>().copied(),
+            world.resource::<UiContext>(),
+        )
+    {
+        #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
+        let screen = egui::vec2(size.width as f32, size.height as f32);
+        // 프레임 번호로 시계를 만든다: 게임이 멈춰 있어도(AI 조사 중) UI는 진행하고, 같은 프레임이면 같은 화면
+        #[expect(clippy::cast_precision_loss, reason = "프레임 수 → 초")]
+        let time = world
+            .resource::<engine_time::Time>()
+            .map_or(0.0, |t| t.frame() as f64 / 60.0);
+        // 스크린숏이 중간 프레임(창이 서서히 나타나는 중)을 찍지 않게 애니메이션을 끈다
+        context.0.all_styles_mut(|style| style.animation_time = 0.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+            time: Some(time),
+            ..egui::RawInput::default()
+        };
+        context.0.begin_pass(input);
+        ACTIVE.store(true, Ordering::Relaxed);
+        return;
+    }
     let (Some(window), Some(state), Some(context)) = (
         world.resource::<PrimaryWindow>(),
         world.resource::<WinitState>(),
@@ -114,15 +149,15 @@ fn ui_end(world: &mut World) {
     if !ACTIVE.swap(false, Ordering::Relaxed) {
         return;
     }
-    let (Some(window), Some(state), Some(context)) = (
-        world.resource::<PrimaryWindow>().cloned(),
-        world.resource::<WinitState>().cloned(),
-        world.resource::<UiContext>().cloned(),
-    ) else {
+    let Some(context) = world.resource::<UiContext>().cloned() else {
         return;
     };
     let output = context.0.end_pass();
-    if let Some(winit_state) = state
+    // 창이 없으면(오프스크린) 커서·클립보드 같은 플랫폼 출력은 버린다
+    if let (Some(window), Some(state)) = (
+        world.resource::<PrimaryWindow>().cloned(),
+        world.resource::<WinitState>().cloned(),
+    ) && let Some(winit_state) = state
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

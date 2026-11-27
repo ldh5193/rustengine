@@ -317,15 +317,20 @@ impl Renderer {
         self.textures.get(&key).map(|(t, _)| t)
     }
 
-    /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다 (UI는 찍히지 않는다).
+    /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다.
+    /// UI는 보통 찍히지 않는다 (창 서피스에만 그림). 오프스크린에서 `(경로, true)`면 UI를 메인 텍스처 위에 그린 뒤 찍는다.
     pub(crate) fn render(
         &mut self,
         frame: &ExtractedFrame,
         images: &Assets<Image>,
         models: &Assets<engine_graphics::GltfModel>,
-        screenshot: Option<&Path>,
-        ui: Option<&mut UiInput>,
+        screenshot: Option<(&Path, bool)>,
+        mut ui: Option<&mut UiInput>,
     ) {
+        let ui_shot = matches!(self.target, Target::Offscreen)
+            && screenshot.is_some_and(|(_, u)| u)
+            && ui.is_some();
+        let screenshot = screenshot.map(|(path, _)| path);
         self.timer_poll();
         let (width, height) = self.size();
         let zoom = frame.zoom;
@@ -363,7 +368,7 @@ impl Renderer {
         }
 
         let has_blit = matches!(self.target, Target::Surface { .. });
-        let passes = self.declare_passes(objects, screenshot.is_some(), has_blit);
+        let passes = self.declare_passes(objects, screenshot.is_some() && !ui_shot, has_blit);
         let outputs: &[&str] = if has_blit {
             &["surface", "readback"]
         } else {
@@ -383,8 +388,16 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let readback = self.run_passes(&mut encoder, &passes, &plan, clear, has_blit);
+        let mut readback = self.run_passes(&mut encoder, &passes, &plan, clear, has_blit);
         self.report = self.graph_report(&passes, &plan);
+        let mut extra = Vec::new();
+        if ui_shot && let Some(ui) = ui.take() {
+            // 오프스크린 UI 스크린숏: 메인 텍스처 위에 UI → 복사 (그래프 밖의 한 번짜리 단계)
+            let (w, h) = (self.main.width, self.main.height);
+            let texture = self.main.texture.clone();
+            extra = self.paint_ui(&mut encoder, &texture, MAIN_FORMAT, (w, h), ui);
+            readback = Some(self.copy_main(&mut encoder));
+        }
 
         let acquire = std::time::Instant::now();
         let surface_frame = if plan.order.iter().any(|i| passes[*i].name == "present") {
@@ -393,9 +406,11 @@ impl Renderer {
             None
         };
         let mut waited = acquire.elapsed();
-        let mut extra = Vec::new();
-        if let (Some(target), Some(ui)) = (&surface_frame, ui) {
-            extra = self.paint_ui(&mut encoder, &target.texture, ui);
+        if let (Some(target), Some(ui), Target::Surface { config, .. }) =
+            (&surface_frame, ui, &self.target)
+        {
+            let (format, size) = (config.format, (config.width, config.height));
+            extra = self.paint_ui(&mut encoder, &target.texture, format, size, ui);
         }
         self.timer_resolve(&mut encoder);
         self.queue
@@ -724,20 +739,20 @@ impl Renderer {
         Some(frame)
     }
 
-    /// UI(egui)를 창 서피스 위에 그린다. egui 콜백이 만든 명령 버퍼를 돌려준다 (먼저 제출해야 함).
+    /// UI(egui)를 `target` 위에 그린다 (창 서피스, 또는 오프스크린의 메인 텍스처). egui 콜백이 만든 명령 버퍼를 돌려준다 (먼저 제출해야 함).
+    /// egui는 감마 공간 색을 내므로 sRGB 텍스처도 sRGB가 아닌 뷰로 그린다 (텍스처의 `view_formats`에 있어야 함).
     #[cfg(feature = "ui")]
     fn paint_ui(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         surface: &wgpu::Texture,
+        format: wgpu::TextureFormat,
+        (width, height): (u32, u32),
         ui: &mut UiInput,
     ) -> Vec<wgpu::CommandBuffer> {
-        let Target::Surface { config, .. } = &self.target else {
-            return Vec::new();
-        };
-        let format = config.format.remove_srgb_suffix();
+        let format = format.remove_srgb_suffix();
         let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [config.width, config.height],
+            size_in_pixels: [width, height],
             pixels_per_point: ui.pixels_per_point.max(0.1),
         };
         let device = &self.device;
@@ -787,6 +802,8 @@ impl Renderer {
         &mut self,
         _encoder: &mut wgpu::CommandEncoder,
         _surface: &wgpu::Texture,
+        _format: wgpu::TextureFormat,
+        _size: (u32, u32),
         _ui: &mut UiInput,
     ) -> Vec<wgpu::CommandBuffer> {
         Vec::new()
@@ -939,7 +956,8 @@ impl MainTexture {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+            // 오프스크린 UI 스크린숏: egui는 sRGB가 아닌 뷰에 그린다
+            view_formats: &[MAIN_FORMAT.remove_srgb_suffix()],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {

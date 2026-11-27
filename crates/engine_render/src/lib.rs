@@ -129,7 +129,9 @@ fn render_frame(world: &mut World) {
         return;
     }
     let size = world.resource::<WindowSize>().copied();
-    let screenshot: Option<PathBuf> = world.remove_resource::<ScreenshotRequest>().map(|r| r.path);
+    let screenshot: Option<(PathBuf, bool)> = world
+        .remove_resource::<ScreenshotRequest>()
+        .map(|r| (r.path, r.ui));
     let Some(frame) = world.remove_resource::<ExtractedFrame>() else {
         return;
     };
@@ -143,7 +145,13 @@ fn render_frame(world: &mut World) {
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }
-        renderer.render(&frame, &images, &models, screenshot.as_deref(), ui.as_mut());
+        renderer.render(
+            &frame,
+            &images,
+            &models,
+            screenshot.as_ref().map(|(p, u)| (p.as_path(), *u)),
+            ui.as_mut(),
+        );
         report = Some(renderer.report.clone());
         let gpu_ns = renderer.gpu_ns();
         let wait_ns = renderer.present_wait_ns();

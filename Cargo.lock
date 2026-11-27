@@ -730,6 +730,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui-scale"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49d4ccaf5c34649afa3ccded7e3cb581d8ce19d13bbef2f41b884810fd45daa4"
+dependencies = [
+ "egui",
+]
+
+[[package]]
+name = "egui-snarl"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85f2ff4e282e753cfa316a4a801da56fa6f5a82f3ad9fa0691a66000fcda94b9"
+dependencies = [
+ "ahash",
+ "egui",
+ "egui-scale",
+ "slab",
+ "smallvec",
+]
+
+[[package]]
 name = "egui-wgpu"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -892,10 +914,13 @@ dependencies = [
 name = "engine_devtools"
 version = "0.1.0"
 dependencies = [
+ "egui-snarl",
  "engine_app",
+ "engine_asset",
  "engine_command",
  "engine_diag",
  "engine_ecs",
+ "engine_graph",
  "engine_graphics",
  "engine_input",
  "engine_platform",
@@ -1176,6 +1201,7 @@ dependencies = [
  "egui-winit",
  "engine_app",
  "engine_ecs",
+ "engine_time",
  "engine_window",
  "tracing",
 ]
