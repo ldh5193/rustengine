@@ -7,12 +7,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+engine_ai = { workspace = true, optional = true }
 engine_app.workspace = true
 engine_asset.workspace = true
 engine_command.workspace = true
 engine_devtools = { workspace = true, optional = true }
 engine_diag.workspace = true
 engine_ecs.workspace = true
+engine_graph.workspace = true
 engine_graphics.workspace = true
 engine_input.workspace = true
 engine_live.workspace = true
@@ -32,7 +34,7 @@ tracing.workspace = true
 
 [features]
 # 창·렌더를 빼면 wgpu·winit이 빌드에서 통째로 빠진다 (데디케이티드 서버, CI 도구).
-default = ["render", "remote", "devtools", "script", "physics"]
+default = ["render", "remote", "devtools", "script", "physics", "ai"]
 window = ["dep:engine_window"]
 render = ["window", "dep:engine_render"]
 profiling = ["engine_diag/profiling", "engine_platform/alloc-stats"]
@@ -46,6 +48,8 @@ devtools = ["ui", "dep:engine_devtools"]
 script = ["dep:engine_script", "engine_physics_2d?/script"]
 # 2D 물리: 콜라이더, 겹침 이벤트, 광선·겹침 질의, `physics.*` 명령 (M7). 창 없이도 동작 (서버에서 판정)
 physics = ["dep:engine_physics_2d"]
+# AI (M10): 비헤이비어 트리 (`BehaviorTree` 컴포넌트, `*.bt.ron`, `bt.status`). 창 없이도 동작 (서버에서 판단)
+ai = ["dep:engine_ai"]
 # 멀티플레이 (M8): 복제·예측. 서버·클라이언트 리소스를 넣기 전에는 아무것도 하지 않는다.
 net = ["dep:engine_net"]
 # 라이브 코딩 1단: `dx serve --hot-patch -p <게임> --features hotpatch`로 실행하면 함수 본문 수정이 실행 중에 반영된다.

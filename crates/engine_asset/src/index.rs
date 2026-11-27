@@ -8,6 +8,9 @@ use crate::meta::{ImageSettings, MetaFile};
 /// `.meta`가 필요한(임포터가 있는) 소스 확장자.
 const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb"];
 
+/// 도메인 그래프 파일 이름 끝 (M10, `engine_graph`). 임포터 `graph`, UID 접두사 `gph_`.
+pub const GRAPH_SUFFIXES: &[&str] = &[".bt.ron"];
+
 /// 색인 항목 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
@@ -52,6 +55,13 @@ pub fn relative(root: &Path, path: &Path) -> String {
 }
 
 fn is_source(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    if GRAPH_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+        return true;
+    }
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| SOURCE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))

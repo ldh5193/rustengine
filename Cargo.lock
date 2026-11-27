@@ -789,12 +789,14 @@ dependencies = [
 name = "engine"
 version = "0.1.0"
 dependencies = [
+ "engine_ai",
  "engine_app",
  "engine_asset",
  "engine_command",
  "engine_devtools",
  "engine_diag",
  "engine_ecs",
+ "engine_graph",
  "engine_graphics",
  "engine_input",
  "engine_live",
@@ -810,6 +812,25 @@ dependencies = [
  "engine_transform",
  "engine_ui",
  "engine_window",
+ "tracing",
+]
+
+[[package]]
+name = "engine_ai"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_asset",
+ "engine_command",
+ "engine_diag",
+ "engine_ecs",
+ "engine_graph",
+ "engine_reflect",
+ "engine_scene",
+ "engine_time",
+ "engine_transform",
+ "glam",
+ "serde_json",
  "tracing",
 ]
 
@@ -845,6 +866,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "engine_asset",
+ "engine_graph",
  "engine_reflect",
  "engine_scene",
  "serde",
@@ -910,6 +932,23 @@ dependencies = [
  "smallvec",
  "subsecond",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "engine_graph"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_asset",
+ "engine_command",
+ "engine_diag",
+ "engine_ecs",
+ "engine_platform",
+ "engine_reflect",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -1509,6 +1548,16 @@ dependencies = [
  "presser",
  "thiserror 2.0.21",
  "windows",
+]
+
+[[package]]
+name = "guard"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine",
+ "engine_test",
+ "serde_json",
 ]
 
 [[package]]

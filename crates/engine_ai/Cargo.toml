@@ -1,0 +1,26 @@
+[package]
+name = "engine_ai"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# AI (M10): 비헤이비어 트리 — 첫 도메인 그래프. 블랙보드, 메모리형 실행 + 데코레이터 abort, bt.* 명령.
+[dependencies]
+engine_app.workspace = true
+engine_asset.workspace = true
+engine_command.workspace = true
+engine_diag.workspace = true
+engine_ecs.workspace = true
+engine_graph.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_time.workspace = true
+engine_transform.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -41,6 +41,9 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 멀티플레이 (M8) | 실제 2인: `cargo run -p swarm -- --headless --serve 5000` + `cargo run -p swarm -- --connect 127.0.0.1:5000` (창 둘). 한 프로세스 서버+클라이언트 2: `cargo test -p swarm --test net`. 서버 `insert_resource(NetServer::new(ServerEndpoint::new(net.socket(0))))` + `app.replicate::<Enemy>()`, 클라이언트 `NetClient::new(ClientEndpoint::connect_memory(net.socket(1), 0))`. 조사: `net_stats`(RTT·손실·대역폭), `net_entities`, `net_conditioner {"latency_ms":100,"loss":0.05}` |
 | 스크립트 → Rust 승격 | `port_skeleton {"script": "scripts/chaser.luau"}` → 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 (`cargo test -p swarm chaser_port`) |
 | 3D 뷰어 (M9) | `cargo run -p viewer3d` (왼쪽 끌기 회전, 휠 거리, R 처음). 장면 `assets/scenes/viewer3d.scene.ron` (`Mesh3d: (source: Sphere(radius: 0.45, segments: 32))`, `Material3d`, `DirectionalLight`(lux), `PointLight`(lumen), `AmbientLight`, `Camera3d.exposure_ev100`, glTF는 `"GltfScene": (asset: (path: "models/lantern.gltf"))` — 노드가 `Transient` 자식으로 펼쳐짐, 이미지는 하위 에셋 `mdl_…#image0`). 조사: `render_graph`(패스 순서·읽기·쓰기·그리기 수·빠진 패스), `render_screenshot` |
+| 비헤이비어 트리 (M10) | `cargo run -p guard` (WASD, R). 트리 `assets/ai/guard.bt.ron`: `nodes`는 ID → `(kind: "MoveTo", params: (target: "patrol_point", speed: 70.0))`, `edges`는 `(from: "main.0", to: "chase.in")` — 복합 노드 자식 순서 = 출력 핀 번호, `variables` = 블랙보드 키(`Bool`·`Int`·`Float`·`Vec2`·`Entity`). 노드: `Root`, `Selector`, `Sequence`, 데코레이터 `IfSet`·`IfCompare`·`IfBool`(`abort: Never/Itself/LowerPriority/Both`)·`Cooldown`, 태스크 `Wait`·`MoveTo`·`Follow`·`ClearKey`·`SetBool` + 게임 `register_bt_action::<T>()`. 저장하면 다시 컴파일(블랙보드 유지). 엔티티: `BehaviorTree::new("ai/guard.bt.ron")`, 블랙보드는 `Blackboard` 컴포넌트 |
+| 그래프 조사 (MCP) | `bt_status {"entity": "Guard"}`(실행 경로·노드별 결과·블랙보드·최근 전이·컴파일 오류), `graph_check {"path": "ai/guard.bt.ron"}`, `graph_diff {"a": .., "b": ..}`, `graph_catalog {"domain": "behavior_tree"}` |
+| 그래프 검사·비교 (엔진 없이) | `cargo run -q -p engine_cli -- graph check assets` / `graph diff a.bt.ron b.bt.ron` / `graph show f` (`--json`). 카탈로그 `.engine/graphs.json`은 게임을 `--export-schema .engine/schema.json`으로 한 번 실행하면 생김 |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
 | 창 없이 GPU로 그리기 (스크린숏) | `cargo run -p dodge -- --headless --offscreen --remote 0` → `render.screenshot` |
@@ -100,6 +103,8 @@ crates/
   engine_script     Luau(mlua): Script 컴포넌트, 비헤이비어 층(self.Transform..), 리로드, script.* 명령, .d.luau 생성, 확장(add_script_function·콜백)
   engine_physics_2d 2D 물리 (f64): Collider(원·상자, 레이어), 고정 틱 겹침 판정, CollisionEvents·PhysicsWorld(touching·raycast), 강체(RigidBody·Velocity·PhysicsMaterial, 순차 충격량 + 블록 해법, 섬 잠자기), physics.* 명령, Luau on_collision_start
   engine_net        멀티플레이 (M8): UDP + netcode 연결(`--serve`/`--connect`), renet 신뢰성 계층, MemoryNetwork(프로세스 안 가상망)·LinkConditioner(지연·버스트 손실, 시드 고정), Value 바이너리 코덱(비트 보존, 이름 사전), 복제(NetServer/NetClient 리소스, NetId, replicate::<T>(), ack 기반 변경분), 입력(set_input·take_inputs), 보간, 예측(predict::<I>(step) — 서버와 같은 이동 함수), net.* 명령
+  engine_graph      도메인 그래프 공용 인프라 (M10): GraphDoc(RON 정규형, 노드 ID 맵 + 정렬된 엣지), Catalog(리플렉션 → 노드 종류·핀·매개변수, `.engine/graphs.json`), check(모르는 노드·핀, 값·변수 타입, 순환, 루트), diff(의미 단위), 레이아웃 사이드카 `*.layout.ron`, graph.* 명령
+  engine_ai         비헤이비어 트리 (M10): BehaviorTree·Blackboard 컴포넌트, 그래프 → 실행 트리 컴파일(리플렉션은 로드 때 한 번), 메모리형 실행 + 데코레이터 abort, register_bt_action, 핫 리로드, bt.status
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, 3D(Camera3d·Mesh3d·Material3d·광원·MeshData), debug.draw·render.screenshot·render.graph 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)
@@ -121,6 +126,7 @@ examples/scene_demo 텍스트 씬 로드 → 시뮬레이션 → 저장
 examples/ecs_bench  ECS 성능 측정
 examples/dodge      M3 데모 게임 (스프라이트·입력·계층·개발 도구, 일부러 심은 버그: 보이지 않는 Ghost)
 examples/physics_sandbox M7 물리 샌드박스 (10단 쌓기, 피라미드, 공, 경사면, 움직이는 발판, `--bodies N` 성능 측정)
+examples/guard      M10 경비병 (비헤이비어 트리: 순찰 → 추격 → 조사, 감지 시스템, 게임 태스크 NextWaypoint·LookAround·Catch)
 examples/viewer3d   M9 3D 뷰어 (PBR 구 격자, 그림자, 점광원, 궤도 카메라)
 examples/swarm      M6 첫 게임 (Rust + Luau, wait() 웨이브, chaser.luau → Rust 승격, 일부러 남긴 버그: 이중 처치)
 assets/             텍스트 에셋 (씬, 이미지). 스키마는 게임마다 다르므로 씬은 그 게임의 스키마로 검사한다
@@ -131,7 +137,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. 다음은 M10: 도메인 그래프 (상태 머신 또는 비헤이비어 트리). 마일스톤 전체는 `docs/DESIGN.md` §8.
+M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 진행 중: 도메인 그래프 인프라(`engine_graph`) + 비헤이비어 트리(`engine_ai`, `examples/guard`) 완료, egui-snarl 뷰(F4)와 AI 스모크 남음 (계획 `docs/plans/graphs.md`). 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

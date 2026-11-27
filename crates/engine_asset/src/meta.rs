@@ -62,13 +62,24 @@ pub struct MetaFile {
 }
 
 impl MetaFile {
-    /// 소스 확장자에 맞는 새 메타 (새 UID): `.luau` → 스크립트(`scr_`), `.gltf`/`.glb` → 3D 모델(`mdl_`), 나머지 → 이미지(`img_`).
+    /// 소스 확장자에 맞는 새 메타 (새 UID): `.luau` → 스크립트(`scr_`), `.gltf`/`.glb` → 3D 모델(`mdl_`), `.bt.ron` → 그래프(`gph_`), 나머지 → 이미지(`img_`).
     #[must_use]
     pub fn new_for(path: &str) -> Self {
         let extension = std::path::Path::new(path)
             .extension()
             .and_then(|e| e.to_str())
             .map_or_else(String::new, str::to_ascii_lowercase);
+        if crate::index::GRAPH_SUFFIXES
+            .iter()
+            .any(|s| path.ends_with(s))
+        {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("gph", path),
+                importer: "graph".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
         if extension == "gltf" || extension == "glb" {
             return Self {
                 format: META_FORMAT,

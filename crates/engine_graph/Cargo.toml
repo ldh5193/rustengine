@@ -1,0 +1,24 @@
+[package]
+name = "engine_graph"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 도메인 그래프 공용 인프라 (M10): 그래프 문서(RON)·카탈로그·검사·비교·레이아웃, graph.* 명령.
+[dependencies]
+engine_app.workspace = true
+engine_asset.workspace = true
+engine_command.workspace = true
+engine_diag.workspace = true
+engine_ecs.workspace = true
+engine_platform.workspace = true
+engine_reflect.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

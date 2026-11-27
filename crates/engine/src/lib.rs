@@ -11,6 +11,8 @@
 //! }
 //! ```
 
+#[cfg(feature = "ai")]
+pub use engine_ai as ai;
 pub use engine_app as app;
 pub use engine_asset as asset;
 pub use engine_command as command;
@@ -18,6 +20,7 @@ pub use engine_command as command;
 pub use engine_devtools as devtools;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
+pub use engine_graph as graph;
 pub use engine_graphics as graphics;
 pub use engine_input as input;
 pub use engine_live as live;
@@ -49,6 +52,8 @@ use engine_time::Time;
 /// 자주 쓰는 타입 모음. `use engine::prelude::*;`
 pub mod prelude {
     pub use crate::DefaultPlugins;
+    #[cfg(feature = "ai")]
+    pub use engine_ai::{BbValue, BehaviorTree, Blackboard, BtAction, BtAppExt, BtContext, Status};
     pub use engine_app::{App, AppArgs, AppExit, Plugin, Rng, Stage, request_exit};
     pub use engine_asset::{AssetRef, AssetServer};
     pub use engine_command::{
@@ -59,6 +64,7 @@ pub mod prelude {
         ChildOf, Children, Commands, Component, Entity, Name, Query, Res, ResMut, With, Without,
         World,
     };
+    pub use engine_graph::{KeyAny, KeyBool, KeyEntity, KeyFloat, KeyInt, KeyVec2};
     pub use engine_graphics::{
         AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
         Material3d, Mesh3d, PointLight, Sprite,
@@ -161,7 +167,10 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_transform::TransformPlugin)
             .add_plugins(engine_input::InputPlugin)
             .add_plugins(engine_asset::AssetPlugin)
-            .add_plugins(engine_graphics::GraphicsPlugin);
+            .add_plugins(engine_graphics::GraphicsPlugin)
+            .add_plugins(engine_graph::GraphPlugin);
+        #[cfg(feature = "ai")]
+        app.add_plugins(engine_ai::AiPlugin);
         #[cfg(feature = "physics")]
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "script")]

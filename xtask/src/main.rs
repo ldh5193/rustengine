@@ -15,6 +15,7 @@
 )]
 
 mod budget;
+mod graph_smoke;
 mod m3_smoke;
 mod m4_smoke;
 mod m5_smoke;
@@ -176,6 +177,7 @@ fn smoke(root: &Path) -> Result<()> {
     println!("    크래시 실행: {status}, 리포트 {}", report.display());
 
     scene_smoke(root, &out)?;
+    graph_smoke::run(root, &out)?;
     mcp_smoke::run(root, &out)?;
     m3_smoke::run(root, &out)?;
     m4_smoke::run(root, &out)?;

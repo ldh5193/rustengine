@@ -30,6 +30,7 @@ cargo run -p hello                                  # 창 모드 예제
 cargo run -p hello -- --headless --frames 120       # 창 없이 120프레임
 cargo run -p dodge                                  # M3 데모 게임 (WASD, F1 개발 도구, F2 통계)
 cargo run -p swarm                                  # M6 첫 게임 (WASD 이동, 방향키 사격, R 재시작)
+cargo run -p guard                                  # M10 비헤이비어 트리 경비병 (WASD)
 cargo run -p scene_demo -- --headless --remote 0    # 원격 제어로 띄우기 → Claude Code가 MCP로 조작
 cargo xtask check                                   # 전체 검사 (커밋 전 필수)
 ```
@@ -48,7 +49,7 @@ cargo xtask check                                   # 전체 검사 (커밋 전 
 | M7 2D 물리 | 완료 (2026-11-24, 결과: `docs/plans/physics.md` §6) |
 | M8 멀티플레이 | 완료 (2026-11-26, 결과: `docs/plans/multiplayer.md` §6) |
 | M9 3D 렌더러 | 완료 (2026-11-26, 결과: `docs/plans/renderer3d.md` §6) |
-| M10 도메인 그래프 | 다음 |
+| M10 도메인 그래프 | 진행 중 (계획: `docs/plans/graphs.md`) |
 
 ## 라이선스
 

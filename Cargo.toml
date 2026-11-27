@@ -14,10 +14,12 @@ publish = false
 # 의존성 버전은 여기에서만 지정한다 (코딩 표준 §11).
 [workspace.dependencies]
 engine = { path = "crates/engine", default-features = false }
+engine_ai = { path = "crates/engine_ai" }
 engine_app = { path = "crates/engine_app" }
 engine_asset = { path = "crates/engine_asset" }
 engine_command = { path = "crates/engine_command" }
 engine_diag = { path = "crates/engine_diag" }
+engine_graph = { path = "crates/engine_graph" }
 engine_graphics = { path = "crates/engine_graphics" }
 engine_input = { path = "crates/engine_input" }
 engine_ecs = { path = "crates/engine_ecs" }

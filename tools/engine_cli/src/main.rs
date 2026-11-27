@@ -8,6 +8,9 @@
 //! rengine asset show <파일>         기본값까지 채운 전체 내용
 //! rengine asset diff <a> <b>        의미 단위 비교 ("player  Health.max: 100.0 → 120.0")
 //! rengine schema [타입]             컴포넌트·타입 스키마 조회
+//! rengine graph check [경로..]      도메인 그래프 검사 (모르는 노드·핀, 타입, 끊긴 핀, 순환) — 카탈로그 .engine/graphs.json
+//! rengine graph diff <a> <b>        그래프 의미 단위 비교 ("nodes.chase.params.speed: 120.0 → 140.0")
+//! rengine graph show <파일>         정규형 + 기본값 + 문제 목록
 //!
 //! 공통 옵션: --schema <경로> (기본 .engine/schema.json), --assets <폴더> (기본 assets), --json (AI·도구용 출력)
 //! 종료 코드: 0 문제 없음, 1 문제 있음(검사 실패·차이 있음), 2 사용법·입출력 오류
@@ -22,6 +25,7 @@
 )]
 
 mod assets;
+mod graphs;
 mod live;
 
 use std::path::{Path, PathBuf};
@@ -71,13 +75,18 @@ fn parse_options(args: &[String]) -> Result<Options> {
     Ok(options)
 }
 
-const USAGE: &str = "사용법:
+const USAGE_HEAD: &str = "사용법:
   rengine asset check [경로..] [--fix] [--assets <폴더>] [--schema <파일>] [--json]
   rengine asset mv <from> <to> [--dry-run] [--assets <폴더>] [--json]
   rengine asset show <파일> [--schema <파일>] [--json]
   rengine asset diff <a> <b> [--schema <파일>] [--json]
   rengine schema [타입] [--schema <파일>] [--json]
+{GRAPH}
   rengine live <패키지> [--release] [-- <게임 인자>..]   라이브 코딩: 저장하면 빌드 → 월드 유지한 채 재시작";
+
+fn usage() -> String {
+    USAGE_HEAD.replace("{GRAPH}", graphs::USAGE)
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -101,8 +110,9 @@ fn main() -> ExitCode {
         ["asset", "show", ..] => parse_options(&args[2..]).and_then(|o| show(&o)),
         ["asset", "diff", ..] => parse_options(&args[2..]).and_then(|o| diff_files(&o)),
         ["schema", ..] => parse_options(&args[1..]).and_then(|o| schema_cmd(&o)),
+        ["graph", ..] => graphs::run(&args[1..]),
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             return ExitCode::from(2);
         }
     };
@@ -161,7 +171,7 @@ struct CheckIssue {
 
 fn move_cmd(options: &Options) -> Result<bool> {
     let [from, to] = options.positional.as_slice() else {
-        bail!("옮길 경로 두 개가 필요합니다\n{USAGE}");
+        bail!("옮길 경로 두 개가 필요합니다\n{}", usage());
     };
     let mut scenes = Vec::new();
     scene_files(&options.assets, &mut scenes)?;
@@ -294,7 +304,7 @@ fn check(options: &Options) -> Result<bool> {
 
 fn show(options: &Options) -> Result<bool> {
     let [file] = options.positional.as_slice() else {
-        bail!("파일 하나가 필요합니다\n{USAGE}");
+        bail!("파일 하나가 필요합니다\n{}", usage());
     };
     let doc = read_doc(file)?;
     let doc = match load_schema(&options.schema_path)? {
@@ -324,7 +334,7 @@ fn show(options: &Options) -> Result<bool> {
 
 fn diff_files(options: &Options) -> Result<bool> {
     let [a, b] = options.positional.as_slice() else {
-        bail!("파일 두 개가 필요합니다\n{USAGE}");
+        bail!("파일 두 개가 필요합니다\n{}", usage());
     };
     let (mut before, mut after) = (read_doc(a)?, read_doc(b)?);
     if let Some(schema) = load_schema(&options.schema_path)? {
@@ -396,7 +406,7 @@ fn schema_cmd(options: &Options) -> Result<bool> {
                 }
             }
         }
-        _ => bail!("타입 이름은 하나만\n{USAGE}"),
+        _ => bail!("타입 이름은 하나만\n{}", usage()),
     }
     Ok(true)
 }
