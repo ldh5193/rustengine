@@ -83,6 +83,32 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
+/// 3D 디버그 선 (카메라 기준 위치, 깊이 테스트).
+pub const LINES3D: &str = r"
+struct Camera {
+    view_proj: mat4x4<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@location(0) position: vec3<f32>, @location(1) color: vec4<f32>) -> VsOut {
+    var out: VsOut;
+    out.position = camera.view_proj * vec4(position, 1.0);
+    out.color = color;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return in.color;
+}
+";
+
 /// 메인 텍스처 → 창 서피스 복사 (화면 전체 삼각형 하나).
 pub const BLIT: &str = r"
 @group(0) @binding(0) var source: texture_2d<f32>;

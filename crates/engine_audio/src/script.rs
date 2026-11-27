@@ -1,0 +1,59 @@
+//! Luau 연결 (`script` 기능): `audio.play(clip)`, `audio.play_at(clip, x, y, z, volume_db?)`.
+//!
+//! ```lua
+//! audio.play("audio/shot.wav")
+//! audio.play_at("audio/hit.wav", self.Transform.translation.x, 0, 0, -6)
+//! ```
+
+use engine_app::App;
+use engine_script::{ScriptExtendExt, ScriptValue};
+use glam::DVec3;
+
+use crate::Audio;
+
+fn text(args: &[ScriptValue], index: usize, name: &str) -> Result<String, String> {
+    match args.get(index) {
+        Some(ScriptValue::String(s)) => Ok(s.clone()),
+        _ => Err(format!(
+            "{}번째 인자 `{name}`: 문자열이 필요합니다",
+            index + 1
+        )),
+    }
+}
+
+fn number(args: &[ScriptValue], index: usize, name: &str) -> Result<f64, String> {
+    args.get(index)
+        .and_then(ScriptValue::as_number)
+        .ok_or_else(|| format!("{}번째 인자 `{name}`: 수가 필요합니다", index + 1))
+}
+
+pub(crate) fn install(app: &mut App) {
+    app.add_script_function("audio", "play", "(clip: string) -> ()", |world, args| {
+        let clip = text(args, 0, "clip")?;
+        world
+            .resource_mut::<Audio>()
+            .ok_or("Audio가 없습니다")?
+            .play(&clip);
+        Ok(ScriptValue::Nil)
+    })
+    .add_script_function(
+        "audio",
+        "play_at",
+        "(clip: string, x: number, y: number, z: number, volume_db: number?) -> ()",
+        |world, args| {
+            let clip = text(args, 0, "clip")?;
+            let at = DVec3::new(
+                number(args, 1, "x")?,
+                number(args, 2, "y")?,
+                number(args, 3, "z")?,
+            );
+            #[expect(clippy::cast_possible_truncation, reason = "dB 값")]
+            let volume = args.get(4).and_then(ScriptValue::as_number).unwrap_or(0.0) as f32;
+            world
+                .resource_mut::<Audio>()
+                .ok_or("Audio가 없습니다")?
+                .play_at(&clip, at, volume);
+            Ok(ScriptValue::Nil)
+        },
+    );
+}

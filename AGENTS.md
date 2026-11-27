@@ -44,6 +44,8 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 비헤이비어 트리 (M10) | `cargo run -p guard` (WASD, R). 트리 `assets/ai/guard.bt.ron`: `nodes`는 ID → `(kind: "MoveTo", params: (target: "patrol_point", speed: 70.0))`, `edges`는 `(from: "main.0", to: "chase.in")` — 복합 노드 자식 순서 = 출력 핀 번호, `variables` = 블랙보드 키(`Bool`·`Int`·`Float`·`Vec2`·`Entity`). 노드: `Root`, `Selector`, `Sequence`, 데코레이터 `IfSet`·`IfCompare`·`IfBool`(`abort: Never/Itself/LowerPriority/Both`)·`Cooldown`, 태스크 `Wait`·`MoveTo`·`Follow`·`ClearKey`·`SetBool` + 게임 `register_bt_action::<T>()`. 저장하면 다시 컴파일(블랙보드 유지). 엔티티: `BehaviorTree::new("ai/guard.bt.ron")`, 블랙보드는 `Blackboard` 컴포넌트 |
 | 그래프 조사 (MCP) | 그래프 뷰 열기 `devtools_graph {"path": "ai/guard.bt.ron", "entity": "Guard"}` → `render_screenshot {"ui": true}` (헤드리스 `--offscreen`), `bt_status {"entity": "Guard"}`(실행 경로·노드별 결과·블랙보드·최근 전이·컴파일 오류), `graph_check {"path": "ai/guard.bt.ron"}`, `graph_diff {"a": .., "b": ..}`, `graph_catalog {"domain": "behavior_tree"}` |
 | 그래프 검사·비교 (엔진 없이) | `cargo run -q -p engine_cli -- graph check assets` / `graph diff a.bt.ron b.bt.ron` / `graph show f` (`--json`). 카탈로그 `.engine/graphs.json`은 게임을 `--export-schema .engine/schema.json`으로 한 번 실행하면 생김 |
+| 3D 물리 + 소리 (M11) | `cargo run -p sandbox3d` (Space 공 던지기, F3 콜라이더, R, 끌기·휠 카메라). 엔진 기능 `physics3d`·`audio`. 강체: `(Collider3d::cuboid(1.0, 1.0, 1.0), RigidBody3d::dynamic())` (단위 m, 중력 -Y, 강체 없는 콜라이더 = 정적), 이벤트 `CollisionEvents3d.started`(`impact_speed` m/s). 소리: `AudioSource::looping("audio/hum.wav")` + 카메라에 `AudioListener`, 한 번 재생 `ResMut<Audio>` → `play("audio/shot.wav")`·`play_at(clip, pos, db)`, Luau `audio.play(clip)`. `.wav`·`.ogg` → UID `snd_`. 효과음은 `cargo xtask gen-sounds`로 합성 |
+| 3D 물리·소리 조사 (MCP) | `physics3d_contacts {"entity": "Box9"}`(종류·질량·잠듦·접촉), `physics3d_raycast {"x":0,"y":30,"z":0,"dx":0,"dy":-1,"dz":0}`, `physics3d_overlap`, `physics3d_debug {"colliders": true}` → `render_screenshot`, `physics3d_snapshot`/`physics3d_restore`. 소리는 듣는 대신 `audio_capture {"seconds": 1, "path": "x.wav"}` → 채널별 `rms`·`peak`, 0.1초 `envelope`, `silent` (헤드리스는 게임 시간 구동이라 결정적), `audio_status`(재생 중 소리·위치·거리), `audio_play {"clip": .., "x":..}`, `audio_volume {"muted": true}` |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
 | 창 없이 GPU로 그리기 (스크린숏) | `cargo run -p dodge -- --headless --offscreen --remote 0` → `render.screenshot` |
@@ -62,7 +64,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 5. 엔티티는 이름(`Slime`), 씬 키(`hero/pet`), ID(`3v0`) 중 아무것으로 가리킨다.
 6. 실패하면 `code`(예: `ENTITY_NOT_FOUND`)와 `hint`를 읽는다.
 7. 직접 붙을 때: TCP `127.0.0.1:<port>`에 한 줄에 JSON-RPC 2.0 메시지 하나.
-8. 화면 확인: `render_screenshot` → PNG 경로 (UI는 찍히지 않음, 헤드리스 `--offscreen`에서 `{"ui": true}`면 개발 도구·그래프 뷰까지). 위치 짚기: `debug_draw`. 사람에게 보여 주기: `devtools_select`.
+8. 소리 확인: `audio_capture` (채널별 RMS·최대·0.1초 크기 곡선, `path`를 주면 WAV). 화면 확인: `render_screenshot` → PNG 경로 (UI는 찍히지 않음, 헤드리스 `--offscreen`에서 `{"ui": true}`면 개발 도구·그래프 뷰까지). 위치 짚기: `debug_draw`. 사람에게 보여 주기: `devtools_select`.
 9. 입력: `input_key {"key": "Space"}`(한 프레임 누름), `{"mode": "Press"}`/`"Release"`로 누른 채 유지. 실제 키보드와 같은 경로라 게임은 구분하지 못한다. 둘 다 저널에 남는다 (명령 / `input` 줄).
 
 ## 실행 결과 읽기
@@ -105,6 +107,8 @@ crates/
   engine_net        멀티플레이 (M8): UDP + netcode 연결(`--serve`/`--connect`), renet 신뢰성 계층, MemoryNetwork(프로세스 안 가상망)·LinkConditioner(지연·버스트 손실, 시드 고정), Value 바이너리 코덱(비트 보존, 이름 사전), 복제(NetServer/NetClient 리소스, NetId, replicate::<T>(), ack 기반 변경분), 입력(set_input·take_inputs), 보간, 예측(predict::<I>(step) — 서버와 같은 이동 함수), net.* 명령
   engine_graph      도메인 그래프 공용 인프라 (M10): GraphDoc(RON 정규형, 노드 ID 맵 + 정렬된 엣지), Catalog(리플렉션 → 노드 종류·핀·매개변수, `.engine/graphs.json`), check(모르는 노드·핀, 값·변수 타입, 순환, 루트), diff(의미 단위), 레이아웃 사이드카 `*.layout.ron`, graph.* 명령
   engine_ai         비헤이비어 트리 (M10): BehaviorTree·Blackboard 컴포넌트, 그래프 → 실행 트리 컴파일(리플렉션은 로드 때 한 번), 메모리형 실행 + 데코레이터 abort, register_bt_action, 핫 리로드, bt.status
+  engine_physics_3d 3D 물리 (M11, rapier3d f32·enhanced-determinism): Collider3d·RigidBody3d·Velocity3d·PhysicsMaterial3d, 고정 틱 동기화(밖에서 바꾼 Transform·Velocity3d 반영), CollisionEvents3d(impact_speed), PhysicsWorld3d(raycast·overlap_sphere·touching), physics3d.* 명령, 되감기
+  engine_audio      오디오 (M11, kira): AudioSource·AudioListener·Audio(한 번 재생), 공간 음향(UE식 진폭 직선 감쇠, 리스너 기준 상대 좌표), 출력 = 장치(cpal, 창) / 게임 시간 구동(헤드리스), 녹음 탭 10초 + audio.capture, audio.* 명령, Luau audio.play
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite, Camera2d, Color, ClearColor, DebugDraw, 3D(Camera3d·Mesh3d·Material3d·광원·MeshData), debug.draw·render.screenshot·render.graph 명령 (wgpu 없음)
   engine_ui         egui 통합 (컨텍스트·창 입력·결과 전달, wgpu 없음)
@@ -127,6 +131,7 @@ examples/ecs_bench  ECS 성능 측정
 examples/dodge      M3 데모 게임 (스프라이트·입력·계층·개발 도구, 일부러 심은 버그: 보이지 않는 Ghost)
 examples/physics_sandbox M7 물리 샌드박스 (10단 쌓기, 피라미드, 공, 경사면, 움직이는 발판, `--bodies N` 성능 측정)
 examples/guard      M10 경비병 (비헤이비어 트리: 순찰 → 추격 → 조사, 감지 시스템, 게임 태스크 NextWaypoint·LookAround·Catch)
+examples/sandbox3d  M11 3D 물리 + 소리 (10단 탑, 경사면 공, 발전기 반복음, Space 던지기, 충돌음)
 examples/viewer3d   M9 3D 뷰어 (PBR 구 격자, 그림자, 점광원, 궤도 카메라)
 examples/swarm      M6 첫 게임 (Rust + Luau, wait() 웨이브, chaser.luau → Rust 승격, 일부러 남긴 버그: 이중 처치)
 assets/             텍스트 에셋 (씬, 이미지). 스키마는 게임마다 다르므로 씬은 그 게임의 스키마로 검사한다
@@ -137,7 +142,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). 다음은 M11: 3D 물리(rapier3d) + 오디오. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). M11 완료 (3D 물리 `engine_physics_3d`(rapier3d) + 오디오 `engine_audio`(kira) + `examples/sandbox3d`, swarm 사격·처치음; 결과 `docs/plans/physics3d-audio.md` §6). 다음은 M12: 잡 시스템. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

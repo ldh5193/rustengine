@@ -558,6 +558,9 @@ impl Renderer {
                     plan.clears(index, "main").then_some(clear),
                     stamp(index, false),
                 ),
+                "debug3d" => self
+                    .three
+                    .draw_lines(encoder, &self.main.view, stamp(index, false)),
                 "main2d" => self.draw_main(
                     encoder,
                     plan.clears(index, "main").then_some(clear),
@@ -592,6 +595,15 @@ impl Renderer {
                 .reads(&["hdr"])
                 .writes(&["main"])
                 .draws(1),
+            Pass::new("debug3d")
+                .reads(&["main", "depth"])
+                .writes(&["main"])
+                .draws(if objects > 0 {
+                    self.three.line_vertices / 2
+                } else {
+                    0
+                })
+                .optional(),
             Pass::new("main2d").writes(&["main"]).draws(draws_2d),
             Pass::new("screenshot")
                 .reads(&["main"])

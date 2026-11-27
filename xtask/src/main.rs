@@ -5,6 +5,7 @@
 //! cargo xtask policy   정책 검사만
 //! cargo xtask smoke    헤드리스 스모크 테스트만
 //! cargo xtask budget   경량성 예산 (릴리스 크기·의존성 수) + 프레임 비용 측정
+//! cargo xtask gen-sounds  예제 효과음(assets/audio/*.wav)을 합성 (M11)
 //! ```
 //! 코딩 표준(`docs/CODING_STANDARD.md`)의 규칙 중 rustfmt·clippy가 못 잡는 것을 여기서 강제한다.
 
@@ -17,6 +18,7 @@
 mod budget;
 mod graph_smoke;
 mod m10_smoke;
+mod m11_smoke;
 mod m3_smoke;
 mod m4_smoke;
 mod m5_smoke;
@@ -26,6 +28,7 @@ mod m8_smoke;
 mod m9_smoke;
 mod mcp_smoke;
 mod policy;
+mod sounds;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,7 +53,11 @@ fn main() -> Result<()> {
         "smoke-m10" => step("smoke-m10", || {
             m10_smoke::run(&root, &root.join("target").join("smoke"))
         }),
+        "smoke-m11" => step("smoke-m11", || {
+            m11_smoke::run(&root, &root.join("target").join("smoke"))
+        }),
         "budget" => step("budget", || budget::check(&root)),
+        "gen-sounds" => step("gen-sounds", || sounds::run(&root)),
         _ => {
             eprintln!("사용법: cargo xtask <check|policy|smoke|budget>");
             bail!("알 수 없는 명령: `{task}`")
@@ -190,7 +197,8 @@ fn smoke(root: &Path) -> Result<()> {
     m7_smoke::run(root, &out)?;
     m8_smoke::run(root, &out)?;
     m9_smoke::run(root, &out)?;
-    m10_smoke::run(root, &out)
+    m10_smoke::run(root, &out)?;
+    m11_smoke::run(root, &out)
 }
 
 /// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.

@@ -62,7 +62,7 @@ pub struct MetaFile {
 }
 
 impl MetaFile {
-    /// 소스 확장자에 맞는 새 메타 (새 UID): `.luau` → 스크립트(`scr_`), `.gltf`/`.glb` → 3D 모델(`mdl_`), `.bt.ron` → 그래프(`gph_`), 나머지 → 이미지(`img_`).
+    /// 소스 확장자에 맞는 새 메타 (새 UID): `.luau` → 스크립트(`scr_`), `.gltf`/`.glb` → 3D 모델(`mdl_`), `.bt.ron` → 그래프(`gph_`), `.wav`/`.ogg` → 소리(`snd_`), 나머지 → 이미지(`img_`).
     #[must_use]
     pub fn new_for(path: &str) -> Self {
         let extension = std::path::Path::new(path)
@@ -77,6 +77,14 @@ impl MetaFile {
                 format: META_FORMAT,
                 uid: new_uid("gph", path),
                 importer: "graph".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
+        if extension == "wav" || extension == "ogg" {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("snd", path),
+                importer: "audio".to_owned(),
                 settings: ImageSettings::default(),
             };
         }
@@ -223,5 +231,9 @@ mod tests {
             "스크립트 메타에는 이미지 설정이 없다"
         );
         assert_eq!(MetaFile::parse(&script.to_text()).unwrap(), script);
+
+        let sound = MetaFile::new_for("audio/hit.wav");
+        assert!(sound.uid.starts_with("snd_"), "{}", sound.uid);
+        assert_eq!(sound.importer, "audio");
     }
 }

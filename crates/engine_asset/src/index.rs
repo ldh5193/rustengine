@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::meta::{ImageSettings, MetaFile};
 
 /// `.meta`가 필요한(임포터가 있는) 소스 확장자.
-const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb"];
+const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb", "wav", "ogg"];
 
 /// 도메인 그래프 파일 이름 끝 (M10, `engine_graph`). 임포터 `graph`, UID 접두사 `gph_`.
 pub const GRAPH_SUFFIXES: &[&str] = &[".bt.ron"];

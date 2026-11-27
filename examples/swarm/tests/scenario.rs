@@ -238,3 +238,28 @@ fn planted_bug_two_shots_same_tick_double_kill() {
         "버그: 한 적이 두 번 처치됨"
     );
 }
+
+/// M11: 쏘면 사격음이 난다 (M6 부족한 점 #11). 소리는 녹음 탭으로 듣는다.
+#[test]
+fn firing_makes_a_shot_sound() {
+    let mut app = game();
+    app.step(10);
+    let quiet = app
+        .command("audio.capture", json!({ "seconds": 0.1 }))
+        .unwrap();
+    assert_eq!(quiet["silent"], true, "쏘기 전에는 조용: {quiet}");
+    app.hold(KeyCode::ArrowRight);
+    app.step(3);
+    let status = app.command("audio.status", json!({})).unwrap();
+    let shots = status["voices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["clip"] == swarm::SHOT_SOUND)
+        .count();
+    assert!(shots >= 1, "{status}");
+    let heard = app
+        .command("audio.capture", json!({ "seconds": 0.1 }))
+        .unwrap();
+    assert_eq!(heard["silent"], false, "{heard}");
+}

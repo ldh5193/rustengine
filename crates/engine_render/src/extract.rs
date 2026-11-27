@@ -105,6 +105,8 @@ pub(crate) struct Frame3d {
     /// (카메라 기준 위치, 색 × cd, 범위)
     pub points: Vec<(Vec3, Vec3, f32)>,
     pub ambient: Vec3,
+    /// 3D 디버그 선 (카메라 기준 시작, 끝, 색)
+    pub lines: Vec<(Vec3, Vec3, [f32; 4])>,
 }
 
 /// 한 프레임의 렌더 데이터. 프레임마다 내용만 바꾸고 할당은 재사용한다.
@@ -246,6 +248,7 @@ fn fill_3d(
     three.objects.clear();
     three.suns.clear();
     three.points.clear();
+    three.lines.clear();
     let Some((camera, eye)) = world
         .query::<(&Camera3d, &GlobalTransform)>()
         .max_by_key(|(c, _)| c.order)
@@ -317,6 +320,13 @@ fn fill_3d(
         .query::<&AmbientLight>()
         .next()
         .map_or(Vec3::ZERO, |a| color(a.color) * a.brightness);
+    if let Some(debug) = world.resource::<DebugDraw>() {
+        debug.for_each_segment_3d(|from, to, c| {
+            three
+                .lines
+                .push((relative3(from, origin), relative3(to, origin), c.to_array()));
+        });
+    }
 }
 
 #[cfg(test)]

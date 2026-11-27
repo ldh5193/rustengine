@@ -304,11 +304,17 @@ pub fn move_ship(world: &mut World, ship: Entity, input: &SwarmInput, dt: f32) {
     }
 }
 
+/// 사격음 (M11, M6 부족한 점 #11).
+pub const SHOT_SOUND: &str = "audio/shot.wav";
+/// 처치음.
+pub const KILL_SOUND: &str = "audio/kill.wav";
+
 /// 방향키로 그 방향에 쌍발 사격.
 fn fire(
     time: Res<Time>,
     commands: &mut Commands,
     mut ships: Query<(&mut Player, &SwarmInput, &Transform)>,
+    mut audio: ResMut<Audio>,
 ) {
     for (player, input, transform) in &mut ships {
         let aim = input.aim;
@@ -317,6 +323,10 @@ fn fire(
             continue;
         }
         player.cooldown = FIRE_INTERVAL;
+        audio.play_with(PlayRequest {
+            volume_db: -10.0,
+            ..PlayRequest::new(SHOT_SOUND)
+        });
         let side = Vec2::new(-aim.y, aim.x) * MUZZLE;
         for offset in [side, -side] {
             let at = transform.translation.truncate() + offset.as_dvec2();
@@ -364,6 +374,7 @@ fn hits(
     mut players: Query<&mut Player>,
     shots: Query<&Bullet>,
     mut enemies: Query<&mut Enemy>,
+    mut audio: ResMut<Audio>,
 ) {
     let mut spent: Vec<Entity> = Vec::new();
     for hit in &events.started {
@@ -392,6 +403,10 @@ fn hits(
             player.score += enemy.value;
             player.kills += 1;
             info!(enemy = %target, score = player.score, "적 처치");
+            audio.play_with(PlayRequest {
+                volume_db: -4.0,
+                ..PlayRequest::new(KILL_SOUND)
+            });
             commands.despawn(target);
         }
     }

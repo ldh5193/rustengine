@@ -25,6 +25,8 @@ engine_input = { path = "crates/engine_input" }
 engine_ecs = { path = "crates/engine_ecs" }
 engine_macros = { path = "crates/engine_macros" }
 engine_physics_2d = { path = "crates/engine_physics_2d" }
+engine_physics_3d = { path = "crates/engine_physics_3d" }
+engine_audio = { path = "crates/engine_audio" }
 engine_platform = { path = "crates/engine_platform" }
 engine_reflect = { path = "crates/engine_reflect" }
 engine_remote = { path = "crates/engine_remote" }
@@ -45,6 +47,10 @@ renetcode = { version = "2", default-features = false }
 # glTF 2.0 읽기 (M9 G2). `import`(image·base64 크레이트) 기능은 끄고 버퍼·PNG는 직접 읽는다.
 gltf = { version = "1", default-features = false, features = ["utils", "names", "KHR_materials_unlit", "KHR_materials_emissive_strength"] }
 engine_net = { path = "crates/engine_net" }
+# 3D 물리 (M11, docs/plans/physics3d.md). f32, 플랫폼 간 결정성(`enhanced-determinism`: libm 수학, SIMD 끔).
+rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
+# 오디오 (M11): 믹서·공간 음향. 장치 출력은 `cpal` 기능일 때만, 디코더는 WAV·Ogg Vorbis만.
+kira = { version = "0.12", default-features = false, features = ["wav", "pcm", "ogg", "vorbis"] }
 
 anyhow = "1"
 glam = "0.34"

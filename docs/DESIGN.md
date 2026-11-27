@@ -455,7 +455,7 @@ port.difftest  : 같은 RON 월드 스냅샷에서 Luau 버전과 Rust 버전을
 | 프레임 delta | f32 | |
 | 고정 틱 누적기 | 정수 나노초 | 오차 누적 없음 |
 | 네트워크 시간 | 정수 틱 번호 | |
-| 물리 | **2D는 f64** (위치와 같아 변환 없음, M7). 3D는 `rapier3d` f32 기본, 큰 월드는 f64 빌드 또는 물리 원점 이동 | 3D는 M11에서 결정 |
+| 물리 | **2D는 f64** (위치와 같아 변환 없음, M7). **3D는 `rapier3d` f32** + `enhanced-determinism` (M11), 경계에서 f64 ↔ f32. 큰 월드는 물리 원점 이동(남은 일) | 결정 (M11) |
 | RON 저장 | f64를 왕복 손실 없이 기록 | |
 
 ### 4.14 씬 계층 — ECS 관계 방식 (2026-11-23 확정)
@@ -715,7 +715,7 @@ rustengine/
 | M8 ✅ 멀티플레이 | (조사 `docs/notes/net-research.md`, 계획 `docs/plans/multiplayer.md`) `engine_net`: 복제, NetId, net_event, 클라이언트 예측(M7 되감기 사용), 데디케이티드 서버, `net.*` 명령, 지연·손실 시뮬레이션 | M6 게임을 2인 플레이로. 서버 + 클라이언트 2개를 헤드리스로 띄운 자동 테스트 통과 |
 | M9 ✅ 3D 렌더러 | (계획 `docs/plans/renderer3d.md`) G0 3D 기반·렌더 그래프 → G1 PBR·HDR → G2 glTF → G3 그림자·viewer3d | glTF + 도형 장면을 PBR·그림자로, AI가 스크린숏·`render_graph`로 확인 |
 | M10 ✅ 도메인 그래프 | (계획 `docs/plans/graphs.md`) G0 `engine_graph`(RON·카탈로그·check·diff·레이아웃) → G1 비헤이비어 트리 `engine_ai` → G2 `examples/guard` → G3 egui-snarl 뷰(F4)·AI 스모크 | RON 그래프 diff·`graph check` 동작 (`rengine graph`, `graph.*`), AI가 `bt_status`·UI 스크린숏으로 확인 |
-| M11 | 3D 물리(`rapier3d`, M7과 같은 컴포넌트), 오디오 | |
+| M11 ✅ 3D 물리 + 오디오 | (계획 `docs/plans/physics3d-audio.md`) P0 `engine_physics_3d`(rapier3d, M7과 같은 모양 `Collider3d`..) → P1 3D 디버그 선·`examples/sandbox3d` → A0 `engine_audio`(kira, 장치/게임 시간 구동, 녹음 탭) → A1 충돌음·swarm 소리·AI 스모크 | 10단 탑 안정·되감기 비트 동일, AI가 `audio_capture`로 소리 방향·충돌음을 숫자로 확인 |
 | M12 | 잡 시스템 (병렬 시스템 실행, 웹 단일 스레드 폴백) | 프로파일러로 개선 확인 |
 | M13 | 파이프라인 렌더 스레드 (옵션 플러그인) | 켜고 끈 상태의 측정 비교 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

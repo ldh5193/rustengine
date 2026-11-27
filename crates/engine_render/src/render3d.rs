@@ -20,6 +20,8 @@ pub(crate) const SHADOW_SIZE: u32 = 2048;
 const OBJECT_STRIDE: u64 = 256;
 /// 정점: 위치 3 + 법선 3 + UV 2.
 const VERTEX_FLOATS: usize = 8;
+/// 3D 디버그 선 꼭짓점: 위치 3 + 색 4.
+const LINE3_FLOATS: usize = 7;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -78,6 +80,13 @@ pub(crate) struct Renderer3d {
     meshes: HashMap<MeshKey, GpuMesh>,
     pub draws: Vec<Draw>,
     pub shadows: bool,
+    /// 3D 디버그 선 (톤매핑 뒤 메인 텍스처에, 깊이 테스트)
+    line_pipeline: wgpu::RenderPipeline,
+    line_camera: wgpu::Buffer,
+    line_group: wgpu::BindGroup,
+    line_buffer: wgpu::Buffer,
+    line_data: Vec<f32>,
+    pub line_vertices: u32,
 }
 
 fn uniform_entry(
@@ -234,6 +243,8 @@ impl Renderer3d {
         });
         let objects = uniform_buffer(device, "3d objects", OBJECT_STRIDE * 64);
         let object_group = object_group(device, &object_layout, &objects);
+        let (line_pipeline, line_camera, line_group, line_buffer) =
+            line_resources(device, &shadow_layout);
 
         Self {
             pipeline: pbr_pipeline(
@@ -262,6 +273,12 @@ impl Renderer3d {
             meshes: HashMap::new(),
             draws: Vec::new(),
             shadows: false,
+            line_pipeline,
+            line_camera,
+            line_group,
+            line_buffer,
+            line_data: Vec::new(),
+            line_vertices: 0,
         }
     }
 
@@ -383,9 +400,11 @@ impl Renderer3d {
     ) -> u32 {
         self.draws.clear();
         self.object_data.clear();
+        self.line_vertices = 0;
         if !frame.active {
             return 0;
         }
+        self.prepare_lines(device, queue, frame, uniform);
         self.ensure_targets(device, width, height);
         for object in &frame.objects {
             let gltf = match &object.mesh {
@@ -420,6 +439,80 @@ impl Renderer3d {
         );
         self.shadows = uniform.shadow_params[0] > 0.5;
         u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
+    }
+
+    /// 3D 디버그 선을 올린다 (카메라 기준 좌표).
+    fn prepare_lines(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame3d,
+        uniform: &FrameUniform,
+    ) {
+        self.line_data.clear();
+        for (from, to, color) in &frame.lines {
+            for point in [from, to] {
+                self.line_data
+                    .extend_from_slice(&[point.x, point.y, point.z]);
+                self.line_data.extend_from_slice(color);
+            }
+        }
+        self.line_vertices = u32::try_from(self.line_data.len() / LINE3_FLOATS).unwrap_or(0);
+        if self.line_vertices == 0 {
+            return;
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&self.line_data);
+        if self.line_buffer.size() < bytes.len() as u64 {
+            self.line_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("debug3d lines"),
+                size: (bytes.len() as u64).next_power_of_two(),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        queue.write_buffer(&self.line_buffer, 0, bytes);
+        queue.write_buffer(&self.line_camera, 0, bytemuck::bytes_of(&uniform.view_proj));
+    }
+
+    /// 3D 디버그 선 → 메인 텍스처 (톤매핑 결과 위, 불투명 패스의 깊이로 가려짐).
+    pub(crate) fn draw_lines(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        main: &wgpu::TextureView,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let Some((_, depth, ..)) = &self.hdr else {
+            return;
+        };
+        if self.line_vertices == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("debug3d pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: main,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: timestamps,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.line_pipeline);
+        pass.set_bind_group(0, &self.line_group, &[]);
+        pass.set_vertex_buffer(0, self.line_buffer.slice(..));
+        pass.draw(0..self.line_vertices, 0..1);
     }
 
     fn offset(index: usize) -> u32 {
@@ -484,7 +577,12 @@ impl Renderer3d {
                 view: depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0), // reverse-Z: 0 = 무한히 먼 곳
-                    store: wgpu::StoreOp::Discard,
+                    // 3D 디버그 선이 있으면 깊이를 남겨 가림에 쓴다
+                    store: if self.line_vertices > 0 {
+                        wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
+                    },
                 }),
                 stencil_ops: None,
             }),
@@ -660,6 +758,85 @@ fn pbr_pipeline(device: &wgpu::Device, layouts: &[&wgpu::BindGroupLayout]) -> wg
                 blend: None,
                 write_mask: wgpu::ColorWrites::ALL,
             })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// 3D 디버그 선 자원: (파이프라인, 카메라 버퍼, 바인드 그룹, 꼭짓점 버퍼).
+fn line_resources(
+    device: &wgpu::Device,
+    camera_layout: &wgpu::BindGroupLayout,
+) -> (
+    wgpu::RenderPipeline,
+    wgpu::Buffer,
+    wgpu::BindGroup,
+    wgpu::Buffer,
+) {
+    let camera = uniform_buffer(device, "debug3d camera", 64);
+    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("debug3d camera"),
+        layout: camera_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: camera.as_entire_binding(),
+        }],
+    });
+    let vertices = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("debug3d lines"),
+        size: 1024,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    (
+        line3_pipeline(device, camera_layout),
+        camera,
+        group,
+        vertices,
+    )
+}
+
+/// 3D 디버그 선: 메인 텍스처(sRGB, 알파 섞기)에, 깊이는 읽기만 (reverse-Z라 `GreaterEqual`).
+fn line3_pipeline(device: &wgpu::Device, camera: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+    let shader = module(device, "debug3d", shaders::LINES3D);
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("debug3d"),
+        bind_group_layouts: &[Some(camera)],
+        immediate_size: 0,
+    });
+    let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
+    let targets = crate::renderer::alpha_target();
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("debug3d"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: (LINE3_FLOATS * 4) as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attributes,
+            })],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::LineList,
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &targets,
         }),
         multiview_mask: None,
         cache: None,

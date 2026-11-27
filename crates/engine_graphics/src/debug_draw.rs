@@ -6,8 +6,10 @@
 //! }
 //! ```
 //! 같은 도형을 AI가 `debug.draw` 명령으로 그릴 수 있다 (`duration_secs`로 몇 초 유지).
+//!
+//! 3D 선(`line3`·`box3`·`sphere3`)은 3D 카메라로 보며 물체에 가려진다 (M11, 3D 물리 콜라이더 표시).
 
-use glam::DVec2;
+use glam::{DVec2, DVec3, Quat, Vec3};
 
 use crate::Color;
 
@@ -34,6 +36,13 @@ pub enum DebugShape {
         center: DVec2,
         /// 반지름
         radius: f64,
+    },
+    /// 3D 선분 (3D 카메라로 그린다, 깊이 테스트).
+    Line3 {
+        /// 시작
+        from: DVec3,
+        /// 끝
+        to: DVec3,
     },
 }
 
@@ -75,6 +84,67 @@ impl DebugDraw {
         self.shape_for(DebugShape::Circle { center, radius }, color, 0.0);
     }
 
+    /// 3D 선분 (이번 프레임만).
+    pub fn line3(&mut self, from: DVec3, to: DVec3, color: Color) {
+        self.shape_for(DebugShape::Line3 { from, to }, color, 0.0);
+    }
+
+    /// 3D 상자 테두리 (모서리 12개, 이번 프레임만). `half`는 반 크기.
+    pub fn box3(&mut self, center: DVec3, rotation: Quat, half: Vec3, color: Color) {
+        let corner = |i: u8| {
+            let sign = |bit: u8| if i & bit == 0 { -1.0 } else { 1.0 };
+            let local = Vec3::new(half.x * sign(1), half.y * sign(2), half.z * sign(4));
+            center + (rotation * local).as_dvec3()
+        };
+        for (a, b) in [
+            (0, 1),
+            (2, 3),
+            (4, 5),
+            (6, 7), // x
+            (0, 2),
+            (1, 3),
+            (4, 6),
+            (5, 7), // y
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7), // z
+        ] {
+            self.line3(corner(a), corner(b), color);
+        }
+    }
+
+    /// 3D 원 (선분 24개). `axis`에 수직인 평면 위.
+    pub fn circle3(&mut self, center: DVec3, axis: Vec3, radius: f32, color: Color) {
+        const SEGMENTS: u8 = 24;
+        let axis = axis.normalize_or(Vec3::Y);
+        let u = axis.any_orthonormal_vector();
+        let v = axis.cross(u);
+        let point = |i: u8| {
+            let a = std::f32::consts::TAU * f32::from(i) / f32::from(SEGMENTS);
+            center + ((u * a.cos() + v * a.sin()) * radius).as_dvec3()
+        };
+        for i in 0..SEGMENTS {
+            self.line3(point(i), point(i + 1), color);
+        }
+    }
+
+    /// 3D 구 (서로 수직인 원 3개, 이번 프레임만).
+    pub fn sphere3(&mut self, center: DVec3, radius: f32, color: Color) {
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            self.circle3(center, axis, radius, color);
+        }
+    }
+
+    /// 3D 선분 목록: `out(from, to, color)`.
+    pub fn for_each_segment_3d(&self, mut out: impl FnMut(DVec3, DVec3, Color)) {
+        for entry in &self.entries {
+            if let DebugShape::Line3 { from, to } = entry.shape {
+                out(from, to, entry.color);
+            }
+        }
+    }
+
     /// 모두 지운다.
     pub fn clear(&mut self) {
         self.entries.clear();
@@ -92,7 +162,7 @@ impl DebugDraw {
         self.entries.is_empty()
     }
 
-    /// 선분 목록으로 펼친다: `out(from, to, color)`.
+    /// 2D 선분 목록으로 펼친다: `out(from, to, color)` (3D 선은 [`Self::for_each_segment_3d`]).
     pub fn for_each_segment(&self, mut out: impl FnMut(DVec2, DVec2, Color)) {
         for entry in &self.entries {
             match entry.shape {
@@ -119,6 +189,7 @@ impl DebugDraw {
                         out(point(i), point(i + 1), entry.color);
                     }
                 }
+                DebugShape::Line3 { .. } => {}
             }
         }
     }

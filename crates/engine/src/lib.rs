@@ -15,6 +15,8 @@
 pub use engine_ai as ai;
 pub use engine_app as app;
 pub use engine_asset as asset;
+#[cfg(feature = "audio")]
+pub use engine_audio as audio;
 pub use engine_command as command;
 #[cfg(feature = "devtools")]
 pub use engine_devtools as devtools;
@@ -28,6 +30,8 @@ pub use engine_live as live;
 pub use engine_net as net;
 #[cfg(feature = "physics")]
 pub use engine_physics_2d as physics;
+#[cfg(feature = "physics3d")]
+pub use engine_physics_3d as physics3d;
 pub use engine_reflect as reflect;
 #[cfg(feature = "remote")]
 pub use engine_remote as remote;
@@ -56,6 +60,8 @@ pub mod prelude {
     pub use engine_ai::{BbValue, BehaviorTree, Blackboard, BtAction, BtAppExt, BtContext, Status};
     pub use engine_app::{App, AppArgs, AppExit, Plugin, Rng, Stage, request_exit};
     pub use engine_asset::{AssetRef, AssetServer};
+    #[cfg(feature = "audio")]
+    pub use engine_audio::{Audio, AudioListener, AudioSettings, AudioSource, PlayRequest};
     pub use engine_command::{
         Access, Command, CommandAppExt, CommandContext, CommandError, Json, json,
     };
@@ -72,6 +78,11 @@ pub mod prelude {
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
     #[cfg(feature = "physics")]
     pub use engine_physics_2d::{Collider, Collision, CollisionEvents, PhysicsWorld, Shape};
+    #[cfg(feature = "physics3d")]
+    pub use engine_physics_3d::{
+        Collider3d, Collision3d, CollisionEvents3d, PhysicsMaterial3d, PhysicsWorld3d, RigidBody3d,
+        Shape3d, Velocity3d,
+    };
     pub use engine_reflect::Reflect;
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     #[cfg(feature = "script")]
@@ -173,8 +184,12 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_ai::AiPlugin);
         #[cfg(feature = "physics")]
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
+        #[cfg(feature = "physics3d")]
+        app.add_plugins(engine_physics_3d::Physics3dPlugin);
         #[cfg(feature = "script")]
         app.add_plugins(engine_script::ScriptPlugin);
+        #[cfg(feature = "audio")]
+        app.add_plugins(engine_audio::AudioPlugin);
         #[cfg(feature = "net")]
         app.add_plugins(engine_net::NetPlugin);
         app.add_plugins(engine_live::LivePlugin);
