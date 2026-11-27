@@ -48,6 +48,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 3D 물리·소리 조사 (MCP) | `physics3d_contacts {"entity": "Box9"}`(종류·질량·잠듦·접촉), `physics3d_raycast {"x":0,"y":30,"z":0,"dx":0,"dy":-1,"dz":0}`, `physics3d_overlap`, `physics3d_debug {"colliders": true}` → `render_screenshot`, `physics3d_snapshot`/`physics3d_restore`. 소리는 듣는 대신 `audio_capture {"seconds": 1, "path": "x.wav"}` → 채널별 `rms`·`peak`, 0.1초 `envelope`, `silent` (헤드리스는 게임 시간 구동이라 결정적), `audio_status`(재생 중 소리·위치·거리), `audio_play {"clip": .., "x":..}`, `audio_volume {"muted": true}` |
 | 잡 시스템 (M12) | `cargo run -p crowd --release` (T = 1 스레드 ↔ 코어 수). 같은 스테이지의 이웃 시스템 중 접근(컴포넌트·리소스 읽기/쓰기)이 겹치지 않는 것끼리 워커에서 동시에 돈다 — 매개변수 시스템만, 독점 `fn(&mut World)`은 혼자, `Commands`를 쓰면 배치가 거기서 끝남. 결과는 `--threads 1`과 비트 단위로 같다. 한 시스템 안 병렬: `q.par_for_each_mut(\|(pos, vel)\| ..)` / `par_for_each` (그 엔티티 값만 바꿀 것). `--threads N`(0 = 코어 수, 1 = 순차), 실행 중 `JobSettings` 리소스 |
 | 병렬 실행 조사 (MCP) | `stats_schedule {"stage": "Update"}` → 배치별 시스템·스레드·`split_reason`(예: "`Transform` (이쪽이 쓰고 저쪽이 읽음) — `steer`와 겹침"), `jobs_threads {"threads": 1}`(다음 프레임부터, 병렬 버그 의심 시), `profile_capture` 트레이스의 `tid` = 워커 트랙, `stats_systems`의 `thread`·`batch` |
+| 렌더 스레드 (M13) | `--render-thread` 또는 실행 중 `render_pipeline {"enabled": true}` (기본 끔). 켜면 게임이 N+1 프레임을 계산하는 동안 렌더 스레드가 N을 그린다 → 화면·스크린숏은 한 프레임 늦고, `stats_frame`의 `rendered_frame`(= 게임 프레임 - 1)·`render_thread_ms`, `render_graph`의 `rendered_frame`으로 어느 프레임인지 본다. `vsync_wait_ms`는 메인이 렌더 스레드를 기다린 시간. 캡처에는 `render` 트랙. 렌더 버그를 의심하면 먼저 끄고 재현 |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
 | 창 없이 GPU로 그리기 (스크린숏) | `cargo run -p dodge -- --headless --offscreen --remote 0` → `render.screenshot` |
@@ -55,7 +56,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
 | 로그 상세도 | `--log debug` 또는 환경 변수 `RUST_LOG=engine_app=trace` |
 
-엔진 공통 인자 (멀티플레이 `--serve PORT`, `--connect ADDR`): `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`, `--restore PATH`(라이브 스냅샷으로 시작).
+엔진 공통 인자 (멀티플레이 `--serve PORT`, `--connect ADDR`): `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`, `--restore PATH`(라이브 스냅샷으로 시작), `--threads N`(잡 시스템, 0 = 코어 수, 1 = 순차), `--render-thread`(M13).
 
 ## 실행 중인 게임 조작 (MCP / 원격 제어)
 
@@ -118,7 +119,7 @@ crates/
   engine_time       Time, 고정 틱, 일시정지·단계 진행·배속
   engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure, profile_scope!·Tracy
   engine_window     winit 창 + 이벤트 루프 러너, 입력 전달, 이벤트 훅
-  engine_render     wgpu: 렌더 그래프, 3D(그림자 → PBR HDR → ACES 톤매핑), 스프라이트 일괄 처리·디버그 선·egui·스크린숏·GPU 타임스탬프, --offscreen
+  engine_render     wgpu: 렌더 스레드(선택, pipeline: 한 프레임 앞서 가기·바뀐 에셋만 전달), 렌더 그래프, 3D(그림자 → PBR HDR → ACES 톤매핑), 스프라이트 일괄 처리·디버그 선·egui·스크린숏·GPU 타임스탬프, --offscreen
   engine_platform   OS 의존 코드 (파일 출력, 시계, 스레드, 할당 집계, 잡 워커 풀 `jobs`(rayon, worker-N))
   engine_reflect    Reflect 트레이트, Value 트리, RON 읽기·쓰기 (직접 구현)
   engine_macros     #[derive(Component, Reflect)]
@@ -145,7 +146,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). M11 완료 (3D 물리 `engine_physics_3d`(rapier3d) + 오디오 `engine_audio`(kira) + `examples/sandbox3d`, swarm 사격·처치음; 결과 `docs/plans/physics3d-audio.md` §6). M12 완료 (잡 시스템: 배치 병렬 스케줄, `par_for_each_mut`, `stats.schedule`·`jobs.threads`, 워커 트랙, `examples/crowd`; 결과 `docs/plans/jobs.md` §6). 다음은 M13: 파이프라인 렌더 스레드. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). M11 완료 (3D 물리 `engine_physics_3d`(rapier3d) + 오디오 `engine_audio`(kira) + `examples/sandbox3d`, swarm 사격·처치음; 결과 `docs/plans/physics3d-audio.md` §6). M12 완료 (잡 시스템: 배치 병렬 스케줄, `par_for_each_mut`, `stats.schedule`·`jobs.threads`, 워커 트랙, `examples/crowd`; 결과 `docs/plans/jobs.md` §6). M13 완료 (파이프라인 렌더 스레드 `engine_render::pipeline`, `render.pipeline`, `--render-thread`; 결과 `docs/plans/render-thread.md` §6). 설계 §8의 계획 마일스톤(M0~M13)을 모두 마쳤다. 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

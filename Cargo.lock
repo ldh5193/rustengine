@@ -631,6 +631,7 @@ dependencies = [
  "anyhow",
  "engine",
  "engine_test",
+ "png",
 ]
 
 [[package]]
@@ -1298,6 +1299,7 @@ dependencies = [
  "egui-wgpu",
  "engine_app",
  "engine_asset",
+ "engine_diag",
  "engine_ecs",
  "engine_graphics",
  "engine_platform",

@@ -13,6 +13,7 @@ engine_ui = { workspace = true, optional = true }
 engine_app.workspace = true
 engine_asset.workspace = true
 engine_ecs.workspace = true
+engine_diag.workspace = true
 engine_graphics.workspace = true
 engine_platform.workspace = true
 engine_time.workspace = true

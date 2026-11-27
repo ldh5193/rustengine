@@ -171,6 +171,10 @@ impl Plugin for DefaultPlugins {
             "엔진 시작"
         );
 
+        #[cfg(feature = "render")]
+        app.insert_resource(engine_render::RenderPipeline {
+            enabled: args.render_thread,
+        });
         app.insert_resource(args.clone())
             .insert_resource(Seed(args.seed))
             .insert_resource(Rng::new(args.seed))

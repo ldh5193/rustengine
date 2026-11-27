@@ -11,11 +11,15 @@
 //!                                  GPU 타임스탬프로 ①~③ 시간 → FrameStats.gpu_ns
 //! ```
 //!
+//! 렌더 스레드(M13, `RenderPipeline { enabled: true }`)가 켜지면 `render_frame`은 그리지 않고 프레임 데이터를
+//! 렌더 스레드로 넘긴다 (`pipeline` 모듈).
+//!
 //! 일괄 처리(batching): z 순서로 정렬한 뒤 같은 이미지가 이어지는 스프라이트를 그리기 호출 하나로 묶는다
 //! (UE의 "dynamic instancing"과 같은 발상).
 
 mod extract;
 mod graph;
+mod pipeline;
 mod render3d;
 mod renderer;
 mod shaders;
@@ -28,6 +32,7 @@ use std::path::PathBuf;
 use engine_app::{App, AppExit, FrameStats, Plugin, Stage, request_exit};
 use engine_asset::{Assets, Image};
 use engine_ecs::World;
+pub use engine_graphics::RenderPipeline;
 use engine_graphics::{RendererAvailable, ScreenshotRequest};
 use engine_window::{PrimaryWindow, WindowSize};
 
@@ -74,6 +79,9 @@ pub struct RenderInfo {
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
+        if !app.world().contains_resource::<RenderPipeline>() {
+            app.insert_resource(RenderPipeline::default());
+        }
         app.insert_resource(ExtractedFrame::default())
             .insert_resource(RendererAvailable)
             .insert_resource(self.target)
@@ -125,6 +133,17 @@ fn render_frame(world: &mut World) {
         .resource::<RenderTarget>()
         .copied()
         .unwrap_or(RenderTarget::Window);
+    let pipelined = world
+        .resource::<RenderPipeline>()
+        .is_some_and(|p| p.enabled);
+    if pipelined {
+        // 렌더러가 아직 없으면 메인 스레드에서 만든 뒤 렌더 스레드로 옮긴다 (창 핸들은 메인에 있다).
+        if world.contains_resource::<pipeline::RenderThread>() || init(world, target) {
+            pipeline::submit(world);
+        }
+        return;
+    }
+    pipeline::stop(world);
     if !init(world, target) {
         return;
     }
@@ -177,7 +196,7 @@ fn render_frame(world: &mut World) {
 }
 
 #[cfg(feature = "ui")]
-fn take_ui(world: &mut World) -> Option<renderer::UiInput> {
+pub(crate) fn take_ui(world: &mut World) -> Option<renderer::UiInput> {
     world.remove_resource::<engine_ui::UiFrame>()
 }
 
@@ -189,7 +208,7 @@ fn put_ui(world: &mut World, ui: Option<renderer::UiInput>) {
 }
 
 #[cfg(not(feature = "ui"))]
-fn take_ui(_world: &mut World) -> Option<renderer::UiInput> {
+pub(crate) fn take_ui(_world: &mut World) -> Option<renderer::UiInput> {
     None
 }
 

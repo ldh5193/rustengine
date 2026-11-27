@@ -19,6 +19,7 @@
 //! --offscreen           헤드리스에서도 GPU로 그린다 (창 없이 텍스처에, 스크린숏용)
 //! --size <WxH>          창·오프스크린 크기 (기본 1280x720)
 //! --threads <N>         병렬 시스템 실행 스레드 수 (기본 0 = 코어 수, 1 = 한 스레드에서 차례로)
+//! --render-thread       파이프라인 렌더 스레드를 켠다 (게임이 한 프레임 앞서 감, 기본 끔)
 //! ```
 //! 엔진이 모르는 인자는 [`AppArgs::rest`]에 남겨 게임이 직접 해석한다.
 
@@ -63,6 +64,8 @@ pub struct AppArgs {
     pub connect: Option<String>,
     /// 잡 시스템 스레드 수 (0 = 코어 수, 1 = 순차 실행 — 웹 폴백·디버깅).
     pub threads: usize,
+    /// 파이프라인 렌더 스레드로 시작 (M13).
+    pub render_thread: bool,
     /// 엔진이 해석하지 않은 나머지 인자.
     pub rest: Vec<String>,
 }
@@ -88,6 +91,7 @@ impl Default for AppArgs {
             offscreen: false,
             size: (1280, 720),
             threads: 0,
+            render_thread: false,
             rest: Vec::new(),
         }
     }
@@ -162,6 +166,7 @@ impl AppArgs {
                 "--journal-dir" => out.journal_dir = PathBuf::from(value("--journal-dir")?),
                 "--replay" => out.replay = Some(PathBuf::from(value("--replay")?)),
                 "--offscreen" => out.offscreen = true,
+                "--render-thread" => out.render_thread = true,
                 "--assets" => out.assets = PathBuf::from(value("--assets")?),
                 "--restore" => out.restore = Some(PathBuf::from(value("--restore")?)),
                 "--size" => out.size = parse_size(value("--size")?)?,

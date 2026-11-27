@@ -27,8 +27,8 @@ use engine_time::Time;
 pub use glam::Vec2;
 
 pub use commands::{
-    DebugDrawCommand, DebugDrawShape, PassReport, RenderGraph, RenderGraphReport, RenderScreenshot,
-    RendererAvailable, ScreenshotRequest,
+    DebugDrawCommand, DebugDrawShape, PassReport, RenderGraph, RenderGraphReport, RenderPipeline,
+    RenderPipelineCommand, RenderScreenshot, RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
 pub use gltf::{GltfImage, GltfMaterial, GltfModel, GltfNode, GltfPart, GltfScene, parse_gltf};
@@ -218,6 +218,7 @@ impl Plugin for GraphicsPlugin {
             .register_command::<DebugDrawCommand>()
             .register_command::<RenderGraph>()
             .register_command::<RenderScreenshot>()
+            .register_command::<RenderPipelineCommand>()
             .add_systems(Stage::Last, age_debug_shapes);
     }
 }

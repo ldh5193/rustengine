@@ -125,9 +125,61 @@ impl Command for RenderScreenshot {
             path: path.clone(),
             ui: self.ui.unwrap_or(false),
         });
-        ctx.world
-            .insert_resource(CommandBarrier { until_frame: frame });
-        Ok(json!({ "path": path.display().to_string(), "frame": frame }))
+        // 렌더 스레드가 켜져 있으면 파일은 다음 프레임의 동기화 때 써진다 → 한 프레임 더 기다린다.
+        let pipelined = ctx
+            .world
+            .resource::<RenderPipeline>()
+            .is_some_and(|p| p.enabled);
+        ctx.world.insert_resource(CommandBarrier {
+            until_frame: frame + u64::from(pipelined),
+        });
+        Ok(
+            json!({ "path": path.display().to_string(), "frame": frame, "render_thread": pipelined }),
+        )
+    }
+}
+
+/// 렌더 스레드(M13) 켜고 끄기 리소스. 바꾸면 다음 Render 스테이지부터 적용된다 (`--render-thread`, `render.pipeline`).
+///
+/// 켜면 게임이 N+1 프레임을 계산하는 동안 렌더 스레드가 N 프레임을 그린다. 화면·스크린숏은 한 프레임 늦고,
+/// 렌더 결과(`render.graph`, `stats.frame`)에는 그린 프레임 번호가 붙는다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RenderPipeline {
+    /// 렌더 스레드를 쓰는지.
+    pub enabled: bool,
+}
+
+/// 렌더 스레드를 켜거나 끈다 (UE `-norenderthread`를 실행 중에). 다음 프레임부터 적용, GPU 다시 초기화 없음.
+///
+/// 켜면 게임 로직과 렌더가 겹쳐 돌아 프레임 시간이 (합 → 큰 쪽)으로 준다. 화면은 한 프레임 늦는다.
+/// 인자 없이 부르면 지금 상태만 돌려준다.
+#[derive(Reflect, Default)]
+pub struct RenderPipelineCommand {
+    /// 켤지 (없으면 그대로)
+    enabled: Option<bool>,
+}
+
+impl Command for RenderPipelineCommand {
+    const NAME: &'static str = "render.pipeline";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        if !ctx.world.contains_resource::<RendererAvailable>() {
+            return Err(CommandError::new(codes::UNSUPPORTED, "렌더러가 없습니다")
+                .hint("창 모드로 실행하거나, 헤드리스라면 --offscreen을 주세요"));
+        }
+        let before = ctx
+            .world
+            .resource::<RenderPipeline>()
+            .is_some_and(|p| p.enabled);
+        let enabled = self.enabled.unwrap_or(before);
+        ctx.world.insert_resource(RenderPipeline { enabled });
+        Ok(json!({
+            "before": before,
+            "enabled": enabled,
+            "applies": "다음 Render 스테이지부터",
+            "note": "켜면 화면·스크린숏은 한 프레임 늦고, stats.frame의 rendered_frame이 그린 프레임 번호",
+        }))
     }
 }
 

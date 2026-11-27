@@ -161,6 +161,11 @@ impl<T> Assets<T> {
         self.items.insert(id, item);
     }
 
+    /// 모든 항목 (순서는 정해지지 않음).
+    pub fn iter(&self) -> impl Iterator<Item = (AssetId, &T)> + '_ {
+        self.items.iter().map(|(id, item)| (*id, item))
+    }
+
     /// 불러온 수.
     #[must_use]
     pub fn len(&self) -> usize {

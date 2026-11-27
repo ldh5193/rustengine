@@ -217,7 +217,7 @@ pub fn steer(time: Res<Time>, flow: Res<Flow>, mut q: Query<(&Transform, &mut Mo
         motion.0 = if speed > agent.max_speed {
             v * (agent.max_speed / speed)
         } else {
-            v * 0.995
+            v * (1.0 - 0.3 * dt)
         };
     });
 }
@@ -227,7 +227,10 @@ pub fn steer(time: Res<Time>, flow: Res<Flow>, mut q: Query<(&Transform, &mut Mo
     clippy::many_single_char_names,
     reason = "격자 이웃: 가운데·왼·오른·위·아래"
 )]
-pub fn diffuse_heat(mut heat: ResMut<HeatField>) {
+pub fn diffuse_heat(time: Res<Time>, mut heat: ResMut<HeatField>) {
+    if time.delta_secs() == 0.0 {
+        return; // 일시정지
+    }
     let heat = &mut *heat;
     let (w, h) = (heat.width, heat.height);
     for _ in 0..4 {
@@ -288,7 +291,14 @@ pub fn tint(heat: Res<HeatField>, mut q: Query<(&GlobalTransform, &Motion, &mut 
 }
 
 /// 지나간 자리에 열을 남긴다 (한 칸에 여럿이 쓰므로 순차).
-pub fn deposit_heat(mut heat: ResMut<HeatField>, q: Query<&Transform, With<Agent>>) {
+pub fn deposit_heat(
+    time: Res<Time>,
+    mut heat: ResMut<HeatField>,
+    q: Query<&Transform, With<Agent>>,
+) {
+    if time.delta_secs() == 0.0 {
+        return; // 일시정지
+    }
     for transform in &q {
         let p = Vec2::new(
             to_f32(transform.translation.x),

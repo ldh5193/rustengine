@@ -79,7 +79,13 @@ impl Command for StatsFrame {
             "allocations": stats.allocations,
             "gpu_ms": stats.gpu_ns.map(ms),
             "vsync_wait_ms": ms(stats.present_wait_ns),
-            "note": "cpu = 엔진이 일한 시간 (vsync 대기 제외), fps = 벽시계 기준",
+            "render_thread_ms": stats.render_thread_ns.map(ms),
+            "rendered_frame": stats.rendered_frame,
+            "note": if stats.render_thread_ns.is_some() {
+                "렌더 스레드 켬: cpu = 메인 스레드가 일한 시간 (렌더 스레드를 기다린 시간 vsync_wait_ms 제외), render_thread_ms = 렌더 스레드가 rendered_frame을 그린 시간"
+            } else {
+                "cpu = 엔진이 일한 시간 (vsync 대기 제외), fps = 벽시계 기준"
+            },
         }))
     }
 }

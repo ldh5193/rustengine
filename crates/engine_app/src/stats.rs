@@ -36,6 +36,13 @@ pub struct FrameStats {
     pub present_wait_ns: u64,
     /// GPU가 그리는 데 걸린 시간 (ns). 렌더러가 타임스탬프를 지원할 때만, 몇 프레임 늦게 도착한 값.
     pub gpu_ns: Option<u64>,
+    /// 렌더 스레드가 켜져 있을 때: 앞 프레임을 그리는 데 렌더 스레드가 쓴 시간 (ns, 화면 표시 대기 포함).
+    /// 이때 `present_wait_ns`는 메인 스레드가 렌더 스레드를 기다린 시간이다.
+    pub render_thread_ns: Option<u64>,
+    /// 렌더 스레드가 마지막으로 다 그린 게임 프레임 번호 (켜져 있으면 `frame - 1`쯤).
+    pub rendered_frame: Option<u64>,
+    /// 렌더 스레드 안에서 화면 표시(수직 동기화)를 기다린 시간 (ns).
+    pub render_present_wait_ns: u64,
     cpu_history: [u64; HISTORY],
     wall_history: [u64; HISTORY],
     len: usize,
@@ -52,6 +59,9 @@ impl Default for FrameStats {
             wall_ns: 0,
             allocations: None,
             gpu_ns: None,
+            render_thread_ns: None,
+            rendered_frame: None,
+            render_present_wait_ns: 0,
             present_wait_ns: 0,
             cpu_history: [0; HISTORY],
             wall_history: [0; HISTORY],
@@ -237,6 +247,9 @@ pub struct TraceEvent {
     pub thread: u32,
 }
 
+/// 렌더 스레드(M13) 구간의 트랙 번호 (`TraceEvent::thread`). 캡처에서 `render` 줄로 보인다.
+pub const RENDER_THREAD: u32 = 998;
+
 /// 진행 중인 프로파일 캡처 리소스. 넣으면 게임 루프가 다음 프레임부터 구간을 모은다.
 /// `profile.capture` 명령이 넣고, 다 모이면 파일로 쓰고 지운다.
 #[derive(Debug)]
@@ -265,6 +278,26 @@ impl ProfileCapture {
         }
     }
 
+    /// 게임 루프 밖(렌더 스레드 등)에서 잰 구간을 더한다.
+    pub fn push_span(
+        &mut self,
+        category: &'static str,
+        name: &'static str,
+        start: Instant,
+        end: Instant,
+        thread: u32,
+        frame: u64,
+    ) {
+        self.events.push(TraceEvent {
+            name,
+            category,
+            start_ns: nanos(start.saturating_duration_since(self.origin)),
+            duration_ns: nanos(end.saturating_duration_since(start)),
+            frame,
+            thread,
+        });
+    }
+
     /// 다 모였는지.
     #[must_use]
     pub fn is_done(&self) -> bool {
@@ -283,8 +316,16 @@ impl ProfileCapture {
             .events
             .iter()
             .map(|e| e.thread)
-            .filter(|&t| t > 0)
+            .filter(|&t| t > 0 && t != RENDER_THREAD)
             .collect();
+        if self.events.iter().any(|e| e.thread == RENDER_THREAD) {
+            let _ = write!(
+                out,
+                ",
+{{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":{},\"args\":{{\"name\":\"render\"}}}}",
+                RENDER_THREAD + 1
+            );
+        }
         workers.sort_unstable();
         workers.dedup();
         for worker in workers {

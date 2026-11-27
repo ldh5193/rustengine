@@ -173,7 +173,7 @@ App::new()
 |---|---|---|
 | 1 | **단일 스레드**: 모든 시스템을 순서대로 실행. 렌더 월드는 분리돼 있지만 같은 스레드 | M0~ |
 | 2 | **잡 시스템**: 접근 범위가 겹치지 않는 시스템을 워커 풀에서 병렬 실행, 렌더 커맨드 녹화 병렬화 | **M12 완료** (배치 병렬 + `par_for_each_mut`, 렌더 녹화 병렬은 M13과 함께) |
-| 3 | **파이프라인 렌더 스레드**: 게임이 N+1 프레임을 계산하는 동안 렌더가 N 프레임을 그림. `PipelinedRenderingPlugin`으로 켜고 끔 | 프로파일링으로 필요성 확인 후 |
+| 3 | **파이프라인 렌더 스레드**: 게임이 N+1 프레임을 계산하는 동안 렌더가 N 프레임을 그림. `PipelinedRenderingPlugin`으로 켜고 끔 | **M13 완료** (`RenderPipeline` 리소스·`--render-thread`·`render.pipeline`, 기본 끔) |
 
 - **렌더 월드 분리(Extract)는 처음부터 한다.** 비용이 작고, 3단계로 갈 때 렌더러 코드를 바꾸지 않게 해준다.
 - **렌더 스레드는 만들되 옵션으로.** 개발·디버깅 중에는 끄는 것을 기본으로 한다 — 켜면 "게임 프레임 N"과 "화면에 보이는 프레임 N-1"이 어긋나 디버깅이 어려워지기 때문. 출시 빌드에서 측정 후 켠다.
@@ -717,7 +717,7 @@ rustengine/
 | M10 ✅ 도메인 그래프 | (계획 `docs/plans/graphs.md`) G0 `engine_graph`(RON·카탈로그·check·diff·레이아웃) → G1 비헤이비어 트리 `engine_ai` → G2 `examples/guard` → G3 egui-snarl 뷰(F4)·AI 스모크 | RON 그래프 diff·`graph check` 동작 (`rengine graph`, `graph.*`), AI가 `bt_status`·UI 스크린숏으로 확인 |
 | M11 ✅ 3D 물리 + 오디오 | (계획 `docs/plans/physics3d-audio.md`) P0 `engine_physics_3d`(rapier3d, M7과 같은 모양 `Collider3d`..) → P1 3D 디버그 선·`examples/sandbox3d` → A0 `engine_audio`(kira, 장치/게임 시간 구동, 녹음 탭) → A1 충돌음·swarm 소리·AI 스모크 | 10단 탑 안정·되감기 비트 동일, AI가 `audio_capture`로 소리 방향·충돌음을 숫자로 확인 |
 | M12 ✅ 잡 시스템 | (계획 `docs/plans/jobs.md`) J0 `engine_platform::jobs`(rayon) → J1 배치 병렬 스케줄·`stats.schedule` → J2 `par_for_each_mut`·워커 트랙 → J3 `examples/crowd`·AI 스모크. `--threads 1` = 웹·디버깅 폴백 | 병렬 = 순차 비트 동일, AI가 `profile_capture`로 Update 3.6배(24코어) 확인 |
-| M13 | 파이프라인 렌더 스레드 (옵션 플러그인) | 켜고 끈 상태의 측정 비교 |
+| M13 ✅ 파이프라인 렌더 스레드 | (계획 `docs/plans/render-thread.md`) R0 렌더 스레드(한 프레임 앞서 가기, 프레임 두 벌, 바뀐 에셋만 전달, 실행 중 켜고 끄기) → R1 `render_thread_ms`·`rendered_frame`·캡처 `render` 트랙·AI 스모크 | AI가 crowd 오프스크린에서 켜고 끈 프레임 시간 비교 (8.33 → 5.31 ms), 스크린숏 픽셀 동일 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 
 > 위험 완화: subsecond의 Win11 + MSVC 동작 여부는 M0 직후 1일 스파이크로 확인 — **완료 (2026-11-24, 동작 확인)**, `docs/spikes/subsecond.md`.
