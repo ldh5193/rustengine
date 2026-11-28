@@ -1,0 +1,7 @@
+# 모든 텍스트 파일: BOM 없는 UTF-8, LF (cargo xtask policy가 UTF-8·BOM을 검사한다)
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true

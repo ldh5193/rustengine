@@ -11,6 +11,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 5. `std::fs`, `std::thread::spawn`, 플랫폼 `cfg`는 `engine_platform`에서만. `wgpu`는 `engine_render`에서만 (`cargo xtask policy`가 검사).
 6. 공개 항목에는 문서 주석. 새 기능에는 테스트.
 7. 브랜치는 `main` 기준 `feat/…`·`fix/…`·`docs/…`, 커밋 메시지는 Conventional Commits.
+8. 모든 텍스트 파일(코드·문서·씬·설정)은 **BOM 없는 UTF-8**, 줄 끝 LF (`.editorconfig`, `cargo xtask policy`가 검사). PowerShell 5.1의 `-Encoding utf8`은 BOM을 붙이므로 쓰지 않는다.
 
 ## 명령
 

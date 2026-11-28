@@ -5,6 +5,7 @@
 //! | `unsafe` 허용(`allow`·`expect`)은 `xtask/unsafe_allowlist.txt`의 크레이트만 | 코딩 표준 §5 |
 //! | `std::fs`, 스레드 직접 생성, 플랫폼 `cfg`는 `engine_platform`만 (proc-macro 크레이트 제외) | §10, 설계 §4.11 |
 //! | `wgpu` 의존성은 `engine_render`만 | 설계 §4.11 (RHI 경계) |
+//! | git이 추적하는 텍스트 파일은 모두 UTF-8 (BOM 없음) | 저장소 규칙 (한글 주석·문서가 깨지지 않게) |
 //!
 //! 문자열 하나를 찾는 대신 속성(`#[..]`, 여러 줄이어도)·`cfg!(..)`·`use std::{..}` 묶음을 통째로 꺼내 토큰으로 본다:
 //! `cfg(not(windows))`, `cfg_attr(unix, ..)`, `use std::{fs, ..}`, 여러 줄 `#![expect(\n unsafe_code, ..)]`도 잡는다.
@@ -65,6 +66,7 @@ pub fn check(root: &Path) -> Result<()> {
             }
         }
     }
+    violations.extend(encoding_violations(root)?);
 
     if violations.is_empty() {
         println!("    정책 위반 없음");
@@ -75,6 +77,55 @@ pub fn check(root: &Path) -> Result<()> {
         }
         bail!("정책 위반 {}건", violations.len())
     }
+}
+
+/// 바이너리로 보는 확장자 (`.gitattributes`의 binary와 같게).
+const BINARY_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "ogg", "wav", "glb", "bin", "ico", "ttf", "otf",
+];
+
+/// git이 추적하는 텍스트 파일 중 UTF-8이 아니거나 BOM이 있는 것.
+fn encoding_violations(root: &Path) -> Result<Vec<String>> {
+    let output = std::process::Command::new("git")
+        .args(["ls-files", "-z"])
+        .current_dir(root)
+        .output()
+        .context("git ls-files 실행 실패")?;
+    if !output.status.success() {
+        bail!(
+            "git ls-files 실패: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let mut violations = Vec::new();
+    for name in output.stdout.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let name = String::from_utf8_lossy(name).into_owned();
+        let binary = Path::new(&name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| BINARY_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+        if binary {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(root.join(&name)) else {
+            continue; // 지운 뒤 아직 커밋하지 않은 파일
+        };
+        if let Some(message) = encoding_problem(&bytes) {
+            violations.push(format!("{name}: {message}"));
+        }
+    }
+    Ok(violations)
+}
+
+/// 인코딩 문제 (없으면 `None`).
+fn encoding_problem(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return Some("UTF-8 BOM이 있습니다 (BOM 없는 UTF-8로 저장)");
+    }
+    if std::str::from_utf8(bytes).is_err() {
+        return Some("UTF-8이 아닙니다 (CP949 등) — UTF-8로 다시 저장");
+    }
+    None
 }
 
 /// 파일 하나에 어떤 규칙을 적용할지.
@@ -467,5 +518,13 @@ mod tests {
             "[dependencies]\nengine_render = { path = \"../engine_render\" }\n# wgpu는 여기 없음"
         ));
         assert!(!manifest_uses_wgpu("[features]\nwgpu-trace = []"));
+    }
+
+    #[test]
+    fn encoding_rejects_bom_and_cp949() {
+        assert_eq!(super::encoding_problem("한글 주석".as_bytes()), None);
+        assert!(super::encoding_problem(b"\xEF\xBB\xBFfn main() {}").is_some());
+        // "한글"을 CP949로 저장한 바이트
+        assert!(super::encoding_problem(&[0xC7, 0xD1, 0xB1, 0xDB]).is_some());
     }
 }
