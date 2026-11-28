@@ -241,3 +241,18 @@ fn commands_report_capture_and_mute() {
     let status = command(&mut app, "audio.status", json!({}));
     assert_eq!(status["voices"].as_array().unwrap().len(), 2);
 }
+
+/// 게임 시간 구동은 탭이 레이트를 배운 뒤에도 항상 48000 (결정적): 상태·캡처·WAV 머리가 같은 값.
+#[test]
+fn clock_output_reports_fixed_sample_rate() {
+    let mut app = app("rate");
+    step(&mut app, 30);
+    let engine = app.world().resource::<AudioEngine>().unwrap();
+    assert_eq!(engine.sample_rate(), CLOCK_SAMPLE_RATE);
+    assert_eq!(engine.ring.lock().unwrap().sample_rate, CLOCK_SAMPLE_RATE);
+    let status = command(&mut app, "audio.status", json!({}));
+    assert_eq!(status["sample_rate"], CLOCK_SAMPLE_RATE);
+    let capture = command(&mut app, "audio.capture", json!({ "seconds": 0.25 }));
+    assert_eq!(capture["sample_rate"], CLOCK_SAMPLE_RATE);
+    assert_eq!(capture["seconds"], 0.25);
+}

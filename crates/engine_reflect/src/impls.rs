@@ -38,16 +38,33 @@ macro_rules! reflect_int {
                 Value::Int(i128::from(*self))
             }
             fn from_value(value: &Value) -> Result<Self, ReflectError> {
-                match value {
-                    Value::Int(i) => $ty::try_from(*i).map_err(|_| ReflectError::OutOfRange {
-                        type_name: stringify!($ty),
-                        value: i.to_string(),
-                    }),
-                    other => Err(ReflectError::mismatch("정수", other)),
-                }
+                let int = match value {
+                    Value::Int(i) => *i,
+                    // 정수 값의 실수(`3.0`)도 받는다: Luau 수·타입 없는 JSON처럼 틀 없이 만든 값은 모두 실수다
+                    Value::F64(v) => integral(*v).ok_or_else(|| ReflectError::mismatch("정수", value))?,
+                    Value::F32(v) => integral(f64::from(*v))
+                        .ok_or_else(|| ReflectError::mismatch("정수", value))?,
+                    other => return Err(ReflectError::mismatch("정수", other)),
+                };
+                $ty::try_from(int).map_err(|_| ReflectError::OutOfRange {
+                    type_name: stringify!($ty),
+                    value: int.to_string(),
+                })
             }
         }
     )+};
+}
+
+/// 소수부가 없는 유한한 실수면 그 정수 (i64·u64 범위 밖은 `None` — 그 크기의 실수는 이미 정확하지 않다).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "소수부가 없고 범위 안임을 확인한 뒤 변환"
+)]
+fn integral(v: f64) -> Option<i128> {
+    // 2^64 = 18446744073709551616, -2^63
+    const MAX: f64 = 18_446_744_073_709_551_616.0;
+    const MIN: f64 = -9_223_372_036_854_775_808.0;
+    (v.is_finite() && v.fract() == 0.0 && (MIN..MAX).contains(&v)).then_some(v as i128)
 }
 
 reflect_int!(i8, i16, i32, i64, u8, u16, u32, u64);

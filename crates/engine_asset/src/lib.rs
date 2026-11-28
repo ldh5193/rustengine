@@ -93,12 +93,17 @@ impl Reflect for AssetRef {
     }
 
     fn to_value(&self) -> Value {
-        let mut fields = Vec::with_capacity(2);
-        if let Some(uid) = &self.uid {
-            fields.push(("uid".to_owned(), Value::String(uid.clone())));
-        }
-        fields.push(("path".to_owned(), Value::String(self.path.clone())));
-        Value::Struct(fields)
+        // `uid` 칸은 없어도 항상 둔다 (`None`): 기본값 틀(`fill_defaults`)이 씬의 `uid`를
+        // "모르는 필드"로 버리지 않게. 저장할 때는 기본값(`None`)과 같으면 `strip_defaults`가 뺀다.
+        // UID가 있으면 `Some(..)` 없이 문자열로 쓴다 (손으로 쓰는 형식 `(uid: "img_..", path: ..)`과 같게).
+        let uid = self
+            .uid
+            .as_ref()
+            .map_or(Value::Option(None), |uid| Value::String(uid.clone()));
+        Value::Struct(vec![
+            ("uid".to_owned(), uid),
+            ("path".to_owned(), Value::String(self.path.clone())),
+        ])
     }
 
     fn from_value(value: &Value) -> Result<Self, ReflectError> {
@@ -408,10 +413,20 @@ impl AssetServer {
         }
     }
 
-    /// 다시 불러온다 (핫 리로드, `asset.reload`).
+    /// 다시 불러온다 (핫 리로드, `asset.reload`). 이미지는 바로 다시 임포트하고, 그 밖의 에셋(스크립트·glTF·소리 등)은
+    /// 바뀐 목록에 넣어 그 에셋을 쓰는 기능이 [`AssetServer::take_changed`]로 가져가게 한다.
     pub fn reload(&mut self, id: AssetId, images: &mut Assets<Image>) {
-        self.states.remove(&id);
-        self.load(id, images);
+        match self.entry_for(id).map(|e| e.importer.as_str()) {
+            Some("image") | None => {
+                self.states.remove(&id);
+                self.load(id, images);
+            }
+            Some(_) => {
+                if !self.changed.contains(&id) {
+                    self.changed.push(id);
+                }
+            }
+        }
     }
 
     fn load(&mut self, id: AssetId, images: &mut Assets<Image>) {
@@ -507,10 +522,8 @@ impl AssetServer {
             self.rescan();
         }
         for id in changed {
-            match self.entry_for(id).map(|e| e.importer.as_str()) {
-                Some("image") => self.reload(id, images),
-                Some(_) if !self.changed.contains(&id) => self.changed.push(id),
-                _ => {}
+            if self.entry_for(id).is_some() {
+                self.reload(id, images);
             }
         }
     }

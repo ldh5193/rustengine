@@ -124,20 +124,47 @@ impl MetaFile {
     /// # Errors
     /// 문법 오류나 타입 불일치.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let value = ron::from_str(text).map_err(|e| e.to_string())?;
-        let defaults = Self {
-            format: META_FORMAT,
-            uid: String::new(),
-            importer: "image".to_owned(),
-            settings: ImageSettings::default(),
-        }
-        .to_value();
-        let merged = merge(defaults, value);
-        let meta = Self::from_value(&merged).map_err(|e: ReflectError| e.to_string())?;
+        let meta = Self::parse_with(
+            text,
+            Self {
+                format: META_FORMAT,
+                uid: String::new(),
+                importer: "image".to_owned(),
+                settings: ImageSettings::default(),
+            },
+        )?;
         if meta.uid.is_empty() {
             return Err("uid가 없습니다".to_owned());
         }
         Ok(meta)
+    }
+
+    /// `uid`가 빠진 `.meta`를 고쳐 읽는다 (중복 UID를 풀려고 한쪽 `uid`를 지운 경우).
+    /// 빠진 필드는 `path`(소스 경로) 확장자에 맞는 기본값으로 채우고, `uid`가 없으면 새로 만든다.
+    /// 돌려주는 `bool`은 새 UID를 만들었는지 (그렇다면 파일을 다시 써야 한다).
+    ///
+    /// # Errors
+    /// 문법 오류나 타입 불일치.
+    pub fn parse_or_new_uid(text: &str, path: &str) -> Result<(Self, bool), String> {
+        let fresh = Self::new_for(path);
+        let mut meta = Self::parse_with(
+            text,
+            Self {
+                uid: String::new(),
+                ..fresh.clone()
+            },
+        )?;
+        if meta.uid.is_empty() {
+            meta.uid = fresh.uid;
+            return Ok((meta, true));
+        }
+        Ok((meta, false))
+    }
+
+    fn parse_with(text: &str, defaults: Self) -> Result<Self, String> {
+        let value = ron::from_str(text).map_err(|e| e.to_string())?;
+        let merged = merge(defaults.to_value(), value);
+        Self::from_value(&merged).map_err(|e: ReflectError| e.to_string())
     }
 
     /// 파일로 쓸 텍스트 (필드마다 한 줄 — diff 친화).
@@ -231,6 +258,23 @@ mod tests {
             "스크립트 메타에는 이미지 설정이 없다"
         );
         assert_eq!(MetaFile::parse(&script.to_text()).unwrap(), script);
+
+        // uid만 지운 메타: 설정은 그대로, 새 uid
+        let (fixed, created) = MetaFile::parse_or_new_uid(
+            "(format: 1, settings: (srgb: false, filter: Linear))",
+            "images/a.png",
+        )
+        .unwrap();
+        assert!(created && fixed.uid.starts_with("img_"), "{}", fixed.uid);
+        assert_eq!(
+            (fixed.settings.srgb, fixed.settings.filter),
+            (false, Filter::Linear)
+        );
+        let (fixed, created) = MetaFile::parse_or_new_uid("(format: 1)", "scripts/a.luau").unwrap();
+        assert!(created && fixed.uid.starts_with("scr_") && fixed.importer == "script");
+        let (kept, created) =
+            MetaFile::parse_or_new_uid(&script.to_text(), "scripts/coin.luau").unwrap();
+        assert!(!created && kept == script);
 
         let sound = MetaFile::new_for("audio/hit.wav");
         assert!(sound.uid.starts_with("snd_"), "{}", sound.uid);

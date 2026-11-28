@@ -348,3 +348,125 @@ fn snapshot_restore_replays_bit_identically() {
     assert!(moved, "탑이 움직였어야 비교가 의미 있다");
     assert!(first == second, "복원 후 재진행이 비트 단위로 같아야 한다");
 }
+
+fn started(app: &App) -> Vec<(Entity, Entity)> {
+    app.world()
+        .resource::<CollisionEvents3d>()
+        .unwrap()
+        .started
+        .iter()
+        .map(|c| (c.a, c.b))
+        .collect()
+}
+
+/// 동적 부모는 자기 자식 콜라이더와 부딪히지 않는다 (접촉·이벤트 모두 없음).
+#[test]
+fn dynamic_parent_ignores_its_own_child_collider() {
+    let mut app = app();
+    let parent = app.world_mut().spawn((
+        Name::new("Parent"),
+        Transform::from_xyz(0.0, 5.0, 0.0),
+        Collider3d::cuboid(1.0, 1.0, 1.0),
+        RigidBody3d {
+            gravity_scale: 0.0,
+            ..RigidBody3d::dynamic()
+        },
+    ));
+    let child = app.world_mut().spawn((
+        Name::new("Child"),
+        Transform::from_xyz(0.3, 0.0, 0.0),
+        Collider3d::ball(0.5),
+    ));
+    app.world_mut().set_parent(child, parent).unwrap();
+    let mut events = Vec::new();
+    for _ in 0..60 {
+        app.update();
+        events.extend(started(&app));
+    }
+    let p = pos(&app, parent);
+    assert!(
+        (p - DVec3::new(0.0, 5.0, 0.0)).length() < 1e-4,
+        "자식에게 밀리지 않음: {p}"
+    );
+    assert!(
+        events.is_empty(),
+        "부모-자식 쌍은 이벤트도 없음: {events:?}"
+    );
+    let physics = app.world().resource::<PhysicsWorld3d>().unwrap();
+    assert_eq!(physics.touching(parent).count(), 0);
+}
+
+/// 자식 콜라이더(발판)의 부모를 순간 이동시켜도 위에 있던 상자가 튕겨 나가지 않는다.
+#[test]
+fn teleported_child_collider_does_not_launch_neighbours() {
+    let mut app = app();
+    ground(&mut app);
+    let holder = app
+        .world_mut()
+        .spawn((Name::new("Holder"), Transform::from_xyz(0.0, 0.0, 0.0)));
+    let platform = app.world_mut().spawn((
+        Name::new("Platform"),
+        Transform::from_xyz(0.0, 1.0, 0.0),
+        Collider3d::cuboid(2.0, 0.2, 2.0),
+    ));
+    app.world_mut().set_parent(platform, holder).unwrap();
+    let b = crate_box(&mut app, "Box", DVec3::new(0.0, 1.6, 0.0));
+    step(&mut app, 60);
+    assert!(
+        (pos(&app, b).y - 1.6).abs() < 0.05,
+        "발판 위: {}",
+        pos(&app, b)
+    );
+    app.world_mut()
+        .get_mut::<Transform>(holder)
+        .unwrap()
+        .translation
+        .y = 5.0; // 발판이 상자를 지나 위로 순간 이동
+    let mut fastest: f32 = 0.0;
+    for _ in 0..60 {
+        app.update();
+        let v = app.world().get::<Velocity3d>(b).unwrap().linear;
+        fastest = fastest.max(v.y).max(Vec3::new(v.x, 0.0, v.z).length()); // 위·옆 (떨어지는 속도는 정상)
+    }
+    assert!(fastest < 1.0, "튕겨 나감: {fastest} m/s");
+    assert!(
+        pos(&app, b).y < 1.0,
+        "받침이 사라져 바닥까지 떨어짐: {}",
+        pos(&app, b)
+    );
+}
+
+/// 키네마틱-정적, 키네마틱-키네마틱 쌍도 이벤트와 touching이 나온다 (2D와 같다). 밀어내지는 않는다.
+#[test]
+fn kinematic_pairs_report_contacts() {
+    let mut app = app();
+    let g = ground(&mut app);
+    let k1 = app.world_mut().spawn((
+        Name::new("K1"),
+        Transform::from_xyz(0.0, 0.4, 0.0),
+        Collider3d::cuboid(1.0, 1.0, 1.0),
+        RigidBody3d::kinematic(),
+    ));
+    let k2 = app.world_mut().spawn((
+        Name::new("K2"),
+        Transform::from_xyz(0.8, 0.4, 0.0),
+        Collider3d::cuboid(1.0, 1.0, 1.0),
+        RigidBody3d::kinematic(),
+    ));
+    let mut events = Vec::new();
+    for _ in 0..3 {
+        app.update();
+        events.extend(started(&app));
+    }
+    assert!(events.contains(&(g, k1)), "키네마틱-정적: {events:?}");
+    assert!(events.contains(&(k1, k2)), "키네마틱-키네마틱: {events:?}");
+    let physics = app.world().resource::<PhysicsWorld3d>().unwrap();
+    let touching: Vec<Entity> = physics.touching(k1).map(|(o, _)| o).collect();
+    assert!(
+        touching.contains(&g) && touching.contains(&k2),
+        "{touching:?}"
+    );
+    step(&mut app, 30);
+    assert!((pos(&app, k1) - DVec3::new(0.0, 0.4, 0.0)).length() < 1e-6);
+    assert!((pos(&app, k2) - DVec3::new(0.8, 0.4, 0.0)).length() < 1e-6);
+}

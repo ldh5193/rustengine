@@ -115,45 +115,62 @@ impl WindowRunner {
     }
 
     /// 입력 이벤트를 엔진 입력 큐로 (명령의 합성 입력과 같은 큐).
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "커서 좌표·휠 픽셀(f64)은 f32로 충분하다"
-    )]
-    fn forward_input(&mut self, event: &WindowEvent) {
-        let input = match event {
-            WindowEvent::KeyboardInput { event, .. } => {
-                let winit::keyboard::PhysicalKey::Code(code) = event.physical_key else {
-                    return;
-                };
-                InputEvent::Key {
-                    key: keymap::key_code(code),
-                    pressed: event.state == ElementState::Pressed,
-                }
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let Some(button) = keymap::mouse_button(*button) else {
-                    return;
-                };
-                InputEvent::MouseButton {
-                    button,
-                    pressed: *state == ElementState::Pressed,
-                }
-            }
-            WindowEvent::CursorMoved { position, .. } => {
-                InputEvent::MouseMoved(Some(Vec2::new(position.x as f32, position.y as f32)))
-            }
-            WindowEvent::CursorLeft { .. } => InputEvent::MouseMoved(None),
-            WindowEvent::MouseWheel { delta, .. } => InputEvent::Wheel(match delta {
-                MouseScrollDelta::LineDelta(_, y) => *y,
-                MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
-            }),
-            WindowEvent::Focused(false) => InputEvent::FocusLost,
-            _ => return,
+    /// 훅(UI)이 소비한 이벤트(`consumed`)는 [`passes_when_consumed`]인 것(뗌·포커스 잃음)만 넘긴다.
+    fn forward_input(&mut self, event: &WindowEvent, consumed: bool) {
+        let Some(input) = to_input(event) else {
+            return;
         };
+        if consumed && !passes_when_consumed(&input) {
+            return;
+        }
         if let Some(queue) = self.world().resource::<InputQueue>() {
             queue.push(input);
         }
     }
+}
+
+/// UI가 이벤트를 소비해도 게임에 넘길 입력인가. 누름·휠·이동은 막고, 뗌·포커스 잃음·창 밖으로 나감은 넘긴다
+/// (게임 위에서 누르고 UI 위에서 떼면 키·버튼이 눌린 채로 남지 않게).
+fn passes_when_consumed(input: &InputEvent) -> bool {
+    match input {
+        InputEvent::Key { pressed, .. } | InputEvent::MouseButton { pressed, .. } => !pressed,
+        InputEvent::FocusLost | InputEvent::MouseMoved(None) => true,
+        InputEvent::MouseMoved(Some(_)) | InputEvent::Wheel(_) => false,
+    }
+}
+
+/// winit 창 이벤트 → 엔진 입력 이벤트 (입력이 아니면 `None`).
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "커서 좌표·휠 픽셀(f64)은 f32로 충분하다"
+)]
+fn to_input(event: &WindowEvent) -> Option<InputEvent> {
+    let input = match event {
+        WindowEvent::KeyboardInput { event, .. } => {
+            let winit::keyboard::PhysicalKey::Code(code) = event.physical_key else {
+                return None;
+            };
+            InputEvent::Key {
+                key: keymap::key_code(code),
+                pressed: event.state == ElementState::Pressed,
+            }
+        }
+        WindowEvent::MouseInput { state, button, .. } => InputEvent::MouseButton {
+            button: keymap::mouse_button(*button)?,
+            pressed: *state == ElementState::Pressed,
+        },
+        WindowEvent::CursorMoved { position, .. } => {
+            InputEvent::MouseMoved(Some(Vec2::new(position.x as f32, position.y as f32)))
+        }
+        WindowEvent::CursorLeft { .. } => InputEvent::MouseMoved(None),
+        WindowEvent::MouseWheel { delta, .. } => InputEvent::Wheel(match delta {
+            MouseScrollDelta::LineDelta(_, y) => *y,
+            MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
+        }),
+        WindowEvent::Focused(false) => InputEvent::FocusLost,
+        _ => return None,
+    };
+    Some(input)
 }
 
 impl ApplicationHandler for WindowRunner {
@@ -194,10 +211,9 @@ impl ApplicationHandler for WindowRunner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if self.run_hooks(&event) {
-            return;
-        }
-        self.forward_input(&event);
+        // 훅이 소비해도 창 자체의 일(닫기·크기·다시 그리기)은 한다. 소비는 게임 입력만 막는다.
+        let consumed = self.run_hooks(&event);
+        self.forward_input(&event, consumed);
         match event {
             WindowEvent::CloseRequested => {
                 tracing::info!("창 닫기 요청");
@@ -242,4 +258,40 @@ pub fn run_windowed(app: App) -> AppExit {
         return AppExit::Error(1);
     }
     runner.exit.unwrap_or(AppExit::Success)
+}
+
+#[cfg(test)]
+mod tests {
+    use engine_input::{InputEvent, KeyCode, MouseButton, Vec2};
+    use winit::event::WindowEvent;
+
+    use super::{passes_when_consumed, to_input};
+
+    /// UI 위에서 뗀 키·버튼, 포커스 잃음은 게임에 넘긴다 (눌린 채 남지 않게). 누름·휠·이동은 막는다.
+    #[test]
+    fn consumed_events_still_release() {
+        let key = |pressed| InputEvent::Key {
+            key: KeyCode::W,
+            pressed,
+        };
+        let button = |pressed| InputEvent::MouseButton {
+            button: MouseButton::Left,
+            pressed,
+        };
+        assert!(passes_when_consumed(&key(false)));
+        assert!(passes_when_consumed(&button(false)));
+        assert!(passes_when_consumed(&InputEvent::FocusLost));
+        assert!(passes_when_consumed(&InputEvent::MouseMoved(None)));
+        assert!(!passes_when_consumed(&key(true)));
+        assert!(!passes_when_consumed(&button(true)));
+        assert!(!passes_when_consumed(&InputEvent::Wheel(1.0)));
+        assert!(!passes_when_consumed(&InputEvent::MouseMoved(Some(
+            Vec2::ZERO
+        ))));
+        assert!(matches!(
+            to_input(&WindowEvent::Focused(false)),
+            Some(InputEvent::FocusLost)
+        ));
+        assert!(to_input(&WindowEvent::Focused(true)).is_none());
+    }
 }

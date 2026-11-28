@@ -57,6 +57,83 @@ pub fn fields_of(info: &TypeInfo) -> Vec<String> {
     }
 }
 
+/// 타입 모양 전체를 따라간 서명 (핫패치 dirty-schema 비교용): 중첩 구조체 필드, enum 변형 필드, 리스트·옵션의
+/// 안쪽까지 한 줄에 경로 하나 (`stats.max: f32`, `state.Attack.power: u32`). 필드 이름만 같고 안쪽 타입이 바뀐 것도 잡는다.
+///
+/// `resolve`는 중첩 타입 정보 함수를 부르는 방법이다 — 핫패치 뒤에는 점프 테이블의 새 버전을 부르도록 바꿔 끼운다.
+#[must_use]
+pub fn deep_signature(
+    info: &TypeInfo,
+    resolve: &dyn Fn(fn() -> TypeInfo) -> TypeInfo,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    signature_into(info, "", resolve, &mut stack, &mut out);
+    out
+}
+
+/// 재귀 타입(`Option<Box<Self>>` 등)에서 끝나도록 지금 따라가는 타입 경로를 `stack`에 둔다.
+fn signature_into(
+    info: &TypeInfo,
+    path: &str,
+    resolve: &dyn Fn(fn() -> TypeInfo) -> TypeInfo,
+    stack: &mut Vec<&'static str>,
+    out: &mut Vec<String>,
+) {
+    const MAX_DEPTH: usize = 32;
+    if stack.contains(&info.type_path) || stack.len() >= MAX_DEPTH {
+        out.push(format!("{path}: {} (재귀)", info.type_path));
+        return;
+    }
+    stack.push(info.type_path);
+    let join = |name: &str| {
+        if path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{path}.{name}")
+        }
+    };
+    let mut fields_into =
+        |prefix: &str, fields: &'static [engine_reflect::FieldInfo], out: &mut Vec<String>| {
+            for field in fields {
+                let field_path = if prefix.is_empty() {
+                    join(field.name)
+                } else {
+                    join(&format!("{prefix}.{}", field.name))
+                };
+                out.push(format!("{field_path}: {}", field.type_name));
+                let nested = resolve(field.type_info);
+                signature_into(&nested, &field_path, resolve, stack, out);
+            }
+        };
+    match info.kind {
+        TypeKind::Struct(fields) | TypeKind::TupleStruct(fields) => fields_into("", fields, out),
+        TypeKind::Enum(variants) => {
+            for variant in variants {
+                match variant.kind {
+                    VariantKind::Unit => out.push(format!("{}: 변형", join(variant.name))),
+                    VariantKind::Tuple(fields) | VariantKind::Struct(fields) => {
+                        out.push(format!("{}: 변형", join(variant.name)));
+                        fields_into(variant.name, fields, out);
+                    }
+                }
+            }
+        }
+        TypeKind::List(item) => {
+            let nested = resolve(item);
+            out.push(format!("{}: {}", join("[]"), nested.key()));
+            signature_into(&nested, &join("[]"), resolve, stack, out);
+        }
+        TypeKind::Option(some) => {
+            let nested = resolve(some);
+            out.push(format!("{}: {}", join("?"), nested.key()));
+            signature_into(&nested, &join("?"), resolve, stack, out);
+        }
+        TypeKind::Unit | TypeKind::Primitive => {}
+    }
+    stack.pop();
+}
+
 /// 레지스트리의 현재 모양.
 #[must_use]
 pub fn schema_fields(registry: &TypeRegistry) -> SchemaFields {
@@ -100,6 +177,25 @@ pub fn schema_changes(before: &SchemaFields, after: &SchemaFields) -> Vec<String
         changes.push(format!("{name}: 컴포넌트 삭제 (값 버림)"));
     }
     changes
+}
+
+/// Luau `Script` 컴포넌트가 붙은 엔티티 수 (스크립트 기능이 없으면 0).
+#[must_use]
+pub fn scripted_entities(world: &World, registry: &TypeRegistry) -> usize {
+    registry.get("Script").map_or(0, |script| {
+        world
+            .iter_entities()
+            .filter(|&e| script.present(world, e))
+            .count()
+    })
+}
+
+/// 스크립트 엔티티가 재시작에서 잃는 것 (복원 경고·`live.doctor`).
+fn script_state_warning(count: usize) -> String {
+    format!(
+        "스크립트가 붙은 엔티티 {count}개: 컴포넌트는 복원되지만 Luau 엔티티별 상태(self.x)·대기 중인 wait/task.spawn은 \
+         저장되지 않아 on_start부터 다시 실행됩니다 (유지할 상태는 등록된 컴포넌트에 두세요)"
+    )
 }
 
 fn meta_path(path: &Path) -> PathBuf {
@@ -202,8 +298,12 @@ pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport,
     let after = schema_fields(&registry);
     let cleared = clear_scene_entities(world, &registry);
     let result = spawn_scene(world, &registry, &doc);
+    let scripted = scripted_entities(world, &registry);
     world.insert_resource(registry);
-    let loaded = result.map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut loaded = result.map_err(|e| format!("{}: {e}", path.display()))?;
+    if scripted > 0 {
+        loaded.warnings.push(script_state_warning(scripted));
+    }
     if let Some(time) = world.resource_mut::<Time>() {
         time.set_paused(meta["paused"].as_bool().unwrap_or(false));
     }

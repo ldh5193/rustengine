@@ -168,6 +168,14 @@ fn run_one(world: &mut World, registry: &CommandRegistry, request: CommandReques
         source,
         reply,
     } = request;
+    if source == Source::Replay
+        && method == <crate::builtin::EngineExit as crate::Command>::NAME
+        && remote_active(world)
+    {
+        // 원격 제어 중 재생은 끝에서 멈춰 조사하는 것이 목적이다: 녹화된 종료를 따르면 멈추기 전에 끝나 버린다.
+        tracing::info!(target: "command", frame, "재생: 녹화된 engine.exit 건너뜀 (원격 제어 중 — 재생 끝에서 일시정지)");
+        return;
+    }
     let access = registry.get(&method).map(crate::CommandEntry::access);
     let result = registry.execute(world, source, &method, &params);
     match (&result, access) {
@@ -200,4 +208,11 @@ fn run_one(world: &mut World, registry: &CommandRegistry, request: CommandReques
     if let Some(reply) = reply {
         reply(CommandResponse { frame, result });
     }
+}
+
+/// `--remote`로 띄웠는지 (원격 제어 중 재생은 끝에서 멈춘다).
+fn remote_active(world: &World) -> bool {
+    world
+        .resource::<engine_app::AppArgs>()
+        .is_some_and(|a| a.remote.is_some())
 }

@@ -19,7 +19,9 @@ use engine_reflect::TypeInfo;
 use engine_scene::{SaveBlock, TypeRegistry};
 use engine_time::Time;
 
-use crate::{LiveState, PendingRestore, SchemaFields, fields_of, schema_changes, write_snapshot};
+use crate::{
+    LiveState, PendingRestore, SchemaFields, deep_signature, schema_changes, write_snapshot,
+};
 
 /// dx 전체 재빌드 때 쓰는 스냅샷 (새 프로세스가 시작하면 읽고 지운다).
 const DX_SNAPSHOT: &str = ".engine/live/dx-restart.scene.ron";
@@ -139,28 +141,19 @@ fn check_schema(world: &mut World) {
     let Some(registry) = world.resource::<TypeRegistry>() else {
         return;
     };
-    let signature = |info: &TypeInfo| -> Vec<String> {
-        let mut names = fields_of(info);
-        if let engine_reflect::TypeKind::Struct(fields)
-        | engine_reflect::TypeKind::TupleStruct(fields) = info.kind
-        {
-            names = fields
-                .iter()
-                .map(|f| format!("{}: {}", f.name, f.type_name))
-                .collect();
-        }
-        names
-    };
+    // 등록 시점 모양: 중첩 타입 정보 함수를 그대로 부른다 (원래 코드)
+    let old = |f: fn() -> TypeInfo| f();
+    // 함수 포인터를 HotFn으로 부르면 점프 테이블의 새 버전이 실행된다 (패치된 타입 정보). 중첩 타입도 같은 식으로.
+    let new = |f: fn() -> TypeInfo| subsecond::HotFn::current(f).call(());
     let mut before = SchemaFields::new();
     let mut after = SchemaFields::new();
     for registration in registry.iter() {
-        // 함수 포인터를 HotFn으로 부르면 점프 테이블의 새 버전이 실행된다 (패치된 타입 정보).
-        let now = subsecond::HotFn::current(registration.info_fn()).call(());
+        let now = new(registration.info_fn());
         before.insert(
             registration.name().to_owned(),
-            signature(registration.info()),
+            deep_signature(registration.info(), &old),
         );
-        after.insert(registration.name().to_owned(), signature(&now));
+        after.insert(registration.name().to_owned(), deep_signature(&now, &new));
     }
     let changes = schema_changes(&before, &after);
     if changes.is_empty() {

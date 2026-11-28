@@ -43,7 +43,7 @@ pub use runner::{BtRunner, NodeResult, Transition};
 pub use tree::{BtActions, CompiledTree, build, compile};
 
 /// 엔티티에 비헤이비어 트리를 붙인다 (UE `RunBehaviorTree`). 씬에 저장된다.
-#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Default)]
 pub struct BehaviorTree {
     /// 트리 에셋 (`ai/guard.bt.ron`)
     pub asset: AssetRef,
@@ -55,17 +55,6 @@ impl BehaviorTree {
     pub fn new(path: &str) -> Self {
         Self {
             asset: AssetRef::path(path),
-        }
-    }
-}
-
-impl Default for BehaviorTree {
-    fn default() -> Self {
-        Self {
-            asset: AssetRef {
-                uid: Some(String::new()),
-                path: String::new(),
-            },
         }
     }
 }
@@ -179,13 +168,19 @@ fn run_trees(world: &mut World) {
     let changed = world
         .resource_mut::<AssetServer>()
         .map_or_else(Vec::new, |s| s.take_changed("graph"));
+    // 가져간 변경 알림은 엔티티가 없어도 처리한다: 캐시에 있는 트리만 다시 컴파일 (없는 것은 쓸 때 읽음)
+    for id in changed {
+        let cached = world
+            .resource::<BtTrees>()
+            .is_some_and(|t| t.entries.contains_key(&id));
+        if cached {
+            tree_for(world, id, true);
+        }
+    }
     if targets.is_empty() {
         return;
     }
     engine_diag::profile_scope!("behavior_trees");
-    for id in changed {
-        tree_for(world, id, true);
-    }
     // 실행 순서 고정 (결정성): 엔티티 번호순
     targets.sort_by_key(|(e, _)| e.to_bits());
     let dt = world

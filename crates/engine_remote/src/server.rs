@@ -17,6 +17,9 @@ mod rpc {
     pub const COMMAND_FAILED: i64 = -32000;
 }
 
+/// 요청 한 줄의 최대 길이 (바이트). 넘으면 에러로 답하고 연결을 끊는다 (끝없는 줄로 메모리를 다 쓰지 않도록).
+pub const MAX_LINE: usize = 16 * 1024 * 1024;
+
 /// 실행 중인 원격 서버 (리소스). 리스너 스레드는 프로세스가 끝날 때 함께 끝난다.
 #[derive(Debug)]
 pub struct RemoteServer {
@@ -78,11 +81,84 @@ fn accept_loop(listener: &TcpListener, sender: &CommandSender) {
     }
 }
 
+/// [`read_line_limited`]의 결과.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LineRead {
+    /// 한 줄을 읽었다 (끝의 `\n`·`\r\n`은 뺀다)
+    Line(String),
+    /// 연결이 끝났다
+    Eof,
+    /// 줄이 `max`바이트를 넘었다
+    TooLong,
+}
+
+/// 줄 하나를 읽되 `max`바이트를 넘으면 멈춘다 (`BufRead::lines`에는 길이 제한이 없다).
+/// UTF-8이 아닌 바이트는 대체 문자로 바꾼다 (JSON 파싱에서 에러가 된다).
+///
+/// # Errors
+/// 읽기 실패.
+pub(crate) fn read_line_limited(reader: &mut impl BufRead, max: usize) -> io::Result<LineRead> {
+    let mut line = Vec::new();
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if available.is_empty() {
+            return Ok(if line.is_empty() {
+                LineRead::Eof
+            } else {
+                LineRead::Line(finish_line(line))
+            });
+        }
+        let newline = available.iter().position(|b| *b == b'\n');
+        let content = newline.unwrap_or(available.len());
+        if line.len() + content > max {
+            return Ok(LineRead::TooLong);
+        }
+        let take = newline.map_or(content, |i| i + 1);
+        line.extend_from_slice(&available[..take]);
+        reader.consume(take);
+        if newline.is_some() {
+            return Ok(LineRead::Line(finish_line(line)));
+        }
+    }
+}
+
+fn finish_line(mut line: Vec<u8>) -> String {
+    if line.last() == Some(&b'\n') {
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+    }
+    String::from_utf8(line).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
 fn serve(stream: TcpStream, sender: &CommandSender) -> io::Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
-    let reader = BufReader::new(stream);
-    for line in reader.lines() {
-        let line = line?;
+    let mut reader = BufReader::new(stream);
+    loop {
+        let line = match read_line_limited(&mut reader, MAX_LINE)? {
+            LineRead::Line(line) => line,
+            LineRead::Eof => return Ok(()),
+            LineRead::TooLong => {
+                let text = error_response(
+                    &Json::Null,
+                    rpc::INVALID_REQUEST,
+                    &format!("요청 줄이 {MAX_LINE}바이트를 넘습니다 — 연결을 끊습니다"),
+                    None,
+                );
+                let mut stream = writer.lock().unwrap_or_else(PoisonError::into_inner);
+                let _ = writeln!(stream, "{text}").and_then(|()| stream.flush());
+                tracing::warn!(
+                    max = MAX_LINE,
+                    "원격 요청 줄이 너무 깁니다 — 연결을 끊습니다"
+                );
+                return Ok(());
+            }
+        };
         if line.trim().is_empty() {
             continue;
         }
@@ -102,7 +178,6 @@ fn serve(stream: TcpStream, sender: &CommandSender) -> io::Result<()> {
             stream.flush()?;
         }
     }
-    Ok(())
 }
 
 /// 응답 한 줄을 보내는 콜백.

@@ -144,6 +144,8 @@ pub struct DevtoolsState {
     frame_ms: VecDeque<f32>,
     fonts_ready: bool,
     graph: graph_window::GraphWindow,
+    /// 인스펙터에서 편집 중인 글 칸.
+    text_edit: editor::TextBuffer,
 }
 
 impl Default for DevtoolsState {
@@ -162,6 +164,7 @@ impl Default for DevtoolsState {
             frame_ms: VecDeque::with_capacity(GRAPH_FRAMES),
             fonts_ready: false,
             graph: graph_window::GraphWindow::default(),
+            text_edit: editor::TextBuffer::default(),
         }
     }
 }
@@ -447,9 +450,10 @@ fn inspector_panel(
                             if !info.docs.is_empty() {
                                 ui.small(info.docs);
                             }
-                            let mut edits = Vec::new();
+                            let mut edits =
+                                editor::Edits::new(&mut state.text_edit, format!("{id}/{name}"));
                             editor::edit(ui, value, &info, String::new(), &mut edits);
-                            queue_edits(outbox, &id, name, edits);
+                            queue_edits(outbox, &id, name, edits.list);
                         });
                 }
             });

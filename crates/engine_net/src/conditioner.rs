@@ -76,6 +76,24 @@ impl LinkConditioner {
     }
 }
 
+/// 길버트–엘리엇 전이 확률 (좋음 → 나쁨 `p`, 나쁨 → 좋음 `r`). 정상 상태 손실률 = p / (p + r) = `loss`.
+///
+/// 기본은 r = 1/burst, p = loss·r/(1-loss). 손실이 커서 p가 1을 넘으면 (예: burst 1, loss 0.8)
+/// p = 1로 두고 r을 줄여 손실률을 맞춘다 → 연속 손실이 burst보다 길어지지만 손실률은 지켜진다.
+fn transitions(loss: f64, burst: f64) -> (f64, f64) {
+    let loss = loss.clamp(0.0, 1.0);
+    if loss >= 1.0 {
+        return (1.0, 0.0); // 전부 잃는다
+    }
+    let r = 1.0 / burst.max(1.0);
+    let p = loss * r / (1.0 - loss);
+    if p <= 1.0 {
+        (p, r)
+    } else {
+        (1.0, (1.0 - loss) / loss)
+    }
+}
+
 /// 한 방향 링크의 상태 (조건 + 난수 + 길버트–엘리엇 상태).
 #[derive(Debug, Clone)]
 pub struct Link {
@@ -118,13 +136,7 @@ impl Link {
         if c.is_perfect() {
             return vec![Duration::ZERO];
         }
-        // 길버트–엘리엇: 나쁨 → 좋음 확률 r = 1/burst, 좋음 → 나쁨 확률 p = loss·r/(1-loss) → 정상 상태 손실률 = loss
-        let r = 1.0 / c.burst.max(1.0);
-        let p = if c.loss >= 1.0 {
-            1.0
-        } else {
-            c.loss.max(0.0) * r / (1.0 - c.loss.max(0.0))
-        };
+        let (p, r) = transitions(c.loss, c.burst);
         let flip = self.unit();
         self.bad = if self.bad { flip >= r } else { flip < p };
         if self.bad {

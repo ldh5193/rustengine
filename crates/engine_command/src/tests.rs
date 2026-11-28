@@ -425,3 +425,31 @@ fn replay_uses_recorded_delta_and_pauses_at_end_under_remote() {
     let time = replayed.world().resource::<Time>().unwrap();
     assert!(time.is_paused(), "재생이 끝나면 멈춘다");
 }
+
+/// 원격 제어 중 재생은 녹화된 `engine.exit`를 따르지 않고 끝에서 멈춘다 (조사할 수 있도록).
+#[test]
+fn replay_under_remote_skips_recorded_exit_and_pauses() {
+    let text = "{\"journal\":2,\"seed\":0}\n\
+                {\"frame\":2,\"method\":\"engine.exit\",\"params\":null}\n";
+    let mut replayed = self::app();
+    if let Some(args) = replayed.world_mut().resource_mut::<AppArgs>() {
+        args.remote = Some(0);
+    }
+    replayed.insert_resource(Replay::parse(text).unwrap());
+    for _ in 0..3 {
+        replayed.update();
+    }
+    assert_eq!(replayed.exit_status(), None, "녹화된 종료는 건너뛴다");
+    assert!(
+        replayed.world().resource::<Time>().unwrap().is_paused(),
+        "재생이 끝나면 멈춘다"
+    );
+
+    // 원격 제어가 아니면 녹화대로 끝난다.
+    let mut plain = self::app();
+    plain.insert_resource(Replay::parse(text).unwrap());
+    for _ in 0..3 {
+        plain.update();
+    }
+    assert!(plain.exit_status().is_some());
+}

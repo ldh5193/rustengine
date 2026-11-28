@@ -3,7 +3,8 @@
 //! - Updates(신뢰·순서)는 받은 순서대로 바로 적용한다.
 //! - Mutations(비신뢰)는 머리말의 `updates`만큼 Updates를 적용한 뒤에 적용한다 (스폰보다 값이 먼저 온 경우 보류).
 //!   컴포넌트마다 마지막으로 적용한 틱보다 **새로운** 값만 쓴다 (늦게 도착한 옛 값 무시).
-//! - 받은 Mutations 조각마다 확인(ack)을 서버로 보낸다.
+//! - Mutations 조각은 **적용(또는 옛 값이라 버림)한 뒤에** 확인(ack)을 서버로 보낸다. 보류했다가 버린 조각은
+//!   확인하지 않는다 → 서버가 그 값을 다시 보낸다.
 //! - 게임이 [`NetClient::set_input`]으로 넣은 입력을 최근 [`INPUT_REDUNDANCY`]개씩 겹쳐 보낸다 (UE `ServerMove`).
 //! - 원격 엔티티의 `Transform`은 **보간**한다 (UE SimulatedProxy): 받은 값을 (서버 틱, 값)으로 쌓고,
 //!   `최근 서버 틱 - interpolation_delay` 시점의 값을 앞뒤 두 샘플 사이에서 계산해 쓴다.
@@ -16,7 +17,7 @@ use engine_reflect::{Reflect, Value};
 use engine_scene::TypeRegistry;
 use engine_transform::Transform;
 
-use crate::codec::Dictionary;
+use crate::codec::{Dictionary, fits_depth};
 use crate::protocol::{
     MutationHeader, MutationValues, Op, read_mutations, read_updates, value_bytes, write_acks,
     write_inputs,
@@ -111,9 +112,14 @@ impl NetClient {
 
     /// 이번 프레임 입력과 그 프레임 시간(초). 프레임 끝에 최근 입력들과 함께 서버로 간다.
     /// 예측([`PredictionAppExt::predict`](crate::PredictionAppExt::predict))을 켰으면 내 캐릭터에 바로 적용된다.
+    /// 서버가 읽지 못할 만큼 깊게 중첩된 입력([`MAX_DEPTH`](crate::codec::MAX_DEPTH) 초과)은 버린다.
     pub fn set_input(&mut self, input: &impl Reflect, dt: f32) {
-        self.input_seq += 1;
         let value = input.to_value();
+        if !fits_depth(&value) {
+            tracing::debug!("입력이 너무 깊게 중첩돼 보내지 않습니다");
+            return;
+        }
+        self.input_seq += 1;
         self.inputs.push_front((self.input_seq, dt, value.clone()));
         self.inputs.truncate(INPUT_REDUNDANCY);
         self.prediction.push_move(self.input_seq, dt, value);
@@ -182,6 +188,8 @@ pub(crate) fn client_receive(world: &mut World) {
                 client.stats.updates += 1;
             }
             Err(error) => {
+                // 받은 메시지 수는 센다: Mutations 머리말의 `updates`가 이 수를 기준으로 한다 (안 세면 그 뒤 값이 영영 보류)
+                client.updates_applied += 1;
                 client.stats.errors += 1;
                 tracing::warn!(%error, "깨진 Updates 메시지");
             }
@@ -195,15 +203,17 @@ pub(crate) fn client_receive(world: &mut World) {
     {
         match read_mutations(&message, &dict) {
             Ok((header, values)) => {
-                acks.push((header.tick, header.chunk));
                 client.server_tick = client.server_tick.max(header.tick);
                 client.prediction.input_ack = client.prediction.input_ack.max(header.input_ack);
                 if header.updates > client.updates_applied {
                     client.stats.buffered += 1;
                     client.buffered.push((header, values));
-                } else if !client.mismatch {
-                    client.prediction.applying_ack = header.input_ack;
-                    apply_values(world, &registry, &mut client, header.tick, values);
+                } else {
+                    acks.push((header.tick, header.chunk));
+                    if !client.mismatch {
+                        client.prediction.applying_ack = header.input_ack;
+                        apply_values(world, &registry, &mut client, header.tick, values);
+                    }
                 }
             }
             Err(error) => {
@@ -219,10 +229,12 @@ pub(crate) fn client_receive(world: &mut World) {
         .partition(|(h, _)| h.updates <= ready);
     client.buffered = later;
     let excess = client.buffered.len().saturating_sub(MAX_BUFFERED);
+    // 버린 조각은 확인하지 않았으므로 서버가 그 값을 다시 보낸다
     client.buffered.drain(..excess);
     let mut now = now;
     now.sort_by_key(|(h, _)| (h.tick, h.chunk));
     for (header, values) in now {
+        acks.push((header.tick, header.chunk));
         if !client.mismatch {
             client.prediction.applying_ack = header.input_ack;
             apply_values(world, &registry, &mut client, header.tick, values);

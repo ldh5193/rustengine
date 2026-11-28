@@ -57,7 +57,7 @@ impl Command for AudioStatus {
         let ring = engine.ring.lock().map_or((0, 0), |r| (r.total, r.dropped));
         Ok(json!({
             "mode": engine.mode(),
-            "sample_rate": engine.sample_rate,
+            "sample_rate": engine.sample_rate(),
             "master_db": master_db,
             "muted": muted,
             "listener": engine.listener_at.map(|(e, p)| json!({
@@ -129,6 +129,7 @@ impl Command for AudioCapture {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let engine = engine(ctx)?;
+        let rate = engine.sample_rate();
         #[expect(clippy::cast_precision_loss, reason = "최대 10초")]
         let seconds = self
             .seconds
@@ -139,14 +140,14 @@ impl Command for AudioCapture {
             clippy::cast_sign_loss,
             reason = "양수 초 × 샘플레이트"
         )]
-        let count = (f64::from(seconds) * f64::from(engine.sample_rate)) as usize;
+        let count = (f64::from(seconds) * f64::from(rate)) as usize;
         let frames = engine
             .ring
             .lock()
             .map(|r| r.last(count))
             .map_err(|_| CommandError::new(codes::INTERNAL, "녹음 버퍼 잠금 실패"))?;
         let whole = levels(&frames);
-        let window = (engine.sample_rate / 10) as usize;
+        let window = (rate / 10) as usize;
         let envelope: Vec<f64> = frames
             .chunks(window.max(1))
             .map(|chunk| {
@@ -156,18 +157,18 @@ impl Command for AudioCapture {
             .collect();
         let mut saved = Json::Null;
         if let Some(path) = &self.path {
-            let bytes = encode_wav(&frames, engine.sample_rate);
+            let bytes = encode_wav(&frames, rate);
             engine_platform::fs::write_output_file(std::path::Path::new(path), &bytes).map_err(
                 |e| CommandError::new(codes::INTERNAL, format!("{path} 저장 실패: {e}")),
             )?;
             saved = json!(path);
         }
         #[expect(clippy::cast_precision_loss, reason = "프레임 수 → 초")]
-        let got = frames.len() as f64 / f64::from(engine.sample_rate);
+        let got = frames.len() as f64 / f64::from(rate);
         Ok(json!({
             "path": saved,
             "seconds": (got * 1000.0).round() / 1000.0,
-            "sample_rate": engine.sample_rate,
+            "sample_rate": rate,
             "rms": [round3(whole.rms[0]), round3(whole.rms[1])],
             "peak": [round3(whole.peak[0]), round3(whole.peak[1])],
             "envelope": envelope,

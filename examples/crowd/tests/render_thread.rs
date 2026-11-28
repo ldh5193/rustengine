@@ -97,6 +97,10 @@ fn render_thread_draws_the_same_picture_and_survives_toggles() {
         stats["render_thread_ms"].is_null(),
         "끄면 렌더 스레드 시간이 없음: {stats}"
     );
+    assert!(
+        stats["rendered_frame"].is_null(),
+        "끄면 그린 프레임 번호도 없음: {stats}"
+    );
     for path in [off, on, again] {
         let _ = std::fs::remove_file(path);
     }
@@ -137,4 +141,53 @@ fn engine_gpu_missing() -> bool {
     app.step(2);
     !app.world()
         .contains_resource::<engine::render::RenderInfo>()
+}
+
+/// 렌더 스레드가 켜진 채로 egui가 돌면, 그리지 않은 프레임의 텍스처 변경(글꼴 아틀라스)을 다음 프레임으로 넘긴다.
+/// 예전에는 버려져서 `ui: true` 스크린숏에 UI가 빠지거나 egui-wgpu가 패닉해 렌더 스레드가 죽었다.
+#[test]
+fn render_thread_keeps_unpainted_ui_texture_changes() {
+    let mut app = offscreen();
+    // 첫 egui 프레임(글꼴 아틀라스가 실리는 프레임)부터 렌더 스레드로 보낸다
+    if app
+        .command("render.pipeline", json!({ "enabled": true }))
+        .is_err()
+    {
+        return; // 렌더러 없음
+    }
+    app.step(10);
+    app.command("time.pause", json!({})).unwrap();
+    app.command("devtools.select", json!({ "entity": "Camera" }))
+        .unwrap();
+    app.step(3);
+    let plain = shot(&mut app, "ui-plain");
+    if !plain.exists() {
+        assert!(engine_gpu_missing(), "렌더 스레드가 스크린숏을 써야 함");
+        return;
+    }
+    let path = std::env::temp_dir().join(format!("rustengine-m13-{}-ui.png", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    app.command(
+        "render.screenshot",
+        json!({ "path": path.display().to_string(), "ui": true }),
+    )
+    .unwrap();
+    app.step(2);
+    assert!(path.exists(), "렌더 스레드가 살아서 UI 스크린숏을 써야 함");
+    assert!(
+        pixels(&path).is_some() && pixels(&path) != pixels(&plain),
+        "UI(개발 도구 패널)가 찍혀야 함"
+    );
+    let before = app.frame();
+    app.step(2);
+    let stats = app.command("stats.frame", json!({})).unwrap();
+    assert!(
+        stats["rendered_frame"]
+            .as_u64()
+            .is_some_and(|f| f >= before),
+        "렌더 스레드가 계속 그려야 함: {stats}"
+    );
+    for p in [plain, path] {
+        let _ = std::fs::remove_file(p);
+    }
 }

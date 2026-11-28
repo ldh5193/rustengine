@@ -201,7 +201,7 @@ pub(crate) fn take_ui(world: &mut World) -> Option<renderer::UiInput> {
 }
 
 #[cfg(feature = "ui")]
-fn put_ui(world: &mut World, ui: Option<renderer::UiInput>) {
+pub(crate) fn put_ui(world: &mut World, ui: Option<renderer::UiInput>) {
     if let Some(ui) = ui {
         world.insert_resource(ui);
     }
@@ -213,4 +213,4 @@ pub(crate) fn take_ui(_world: &mut World) -> Option<renderer::UiInput> {
 }
 
 #[cfg(not(feature = "ui"))]
-fn put_ui(_world: &mut World, _ui: Option<renderer::UiInput>) {}
+pub(crate) fn put_ui(_world: &mut World, _ui: Option<renderer::UiInput>) {}

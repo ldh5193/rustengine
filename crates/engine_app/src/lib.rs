@@ -349,6 +349,8 @@ impl App {
         }
         engine_diag::profile_scope!("frame", frame);
         self.recorder.begin(frame);
+        // 이미 진행 중인 캡처가 있으면 Commands 스테이지부터 모은다.
+        self.recorder.capture_origin = self.active_capture_origin();
 
         if !self.startup.is_empty() {
             for system in &mut std::mem::take(&mut self.startup) {
@@ -356,12 +358,8 @@ impl App {
             }
         }
         self.run_stage(Stage::Commands);
-        // 캡처는 명령(profile.capture)이 실행된 바로 그 프레임부터 모은다.
-        self.recorder.capture_origin = self
-            .world
-            .resource::<ProfileCapture>()
-            .filter(|c| !c.is_done())
-            .map(|c| c.origin);
+        // 캡처는 명령(profile.capture)이 실행된 바로 그 프레임부터 모은다 (그 프레임은 Commands 뒤부터).
+        self.recorder.capture_origin = self.active_capture_origin();
         if let Some(clock) = self.world.resource_mut::<FrameClock>() {
             if let Some(replaced) = clock.replace_delta.take() {
                 delta = replaced;
@@ -429,6 +427,14 @@ impl App {
             capture.frames_left = capture.frames_left.saturating_sub(1);
             capture.frames_captured += 1;
         }
+    }
+
+    /// 아직 다 모으지 않은 캡처의 기준 시각.
+    fn active_capture_origin(&self) -> Option<Instant> {
+        self.world
+            .resource::<ProfileCapture>()
+            .filter(|c| !c.is_done())
+            .map(|c| c.origin)
     }
 
     fn time_mut(&mut self) -> Option<&mut Time> {
@@ -701,6 +707,30 @@ mod tests {
             };
             assert_eq!(run(1), run(4));
         }
+    }
+
+    /// 캡처 중인 프레임은 `Commands` 스테이지도 기록한다 (캡처를 시작한 프레임은 그 뒤부터).
+    #[test]
+    fn profile_capture_records_commands_stage() {
+        let mut app = App::new();
+        app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP))
+            .add_systems(Stage::Commands, |_: &mut engine_ecs::World| {})
+            .add_systems(Stage::Update, |_: &mut engine_ecs::World| {});
+        app.update();
+        app.insert_resource(super::ProfileCapture::new(3, std::path::PathBuf::new()));
+        app.update();
+        app.update();
+        let capture = app.world().resource::<super::ProfileCapture>().unwrap();
+        let stages = |frame: u64| -> Vec<&str> {
+            capture
+                .events
+                .iter()
+                .filter(|e| e.category == "stage" && e.frame == frame)
+                .map(|e| e.name)
+                .collect()
+        };
+        assert_eq!(stages(2), ["Commands", "Update"]);
+        assert_eq!(stages(3), ["Commands", "Update"]);
     }
 
     #[test]

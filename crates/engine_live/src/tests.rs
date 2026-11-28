@@ -217,3 +217,129 @@ fn schema_change_wording() {
         ]
     );
 }
+
+mod nested_v1 {
+    use engine_reflect::Reflect;
+
+    #[derive(Reflect, Default)]
+    pub struct Inner {
+        pub a: f32,
+    }
+
+    #[derive(Reflect, Default)]
+    pub enum Mode {
+        #[default]
+        Idle,
+        Charge {
+            power: u32,
+        },
+    }
+
+    #[derive(Reflect, Default)]
+    pub struct Outer {
+        pub inner: Inner,
+        pub mode: Mode,
+        pub list: Vec<Inner>,
+    }
+}
+
+mod nested_v2 {
+    use engine_reflect::Reflect;
+
+    /// 안쪽 필드 타입만 바뀜 (`a: f32` → `a: u32`)
+    #[derive(Reflect, Default)]
+    pub struct Inner {
+        pub a: u32,
+    }
+
+    /// 변형 필드 타입만 바뀜 (`power: u32` → `power: f32`)
+    #[derive(Reflect, Default)]
+    pub enum Mode {
+        #[default]
+        Idle,
+        Charge {
+            power: f32,
+        },
+    }
+
+    #[derive(Reflect, Default)]
+    pub struct Outer {
+        pub inner: Inner,
+        pub mode: Mode,
+        pub list: Vec<Inner>,
+    }
+}
+
+/// dirty-schema 서명은 중첩 타입·enum 변형 필드·리스트 요소까지 따라간다.
+#[test]
+fn deep_signature_sees_nested_changes() {
+    use engine_reflect::Reflect;
+    let call = |f: fn() -> engine_reflect::TypeInfo| f();
+    let v1 = crate::deep_signature(&nested_v1::Outer::type_info(), &call);
+    let v2 = crate::deep_signature(&nested_v2::Outer::type_info(), &call);
+    assert_eq!(
+        crate::fields_of(&nested_v1::Outer::type_info()),
+        crate::fields_of(&nested_v2::Outer::type_info()),
+        "윗단 필드 이름은 같다"
+    );
+    for line in ["inner.a: f32", "mode.Charge.power: u32", "list.[].a: f32"] {
+        assert!(v1.iter().any(|l| l == line), "{line} 없음: {v1:?}");
+    }
+    let mut before = crate::SchemaFields::new();
+    before.insert("Outer".into(), v1);
+    let mut after = crate::SchemaFields::new();
+    after.insert("Outer".into(), v2);
+    let changes = schema_changes(&before, &after).join("; ");
+    assert!(changes.contains("inner.a: u32"), "{changes}");
+    assert!(changes.contains("mode.Charge.power: f32"), "{changes}");
+    assert!(changes.contains("list.[].a: u32"), "{changes}");
+}
+
+mod scripting {
+    use engine_ecs::Component;
+    use engine_reflect::Reflect;
+
+    /// `engine_script`의 `Script`와 같은 이름 (`engine_live`는 `engine_script`에 의존하지 않고 이름으로 찾는다)
+    #[derive(Component, Reflect, Debug, Clone, Default)]
+    pub struct Script {
+        pub path: String,
+    }
+}
+
+/// 스크립트 엔티티를 복원하면 Luau 상태가 사라진다는 경고 (복원 보고·live.doctor).
+#[test]
+fn restoring_scripted_entities_warns_about_luau_state() {
+    let dir = temp_dir();
+    let snapshot = dir.join("snapshot.scene.ron");
+    let mut before = base_app(AppArgs {
+        journal_dir: dir.join("journal"),
+        ..AppArgs::default()
+    });
+    before.register_component::<scripting::Script>();
+    before
+        .world_mut()
+        .spawn((Name::new("Coin"), scripting::Script::default()));
+    before.update();
+    let doctor = command(&mut before, "live.doctor", json!({})).to_string();
+    assert!(doctor.contains("Luau 엔티티별 상태"), "{doctor}");
+    command(
+        &mut before,
+        "live.snapshot",
+        json!({ "path": snapshot.display().to_string() }),
+    );
+    drop(before);
+
+    let mut after = base_app(AppArgs {
+        journal_dir: dir.join("journal"),
+        restore: Some(snapshot),
+        ..AppArgs::default()
+    });
+    after.register_component::<scripting::Script>();
+    after.update();
+    let status = command(&mut after, "live.status", json!({}));
+    let warnings = status["restored"]["warnings"].to_string();
+    assert!(
+        warnings.contains("스크립트가 붙은 엔티티 1개"),
+        "{warnings}"
+    );
+}

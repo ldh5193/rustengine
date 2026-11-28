@@ -1,7 +1,7 @@
 //! `rengine` — 엔진을 켜지 않고 에셋을 검증·조회·비교하는 CLI (설계 §4.7.6).
 //!
 //! ```text
-//! rengine asset check [경로..]      씬 문법 + 스키마 검증 + 에셋 참조(UID·경로) 검사 (기본 경로: assets)
+//! rengine asset check [경로..]      씬 문법 + 스키마 검증 + 에셋 참조(UID·경로) 검사 (기본 경로: --assets 폴더)
 //!         --fix                     바뀐 경로·빠진 UID를 씬 파일에 반영 (주석·줄 배치는 그대로)
 //! rengine asset mv <from> <to>      에셋 이름 바꾸기: 파일 + .meta를 옮기고 모든 씬의 경로를 고친다
 //!         --dry-run                 바꿀 내용만 보여 준다
@@ -198,6 +198,15 @@ fn move_cmd(options: &Options) -> Result<bool> {
     Ok(true)
 }
 
+/// `asset check`가 훑을 폴더: 인자가 없으면 색인과 같은 `--assets` 폴더.
+fn check_roots(options: &Options) -> Vec<PathBuf> {
+    if options.positional.is_empty() {
+        vec![options.assets.clone()]
+    } else {
+        options.positional.iter().map(PathBuf::from).collect()
+    }
+}
+
 fn check(options: &Options) -> Result<bool> {
     let schema = load_schema(&options.schema_path)?;
     // 에셋 색인 (.meta). 검사는 읽기만 한다 — 없는 .meta를 만들지 않는다.
@@ -207,14 +216,9 @@ fn check(options: &Options) -> Result<bool> {
         .then(|| engine_asset::AssetIndex::scan(&options.assets, false))
         .transpose()
         .map_err(anyhow::Error::msg)?;
-    let roots = if options.positional.is_empty() {
-        vec!["assets".to_owned()]
-    } else {
-        options.positional.clone()
-    };
     let mut files = Vec::new();
-    for root in &roots {
-        scene_files(Path::new(root), &mut files)?;
+    for root in check_roots(options) {
+        scene_files(&root, &mut files)?;
     }
     let mut issues = Vec::new();
     for file in &files {
@@ -409,4 +413,25 @@ fn schema_cmd(options: &Options) -> Result<bool> {
         _ => bail!("타입 이름은 하나만\n{}", usage()),
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{check_roots, parse_options};
+
+    #[test]
+    fn check_defaults_to_assets_folder() {
+        let args = ["--assets".to_owned(), "game/data".to_owned()];
+        let options = parse_options(&args).unwrap();
+        assert_eq!(check_roots(&options), [PathBuf::from("game/data")]);
+        let options = parse_options(&[]).unwrap();
+        assert_eq!(check_roots(&options), [PathBuf::from("assets")]);
+        let options = parse_options(&["a".to_owned(), "b".to_owned()]).unwrap();
+        assert_eq!(
+            check_roots(&options),
+            [PathBuf::from("a"), PathBuf::from("b")]
+        );
+    }
 }

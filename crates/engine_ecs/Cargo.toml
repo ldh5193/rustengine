@@ -14,6 +14,7 @@ engine_platform.workspace = true
 smallvec.workspace = true
 subsecond = { workspace = true, optional = true }
 thiserror.workspace = true
+tracing.workspace = true
 
 [features]
 # 시스템을 subsecond `HotFn`으로 호출해 실행 중 본문 교체를 받는다 (라이브 코딩 1단, 개발 빌드 전용).

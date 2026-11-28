@@ -223,6 +223,40 @@ pub fn encode(value: &Value, dict: &Dictionary, out: &mut Vec<u8>) {
     }
 }
 
+/// 중첩 깊이 (단순 값 = 0, 그 안에 든 값마다 +1). 받는 쪽은 이것이 [`MAX_DEPTH`]를 넘으면 거부한다.
+#[must_use]
+pub fn nesting(value: &Value) -> usize {
+    // 재귀 대신 명시적 스택 (깊은 값에서도 스택이 넘치지 않게)
+    let mut deepest = 0;
+    let mut stack = vec![(value, 0usize)];
+    while let Some((value, depth)) = stack.pop() {
+        deepest = deepest.max(depth);
+        let next = depth + 1;
+        match value {
+            Value::List(items) | Value::Tuple(items) => {
+                stack.extend(items.iter().map(|v| (v, next)));
+            }
+            Value::Struct(fields) => stack.extend(fields.iter().map(|(_, v)| (v, next))),
+            Value::Map(entries) => {
+                for (key, entry) in entries {
+                    stack.push((key, next));
+                    stack.push((entry, next));
+                }
+            }
+            Value::Enum { data, .. } => stack.push((data, next)),
+            Value::Option(Some(inner)) => stack.push((inner, next)),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// 받는 쪽이 읽을 수 있는 깊이인지 (보내기 전에 확인).
+#[must_use]
+pub fn fits_depth(value: &Value) -> bool {
+    nesting(value) <= MAX_DEPTH
+}
+
 /// 값 하나를 새 버퍼로.
 #[must_use]
 pub fn to_bytes(value: &Value, dict: &Dictionary) -> Vec<u8> {

@@ -384,6 +384,7 @@ impl Renderer3d {
             ),
             count: u32::try_from(data.indices.len()).unwrap_or(0),
         };
+        evict_older_gltf(&mut self.meshes, key);
         self.meshes.insert(key.clone(), mesh);
         true
     }
@@ -704,6 +705,14 @@ pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
     uniform
 }
 
+/// glTF 메시를 새 버전으로 올릴 때, 같은 모델의 다른(옛) 버전 메시를 캐시에서 지운다 (핫 리로드마다 GPU 버퍼가 쌓이지 않게).
+fn evict_older_gltf<V>(meshes: &mut HashMap<MeshKey, V>, key: &MeshKey) {
+    let MeshKey::Gltf(asset, version, ..) = *key else {
+        return;
+    };
+    meshes.retain(|k, _| !matches!(*k, MeshKey::Gltf(a, v, ..) if a == asset && v != version));
+}
+
 fn module(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
@@ -919,4 +928,34 @@ fn tonemap_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wg
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::evict_older_gltf;
+    use crate::extract::MeshKey;
+
+    #[test]
+    fn reloaded_gltf_evicts_older_versions_of_the_same_model() {
+        let mut meshes: HashMap<MeshKey, u8> = HashMap::new();
+        for key in [
+            MeshKey::Gltf(7, 1, 0, 0),
+            MeshKey::Gltf(7, 1, 1, 0),
+            MeshKey::Gltf(8, 1, 0, 0),
+            MeshKey::Cube(1),
+        ] {
+            meshes.insert(key, 0);
+        }
+        let new = MeshKey::Gltf(7, 2, 0, 0);
+        evict_older_gltf(&mut meshes, &new);
+        meshes.insert(new, 0);
+        let mut keys: Vec<String> = meshes.keys().map(|k| format!("{k:?}")).collect();
+        keys.sort();
+        assert_eq!(keys, ["Cube(1)", "Gltf(7, 2, 0, 0)", "Gltf(8, 1, 0, 0)"]);
+        // 같은 버전의 다른 프리미티브는 지우지 않는다
+        evict_older_gltf(&mut meshes, &MeshKey::Gltf(7, 2, 1, 0));
+        assert_eq!(meshes.len(), 3);
+    }
 }

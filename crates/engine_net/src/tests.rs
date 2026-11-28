@@ -126,6 +126,45 @@ fn burst_loss_matches_configured_rate() {
     assert!((mean_burst - 4.0).abs() < 0.4, "연속 손실 {mean_burst}");
 }
 
+/// 손실이 50%를 넘어도 설정한 손실률이 나온다 (burst 1이면 p가 1을 넘는다 → r을 줄여 맞춘다).
+#[test]
+fn high_loss_rates_are_reachable() {
+    for (loss, burst) in [(0.8, 1.0), (0.95, 1.0), (0.7, 2.0), (1.0, 1.0)] {
+        let mut link = crate::Link::new(LinkConditioner::new(0, loss).with_burst(burst), 3);
+        for _ in 0..100_000 {
+            link.schedule();
+        }
+        #[expect(clippy::cast_precision_loss, reason = "통계")]
+        let rate = link.dropped as f64 / link.sent as f64;
+        assert!(
+            (rate - loss).abs() < 0.02,
+            "손실 {loss}·burst {burst}: {rate}"
+        );
+    }
+}
+
+/// 서버가 보내는 값도 깊이 제한을 지킨다 (받는 쪽이 거부할 값은 보내지 않는다).
+#[test]
+fn nesting_matches_decoder_limit() {
+    let wrap = |n: usize| {
+        let mut v = Value::Unit;
+        for _ in 0..n {
+            v = Value::Option(Some(Box::new(v)));
+        }
+        v
+    };
+    let ok = wrap(crate::codec::MAX_DEPTH);
+    let deep = wrap(crate::codec::MAX_DEPTH + 1);
+    assert_eq!(crate::codec::nesting(&ok), crate::codec::MAX_DEPTH);
+    assert!(from_bytes(&to_bytes(&ok, &dict()), &dict()).is_ok());
+    assert_eq!(
+        from_bytes(&to_bytes(&deep, &dict()), &dict()),
+        Err(DecodeError::TooDeep)
+    );
+    assert!(crate::codec::fits_depth(&ok));
+    assert!(!crate::codec::fits_depth(&deep));
+}
+
 const TICK: Duration = Duration::from_nanos(16_666_667);
 const SERVER: u64 = 0;
 const CLIENT: u64 = 1;

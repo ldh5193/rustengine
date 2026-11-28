@@ -177,6 +177,13 @@ impl Socket for UdpServerSocket {
         std::mem::take(&mut self.disconnects)
     }
 
+    fn disconnect(&mut self, now: Duration, peer: PeerId) {
+        // netcode 슬롯을 비우고 끊기 패킷을 보낸다 (안 하면 슬롯이 남아 MAX_CLIENTS를 갉아먹는다)
+        let result = owned(self.netcode.disconnect(peer));
+        self.handle_owned(now, result, &mut Vec::new());
+        self.outbox.flush(&self.udp, now);
+    }
+
     fn local_addr(&self) -> Option<SocketAddr> {
         self.udp.local_addr().ok()
     }
@@ -343,6 +350,20 @@ impl Socket for UdpClientSocket {
 
     fn is_disconnected(&self) -> bool {
         self.netcode.is_disconnected()
+    }
+
+    fn disconnect(&mut self, now: Duration, _peer: PeerId) {
+        if self.netcode.is_disconnected() {
+            return;
+        }
+        match self.netcode.disconnect() {
+            Ok((addr, packet)) => {
+                let packet = packet.to_vec();
+                self.outbox.push(&self.udp, now, addr, &packet);
+                self.outbox.flush(&self.udp, now);
+            }
+            Err(error) => tracing::debug!(%error, "netcode 끊기 패킷을 만들 수 없음"),
+        }
     }
 
     fn local_addr(&self) -> Option<SocketAddr> {

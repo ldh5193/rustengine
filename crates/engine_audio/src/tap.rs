@@ -11,6 +11,8 @@ use kira::Frame;
 use kira::effect::{Effect, EffectBuilder};
 use kira::info::Info;
 
+use crate::mixer::CAPTURE_SECONDS;
+
 /// 링 버퍼: 최근 `capacity`프레임 (스테레오).
 #[derive(Debug, Default)]
 pub struct Ring {
@@ -20,6 +22,9 @@ pub struct Ring {
     pub total: u64,
     /// 버린 블록 수 (잠금 경합)
     pub dropped: u64,
+    /// 들어온 소리의 실제 샘플레이트 (오디오 스레드가 블록 길이 `dt`로 알려 준다, 0 = 아직 모름).
+    /// 장치 출력은 장치 설정(44100·96000 등)을 따르므로 48000이라고 가정하면 안 된다.
+    pub sample_rate: u32,
 }
 
 impl Ring {
@@ -31,7 +36,19 @@ impl Ring {
             capacity,
             total: 0,
             dropped: 0,
+            sample_rate: 0,
         }
+    }
+
+    /// 샘플레이트를 기록한다. 바뀌면 버퍼를 비우고 길이를 `seconds`초로 맞춘다 (다른 레이트의 샘플이 섞이지 않게).
+    pub fn set_sample_rate(&mut self, rate: u32, seconds: usize) {
+        if rate == 0 || rate == self.sample_rate {
+            return;
+        }
+        self.sample_rate = rate;
+        self.capacity = rate as usize * seconds;
+        self.frames.clear();
+        self.frames.shrink_to(self.capacity);
     }
 
     fn push(&mut self, frames: &[Frame]) {
@@ -50,6 +67,21 @@ impl Ring {
         let skip = self.frames.len().saturating_sub(count);
         self.frames.iter().skip(skip).copied().collect()
     }
+}
+
+/// 프레임 하나의 길이(초) → 샘플레이트. 이상한 값이면 `None`.
+#[must_use]
+pub fn rate_from_dt(dt: f64) -> Option<u32> {
+    if !dt.is_finite() || dt <= 0.0 {
+        return None;
+    }
+    let rate = (1.0 / dt).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "1..=1_000_000 범위를 확인한 뒤"
+    )]
+    (1.0..=1_000_000.0).contains(&rate).then_some(rate as u32)
 }
 
 /// 공유 링 버퍼.
@@ -72,7 +104,7 @@ struct Tap {
 
 impl Effect for Tap {
     #[expect(clippy::cast_precision_loss, reason = "블록 길이는 작다")]
-    fn process(&mut self, input: &mut [Frame], _dt: f64, _info: &Info) {
+    fn process(&mut self, input: &mut [Frame], dt: f64, _info: &Info) {
         let target = f32::from_bits(self.gain.load(Ordering::Relaxed));
         if (target - self.current).abs() > f32::EPSILON || (target - 1.0).abs() > f32::EPSILON {
             let n = input.len().max(1) as f32;
@@ -83,7 +115,12 @@ impl Effect for Tap {
             self.current = target;
         }
         match self.ring.try_lock() {
-            Ok(mut ring) => ring.push(input),
+            Ok(mut ring) => {
+                if let Some(rate) = rate_from_dt(dt) {
+                    ring.set_sample_rate(rate, CAPTURE_SECONDS);
+                }
+                ring.push(input);
+            }
             Err(_) => {
                 if let Ok(mut ring) = self.ring.lock() {
                     ring.dropped += 1;
@@ -169,4 +206,35 @@ pub fn encode_wav(frames: &[[f32; 2]], sample_rate: u32) -> Vec<u8> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Frame, Ring, rate_from_dt};
+
+    /// 장치 출력은 탭이 받은 블록의 `dt`로 실제 샘플레이트를 알아낸다 (44100 장치를 48000으로 가정하지 않는다).
+    #[test]
+    fn sample_rate_comes_from_block_dt() {
+        assert_eq!(rate_from_dt(1.0 / 44_100.0), Some(44_100));
+        assert_eq!(rate_from_dt(1.0 / 96_000.0), Some(96_000));
+        assert_eq!(rate_from_dt(1.0 / 48_000.0), Some(48_000));
+        assert_eq!(rate_from_dt(0.0), None);
+        assert_eq!(rate_from_dt(f64::NAN), None);
+    }
+
+    /// 레이트가 정해지면 버퍼 길이가 레이트 × 초가 되고, 바뀌면 이전 레이트의 샘플을 버린다.
+    #[test]
+    fn ring_resizes_to_sample_rate() {
+        let mut ring = Ring::new(4);
+        ring.push(&[Frame::from_mono(0.5); 4]);
+        ring.set_sample_rate(2, 3);
+        assert_eq!(ring.sample_rate, 2);
+        assert!(ring.last(100).is_empty(), "레이트가 바뀌면 비운다");
+        ring.push(&[Frame::from_mono(0.25); 10]);
+        assert_eq!(ring.last(100).len(), 6, "2 Hz × 3초");
+        ring.set_sample_rate(2, 3);
+        assert_eq!(ring.last(100).len(), 6, "같은 레이트면 그대로");
+        ring.set_sample_rate(0, 3);
+        assert_eq!(ring.sample_rate, 2, "0은 무시");
+    }
 }

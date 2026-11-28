@@ -395,8 +395,15 @@ pub(crate) fn expand_gltf_scenes(world: &mut World) {
         }
         let uid = server.entry(id).map_or_else(String::new, |e| e.uid.clone());
         despawn_parts(world, root);
+        let spawn = NodeSpawn {
+            model,
+            root,
+            reference: &reference,
+            uid: &uid,
+        };
+        let mut ancestors = Vec::new();
         for &node in &model.roots {
-            spawn_node(world, model, node, root, root, &reference, &uid);
+            spawn_node(world, &spawn, node, root, &mut ancestors);
         }
         world.insert(
             root,
@@ -422,18 +429,40 @@ fn despawn_parts(world: &mut World, root: Entity) {
     }
 }
 
+/// 한 모델을 펼치는 동안 바뀌지 않는 것들.
+struct NodeSpawn<'a> {
+    model: &'a GltfModel,
+    root: Entity,
+    reference: &'a AssetRef,
+    uid: &'a str,
+}
+
+/// 노드 하나와 그 자식들을 만든다. `ancestors`는 지금 펼치는 경로 (순환 검사용).
 fn spawn_node(
     world: &mut World,
-    model: &GltfModel,
+    spawn: &NodeSpawn<'_>,
     node: usize,
     parent: Entity,
-    root: Entity,
-    reference: &AssetRef,
-    uid: &str,
+    ancestors: &mut Vec<usize>,
 ) {
+    let NodeSpawn {
+        model,
+        root,
+        reference,
+        uid,
+    } = *spawn;
     let Some(data) = model.nodes.get(node) else {
         return;
     };
+    // 깨진 파일: 노드가 자기 조상을 자식으로 가지면 끝없이 내려가 스택이 넘친다
+    if ancestors.contains(&node) {
+        tracing::warn!(
+            node,
+            path = %reference.path,
+            "glTF 노드 계층에 순환이 있어 건너뜀"
+        );
+        return;
+    }
     let transform = Transform {
         translation: DVec3::from(Vec3::from(data.translation)),
         rotation: Quat::from_array(data.rotation),
@@ -473,9 +502,11 @@ fn spawn_node(
             }
         }
     }
+    ancestors.push(node);
     for &child in &data.children {
-        spawn_node(world, model, child, entity, root, reference, uid);
+        spawn_node(world, spawn, child, entity, ancestors);
     }
+    ancestors.pop();
 }
 
 fn to_material(m: &GltfMaterial, reference: &AssetRef, uid: &str) -> Material3d {
@@ -631,6 +662,44 @@ mod tests {
             text.contains("GltfScene") && !text.contains("Glow"),
             "{text}"
         );
+    }
+
+    /// 깨진 파일의 순환 노드 계층(0 → 1 → 0, 2 → 2)은 스택을 넘치게 하지 않고 순환하는 자식만 건너뛴다.
+    #[test]
+    fn cyclic_node_graph_is_skipped() {
+        let node = |name: &str, children: Vec<usize>| GltfNode {
+            name: name.to_owned(),
+            translation: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+            mesh: None,
+            children,
+        };
+        let model = GltfModel {
+            nodes: vec![node("A", vec![1]), node("B", vec![0]), node("C", vec![2])],
+            roots: vec![0, 2],
+            ..GltfModel::default()
+        };
+        let mut world = World::new();
+        let root = world.spawn((Name::new("Root"), Transform::default()));
+        let reference = AssetRef::path("models/cycle.gltf");
+        let spawn = NodeSpawn {
+            model: &model,
+            root,
+            reference: &reference,
+            uid: "",
+        };
+        let mut ancestors = Vec::new();
+        for &node in &model.roots {
+            spawn_node(&mut world, &spawn, node, root, &mut ancestors);
+        }
+        let mut names: Vec<String> = world
+            .query::<(&Name, &GltfPart)>()
+            .map(|(n, _)| n.as_str().to_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["A", "B", "C"]);
+        assert_eq!(ancestors, Vec::<usize>::new());
     }
 
     #[test]

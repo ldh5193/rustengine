@@ -36,8 +36,19 @@ fn push_press(
     let queue = queue(ctx)?;
     match mode {
         PressMode::Tap => {
+            // 이미 누른 채인 것(Press·실제 키)에 Tap하면 뗌을 예약하지 않는다 — 누름이 풀리면 안 된다.
+            let held = match pressed {
+                InputEvent::Key { key, .. } => {
+                    ctx.world.resource::<Keys>().is_some_and(|k| k.pressed(key))
+                }
+                InputEvent::MouseButton { button, .. } => ctx
+                    .world
+                    .resource::<MouseButtons>()
+                    .is_some_and(|b| b.pressed(button)),
+                _ => false,
+            };
             queue.push_synthetic(pressed);
-            if let Some(pending) = ctx.world.resource_mut::<PendingRelease>() {
+            if !held && let Some(pending) = ctx.world.resource_mut::<PendingRelease>() {
                 pending.requested.push(released);
             }
         }

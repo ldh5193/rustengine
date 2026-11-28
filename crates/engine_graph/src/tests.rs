@@ -328,6 +328,35 @@ fn param_value_types() {
 }
 
 #[test]
+fn missing_key_params_use_default_name() {
+    // 기본값이 빈 이름인 변수 매개변수를 빠뜨리면 필수 항목 오류
+    let issues = issues_with(|d| {
+        if let Some(n) = d.nodes.get_mut("chase") {
+            n.params.clear();
+        }
+    });
+    assert_one(&issues, "nodes.chase.params.who: 변수 이름이 필요합니다");
+    // 기본 이름(goal)이 variables에 있으면 문제 없음
+    let issues = issues_with(|d| {
+        if let Some(n) = d.nodes.get_mut("go") {
+            n.params.retain(|(k, _)| k != "target");
+        }
+    });
+    assert!(issues.is_empty(), "{issues:?}");
+    // 기본 이름이 variables에 없으면 그 이름으로 검사
+    let issues = issues_with(|d| {
+        if let Some(n) = d.nodes.get_mut("go") {
+            n.params.retain(|(k, _)| k != "target");
+        }
+        d.variables.remove("goal");
+    });
+    assert_one(
+        &issues,
+        "nodes.go.params.target: 변수 \"goal\"가 variables에 없습니다",
+    );
+}
+
+#[test]
 fn bad_variables() {
     let issues = issues_with(|d| {
         d.variables.insert("hp".to_owned(), "Flaot".to_owned());

@@ -281,6 +281,7 @@ pub struct PhysicsState {
     bodies: Vec<Body>,
     contacts: Vec<Collision>,
     solver: Vec<SolverContact>,
+    settled: Vec<(u64, WorldShape)>,
     steps: u64,
 }
 
@@ -295,6 +296,14 @@ pub struct PhysicsWorld {
     previous: Vec<Collision>,
     /// 센서가 아닌 접촉 (강체 계산 입력)
     manifolds: Vec<(usize, usize, Manifold, (u64, u64))>,
+    /// 물체마다 부모가 있는지 (물체 목록과 같은 순서)
+    nested: Vec<bool>,
+    /// 물체마다 "이번 틱에 잠든 이웃을 깨워야 하는지" (물체 목록과 같은 순서)
+    disturbed: Vec<bool>,
+    /// 자식 콜라이더가 따라가는 강체가 움직이는 중인지 (`None`이면 강체 조상 없음)
+    carried: Vec<Option<bool>>,
+    /// 지난 틱이 끝났을 때의 도형 (엔티티 번호순). 이번 틱 도형과 다르면 밖에서 옮긴 것
+    settled: Vec<(u64, WorldShape)>,
     solver: Solver,
     steps: u64,
 }
@@ -307,6 +316,7 @@ impl PhysicsWorld {
             bodies: self.bodies.clone(),
             contacts: self.contacts.clone(),
             solver: self.solver.saved_contacts(),
+            settled: self.settled.clone(),
             steps: self.steps,
         }
     }
@@ -316,6 +326,7 @@ impl PhysicsWorld {
         self.bodies.clone_from(&state.bodies);
         self.contacts.clone_from(&state.contacts);
         self.solver.restore_contacts(&state.solver);
+        self.settled.clone_from(&state.settled);
         self.steps = state.steps;
     }
 
@@ -433,10 +444,72 @@ impl PhysicsWorld {
             body.shape = collider.world_shape(global.translation, global.rotation, global.scale);
         }
         self.bodies.sort_by_key(|b| b.entity.to_bits());
+        self.nested.clear();
+        self.carried.clear();
+        for body in &self.bodies {
+            let nested = world.parent(body.entity).is_some();
+            self.nested.push(nested);
+            self.carried
+                .push(nested.then(|| carrier_moving(world, body.entity)).flatten());
+        }
+        self.find_disturbed(world);
+    }
+
+    /// 잠든 이웃을 깨울 물체를 고른다: 밖에서 옮긴 것(지난 틱 끝 도형과 다름·새로 생김),
+    /// 속도가 있는 키네마틱, 움직이는 강체를 따라가는 자식 콜라이더.
+    fn find_disturbed(&mut self, world: &World) {
+        self.disturbed.clear();
+        let mut previous = self.settled.iter().peekable();
+        for (body, carried) in self.bodies.iter().zip(&self.carried) {
+            let key = body.entity.to_bits();
+            while previous.next_if(|(k, _)| *k < key).is_some() {}
+            let moved = previous
+                .next_if(|(k, _)| *k == key)
+                .is_none_or(|(_, shape)| *shape != body.shape);
+            let kinematic_moving = world
+                .get::<RigidBody>(body.entity)
+                .is_some_and(|r| r.kind == BodyKind::Kinematic)
+                && world
+                    .get::<Velocity>(body.entity)
+                    .is_some_and(|v| v.linear != DVec2::ZERO || v.angular != 0.0);
+            // 강체를 따라가는 자식은 그 강체가 움직일 때만 (부모가 잠들 때 한 프레임 늦은 전역 트랜스폼이
+            // 바뀌는 것으로 깨우면 잠들자마자 다시 깨는 일이 반복된다)
+            let disturbed = match carried {
+                Some(moving) => *moving,
+                None => moved || kinematic_moving,
+            };
+            self.disturbed.push(disturbed);
+        }
+    }
+
+    /// 틱이 끝난 뒤의 도형을 기억한다 (강체가 쓴 `Transform` 기준). 다음 틱에 이것과 다르면 밖에서 옮긴 것.
+    fn settle(&mut self, world: &World) {
+        self.settled.clear();
+        for (body, m) in self.bodies.iter().zip(&self.solver.motions) {
+            let mut shape = body.shape;
+            if m.kind.is_some()
+                && let (Some(collider), Some(t)) = (
+                    world.get::<Collider>(body.entity),
+                    world.get::<Transform>(body.entity),
+                )
+            {
+                shape = collider.world_shape(t.translation, t.rotation, t.scale);
+            }
+            self.settled.push((body.entity.to_bits(), shape));
+        }
+    }
+
+    /// 물체 `i`·`j` 중 하나가 다른 하나의 조상인지 (자기 자식 콜라이더와는 부딪히지 않는다).
+    fn related(&self, world: &World, i: usize, j: usize) -> bool {
+        let (Some(a), Some(b)) = (self.bodies.get(i), self.bodies.get(j)) else {
+            return false;
+        };
+        (self.nested.get(i) == Some(&true) && is_ancestor(world, b.entity, a.entity))
+            || (self.nested.get(j) == Some(&true) && is_ancestor(world, a.entity, b.entity))
     }
 
     /// 겹침 판정 → 이번 접촉 목록. 이벤트는 직전 목록과 비교해 만든다.
-    fn detect(&mut self, cell_size: f64, events: &mut CollisionEvents) {
+    fn detect(&mut self, world: &World, cell_size: f64, events: &mut CollisionEvents) {
         self.aabbs.clear();
         self.aabbs
             .extend(self.bodies.iter().map(|b| b.shape.aabb()));
@@ -444,12 +517,16 @@ impl PhysicsWorld {
         std::mem::swap(&mut self.previous, &mut self.contacts);
         self.contacts.clear();
         self.manifolds.clear();
+        let mut lost = Vec::new();
         for &(i, j) in &self.pairs {
             let (Some(a), Some(b)) = (self.bodies.get(i as usize), self.bodies.get(j as usize))
             else {
                 continue;
             };
             if a.layers & b.mask == 0 || b.layers & a.mask == 0 {
+                continue;
+            }
+            if self.related(world, i as usize, j as usize) {
                 continue;
             }
             if let Some(manifold) = geometry::collide(&a.shape, &b.shape) {
@@ -491,13 +568,78 @@ impl PhysicsWorld {
                 }
                 (_, Some(p)) => {
                     events.ended.push((p.a, p.b));
+                    if !p.sensor {
+                        lost.push((p.a, p.b));
+                    }
                     o += 1;
                 }
                 (None, None) => break,
             }
         }
+        self.wake_lost(&lost);
         self.steps += 1;
     }
+
+    /// 끊긴 접촉 쌍: 상대가 사라졌거나(지운 바닥·뺀 콜라이더) 밖에서 옮겨져 떨어졌으면 남은 쪽을 깨운다.
+    /// 그냥 떨어진 쌍은 깨우지 않는다 (잠드는 틱의 마지막 적분으로 살짝 떨어지는 쌍이 섬을 다시 깨우지 않게).
+    fn wake_lost(&mut self, lost: &[(Entity, Entity)]) {
+        let index = |bodies: &[Body], e: Entity| {
+            bodies
+                .binary_search_by_key(&e.to_bits(), |b| b.entity.to_bits())
+                .ok()
+        };
+        let mut wake = Vec::new();
+        for &(a, b) in lost {
+            for (stay, other) in [(a, b), (b, a)] {
+                let Some(k) = index(&self.bodies, stay) else {
+                    continue;
+                };
+                let gone_or_moved =
+                    index(&self.bodies, other).is_none_or(|j| self.disturbed.get(j) == Some(&true));
+                if gone_or_moved {
+                    wake.push(k);
+                }
+            }
+        }
+        for k in wake {
+            if let Some(d) = self.disturbed.get_mut(k) {
+                *d = true;
+            }
+        }
+    }
+}
+
+/// `ancestor`가 `entity`의 조상인지 (걸음 수를 엔티티 수로 제한).
+fn is_ancestor(world: &World, ancestor: Entity, entity: Entity) -> bool {
+    let mut cursor = world.parent(entity);
+    for _ in 0..=world.entity_count() {
+        match cursor {
+            Some(e) if e == ancestor => return true,
+            Some(e) => cursor = world.parent(e),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// 자식 콜라이더가 따라가는 가장 가까운 강체 조상이 움직이는 중인지. 강체 조상이 없거나 정적이면 `None`.
+fn carrier_moving(world: &World, entity: Entity) -> Option<bool> {
+    let mut cursor = world.parent(entity);
+    for _ in 0..=world.entity_count() {
+        let e = cursor?;
+        if let Some(rigid) = world.get::<RigidBody>(e) {
+            if rigid.kind == BodyKind::Static {
+                return None;
+            }
+            let asleep = world.get::<SleepState>(e).is_some_and(|s| s.asleep);
+            let moving = world
+                .get::<Velocity>(e)
+                .is_some_and(|v| v.linear != DVec2::ZERO || v.angular != 0.0);
+            return Some(moving && !asleep);
+        }
+        cursor = world.parent(e);
+    }
+    None
 }
 
 /// `FixedUpdate`: 콜라이더를 모아 겹침을 판정하고 이벤트를 쌓은 뒤, 강체를 한 틱 움직인다.
@@ -518,16 +660,18 @@ pub fn physics_step(world: &mut World) {
     let (started_before, ended_before) = (events.started.len(), events.ended.len());
     Solver::prepare(world);
     physics.gather(world);
-    physics.detect(settings.cell_size, &mut events);
+    physics.detect(world, settings.cell_size, &mut events);
     let PhysicsWorld {
         bodies,
         manifolds,
+        disturbed,
         solver,
         ..
     } = &mut physics;
     solver.gather(world, bodies);
-    solver.step(dt, &settings.solver, manifolds);
+    solver.step(dt, &settings.solver, manifolds, disturbed);
     solver.write_back(world, bodies);
+    physics.settle(world);
     #[cfg(feature = "script")]
     script::queue_callbacks(
         world,

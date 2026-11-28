@@ -97,26 +97,48 @@ end
 local tasks = {}
 local current = nil -- 지금 실행 중인 엔티티 ID (task.spawn이 어느 엔티티에 붙일지)
 
-local function resume(id: number, co: thread, ...)
+local function queue(id: number, t)
+	local list = tasks[id]
+	if list == nil then
+		list = {}
+		tasks[id] = list
+	end
+	table.insert(list, t)
+end
+
+--- 코루틴을 이어서 실행한다. 아직 안 끝났으면 작업 목록에 넣는다. 오류면 오류 값을 돌려준다 (던지지 않음).
+local function resume(id: number, co: thread, ...): any
 	local ok, result = coroutine.resume(co, ...)
 	if not ok then
-		error(result, 0)
+		return result
 	end
 	if coroutine.status(co) ~= "dead" then
-		local list = tasks[id]
-		if list == nil then
-			list = {}
-			tasks[id] = list
-		end
-		table.insert(list, { co = co, wake = api.elapsed() + (tonumber(result) or 0) })
+		queue(id, { co = co, wake = api.elapsed() + (tonumber(result) or 0) })
+	end
+	return nil
+end
+
+--- `current`를 `id`로 두고 `fn`을 부른다. 오류가 나도 `current`를 되돌린 뒤 다시 던진다.
+local function within(id: number, fn, ...)
+	local previous = current
+	current = id
+	local ok, failure = pcall(fn, ...)
+	current = previous
+	if not ok then
+		error(failure, 0)
+	end
+end
+
+local function start_now(id: number, fn, ...)
+	local failure = resume(id, coroutine.create(fn), ...)
+	if failure ~= nil then
+		error(failure, 0)
 	end
 end
 
 --- Rust가 on_start·콜백(on_collision_start 등) 대신 부른다: 코루틴으로 실행해 그 안에서 wait()를 쓸 수 있게.
 local function start(id: number, fn, self, ...)
-	current = id
-	resume(id, coroutine.create(fn), self, ...)
-	current = nil
+	within(id, start_now, id, fn, self, ...)
 end
 
 --- Rust가 매 프레임 on_update 전에 부른다: 깨어날 시간이 된 작업을 이어서 실행.
@@ -127,20 +149,21 @@ local function tick(id: number)
 	end
 	local now = api.elapsed()
 	tasks[id] = nil
+	local previous = current
 	current = id
+	-- 한 작업이 오류를 내도 나머지 작업은 버리지 않는다 (다시 목록에 넣고, 고쳐 저장하면 이어서 돈다)
+	local failure = nil
 	for _, t in list do
-		if now >= t.wake then
-			resume(id, t.co)
+		if failure == nil and now >= t.wake then
+			failure = resume(id, t.co)
 		else
-			local again = tasks[id]
-			if again == nil then
-				again = {}
-				tasks[id] = again
-			end
-			table.insert(again, t)
+			queue(id, t)
 		end
 	end
-	current = nil
+	current = previous
+	if failure ~= nil then
+		error(failure, 0)
+	end
 end
 
 local function forget(id: number)
@@ -150,6 +173,20 @@ local function forget(id: number)
 		proxies[id] = nil
 	end
 	tasks[id] = nil
+end
+
+--- Luau가 붙잡고 있는 엔티티 ID 전부 (객체·작업). Rust가 매 프레임 지워진 것을 골라 forget한다.
+local function ids(): { number }
+	local list = {}
+	for id in proxies do
+		table.insert(list, id)
+	end
+	for id in tasks do
+		if proxies[id] == nil then
+			table.insert(list, id)
+		end
+	end
+	return list
 end
 
 --- 게임 시간으로 `seconds`초 기다린다 (일시정지 중에는 흐르지 않음). on_start·task.spawn 안에서만.
@@ -166,7 +203,10 @@ task = {
 		if current == nil then
 			error("task.spawn은 스크립트 콜백 안에서만 쓸 수 있습니다", 2)
 		end
-		resume(current, coroutine.create(fn), ...)
+		local failure = resume(current, coroutine.create(fn), ...)
+		if failure ~= nil then
+			error(failure, 0)
+		end
 	end,
 	wait = wait,
 }
@@ -263,9 +303,7 @@ end
 
 --- Rust가 on_update를 부를 때 (task.spawn이 엔티티를 알 수 있게).
 local function update(id: number, fn, self, dt: number)
-	current = id
-	fn(self, dt)
-	current = nil
+	within(id, fn, self, dt)
 end
 
 return {
@@ -273,6 +311,7 @@ return {
 	flush = flush,
 	discard = discard,
 	forget = forget,
+	ids = ids,
 	start = start,
 	tick = tick,
 	update = update,

@@ -100,6 +100,58 @@ fn real_and_synthetic_input_share_the_pipeline() {
     assert!(app.world().resource::<Keys>().unwrap().pressed(KeyCode::A));
 }
 
+/// 이미 눌린 액션에 묶인 두 번째 입력을 눌러도 `just_pressed`가 다시 켜지지 않고, 하나를 떼도 `just_released`가 아니다.
+#[test]
+fn second_binding_does_not_retrigger_action_edges() {
+    let mut app = app();
+    let edges = |app: &App| {
+        let a = app.world().resource::<Actions>().unwrap();
+        (
+            a.pressed("right"),
+            a.just_pressed("right"),
+            a.just_released("right"),
+        )
+    };
+    send(&app, "input.key", json!({"key": "D", "mode": "Press"}));
+    app.update();
+    assert_eq!(edges(&app), (true, true, false));
+    send(
+        &app,
+        "input.key",
+        json!({"key": "ArrowRight", "mode": "Press"}),
+    );
+    app.update();
+    assert_eq!(edges(&app), (true, false, false), "이미 눌린 액션");
+    send(&app, "input.key", json!({"key": "D", "mode": "Release"}));
+    app.update();
+    assert_eq!(edges(&app), (true, false, false), "ArrowRight가 아직 눌림");
+    send(
+        &app,
+        "input.key",
+        json!({"key": "ArrowRight", "mode": "Release"}),
+    );
+    app.update();
+    assert_eq!(edges(&app), (false, false, true));
+}
+
+/// 이미 누른 채인 키에 Tap을 보내도 다음 프레임에 떼지 않는다.
+#[test]
+fn tap_on_held_key_keeps_it_held() {
+    let mut app = app();
+    send(&app, "input.key", json!({"key": "Space", "mode": "Press"}));
+    app.update();
+    send(&app, "input.key", json!({"key": "Space"}));
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(
+        app.world()
+            .resource::<Keys>()
+            .unwrap()
+            .pressed(KeyCode::Space)
+    );
+}
+
 #[test]
 fn unknown_key_name_is_rejected_with_hint() {
     let mut app = app();

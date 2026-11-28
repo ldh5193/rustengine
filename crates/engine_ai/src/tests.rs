@@ -386,3 +386,106 @@ fn build_fills_defaults_and_converts() {
     );
     assert!(build::<crate::Wait>(&[("nope".to_owned(), engine_reflect::Value::Unit)]).is_err());
 }
+
+/// 높은 우선순위 가지가 조건이 참인 채로 실패해도, 낮은 가지를 매 틱 중단하지 않는다 (조건이 거짓 → 참으로 바뀔 때만).
+#[test]
+fn lower_priority_abort_fires_only_on_condition_change() {
+    let mut h = harness(&graph(
+        r#""target": Entity"#,
+        &format!(
+            r#""root": (kind: "Root"), "sel": (kind: "Selector"),
+               "seen": (kind: "IfSet", params: (key: "target", abort: LowerPriority)),
+               "seq": (kind: "Sequence"), "wait": (kind: "Wait", params: (seconds: 0.25)),
+               {} {}"#,
+            probe("attack", 0, "Failure"),
+            probe("after", 0, "Success"),
+        ),
+        r#"(from: "root.child", to: "sel.in"), (from: "sel.0", to: "seen.in"), (from: "seen.child", to: "attack.in"),
+           (from: "sel.1", to: "seq.in"), (from: "seq.0", to: "wait.in"), (from: "seq.1", to: "after.in")"#,
+    ));
+    let target = h.entity;
+    h.bb.set("target", BbValue::Entity(target));
+    h.tick();
+    assert_eq!(h.log(), ["attack"], "조건은 참이지만 공격이 실패 → 기다림");
+    assert_eq!(h.leaf().as_deref(), Some("wait"));
+    h.tick();
+    assert_eq!(
+        h.log(),
+        Vec::<String>::new(),
+        "조건이 계속 참이면 중단하지 않음"
+    );
+    h.tick(); // 0.3초 ≥ 0.25 → 기다림 끝 → after
+    assert_eq!(h.log(), ["after"], "Wait가 끝까지 감");
+    assert_eq!(h.runner.last_result("wait"), Some(NodeResult::Success));
+
+    // 거짓 → 참으로 바뀌면 여전히 중단한다
+    h.bb.clear("target");
+    h.tick();
+    assert_eq!(h.leaf().as_deref(), Some("wait"));
+    h.bb.set("target", BbValue::Entity(target));
+    h.tick();
+    assert_eq!(h.log(), ["attack"], "조건이 참이 되자 높은 우선순위 가지로");
+    assert_eq!(h.runner.last_result("wait"), Some(NodeResult::Running));
+}
+
+/// 트리를 쓰는 엔티티가 없을 때 바뀐 파일도 캐시에 반영된다 (변경 알림을 버리지 않음).
+#[test]
+fn changed_graph_reloads_without_entities() {
+    use engine_asset::{AssetRef, AssetServer, Assets, Image, LoadMode};
+
+    let root = std::env::temp_dir()
+        .join(format!("rustengine-ai-reload-{}", std::process::id()))
+        .join("assets");
+    let file = root.join("t.bt.ron");
+    let write = |text: &str| {
+        engine_platform::fs::write_output_file(&file, text.as_bytes())
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    write(&graph(
+        "",
+        &format!(r#""root": (kind: "Root"), {}"#, probe("a", 0, "Success")),
+        r#"(from: "root.child", to: "a.in")"#,
+    ));
+    let (catalog, actions) = setup();
+    let mut server = AssetServer::new(root.clone(), LoadMode::Sync, true);
+    let id = server
+        .resolve(&AssetRef::path("t.bt.ron"))
+        .unwrap_or_else(|| panic!("색인에 없음"));
+    let mut world = World::new();
+    world.insert_resource(server);
+    world.insert_resource(engine_graph::GraphCatalog(catalog));
+    world.insert_resource(actions);
+    world.insert_resource(crate::BtTrees::default());
+    let len = |world: &World| {
+        world
+            .resource::<crate::BtTrees>()
+            .and_then(|t| t.entries.get(&id))
+            .and_then(|e| e.tree.as_ref())
+            .map_or(0, |t| t.len())
+    };
+    crate::tree_for(&mut world, id, false);
+    assert_eq!(len(&world), 2);
+
+    write(&graph(
+        "",
+        &format!(
+            r#""root": (kind: "Root"), "seq": (kind: "Sequence"), {} {}"#,
+            probe("a", 0, "Success"),
+            probe("b", 0, "Success")
+        ),
+        r#"(from: "root.child", to: "seq.in"), (from: "seq.0", to: "a.in"), (from: "seq.1", to: "b.in")"#,
+    ));
+    let mut images = Assets::<Image>::default();
+    // 감시 스레드는 0.3초 간격으로 본다
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Some(server) = world.resource_mut::<AssetServer>() {
+            server.poll(&mut images);
+        }
+        crate::run_trees(&mut world);
+        if len(&world) == 4 {
+            break;
+        }
+    }
+    assert_eq!(len(&world), 4, "엔티티가 없어도 바뀐 트리로 캐시를 갱신");
+}

@@ -112,6 +112,17 @@ impl Command for LiveDoctor {
                 total - saved
             ),
         }));
+        let scripted = ctx
+            .world
+            .resource::<TypeRegistry>()
+            .map_or(0, |r| crate::scripted_entities(ctx.world, r));
+        if scripted > 0 {
+            checks.push(json!({
+                "check": "Luau 스크립트 상태",
+                "ok": false,
+                "detail": crate::script_state_warning(scripted),
+            }));
+        }
         if let Some(dirty) = ctx
             .world
             .resource::<LiveState>()

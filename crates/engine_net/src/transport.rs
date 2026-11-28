@@ -6,7 +6,7 @@
 //! ```
 //! renet은 시계를 직접 보지 않는다 (`update(dt)`로 받는다) → 고정 틱으로 돌리면 결정적이다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -36,6 +36,9 @@ pub trait Socket: Send + Sync {
     fn take_disconnects(&mut self) -> Vec<PeerId> {
         Vec::new()
     }
+    /// 전송 계층 연결을 끊는다 (renet이 연결을 끊었을 때: 깨진 패킷, 신뢰 채널 넘침 등).
+    /// 서버는 그 상대를, 클라이언트는 서버를. 상대에게 끊김을 알리고, 그 상대의 패킷은 더 받지 않는다.
+    fn disconnect(&mut self, _now: Duration, _peer: PeerId) {}
     /// 묶인 주소 (UDP).
     fn local_addr(&self) -> Option<std::net::SocketAddr> {
         None
@@ -61,6 +64,14 @@ struct Hub {
     conditioner: LinkConditioner,
     seed: u64,
     seq: u64,
+    /// 끊긴 연결 (작은 번호, 큰 번호) — 이 사이 패킷은 버린다
+    closed: BTreeSet<(PeerId, PeerId)>,
+    /// 받는 쪽 → 그쪽에서 끊긴 상대 (꺼내면 비워진다)
+    notices: BTreeMap<PeerId, Vec<PeerId>>,
+}
+
+fn pair(a: PeerId, b: PeerId) -> (PeerId, PeerId) {
+    (a.min(b), a.max(b))
 }
 
 impl Hub {
@@ -152,6 +163,9 @@ pub struct MemorySocket {
 impl Socket for MemorySocket {
     fn send(&mut self, now: Duration, to: PeerId, bytes: &[u8]) {
         let mut hub = self.net.hub();
+        if hub.closed.contains(&pair(self.id, to)) {
+            return;
+        }
         let delays = hub.link(self.id, to).schedule();
         for delay in delays {
             hub.seq += 1;
@@ -179,8 +193,28 @@ impl Socket for MemorySocket {
                 i += 1;
             }
         }
+        // 끊기 전에 보낸 패킷이 늦게 와도 버린다
+        arrived.retain(|p| !hub.closed.contains(&pair(p.from, self.id)));
         arrived.sort_by_key(|p| (p.arrive, p.seq));
         out.extend(arrived.into_iter().map(|p| (p.from, p.bytes)));
+    }
+
+    fn disconnect(&mut self, _now: Duration, peer: PeerId) {
+        let mut hub = self.net.hub();
+        if hub.closed.insert(pair(self.id, peer)) {
+            hub.notices.entry(peer).or_default().push(self.id);
+        }
+    }
+
+    fn is_disconnected(&self) -> bool {
+        let hub = self.net.hub();
+        hub.closed
+            .iter()
+            .any(|(a, b)| *a == self.id || *b == self.id)
+    }
+
+    fn take_disconnects(&mut self) -> Vec<PeerId> {
+        self.net.hub().notices.remove(&self.id).unwrap_or_default()
     }
 }
 
@@ -259,10 +293,23 @@ impl ServerEndpoint {
                 tracing::debug!(from, %error, "패킷 처리 실패");
             }
         }
+        self.close_disconnected();
+    }
+
+    /// renet이 끊은 연결 (깨진 패킷, 모르는 채널, 신뢰 채널 넘침, `renet.disconnect`)을 정리한다:
+    /// 연결을 지워 `ClientDisconnected` 이벤트를 내고, 전송 계층(netcode)도 끊는다 (`renet_netcode`와 같은 일).
+    fn close_disconnected(&mut self) {
+        for id in self.renet.disconnections_id() {
+            let reason = self.renet.disconnect_reason(id);
+            tracing::debug!(id, ?reason, "renet이 연결을 끊음 → 전송 계층도 끊는다");
+            self.renet.remove_connection(id);
+            self.socket.disconnect(self.now, id);
+        }
     }
 
     /// 틱 끝: `renet.send_message`로 쌓은 메시지를 패킷으로 만들어 보낸다.
     pub fn flush(&mut self) {
+        self.close_disconnected();
         for id in self.renet.clients_id() {
             match self.renet.get_packets_to_send(id) {
                 Ok(packets) => {
@@ -284,6 +331,8 @@ pub struct ClientEndpoint {
     server: PeerId,
     now: Duration,
     buffer: Vec<(PeerId, Vec<u8>)>,
+    /// 전송 계층에 끊김을 알렸는지
+    closed: bool,
 }
 
 impl std::fmt::Debug for ClientEndpoint {
@@ -308,6 +357,7 @@ impl ClientEndpoint {
             server,
             now: Duration::ZERO,
             buffer: Vec::new(),
+            closed: false,
         }
     }
 
@@ -329,6 +379,7 @@ impl ClientEndpoint {
             server,
             now: Duration::ZERO,
             buffer: Vec::new(),
+            closed: false,
         }
     }
 
@@ -354,10 +405,23 @@ impl ClientEndpoint {
                 self.renet.process_packet(&bytes);
             }
         }
+        self.close_if_disconnected();
+    }
+
+    /// renet이 연결을 끊었으면 (깨진 패킷 등) 전송 계층(netcode)도 끊어 서버에 알린다 (한 번만).
+    fn close_if_disconnected(&mut self) {
+        if self.renet.is_disconnected() && !self.closed {
+            self.closed = true;
+            if !self.socket.is_disconnected() {
+                tracing::debug!(reason = ?self.renet.disconnect_reason(), "renet이 연결을 끊음 → 전송 계층도 끊는다");
+                self.socket.disconnect(self.now, self.server);
+            }
+        }
     }
 
     /// 틱 끝: 쌓은 메시지를 보낸다.
     pub fn flush(&mut self) {
+        self.close_if_disconnected();
         for packet in self.renet.get_packets_to_send() {
             self.socket.send(self.now, self.server, &packet);
         }

@@ -472,3 +472,208 @@ fn callbacks_reach_the_entity_script_as_coroutines() {
     let y = app.world().get::<Transform>(thing).unwrap().translation.y;
     assert!((y - 1.0).abs() < 1e-9, "콜백 안의 wait 뒤 이어서 실행");
 }
+
+fn errors(app: &mut App) -> Vec<String> {
+    let list = command(app, "script.list", json!({}));
+    list["scripts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["error"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn held(app: &App) -> usize {
+    app.world()
+        .resource::<ScriptRuntime>()
+        .unwrap()
+        .held_entities()
+}
+
+/// 같은 프레임 앞쪽 스크립트가 지운 엔티티: 그 스크립트·콜백을 부르지 않는다 (오류로 모듈이 멈추지 않음).
+#[test]
+fn entity_despawned_earlier_in_frame_is_skipped() {
+    let (mut app, _, root) = app_with(
+        r"
+        local M = {}
+        function M.on_update(self)
+            self.n = (self.n or 0) + 1
+            local v = world.find('Victim')
+            if v ~= nil and self.n == 3 then v:despawn() end
+        end
+        return M
+        ",
+    );
+    write(
+        &root,
+        "scripts/victim.luau",
+        r"
+        local M = {}
+        function M.on_update(self) self.Transform.translation.x += 1 end
+        function M.on_poke(self) self.Transform.translation.y += 1 end
+        return M
+        ",
+    );
+    command(&mut app, "asset.rescan", json!({})); // 색인은 시작 시점 기준
+    app.add_script_callback("on_poke", "(self: Entity) -> ()");
+    let script = |path: &str| Script {
+        source: AssetRef::path(path),
+    };
+    let victim = app.world_mut().spawn((
+        Name::new("Victim"),
+        Transform::default(),
+        script("scripts/victim.luau"),
+    ));
+    // 같은 스크립트를 쓰는 두 번째 엔티티: 첫 번째가 지워져도 계속 돌아야 한다
+    let other = app.world_mut().spawn((
+        Name::new("Other"),
+        Transform::default(),
+        script("scripts/victim.luau"),
+    ));
+    app.update();
+    app.update();
+    assert!(app.world().contains(victim));
+    app.world_mut()
+        .resource_mut::<ScriptCallbacks>()
+        .unwrap()
+        .push(victim, "on_poke", Vec::new());
+    app.update(); // Thing이 먼저 돌아 Victim을 지운다
+    assert!(!app.world().contains(victim));
+    assert!(errors(&mut app).is_empty(), "{:?}", errors(&mut app));
+    app.update();
+    assert!((x(&app, other) - 4.0).abs() < 1e-9, "{}", x(&app, other));
+}
+
+/// `on_start`가 오류로 끝나면, 고쳐서 리로드했을 때 `on_start`부터 다시 돈다.
+#[test]
+fn failed_on_start_reruns_after_fix() {
+    let (mut app, thing, root) =
+        app_with("local M = {} function M.on_start(self) local t = nil t.x = 1 end return M");
+    app.update();
+    assert_eq!(errors(&mut app).len(), 1);
+    write(
+        &root,
+        "scripts/test.luau",
+        "local M = {} function M.on_start(self) self.Transform.translation.x = 5 end return M",
+    );
+    command(&mut app, "script.reload", json!({}));
+    app.update();
+    assert_eq!(errors(&mut app), Vec::<String>::new());
+    assert!((x(&app, thing) - 5.0).abs() < 1e-9, "on_start 다시 실행");
+}
+
+/// Luau에 건넨 엔티티 객체(world.spawn·world.find·world.each)도 엔티티가 지워지면 버린다.
+#[test]
+fn proxies_of_dead_entities_are_freed() {
+    let (mut app, _, _) = app_with(
+        r"
+        local M = {}
+        function M.on_update(self)
+            world.spawn({ Name = 'Bullet', Transform = {} })
+            world.find('Bullet')
+            for _, e in world.each('Name') do
+                if e.id ~= self.id then e:despawn() end
+            end
+        end
+        return M
+        ",
+    );
+    for _ in 0..5 {
+        app.update();
+    }
+    let after_five = held(&app);
+    for _ in 0..50 {
+        app.update();
+    }
+    assert!(errors(&mut app).is_empty(), "{:?}", errors(&mut app));
+    assert_eq!(held(&app), after_five, "엔티티 객체가 쌓이지 않는다");
+    assert!(after_five <= 3, "{after_five}");
+}
+
+/// tick 중 한 작업이 오류를 내도 형제 작업은 남는다 (고치면 이어서), `current`도 풀린다.
+#[test]
+fn task_error_keeps_sibling_tasks() {
+    let (mut app, thing, root) = app_with(
+        r"
+        local M = {}
+        function M.on_start(self)
+            task.spawn(function() wait(0.1) error('펑') end)
+            task.spawn(function() wait(0.1) wait(0.1) self.Transform.translation.x = 9 end)
+        end
+        return M
+        ",
+    );
+    for _ in 0..10 {
+        app.update();
+    }
+    let errs = errors(&mut app);
+    assert!(errs.len() == 1 && errs[0].contains("펑"), "{errs:?}");
+    // 모듈을 고쳐 리로드하면 멈춘 엔티티의 남은 작업이 이어서 돈다
+    write(
+        &root,
+        "scripts/test.luau",
+        "local M = {} function M.on_update(self) end return M",
+    );
+    command(&mut app, "script.reload", json!({}));
+    for _ in 0..20 {
+        app.update();
+    }
+    assert!(errors(&mut app).is_empty(), "{:?}", errors(&mut app));
+    assert!(
+        (x(&app, thing) - 9.0).abs() < 1e-9,
+        "형제 작업이 이어서 실행: {}",
+        x(&app, thing)
+    );
+    // 오류 뒤 current가 남아 있지 않다: 스크립트 밖(eval)의 task.spawn은 여전히 거부
+    let world = app.world_mut();
+    let registry = world.remove_resource::<CommandRegistry>().unwrap();
+    let r = registry.execute(
+        world,
+        Source::Local,
+        "script.eval",
+        &json!({ "code": "task.spawn(function() end)" }),
+    );
+    world.insert_resource(registry);
+    assert!(r.is_err());
+}
+
+#[derive(engine_reflect::Reflect, Default, Debug, PartialEq)]
+enum Mode {
+    #[default]
+    Idle,
+    Charge {
+        power: u32,
+    },
+}
+
+#[derive(engine_ecs::Component, engine_reflect::Reflect, Default, Debug)]
+struct Counts {
+    best: Option<i32>,
+    list: Vec<u16>,
+    mode: Mode,
+}
+
+/// 틀 없는 자리(None이던 Option, 빈 Vec, 다른 enum 변형)에 Luau 수를 정수 필드로 쓴다.
+#[test]
+fn numbers_fill_int_fields_without_template() {
+    use engine_scene::SceneAppExt;
+    let (mut app, thing, _) = app_with(
+        r"
+        local M = {}
+        function M.on_update(self)
+            self.Counts.best = 3
+            self.Counts.list = { 1, 2 }
+            self.Counts.mode = { Charge = { power = 7 } }
+        end
+        return M
+        ",
+    );
+    app.register_component::<Counts>();
+    app.world_mut().insert(thing, Counts::default());
+    app.update();
+    assert!(errors(&mut app).is_empty(), "{:?}", errors(&mut app));
+    let c = app.world().get::<Counts>(thing).unwrap();
+    assert_eq!(c.best, Some(3));
+    assert_eq!(c.list, vec![1, 2]);
+    assert_eq!(c.mode, Mode::Charge { power: 7 });
+}

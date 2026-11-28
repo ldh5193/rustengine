@@ -73,6 +73,63 @@ struct Desc {
     child: bool,
 }
 
+/// 자식 콜라이더가 한 틱에 이보다 멀리(m) 옮겨지면 순간 이동으로 본다 (60 m/s @ 60 Hz).
+/// 키네마틱 목표 위치로 옮기면 rapier가 그 거리를 한 틱의 속도로 바꿔 이웃을 튕겨 내므로, 바로 놓는다.
+const TELEPORT_DISTANCE: f64 = 1.0;
+/// 한 틱에 이보다 크게(라디안) 돌면 순간 이동으로 본다.
+const TELEPORT_ANGLE: f32 = 0.5;
+
+/// 부모-자식 쌍을 거르는 rapier 훅: 엔티티가 상대의 조상이면 접촉도 겹침도 만들지 않는다.
+/// 훅 플래그는 자식 콜라이더에만 켠다 (쌍 중 한쪽만 켜져 있어도 불린다).
+struct FamilyFilter<'a> {
+    /// 자식 엔티티 → 조상 엔티티들 (번호 비트)
+    ancestors: &'a BTreeMap<u64, Vec<u64>>,
+}
+
+impl FamilyFilter<'_> {
+    fn related(&self, context: &rp::PairFilterContext) -> bool {
+        let entity = |h| {
+            context
+                .colliders
+                .get(h)
+                .map(|c: &rp::Collider| entity_of(c.user_data).to_bits())
+        };
+        let (Some(a), Some(b)) = (entity(context.collider1), entity(context.collider2)) else {
+            return false;
+        };
+        let has = |child: u64, ancestor: u64| {
+            self.ancestors
+                .get(&child)
+                .is_some_and(|list| list.contains(&ancestor))
+        };
+        has(a, b) || has(b, a)
+    }
+}
+
+impl rp::PhysicsHooks for FamilyFilter<'_> {
+    fn filter_contact_pair(&self, context: &rp::PairFilterContext) -> Option<rp::SolverFlags> {
+        (!self.related(context)).then(rp::SolverFlags::default)
+    }
+
+    fn filter_intersection_pair(&self, context: &rp::PairFilterContext) -> bool {
+        !self.related(context)
+    }
+}
+
+/// 조상 엔티티들 (가까운 순, 걸음 수를 엔티티 수로 제한).
+fn ancestors_of(world: &World, entity: Entity) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut cursor = world.parent(entity);
+    while let Some(e) = cursor {
+        if out.len() > world.entity_count() {
+            break;
+        }
+        out.push(e.to_bits());
+        cursor = world.parent(e);
+    }
+    out
+}
+
 /// rapier에 들어간 엔티티 하나.
 #[derive(Debug, Clone)]
 struct Tracked {
@@ -164,6 +221,8 @@ pub struct PhysicsWorld3d {
     previous: Vec<Collision3d>,
     /// 이번 틱 직전 속도 (부딪힌 속도 계산)
     before: BTreeMap<u64, Vec3>,
+    /// 자식 콜라이더 엔티티 → 조상들 (부모-자식 쌍 거르기, 틱마다 다시 만든다)
+    ancestors: BTreeMap<u64, Vec<u64>>,
     steps: u64,
 }
 
@@ -401,17 +460,22 @@ impl PhysicsWorld3d {
             .collect()
     }
 
-    /// 월드에서 콜라이더가 있는 엔티티를 번호순으로 모은다.
-    fn gather(world: &mut World) -> Vec<Input> {
+    /// 월드에서 콜라이더가 있는 엔티티를 번호순으로 모은다. 자식의 조상 목록도 다시 만든다.
+    fn gather(&mut self, world: &mut World) -> Vec<Input> {
         let mut found: Vec<(Entity, Collider3d, Transform)> = world
             .query::<(Entity, &Collider3d, &Transform)>()
             .map(|(e, c, t)| (e, c.clone(), *t))
             .collect();
         found.sort_by_key(|(e, ..)| e.to_bits());
+        self.ancestors.clear();
         found
             .into_iter()
             .map(|(entity, collider, transform)| {
                 let child = world.get::<ChildOf>(entity).is_some();
+                if child {
+                    self.ancestors
+                        .insert(entity.to_bits(), ancestors_of(world, entity));
+                }
                 // 자식은 부모를 따라간다: 직전 프레임의 전역 트랜스폼
                 let (translation, rotation, scale) = match world.get::<GlobalTransform>(entity) {
                     Some(g) if child => (g.translation, g.rotation, g.scale),
@@ -477,10 +541,15 @@ impl PhysicsWorld3d {
                 rp::Group::from_bits_truncate(c.mask),
                 rp::InteractionTestMode::And,
             ))
-            .user_data(u128::from(input.entity.to_bits()));
-        if c.sensor {
-            // 트리거는 키네마틱·정적 물체와도 겹침을 알린다
-            collider = collider.active_collision_types(rp::ActiveCollisionTypes::all());
+            .user_data(u128::from(input.entity.to_bits()))
+            // 키네마틱·정적끼리도 접촉·겹침을 알린다 (2D와 같다). 해결기는 깨어 있는 동적 강체가 낀
+            // 쌍만 풀므로 밀어내는 동작은 그대로다.
+            .active_collision_types(rp::ActiveCollisionTypes::all());
+        if desc.child {
+            // 자기 조상과의 쌍을 거른다 (`FamilyFilter`)
+            collider = collider.active_hooks(
+                rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR,
+            );
         }
         let collider =
             self.rapier
@@ -512,7 +581,7 @@ impl PhysicsWorld3d {
 
     /// 1단계: 월드 → rapier.
     fn sync_in(&mut self, world: &mut World) {
-        let inputs = Self::gather(world);
+        let inputs = self.gather(world);
         let live: std::collections::BTreeSet<u64> =
             inputs.iter().map(|i| i.entity.to_bits()).collect();
         let gone: Vec<u64> = self
@@ -562,7 +631,12 @@ impl PhysicsWorld3d {
         };
         let moved = input.translation != tracked.translation || input.rotation != tracked.rotation;
         if tracked.desc.child {
-            if moved {
+            let jump = (input.translation - tracked.translation).length() > TELEPORT_DISTANCE
+                || input.rotation.angle_between(tracked.rotation) > TELEPORT_ANGLE;
+            if moved && jump {
+                // 순간 이동: 속도 없이 바로 놓는다 (이웃이 튕겨 나가지 않게)
+                body.set_position(pose(input.translation, input.rotation), true);
+            } else if moved {
                 body.set_next_kinematic_position(pose(input.translation, input.rotation));
             }
         } else if moved {
@@ -735,7 +809,10 @@ pub fn physics3d_step(world: &mut World) {
     if let Some(iterations) = std::num::NonZeroUsize::new(settings.solver_iterations as usize) {
         physics.rapier.integration_parameters.num_solver_iterations = iterations.get();
     }
-    physics.rapier.step();
+    let PhysicsWorld3d {
+        rapier, ancestors, ..
+    } = &mut physics;
+    rapier.step_with_events(&FamilyFilter { ancestors }, &());
     physics.sync_out(world);
     physics.detect(&mut events);
     world.insert_resource(events);

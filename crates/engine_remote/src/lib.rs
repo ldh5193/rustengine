@@ -24,7 +24,7 @@ use engine_app::{App, AppArgs, Plugin};
 use engine_command::CommandQueue;
 use engine_time::Time;
 
-pub use server::{RemoteServer, SendLine, handle_line};
+pub use server::{MAX_LINE, RemoteServer, SendLine, handle_line};
 
 /// 원격 제어 기능. `--remote <PORT>`가 있을 때만 서버를 연다 (없으면 아무것도 하지 않음).
 #[derive(Debug, Clone, Copy, Default)]

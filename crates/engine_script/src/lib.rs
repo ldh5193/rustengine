@@ -62,22 +62,10 @@ pub use port::{ScriptAppExt, ScriptPorts};
 use crate::convert::{from_lua, to_lua};
 
 /// 엔티티에 붙이는 Luau 스크립트.
-#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Default)]
 pub struct Script {
     /// 스크립트 에셋 (예: scripts/coin.luau). 모듈 표를 돌려줘야 한다: `on_start(self)`, `on_update(self, dt)`
     pub source: AssetRef,
-}
-
-impl Default for Script {
-    fn default() -> Self {
-        // 기본값에도 `uid` 칸을 둔다: 씬의 `(uid: .., path: ..)`가 "모르는 필드"로 보이지 않게 (빈 uid = 없음).
-        Self {
-            source: AssetRef {
-                uid: Some(String::new()),
-                path: String::new(),
-            },
-        }
-    }
 }
 
 /// 한 번 호출의 시간 한도. 넘으면 무한 루프로 보고 중단한다.
@@ -104,6 +92,7 @@ struct Vm {
     flush: Function,
     discard: Function,
     forget: Function,
+    ids: Function,
     start: Function,
     tick: Function,
     update: Function,
@@ -190,6 +179,7 @@ impl Vm {
             flush: internals.get("flush")?,
             discard: internals.get("discard")?,
             forget: internals.get("forget")?,
+            ids: internals.get("ids")?,
             start: internals.get("start")?,
             tick: internals.get("tick")?,
             update: internals.get("update")?,
@@ -507,18 +497,28 @@ impl ScriptRuntime {
             .map(|(id, m)| (*id, m.path.as_str(), m.version, m.error.as_deref()))
     }
 
-    /// 지워진 엔티티의 스크립트 상태를 버린다.
+    /// 지워진 엔티티의 스크립트 상태를 버린다: 스크립트가 붙었던 엔티티뿐 아니라 Luau에 건넨 모든 엔티티 객체
+    /// (`world.spawn`·`world.find`·`world.each`·확장 함수 결과)도. 안 그러면 객체·상태가 쌓이기만 한다.
     fn forget_dead(&mut self, world: &World) {
-        let dead: Vec<Entity> = self
-            .started
-            .iter()
-            .copied()
-            .filter(|&e| !world.contains(e))
-            .collect();
-        for entity in dead {
-            self.started.remove(&entity);
-            let _ = self.vm.forget.call::<()>(id_of(entity));
+        self.started.retain(|&e| world.contains(e));
+        let held: Vec<f64> = match self.vm.ids.call::<Vec<f64>>(()) {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::error!(target: "script", "엔티티 객체 목록을 얻지 못했습니다: {}", describe(&error));
+                return;
+            }
+        };
+        for id in held {
+            if live(world, id).is_none() {
+                let _ = self.vm.forget.call::<()>(id);
+            }
         }
+    }
+
+    /// Luau가 붙잡고 있는 엔티티 객체 수 (테스트·진단용).
+    #[cfg(test)]
+    fn held_entities(&self) -> usize {
+        self.vm.ids.call::<Vec<f64>>(()).map_or(0, |ids| ids.len())
     }
 
     /// 한 프레임: 바뀐 파일 리로드 → 스크립트가 붙은 엔티티마다 실행.
@@ -688,6 +688,10 @@ fn call_module(
     id: AssetId,
     dt: f32,
 ) {
+    // 대상 목록은 프레임 처음에 모았다: 그 뒤 다른 스크립트가 지운 엔티티는 건너뛴다 (`started`에도 넣지 않음)
+    if !world.borrow().contains(entity) {
+        return;
+    }
     let Some(module) = modules.get_mut(&id) else {
         return;
     };
@@ -695,13 +699,16 @@ fn call_module(
         return;
     };
     let first = started.insert(entity);
+    let mut start_failed = false;
     vm.arm();
     let result = (|| -> mlua::Result<()> {
         let id = id_of(entity);
         let this: Table = vm.proxy.call(id)?;
         if first {
             if let Some(start) = exports.get::<Option<Function>>("on_start")? {
+                start_failed = true;
                 vm.start.call::<()>((id, start, this.clone()))?;
+                start_failed = false;
             }
         } else {
             vm.tick.call::<()>(id)?;
@@ -713,6 +720,10 @@ fn call_module(
     })();
     vm.disarm();
     if let Err(error) = result {
+        if start_failed {
+            // on_start가 끝까지 돌지 못했다: 고쳐 저장하면(리로드) 다시 on_start부터
+            started.remove(&entity);
+        }
         halt(vm, module, world, entity, &error);
     }
 }
@@ -751,6 +762,10 @@ fn call_callback(
     name: &str,
     args: Vec<ScriptValue>,
 ) {
+    // 이번 프레임 앞쪽 스크립트가 지운 엔티티에는 콜백을 보내지 않는다
+    if !world.borrow().contains(entity) {
+        return;
+    }
     let Some(module) = modules.get_mut(&id) else {
         return;
     };

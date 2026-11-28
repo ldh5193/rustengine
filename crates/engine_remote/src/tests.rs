@@ -96,3 +96,83 @@ fn tcp_round_trip_through_frames() {
         json!("world.query로 목록을 확인하세요. 비슷한 이름: Slime")
     );
 }
+
+/// 요청 줄 길이 제한: 짧은 줄은 그대로, 긴 줄은 끝까지 읽지 않고 멈춘다.
+#[test]
+fn line_length_is_capped() {
+    use crate::server::{LineRead, read_line_limited};
+    let mut input = std::io::Cursor::new(b"abc\r\nde\n0123456789AB\nlast".to_vec());
+    let mut reader = BufReader::with_capacity(4, &mut input);
+    let mut next = || read_line_limited(&mut reader, 10).unwrap();
+    assert_eq!(next(), LineRead::Line("abc".into()));
+    assert_eq!(next(), LineRead::Line("de".into()));
+    assert_eq!(next(), LineRead::TooLong);
+    let mut exact = BufReader::new(std::io::Cursor::new(b"0123456789\n".to_vec()));
+    assert_eq!(
+        read_line_limited(&mut exact, 10).unwrap(),
+        LineRead::Line("0123456789".into()),
+        "딱 맞는 길이는 받는다"
+    );
+    let mut tail = BufReader::new(std::io::Cursor::new(b"last".to_vec()));
+    assert_eq!(
+        read_line_limited(&mut tail, 10).unwrap(),
+        LineRead::Line("last".into())
+    );
+    assert_eq!(read_line_limited(&mut tail, 10).unwrap(), LineRead::Eof);
+}
+
+/// 너무 긴 줄을 보내면 서버가 JSON-RPC 에러로 답하고 연결을 끊는다 (메모리를 끝없이 쓰지 않는다).
+#[test]
+fn oversized_request_line_drops_the_connection() {
+    let info = std::env::temp_dir().join(format!(
+        "rustengine-remote-long-{}.json",
+        std::process::id()
+    ));
+    let mut app = App::new();
+    app.insert_resource(AppArgs {
+        remote: Some(0),
+        remote_info: info,
+        journal_dir: std::env::temp_dir().join("rustengine-test-journal"),
+        ..AppArgs::default()
+    })
+    .set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP))
+    .add_plugins(ScenePlugin)
+    .add_plugins(CommandPlugin)
+    .add_plugins(RemotePlugin);
+    let addr = app.world().resource::<RemoteServer>().unwrap().addr();
+    let stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut writer = stream.try_clone().unwrap();
+    // 줄바꿈 없이 제한을 넘게 보낸다. 서버가 끊으면 쓰기가 실패할 수 있다 (그래도 된다)
+    engine_platform::thread::spawn_named("test-long-writer", move || {
+        let chunk = vec![b'x'; 1024 * 1024];
+        for _ in 0..=crate::MAX_LINE / chunk.len() {
+            if writer.write_all(&chunk).is_err() {
+                return;
+            }
+        }
+        let _ = writer.flush();
+    })
+    .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    // 서버가 먼저 끊어 RST가 오면 응답을 못 읽을 수도 있다 → 읽었으면 에러 응답이어야 하고, 어쨌든 연결은 끝난다
+    let ended = |result: std::io::Result<usize>| match result {
+        Ok(n) => n == 0,
+        Err(error) => !matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ),
+    };
+    let first = reader.read_line(&mut line);
+    if first.as_ref().is_ok_and(|n| *n > 0) {
+        let value: Json = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["error"]["code"], -32600, "{line}");
+        line.clear();
+        assert!(ended(reader.read_line(&mut line)), "응답 뒤 연결이 끊겼다");
+    } else {
+        assert!(ended(first), "시간 초과가 아니라 끊겼다");
+    }
+}

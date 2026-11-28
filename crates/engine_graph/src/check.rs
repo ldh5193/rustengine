@@ -214,6 +214,31 @@ impl Checker<'_> {
                     Some(param) => self.param_value(&at, &param.ty, value),
                 }
             }
+            // 적지 않은 변수 이름 매개변수는 기본 이름으로 검사한다 (빈 이름이면 필수)
+            for param in &spec.params {
+                let ParamType::Key(expected) = &param.ty else {
+                    continue;
+                };
+                if node.param(&param.name).is_some() {
+                    continue;
+                }
+                let at = format!("{path}.params.{}", param.name);
+                let default = engine_reflect::ron::from_str(&param.default).ok();
+                match default
+                    .as_ref()
+                    .and_then(key_name)
+                    .filter(|n| !n.is_empty())
+                {
+                    Some(name) => self.key(&at, name, expected.as_deref()),
+                    None => self.error(
+                        at,
+                        format!(
+                            "변수 이름이 필요합니다 ({}에 {} 매개변수를 적으세요)",
+                            spec.name, param.name
+                        ),
+                    ),
+                }
+            }
         }
     }
 

@@ -31,16 +31,25 @@ pub(crate) struct ViewNode {
     pub comment: String,
     /// 번호 핀 칸 수 (연결된 칸 + 빈 칸 하나).
     pub slots: usize,
+    /// 카탈로그에 없는 종류일 때의 입력·출력 핀 (문서의 엣지에서 모은 이름).
+    /// 이 게임이 등록하지 않은 노드(다른 게임의 태스크 등)의 연결도 보여 주고 저장할 때 그대로 지킨다.
+    pub unknown_pins: (Vec<String>, Vec<String>),
 }
 
-/// 출력 핀 이름들 (가변 핀은 `0`, `1` .. `slots-1`).
-pub(crate) fn out_pins(spec: Option<&NodeSpec>, slots: usize) -> Vec<String> {
-    pin_names(spec.map_or(&[][..], |s| &s.outputs), slots)
+/// 출력 핀 이름들 (가변 핀은 `0`, `1` .. `slots-1`). 카탈로그에 없는 종류는 문서에서 모은 이름.
+pub(crate) fn out_pins(spec: Option<&NodeSpec>, node: &ViewNode) -> Vec<String> {
+    match spec {
+        Some(spec) => pin_names(&spec.outputs, node.slots),
+        None => node.unknown_pins.1.clone(),
+    }
 }
 
-/// 입력 핀 이름들.
-pub(crate) fn in_pins(spec: Option<&NodeSpec>) -> Vec<String> {
-    pin_names(spec.map_or(&[][..], |s| &s.inputs), 1)
+/// 입력 핀 이름들. 카탈로그에 없는 종류는 문서에서 모은 이름.
+pub(crate) fn in_pins(spec: Option<&NodeSpec>, node: &ViewNode) -> Vec<String> {
+    match spec {
+        Some(spec) => pin_names(&spec.inputs, 1),
+        None => node.unknown_pins.0.clone(),
+    }
 }
 
 fn pin_names(pins: &[PinSpec], slots: usize) -> Vec<String> {
@@ -68,12 +77,22 @@ fn has_variadic(spec: Option<&NodeSpec>) -> bool {
     spec.is_some_and(|s| s.outputs.iter().any(|p| p.variadic))
 }
 
+/// 이름을 처음 나온 순서대로 한 번씩.
+fn push_unique(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|n| n == name) {
+        names.push(name.to_owned());
+    }
+}
+
 /// 문서 + 레이아웃 → snarl. 레이아웃에 없는 노드는 자동 배치.
+///
+/// 두 번째 값은 snarl에 그릴 수 없는 엣지 (아는 종류인데 없는 핀, 문서에 없는 노드) — 버리지 않고
+/// [`from_snarl`]에 다시 넘겨 저장 때 그대로 쓴다.
 pub(crate) fn to_snarl(
     doc: &GraphDoc,
     layout: &Layout,
     domain: Option<&DomainSpec>,
-) -> Snarl<ViewNode> {
+) -> (Snarl<ViewNode>, Vec<Edge>) {
     let mut layout = layout.clone();
     layout.fill(doc);
     let mut snarl = Snarl::new();
@@ -91,6 +110,18 @@ pub(crate) fn to_snarl(
         } else {
             0
         };
+        // 모르는 종류: 문서의 엣지가 쓰는 핀 이름을 그대로 핀으로 (정규형 엣지 순서 = 번호 핀 순서)
+        let mut unknown_pins = (Vec::new(), Vec::new());
+        if spec.is_none() {
+            for edge in &doc.edges {
+                if edge.to.node == *id {
+                    push_unique(&mut unknown_pins.0, &edge.to.pin);
+                }
+                if edge.from.node == *id {
+                    push_unique(&mut unknown_pins.1, &edge.from.pin);
+                }
+            }
+        }
         let [x, y] = layout.nodes.get(id).copied().unwrap_or_default();
         let view = ViewNode {
             id: id.clone(),
@@ -98,33 +129,44 @@ pub(crate) fn to_snarl(
             params: node.params.clone(),
             comment: node.comment.clone(),
             slots,
+            unknown_pins,
         };
         ids.insert(id, snarl.insert_node(Pos2::new(x, y), view));
     }
+    let mut unmapped = Vec::new();
     for edge in &doc.edges {
         let (Some(&from), Some(&to)) = (
             ids.get(edge.from.node.as_str()),
             ids.get(edge.to.node.as_str()),
         ) else {
+            unmapped.push(edge.clone());
             continue;
         };
         let out_spec = domain.and_then(|d| d.node(&snarl[from].kind));
         let in_spec = domain.and_then(|d| d.node(&snarl[to].kind));
-        let output = out_pins(out_spec, snarl[from].slots)
+        let output = out_pins(out_spec, &snarl[from])
             .iter()
             .position(|p| *p == edge.from.pin);
-        let input = in_pins(in_spec).iter().position(|p| *p == edge.to.pin);
+        let input = in_pins(in_spec, &snarl[to])
+            .iter()
+            .position(|p| *p == edge.to.pin);
         if let (Some(output), Some(input)) = (output, input) {
             snarl.connect(OutPinId { node: from, output }, InPinId { node: to, input });
+        } else {
+            unmapped.push(edge.clone());
         }
     }
-    snarl
+    (snarl, unmapped)
 }
 
-/// snarl → 문서 (변수·도메인은 `base`에서) + 레이아웃. 번호 핀은 위에서부터 빈칸 없이 0, 1 ..로 다시 매긴다.
+/// snarl → 문서 (변수·도메인은 `base`에서) + 레이아웃. 번호 핀은 위에서부터 빈칸 없이 0, 1 ..로 다시 매긴다
+/// (카탈로그에 있는 가변 핀만 — 모르는 노드의 핀 이름은 그대로).
+///
+/// `unmapped`([`to_snarl`]이 그리지 못한 엣지)는 그대로 다시 넣는다. 단 `base`에 있던 끝 노드를 사람이 지웠으면 뺀다.
 pub(crate) fn from_snarl(
     base: &GraphDoc,
     snarl: &Snarl<ViewNode>,
+    unmapped: &[Edge],
     domain: Option<&DomainSpec>,
 ) -> (GraphDoc, Layout) {
     let mut doc = GraphDoc {
@@ -151,7 +193,10 @@ pub(crate) fn from_snarl(
     for (out, _) in &wires {
         let node = &snarl[out.node];
         let spec = domain.and_then(|d| d.node(&node.kind));
-        let names = out_pins(spec, node.slots);
+        if !has_variadic(spec) {
+            continue;
+        }
+        let names = out_pins(spec, node);
         let Some(name) = names.get(out.output) else {
             continue;
         };
@@ -166,17 +211,28 @@ pub(crate) fn from_snarl(
         let to_spec = domain.and_then(|d| d.node(&to.kind));
         let pin = match renumber.get(&(out.node.0, out.output)) {
             Some(n) => n.to_string(),
-            None => out_pins(from_spec, from.slots)
+            None => out_pins(from_spec, from)
                 .get(out.output)
                 .cloned()
                 .unwrap_or_default(),
         };
-        let input = in_pins(to_spec).get(inp.input).cloned().unwrap_or_default();
+        let input = in_pins(to_spec, to)
+            .get(inp.input)
+            .cloned()
+            .unwrap_or_default();
         doc.edges.push(Edge::new(
             PinRef::new(&from.id, pin),
             PinRef::new(&to.id, input),
         ));
     }
+    // 그리지 못한 엣지: 끝 노드가 지워지지 않았으면 그대로
+    let removed = |node: &str| base.nodes.contains_key(node) && !doc.nodes.contains_key(node);
+    let kept: Vec<Edge> = unmapped
+        .iter()
+        .filter(|e| !removed(&e.from.node) && !removed(&e.to.node))
+        .cloned()
+        .collect();
+    doc.edges.extend(kept);
     doc.normalize();
     (doc, layout)
 }
@@ -424,11 +480,11 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
     }
 
     fn inputs(&mut self, node: &ViewNode) -> usize {
-        in_pins(self.spec(&node.kind)).len()
+        in_pins(self.spec(&node.kind), node).len()
     }
 
     fn outputs(&mut self, node: &ViewNode) -> usize {
-        out_pins(self.spec(&node.kind), node.slots).len()
+        out_pins(self.spec(&node.kind), node).len()
     }
 
     fn show_input(
@@ -439,7 +495,10 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
     ) -> impl SnarlPin + 'static {
         let node = &snarl[pin.id.node];
         let spec = self.spec(&node.kind);
-        let name = in_pins(spec).get(pin.id.input).cloned().unwrap_or_default();
+        let name = in_pins(spec, node)
+            .get(pin.id.input)
+            .cloned()
+            .unwrap_or_default();
         let ty = pin_spec(spec, &name, false).map_or("any", |p| p.ty.as_str());
         if name != "in" {
             ui.label(egui::RichText::new(&name).small());
@@ -455,10 +514,11 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
     ) -> impl SnarlPin + 'static {
         let node = &snarl[pin.id.node];
         let spec = self.spec(&node.kind);
-        let names = out_pins(spec, node.slots);
+        let names = out_pins(spec, node);
         let name = names.get(pin.id.output).cloned().unwrap_or_default();
         let ty = pin_spec(spec, &name, true).map_or("any", |p| p.ty.as_str());
-        let last_slot = name.parse::<u32>().is_ok()
+        let last_slot = has_variadic(spec)
+            && name.parse::<u32>().is_ok()
             && pin.id.output + 1 == names.len()
             && pin.remotes.is_empty();
         let label = if last_slot { "+".to_owned() } else { name };
@@ -522,6 +582,7 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
                                 params: Vec::new(),
                                 comment: String::new(),
                                 slots,
+                                unknown_pins: (Vec::new(), Vec::new()),
                             },
                         );
                         self.changed = true;
@@ -560,9 +621,9 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
             self.spec(&out_node.kind).cloned(),
             self.spec(&in_node.kind).cloned(),
         );
-        let out_names = out_pins(out_spec.as_ref(), out_node.slots);
+        let out_names = out_pins(out_spec.as_ref(), &out_node);
         let out_name = out_names.get(from.id.output).cloned().unwrap_or_default();
-        let in_name = in_pins(in_spec.as_ref())
+        let in_name = in_pins(in_spec.as_ref(), &in_node)
             .get(to.id.input)
             .cloned()
             .unwrap_or_default();
@@ -643,13 +704,27 @@ pub(crate) struct OpenGraph {
     pub positions: Vec<(String, [f32; 2])>,
     pub fit_pending: bool,
     pub message: String,
+    /// snarl에 그리지 못한 엣지 (저장할 때 그대로 다시 넣는다).
+    pub unmapped: Vec<Edge>,
 }
 
 impl OpenGraph {
     pub(crate) fn new(path: &str, doc: GraphDoc, layout: &Layout, catalog: &Catalog) -> Self {
         let domain = catalog.domain(&doc.domain);
-        let snarl = to_snarl(&doc, layout, domain);
+        let (snarl, unmapped) = to_snarl(&doc, layout, domain);
         let issues = engine_graph::check(&doc, catalog);
+        let unknown = doc
+            .nodes
+            .values()
+            .filter(|n| domain.and_then(|d| d.node(&n.kind)).is_none())
+            .count();
+        let message = if unknown > 0 {
+            format!(
+                "이 게임에 등록되지 않은 노드 {unknown}개 (빨간 테두리): 연결은 저장할 때 그대로 둡니다"
+            )
+        } else {
+            String::new()
+        };
         let mut graph = Self {
             path: path.to_owned(),
             base: doc,
@@ -659,10 +734,16 @@ impl OpenGraph {
             layout_dirty: false,
             positions: Vec::new(),
             fit_pending: true,
-            message: String::new(),
+            message,
+            unmapped,
         };
         graph.positions = graph.current_positions();
         graph
+    }
+
+    /// 지금 편집 상태의 문서와 레이아웃.
+    pub(crate) fn to_doc(&self, domain: Option<&DomainSpec>) -> (GraphDoc, Layout) {
+        from_snarl(&self.base, &self.snarl, &self.unmapped, domain)
     }
 
     pub(crate) fn current_positions(&self) -> Vec<(String, [f32; 2])> {
@@ -727,13 +808,13 @@ mod tests {
     fn round_trip_keeps_text() {
         let catalog = catalog();
         let doc = GraphDoc::parse(TEXT).unwrap_or_default();
-        let snarl = to_snarl(&doc, &Layout::default(), catalog.domain("bt"));
+        let (snarl, unmapped) = to_snarl(&doc, &Layout::default(), catalog.domain("bt"));
         let seq = snarl
             .nodes_ids_data()
             .find(|(_, n)| n.value.id == "seq")
             .map(|(id, _)| id);
         assert_eq!(seq.map(|id| snarl[id].slots), Some(4), "자식 3 + 빈 칸 1");
-        let (back, layout) = from_snarl(&doc, &snarl, catalog.domain("bt"));
+        let (back, layout) = from_snarl(&doc, &snarl, &unmapped, catalog.domain("bt"));
         assert_eq!(back.to_ron(), TEXT);
         assert_eq!(layout.nodes.len(), 5);
     }
@@ -742,7 +823,7 @@ mod tests {
     fn removing_a_child_renumbers_pins() {
         let catalog = catalog();
         let doc = GraphDoc::parse(TEXT).unwrap_or_default();
-        let mut snarl = to_snarl(&doc, &Layout::default(), catalog.domain("bt"));
+        let (mut snarl, unmapped) = to_snarl(&doc, &Layout::default(), catalog.domain("bt"));
         let b = snarl
             .nodes_ids_data()
             .find(|(_, n)| n.value.id == "b")
@@ -750,7 +831,7 @@ mod tests {
         if let Some(b) = b {
             snarl.remove_node(b);
         }
-        let (back, _) = from_snarl(&doc, &snarl, catalog.domain("bt"));
+        let (back, _) = from_snarl(&doc, &snarl, &unmapped, catalog.domain("bt"));
         let edges: Vec<String> = back.edges.iter().map(ToString::to_string).collect();
         assert_eq!(
             edges,
@@ -758,5 +839,76 @@ mod tests {
             "빈칸 없이 0, 1"
         );
         assert_eq!(engine_graph::check(&back, &catalog), Vec::new());
+    }
+
+    /// 이 게임이 등록하지 않은 노드(`Catch`)·없는 핀이 있어도 열고 저장하면 엣지가 그대로다
+    /// (dodge에서 guard.bt.ron을 열고 노드를 옮긴 뒤 저장해도 엣지 3개가 사라지지 않음).
+    const FOREIGN: &str = r#"(
+    version: 1,
+    domain: "bt",
+    variables: {
+        "goal": Vec2,
+    },
+    nodes: {
+        "a": (kind: "Wait"),
+        "c": (kind: "Wait"),
+        "catch": (kind: "Catch", params: (radius: 12.0)),
+        "inner": (kind: "Wait"),
+        "root": (kind: "Root"),
+        "seq": (kind: "Sequence"),
+    },
+    edges: [
+        (from: "a.bogus", to: "c.in"),
+        (from: "catch.child", to: "inner.in"),
+        (from: "root.child", to: "seq.in"),
+        (from: "seq.0", to: "a.in"),
+        (from: "seq.1", to: "catch.in"),
+        (from: "seq.2", to: "c.in"),
+    ],
+)
+"#;
+
+    fn node_id(snarl: &Snarl<ViewNode>, id: &str) -> Option<NodeId> {
+        snarl
+            .nodes_ids_data()
+            .find(|(_, n)| n.value.id == id)
+            .map(|(id, _)| id)
+    }
+
+    #[test]
+    fn unknown_nodes_and_pins_keep_their_edges() {
+        let catalog = catalog();
+        let doc = GraphDoc::parse(FOREIGN).unwrap_or_default();
+        let (mut snarl, unmapped) = to_snarl(&doc, &Layout::default(), catalog.domain("bt"));
+        let edges: Vec<String> = unmapped.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            edges,
+            ["a.bogus → c.in"],
+            "그릴 수 없는 것은 아는 노드의 없는 핀뿐"
+        );
+        assert_eq!(snarl.wires().count(), 5, "모르는 노드의 연결도 그린다");
+        let (back, _) = from_snarl(&doc, &snarl, &unmapped, catalog.domain("bt"));
+        assert_eq!(
+            back.to_ron(),
+            FOREIGN,
+            "노드를 옮기기만 하고 저장해도 그대로"
+        );
+
+        // 아는 자식 하나를 지우면 번호는 다시 매기되 모르는 노드 연결은 남는다
+        if let Some(a) = node_id(&snarl, "a") {
+            snarl.remove_node(a);
+        }
+        let (back, _) = from_snarl(&doc, &snarl, &unmapped, catalog.domain("bt"));
+        let edges: Vec<String> = back.edges.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            edges,
+            [
+                "catch.child → inner.in",
+                "root.child → seq.in",
+                "seq.0 → catch.in",
+                "seq.1 → c.in",
+            ],
+            "지운 노드의 엣지(a.bogus)만 빠진다"
+        );
     }
 }

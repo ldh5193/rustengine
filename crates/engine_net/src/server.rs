@@ -7,7 +7,12 @@
 //!    - 구조 변경(스폰·디스폰·넣기·떼기) → Updates (신뢰). 넣은 값은 곧바로 "클라이언트가 가진 값"으로 본다 (신뢰 채널이 보장).
 //!    - 값 변경 → Mutations (비신뢰). **클라이언트가 확인(ack)한 값**과 다른 것만 보낸다 →
 //!      잃어버린 값은 확인이 오지 않으므로 다음 프레임에 자동으로 다시 간다 (`bevy_replicon` 방식).
+//!      확인 뒤에 보낸 값이 아직 확인 전이면 클라이언트가 그 값을 가졌을 수도 있다 → 지금 값과 다르면 다시 보낸다
+//!      (A 확인 → B 보냄·확인 잃음 → A로 돌아옴: 확인된 값과 같아도 클라이언트는 B일 수 있다).
+//!    - 내 캐릭터(`Owner`가 그 클라이언트)의 `Transform`은 "값 + 처리한 입력 번호"를 한 값으로 본다 →
+//!      서버가 입력을 처리할 때마다 값이 그대로여도 다시 가서 예측을 확인·보정할 수 있다 (UE `ClientAdjustPosition`).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use engine_ecs::{Entity, Name, With, Without, World};
@@ -15,18 +20,24 @@ use engine_reflect::{Reflect, Value};
 use engine_scene::TypeRegistry;
 use renet::{ClientId, ServerEvent};
 
-use crate::codec::Dictionary;
+use crate::codec::{Dictionary, fits_depth};
 use crate::protocol::{
     ClientMessage, MutationWriter, UpdateWriter, read_client_message, value_bytes,
 };
-use crate::{ClientChannel, NetId, Replicated, ReplicationRules, ServerChannel, ServerEndpoint};
+use crate::{
+    ClientChannel, NetId, Owner, Replicated, ReplicationRules, ServerChannel, ServerEndpoint,
+};
 
 type Key = (NetId, &'static str);
 /// 보낸 값들: (키, 바이트).
 type Entries = Vec<(Key, Vec<u8>)>;
 
-/// 확인 기록을 이만큼(틱) 지난 것은 버린다 (그 사이 확인이 안 왔으면 값이 다시 간다).
+/// 확인 기록을 이만큼(틱) 지난 것은 버린다. 그 사이 확인이 안 왔으면 그 값이 클라이언트에 있는지 모르므로
+/// 확인된 값을 잊는다 → 값이 다시 간다.
 const PENDING_TICKS: u64 = 120;
+
+/// 클라이언트가 예측하는 컴포넌트 (`client.rs`의 `write`와 같은 이름).
+const PREDICTED_COMPONENT: &str = "Transform";
 
 #[derive(Debug, Default)]
 struct ClientView {
@@ -59,6 +70,8 @@ pub struct NetServer {
     next_id: u32,
     ids: BTreeMap<NetId, Entity>,
     clients: BTreeMap<ClientId, ClientView>,
+    /// 너무 깊어 보내지 않는 컴포넌트 (경고는 한 번만)
+    too_deep: BTreeSet<&'static str>,
     /// 누적 통계
     pub stats: ServerStats,
 }
@@ -85,6 +98,7 @@ impl NetServer {
             next_id: 1,
             ids: BTreeMap::new(),
             clients: BTreeMap::new(),
+            too_deep: BTreeSet::new(),
             stats: ServerStats::default(),
         }
     }
@@ -241,8 +255,16 @@ fn apply_acks(view: &mut ClientView, acks: &[(u64, u32)]) {
     }
 }
 
-/// 이번 프레임의 복제 대상: `NetId` → (이름, [(컴포넌트, 바이트)]).
-type Snapshot = BTreeMap<NetId, (Option<String>, Vec<(&'static str, Vec<u8>)>)>;
+/// 이번 프레임의 복제 대상 한 엔티티.
+struct Item {
+    name: Option<String>,
+    /// 조종하는 클라이언트 (`Owner`)
+    owner: Option<ClientId>,
+    components: Vec<(&'static str, Vec<u8>)>,
+}
+
+/// 이번 프레임의 복제 대상: `NetId` → 엔티티.
+type Snapshot = BTreeMap<NetId, Item>;
 
 fn assign_ids(world: &mut World, server: &mut NetServer) {
     let fresh: Vec<Entity> = world
@@ -271,25 +293,45 @@ fn assign_ids(world: &mut World, server: &mut NetServer) {
 
 fn snapshot(
     world: &World,
-    server: &NetServer,
+    server: &mut NetServer,
     registry: &TypeRegistry,
     rules: &ReplicationRules,
     dict: &Dictionary,
 ) -> Snapshot {
+    let too_deep = &mut server.too_deep;
     server
         .ids
         .iter()
         .map(|(id, entity)| {
             let name = world.get::<Name>(*entity).map(|n| n.as_str().to_owned());
+            let owner = world.get::<Owner>(*entity).map(|o| o.client);
             let components = registry
                 .iter()
                 .filter(|r| !rules.excluded.contains(r.name()))
                 .filter_map(|r| {
-                    r.value_of(world, *entity)
-                        .map(|v| (r.name(), value_bytes(&v, dict)))
+                    let value = r.value_of(world, *entity)?;
+                    if !fits_depth(&value) {
+                        // 클라이언트가 읽지 못하는 값 (codec::MAX_DEPTH) → 보내지 않는다
+                        if too_deep.insert(r.name()) {
+                            tracing::warn!(
+                                component = r.name(),
+                                max = crate::codec::MAX_DEPTH,
+                                "값이 너무 깊게 중첩돼 복제하지 않습니다"
+                            );
+                        }
+                        return None;
+                    }
+                    Some((r.name(), value_bytes(&value, dict)))
                 })
                 .collect();
-            (*id, (name, components))
+            (
+                *id,
+                Item {
+                    name,
+                    owner,
+                    components,
+                },
+            )
         })
         .collect()
 }
@@ -308,7 +350,7 @@ pub(crate) fn server_send(world: &mut World) {
         .unwrap_or_default();
     let dict = server.dict.take().unwrap_or_else(|| dictionary(&registry));
     assign_ids(world, &mut server);
-    let current = snapshot(world, &server, &registry, &rules, &dict);
+    let current = snapshot(world, &mut server, &registry, &rules, &dict);
     server.tick += 1;
     let tick = server.tick;
     let mut stats = server.stats;
@@ -334,6 +376,17 @@ pub(crate) fn server_send(world: &mut World) {
     world.insert_resource(rules);
     world.insert_resource(registry);
     world.insert_resource(server);
+}
+
+/// 보낼 값: (키, 보낼 바이트, 비교용 바이트).
+type Changed<'a> = (Key, &'a [u8], Cow<'a, [u8]>);
+
+/// 내 캐릭터의 예측 컴포넌트 비교용 바이트: 값 + 처리한 입력 번호 (보내는 바이트는 값만).
+fn tracked_with_input(bytes: &[u8], processed: u64) -> Vec<u8> {
+    let mut tracked = Vec::with_capacity(bytes.len() + 8);
+    tracked.extend_from_slice(bytes);
+    tracked.extend_from_slice(&processed.to_le_bytes());
+    tracked
 }
 
 /// 한 클라이언트에 보낼 (Updates 메시지, Mutations 조각들).
@@ -366,30 +419,61 @@ fn diff_for_client(
             }
         }
     }
-    let mut changed: Vec<(Key, &[u8])> = Vec::new();
-    for (id, (name, components)) in current {
+    // 보냈지만 확인 전인 값: 키 → [(틱, 비교용 바이트)]
+    let mut in_flight: HashMap<Key, Vec<(u64, &[u8])>> = HashMap::new();
+    for (&(sent_tick, _), entries) in &view.pending {
+        for (key, bytes) in entries {
+            in_flight.entry(*key).or_default().push((sent_tick, bytes));
+        }
+    }
+    // (키, 보낼 바이트, 비교용 바이트)
+    let mut changed: Vec<Changed<'_>> = Vec::new();
+    // 확인 전에 같은 값을 또 보내는 것 (지연 동안 값이 멈춰 있으면 생긴다) — 손실 대비 비용
+    let mut resent = 0;
+    for (id, item) in current {
         let known = view.spawned.entry(*id).or_insert_with(|| {
-            updates.spawn(*id, name.as_deref());
+            updates.spawn(*id, item.name.as_deref());
             BTreeSet::new()
         });
-        let present: BTreeSet<&'static str> = components.iter().map(|(c, _)| *c).collect();
+        let present: BTreeSet<&'static str> = item.components.iter().map(|(c, _)| *c).collect();
         for removed in known.difference(&present).copied().collect::<Vec<_>>() {
             updates.remove(dict, *id, removed);
             known.remove(removed);
             view.acked.remove(&(*id, removed));
             view.inserted_in.remove(&(*id, removed));
         }
-        for (component, bytes) in components {
+        let mine = item.owner == Some(client_id);
+        for (component, bytes) in &item.components {
             let key = (*id, *component);
+            let tracked: Cow<'_, [u8]> = if mine && *component == PREDICTED_COMPONENT {
+                Cow::Owned(tracked_with_input(bytes, view.processed))
+            } else {
+                Cow::Borrowed(bytes)
+            };
             if known.insert(component) {
                 updates.insert(dict, *id, component, bytes);
-                view.acked.insert(key, (tick, bytes.clone()));
+                view.acked.insert(key, (tick, tracked.into_owned()));
                 view.inserted_in.insert(key, view.updates_sent + 1);
-            } else if view.acked.get(&key).is_none_or(|(_, b)| b != bytes) {
-                changed.push((key, bytes));
+                continue;
+            }
+            let acked = view.acked.get(&key);
+            let acked_tick = acked.map(|(t, _)| *t);
+            let unconfirmed = in_flight.get(&key);
+            // 확인된 값과 다르거나, 확인 뒤에 보낸 다른 값이 클라이언트에 있을 수 있으면 보낸다
+            let differs = acked.is_none_or(|(_, b)| b.as_slice() != &*tracked)
+                || unconfirmed.is_some_and(|sent| {
+                    sent.iter()
+                        .any(|(t, b)| Some(*t) > acked_tick && *b != &*tracked)
+                });
+            if differs {
+                if unconfirmed.is_some_and(|sent| sent.iter().any(|(_, b)| *b == &*tracked)) {
+                    resent += 1;
+                }
+                changed.push((key, bytes, tracked));
             }
         }
     }
+    stats.resent += resent;
     let updates = (!updates.is_empty()).then(|| {
         view.updates_sent += 1;
         stats.updates += 1;
@@ -397,25 +481,33 @@ fn diff_for_client(
     });
     let mut writer = MutationWriter::new(tick, view.processed);
     let mut sent: BTreeMap<u32, Vec<(Key, Vec<u8>)>> = BTreeMap::new();
-    // 확인 전에 같은 값을 또 보내는 것 (지연 동안 값이 멈춰 있으면 생긴다) — 손실 대비 비용
-    let mut in_flight: HashMap<Key, &[u8]> = HashMap::new();
-    for (key, bytes) in view.pending.values().flatten() {
-        in_flight.insert(*key, bytes);
-    }
-    for (key, bytes) in changed {
+    for (key, bytes, tracked) in changed {
         let requires = view.inserted_in.get(&key).copied().unwrap_or(0);
         let chunk = writer.push(dict, key.0, key.1, bytes, requires);
-        if in_flight.get(&key).is_some_and(|b| *b == bytes) {
-            stats.resent += 1;
-        }
-        sent.entry(chunk).or_default().push((key, bytes.to_vec()));
+        sent.entry(chunk)
+            .or_default()
+            .push((key, tracked.into_owned()));
         stats.mutations += 1;
     }
     for (chunk, entries) in sent {
         view.pending.insert((tick, chunk), entries);
     }
-    view.pending = view
+    expire_pending(view, tick);
+    (updates, writer.finish())
+}
+
+/// [`PENDING_TICKS`]보다 오래된 확인 기록을 버린다. 끝내 확인이 안 온 값은 클라이언트가 가졌는지 모른다 →
+/// 그보다 옛 확인 값을 잊어 다시 보내게 한다.
+fn expire_pending(view: &mut ClientView, tick: u64) {
+    let kept = view
         .pending
         .split_off(&(tick.saturating_sub(PENDING_TICKS), 0));
-    (updates, writer.finish())
+    let expired = std::mem::replace(&mut view.pending, kept);
+    for ((sent_tick, _), entries) in expired {
+        for (key, _) in entries {
+            if view.acked.get(&key).is_some_and(|(t, _)| *t < sent_tick) {
+                view.acked.remove(&key);
+            }
+        }
+    }
 }

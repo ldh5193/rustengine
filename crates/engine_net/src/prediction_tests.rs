@@ -36,6 +36,9 @@ fn fly(world: &mut World, ship: Entity, input: &Thrust, dt: f32) {
     }
 }
 
+/// 서버만 아는 일: 배가 묶여 입력을 받아도 움직이지 않는다.
+struct Rooted(bool);
+
 /// 서버: 받은 입력을 순서대로 모두 적용.
 fn server_fly(world: &mut World) {
     let Some(ship) = world.query_filtered::<Entity, With<Pilot>>().next() else {
@@ -44,6 +47,9 @@ fn server_fly(world: &mut World) {
     let moves = world
         .resource_mut::<NetServer>()
         .map_or_else(Vec::new, |s| s.take_inputs::<Thrust>(1));
+    if world.resource::<Rooted>().is_some_and(|r| r.0) {
+        return; // 입력은 처리했지만 (확인 번호는 오른다) 위치는 그대로
+    }
     for (_, dt, input) in moves {
         fly(world, ship, &input, dt);
     }
@@ -211,5 +217,36 @@ fn server_authority_corrects_the_prediction() {
         client_x.to_bits(),
         server_x.to_bits(),
         "보정 후 서버와 같다"
+    );
+}
+
+/// 서버 값이 확인된 값에서 **바뀌지 않아도** 예측이 틀렸으면 고친다 (서버가 배를 묶음 → 클라이언트만 움직였다).
+#[test]
+fn unchanged_server_value_still_corrects_the_prediction() {
+    let mut d = duel(LinkConditioner::new(80, 0.0), 5);
+    for _ in 0..40 {
+        d.frame(0.0);
+    }
+    d.server.world_mut().insert_resource(Rooted(true));
+    for _ in 0..30 {
+        d.frame(1.0);
+    }
+    for _ in 0..30 {
+        d.frame(0.0);
+    }
+    let (client_x, server_x) = (
+        ship_x(&mut d.client).unwrap(),
+        ship_x(&mut d.server).unwrap(),
+    );
+    assert_eq!(
+        server_x.to_bits(),
+        0.0f64.to_bits(),
+        "서버에서는 움직이지 않았다"
+    );
+    assert!(d.client().corrections() >= 1, "보정이 일어났다");
+    assert_eq!(
+        client_x.to_bits(),
+        server_x.to_bits(),
+        "보정 후 서버와 같다: {client_x}"
     );
 }

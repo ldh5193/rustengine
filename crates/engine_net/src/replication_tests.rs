@@ -412,3 +412,190 @@ fn udp_clients_connect_and_replicate() {
         );
     }
 }
+
+/// 서버 1 + 클라이언트 1, 서버 게임 없음 (테스트가 값을 직접 바꾼다).
+fn pair_session(name: &str) -> (MemoryNetwork, App, App) {
+    let net = MemoryNetwork::new(5);
+    let mut server = base(args(&format!("{name}-server")));
+    server
+        .insert_resource(NetServer::new(ServerEndpoint::new(net.socket(0))))
+        .replicate::<Glow>();
+    let mut client = base(args(&format!("{name}-client")));
+    client.insert_resource(NetClient::new(ClientEndpoint::connect_memory(
+        net.socket(1),
+        0,
+    )));
+    (net, server, client)
+}
+
+fn run_pair(server: &mut App, client: &mut App, frames: u32) {
+    for _ in 0..frames {
+        server.update();
+        client.update();
+    }
+}
+
+fn set_glow(app: &mut App, level: f32) {
+    if let Some(glow) = app.world_mut().query::<&mut Glow>().next() {
+        glow.level = level;
+    }
+}
+
+fn glow(app: &mut App) -> Option<f32> {
+    app.world_mut().query::<&Glow>().next().map(|g| g.level)
+}
+
+/// 확인된 값 A → B를 보냈는데 확인을 잃음 → A로 돌아옴. 지금 값이 확인된 값과 같아도 클라이언트는 B를 가졌으니 A를 다시 보낸다.
+#[test]
+fn value_returning_to_acked_is_resent_when_ack_was_lost() {
+    let (net, mut server, mut client) = pair_session("lost-ack");
+    server
+        .world_mut()
+        .spawn((Name::new("Lamp"), Glow { level: 1.0 }));
+    run_pair(&mut server, &mut client, 20);
+    assert_eq!(glow(&mut client), Some(1.0), "처음 값");
+
+    // 클라이언트 → 서버를 모두 잃는다 (확인이 안 간다)
+    net.set_link(1, 0, LinkConditioner::new(0, 1.0));
+    set_glow(&mut server, 2.0);
+    run_pair(&mut server, &mut client, 5);
+    assert_eq!(glow(&mut client), Some(2.0), "B는 도착했다");
+    set_glow(&mut server, 1.0);
+    run_pair(&mut server, &mut client, 5);
+    net.set_link(1, 0, LinkConditioner::default());
+    run_pair(&mut server, &mut client, 20);
+    assert_eq!(glow(&mut client), Some(1.0), "A로 돌아온 값이 다시 갔다");
+}
+
+/// 확인이 끝내 오지 않은 채 기록이 만료돼도 (`PENDING_TICKS`) 값은 결국 맞춰진다.
+#[test]
+fn expired_unacked_values_are_resent() {
+    let (net, mut server, mut client) = pair_session("expired-ack");
+    server
+        .world_mut()
+        .spawn((Name::new("Lamp"), Glow { level: 1.0 }));
+    run_pair(&mut server, &mut client, 20);
+    // 양쪽 다 잃는 동안 B → A: 클라이언트는 아무것도 못 받는다
+    net.set_conditioner(LinkConditioner::new(0, 1.0));
+    set_glow(&mut server, 2.0);
+    run_pair(&mut server, &mut client, 1);
+    // 서버 → 클라이언트만 고친다: B 한 번이 도착하고, 확인은 계속 잃는다
+    net.set_link(0, 1, LinkConditioner::default());
+    run_pair(&mut server, &mut client, 3);
+    assert_eq!(glow(&mut client), Some(2.0));
+    net.set_link(0, 1, LinkConditioner::new(0, 1.0));
+    set_glow(&mut server, 1.0);
+    run_pair(&mut server, &mut client, 200);
+    net.set_conditioner(LinkConditioner::default());
+    run_pair(&mut server, &mut client, 20);
+    assert_eq!(glow(&mut client), Some(1.0), "만료 뒤에도 맞춰진다");
+}
+
+/// renet이 연결을 끊으면 (깨진 패킷, 채널 넘침, `disconnect`) 서버가 정리한다: `ClientDisconnected` → 클라이언트 목록에서 빠지고,
+/// 전송 계층도 끊겨 클라이언트가 끊김을 안다.
+#[test]
+fn renet_disconnects_are_cleaned_up() {
+    let (_net, mut server, mut client) = pair_session("renet-drop");
+    run_pair(&mut server, &mut client, 10);
+    let clients = |app: &App| app.world().resource::<NetServer>().unwrap().clients();
+    assert_eq!(clients(&server), vec![1]);
+    server
+        .world_mut()
+        .resource_mut::<NetServer>()
+        .unwrap()
+        .endpoint
+        .renet
+        .disconnect(1);
+    run_pair(&mut server, &mut client, 5);
+    assert!(clients(&server).is_empty(), "끊긴 클라이언트를 지웠다");
+    let s = server.world().resource::<NetServer>().unwrap();
+    assert!(
+        s.endpoint.renet.disconnections_id().is_empty(),
+        "renet에도 남지 않음"
+    );
+    let c = client.world().resource::<NetClient>().unwrap();
+    assert!(
+        c.endpoint.renet.is_disconnected(),
+        "클라이언트도 끊김을 안다"
+    );
+
+    // 클라이언트 쪽 renet이 끊어도 서버가 안다
+    let (_net, mut server, mut client) = pair_session("renet-drop-client");
+    run_pair(&mut server, &mut client, 10);
+    client
+        .world_mut()
+        .resource_mut::<NetClient>()
+        .unwrap()
+        .endpoint
+        .renet
+        .disconnect();
+    run_pair(&mut server, &mut client, 5);
+    assert!(clients(&server).is_empty(), "서버가 끊김을 알았다");
+}
+
+/// 보류한 조각은 적용할 때 확인한다. 보류가 넘쳐 버린 조각은 확인하지 않는다 (서버가 다시 보내도록).
+#[test]
+fn buffered_chunks_are_acked_only_when_applied() {
+    use crate::protocol::{MutationWriter, UpdateWriter, read_acks};
+    use crate::{ClientChannel, NetId, ServerChannel};
+    const TICK: std::time::Duration = std::time::Duration::from_nanos(16_666_667);
+    let net = MemoryNetwork::new(1);
+    let mut server = ServerEndpoint::new(net.socket(0));
+    let mut client = base(args("buffer-client"));
+    client.insert_resource(NetClient::new(ClientEndpoint::connect_memory(
+        net.socket(1),
+        0,
+    )));
+    let dict = crate::server::dictionary(
+        client
+            .world()
+            .resource::<engine_scene::TypeRegistry>()
+            .unwrap(),
+    );
+    let glow = crate::protocol::value_bytes(&Glow { level: 1.0 }.to_value(), &dict);
+    let mut acked = Vec::new();
+    let step = |server: &mut ServerEndpoint, client: &mut App, acked: &mut Vec<(u64, u32)>| {
+        server.receive(TICK);
+        while let Some(m) = server.renet.receive_message(1, ClientChannel::Input) {
+            acked.extend(read_acks(&m).unwrap());
+        }
+        server.flush();
+        client.update();
+    };
+    step(&mut server, &mut client, &mut acked);
+    // Updates 1번 메시지가 필요한 조각 300개 (그 메시지는 아직 안 보냄 → 모두 보류, 256개만 남는다)
+    for tick in 1..=300u64 {
+        let mut writer = MutationWriter::new(tick, 0);
+        writer.push(&dict, NetId(1), "Glow", &glow, 1);
+        for chunk in writer.finish() {
+            server
+                .renet
+                .send_message(1, ServerChannel::Mutations, chunk);
+        }
+        if tick % 10 == 0 {
+            step(&mut server, &mut client, &mut acked);
+        }
+    }
+    for _ in 0..5 {
+        step(&mut server, &mut client, &mut acked);
+    }
+    assert!(
+        acked.is_empty(),
+        "보류 중인 조각은 확인하지 않는다: {}",
+        acked.len()
+    );
+    let mut updates = UpdateWriter::default();
+    updates.welcome(dict.hash(), 1);
+    server
+        .renet
+        .send_message(1, ServerChannel::Updates, updates.finish(1));
+    for _ in 0..5 {
+        step(&mut server, &mut client, &mut acked);
+    }
+    acked.sort_unstable();
+    let expected: Vec<(u64, u32)> = (45..=300).map(|t| (t, 0)).collect();
+    assert_eq!(
+        acked, expected,
+        "적용한 256개만 확인 (버린 1..=44는 확인하지 않음)"
+    );
+}

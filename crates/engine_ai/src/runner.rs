@@ -7,7 +7,8 @@
 //!   - `LowerPriority`: Selector의 더 오른쪽(낮은 우선순위) 자식이 실행 중인데 이 조건이 참이 되면 그것을 중단하고 이 가지로.
 //! - 루트의 자식이 끝나면(성공·실패) 다음 틱에 처음부터 다시 (UE와 같이 반복).
 //!
-//! UE와 다른 점: 데코레이터가 노드에 "붙는" 대신 자식 하나짜리 노드다. 조건 검사는 매 틱 (UE는 블랙보드 변경 알림).
+//! UE와 다른 점: 데코레이터가 노드에 "붙는" 대신 자식 하나짜리 노드다. 조건 검사는 매 틱 (UE는 블랙보드 변경 알림)이지만,
+//! `LowerPriority`는 UE 옵저버처럼 마지막으로 본 값이 거짓 → 참으로 바뀔 때만 중단한다.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -72,6 +73,8 @@ struct NodeState {
     cursor: usize,
     /// 쿨다운이 풀리는 트리 시각.
     until: f64,
+    /// 데코레이터: 마지막으로 본 조건 값 (`LowerPriority` abort는 거짓 → 참으로 바뀔 때만).
+    observed: Option<bool>,
 }
 
 /// 남겨 둘 전이 기록 수.
@@ -262,6 +265,7 @@ impl Exec<'_> {
             }
             CNode::Decorator { cond, abort, child } => {
                 let pass = self.condition(cond);
+                self.run.state[i].observed = Some(pass);
                 if running && abort.itself() && !pass {
                     self.abort(*child);
                     Status::Failure
@@ -328,7 +332,9 @@ impl Exec<'_> {
         go_on
     }
 
-    /// Selector가 오른쪽 자식을 실행 중일 때, 왼쪽(우선순위 높은) 자식 데코레이터 중 `LowerPriority` 조건이 참이 된 것이 있으면 전환.
+    /// Selector가 오른쪽 자식을 실행 중일 때, 왼쪽(우선순위 높은) 자식 데코레이터 중 `LowerPriority` 조건이
+    /// 참이 **된**(지난번에 본 값이 거짓) 것이 있으면 전환. UE 옵저버처럼 값이 바뀔 때만 반응한다:
+    /// 조건이 참인 채로 그 가지가 실패했다면 낮은 가지를 매 틱 다시 시작하지 않는다.
     fn lower_priority_aborts(&mut self, i: usize, children: &[usize]) {
         if !self.run.state[i].running {
             return;
@@ -336,10 +342,15 @@ impl Exec<'_> {
         let cursor = self.run.state[i].cursor;
         let tree = self.tree;
         for (slot, &child) in children.iter().enumerate().take(cursor) {
-            if let CNode::Decorator { cond, abort, .. } = &tree.nodes[child]
-                && abort.lower()
-                && self.condition(cond)
-            {
+            let CNode::Decorator { cond, abort, .. } = &tree.nodes[child] else {
+                continue;
+            };
+            if !abort.lower() {
+                continue;
+            }
+            let pass = self.condition(cond);
+            let before = self.run.state[child].observed.replace(pass);
+            if pass && before != Some(true) {
                 if let Some(&current) = children.get(cursor) {
                     self.abort(current);
                 }

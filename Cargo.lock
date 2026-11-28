@@ -984,6 +984,7 @@ dependencies = [
  "engine_diag",
  "engine_ecs",
  "engine_graph",
+ "engine_platform",
  "engine_reflect",
  "engine_scene",
  "engine_time",
@@ -1087,6 +1088,7 @@ dependencies = [
  "engine_time",
  "engine_transform",
  "engine_ui",
+ "glam 0.34.3",
  "serde_json",
  "tracing",
 ]
@@ -1115,6 +1117,7 @@ dependencies = [
  "smallvec",
  "subsecond",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

@@ -570,4 +570,163 @@ mod bodies {
         assert!(t.translation.y < 16.0, "바닥 위: {}", t.translation.y);
         assert!(app.world().get::<SleepState>(b).unwrap().asleep);
     }
+
+    fn asleep(app: &engine_app::App, e: Entity) -> bool {
+        app.world().get::<SleepState>(e).unwrap().asleep
+    }
+
+    fn crate_box(app: &mut engine_app::App, x: f64, y: f64) -> Entity {
+        app.world_mut().spawn((
+            Transform::from_xyz(x, y, 0.0),
+            Collider::rect(20.0, 20.0),
+            RigidBody::dynamic(),
+        ))
+    }
+
+    /// 멈춰 있던 키네마틱 발판이 다시 움직이면 그 위에서 잠든 상자도 깨어 함께 올라간다.
+    #[test]
+    fn resuming_kinematic_platform_wakes_sleeping_box() {
+        let mut app = app();
+        let platform = app.world_mut().spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            Collider::rect(100.0, 10.0),
+            RigidBody::kinematic(),
+        ));
+        let b = crate_box(&mut app, 0.0, 15.0);
+        run(&mut app, 120);
+        assert!(asleep(&app, b), "멈춘 발판 위에서 잠듦");
+        app.world_mut()
+            .get_mut::<Velocity>(platform)
+            .unwrap()
+            .linear
+            .y = 30.0;
+        run(&mut app, 60);
+        let p = pos(&app, platform);
+        assert!((p.y - 30.0).abs() < 1e-3, "{p}");
+        let top = pos(&app, b).y;
+        assert!(
+            (top - (p.y + 15.0)).abs() < 1.5,
+            "상자가 발판을 뚫지 않고 위에: {top}"
+        );
+    }
+
+    /// 움직이는 키네마틱이 잠든 더미를 민다 (뚫고 지나가지 않는다).
+    #[test]
+    fn kinematic_pusher_wakes_sleeping_stack() {
+        let mut app = app();
+        floor(&mut app);
+        let low = crate_box(&mut app, 0.0, 10.0);
+        let high = crate_box(&mut app, 0.0, 30.0);
+        run(&mut app, 120);
+        assert!(asleep(&app, low) && asleep(&app, high));
+        app.world_mut().spawn((
+            Transform::from_xyz(-40.0, 30.0, 0.0),
+            Collider::rect(20.0, 60.0),
+            RigidBody::kinematic(),
+            Velocity {
+                linear: DVec2::new(60.0, 0.0),
+                angular: 0.0,
+            },
+        ));
+        run(&mut app, 60);
+        assert!(
+            pos(&app, low).x > 20.0,
+            "밀려남: {} / {}",
+            pos(&app, low),
+            pos(&app, high)
+        );
+    }
+
+    /// 게임이 정적 콜라이더(문)를 잠든 상자 쪽으로 옮기면 상자가 깨어 밀려난다.
+    #[test]
+    fn moved_static_wakes_sleeping_box() {
+        let mut app = app();
+        floor(&mut app);
+        let b = crate_box(&mut app, 0.0, 10.0);
+        let door = app.world_mut().spawn((
+            Transform::from_xyz(-100.0, 30.0, 0.0),
+            Collider::rect(20.0, 60.0),
+        ));
+        run(&mut app, 120);
+        assert!(asleep(&app, b));
+        super::move_to(&mut app, door, -16.0, 30.0); // 4만큼 파고든다
+        app.update();
+        assert!(!asleep(&app, b), "문이 닿으면 깸");
+        run(&mut app, 60);
+        assert!(pos(&app, b).x > 3.0, "밀려남: {}", pos(&app, b));
+    }
+
+    /// 게임이 잠든 상자를 순간 이동시키면 깨어서 떨어진다 (공중에 떠 있지 않음).
+    #[test]
+    fn teleported_sleeping_body_falls() {
+        let mut app = app();
+        floor(&mut app);
+        let b = crate_box(&mut app, 0.0, 10.0);
+        run(&mut app, 120);
+        assert!(asleep(&app, b));
+        super::move_to(&mut app, b, 50.0, 100.0);
+        run(&mut app, 30);
+        let p = pos(&app, b);
+        assert!(p.y < 95.0, "떨어짐: {p}");
+        assert!((p.x - 50.0).abs() < 1e-6, "{p}");
+    }
+
+    /// 잠든 더미 아래 바닥을 지우면 더미가 깨어 떨어진다.
+    #[test]
+    fn despawned_floor_wakes_sleeping_stack() {
+        let mut app = app();
+        let f = floor(&mut app);
+        let low = crate_box(&mut app, 0.0, 10.0);
+        let high = crate_box(&mut app, 0.0, 30.0);
+        run(&mut app, 120);
+        assert!(asleep(&app, low) && asleep(&app, high));
+        app.world_mut().despawn(f);
+        run(&mut app, 30);
+        assert!(
+            pos(&app, low).y < 0.0,
+            "아래 상자 떨어짐: {}",
+            pos(&app, low)
+        );
+        assert!(
+            pos(&app, high).y < 20.0,
+            "위 상자 떨어짐: {}",
+            pos(&app, high)
+        );
+    }
+
+    /// 동적 부모는 자기 자식 콜라이더와 부딪히지 않는다 (접촉·이벤트 모두 없음).
+    #[test]
+    fn dynamic_parent_ignores_its_own_child_collider() {
+        let mut app = app();
+        let parent = app.world_mut().spawn((
+            Name::new("Parent"),
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            Collider::rect(20.0, 20.0),
+            RigidBody {
+                gravity_scale: 0.0,
+                ..RigidBody::dynamic()
+            },
+        ));
+        let child = app.world_mut().spawn((
+            Name::new("Child"),
+            Transform::from_xyz(5.0, 0.0, 0.0),
+            Collider::circle(8.0),
+        ));
+        app.world_mut().set_parent(child, parent).unwrap();
+        let mut events = 0;
+        for _ in 0..60 {
+            app.update();
+            events += app
+                .world()
+                .resource::<crate::CollisionEvents>()
+                .unwrap()
+                .started
+                .len();
+        }
+        let p = pos(&app, parent);
+        assert!(p.length() < 1e-9, "자식에게 밀리지 않음: {p}");
+        assert_eq!(events, 0, "부모-자식 쌍은 이벤트도 없음");
+        let physics = app.world().resource::<PhysicsWorld>().unwrap();
+        assert_eq!(physics.touching(parent).count(), 0);
+    }
 }

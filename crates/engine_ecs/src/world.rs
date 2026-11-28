@@ -10,6 +10,7 @@ use crate::archetype::{Archetype, ArchetypeId};
 use crate::bundle::Bundle;
 use crate::component::{Component, ComponentId, Components};
 use crate::entity::{Entities, Entity, EntityLocation};
+use crate::hierarchy::{ChildOf, Children};
 use crate::query::{QueryData, QueryFilter, QueryIter};
 use crate::type_map::TypeIdMap;
 
@@ -67,6 +68,13 @@ impl World {
             "번들에 같은 컴포넌트 타입이 두 번 들어 있습니다"
         );
 
+        let hierarchy = [
+            self.components.id::<ChildOf>(),
+            self.components.id::<Children>(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|id| ids.binary_search(&id).is_ok());
         let archetype_id = self.archetype_for(ids);
         let entity = self.entities.alloc();
         let archetype = &mut self.archetypes[archetype_id.index()];
@@ -80,6 +88,9 @@ impl World {
                 row,
             },
         );
+        if hierarchy {
+            self.fix_spawned_hierarchy(entity);
+        }
         entity
     }
 
@@ -138,7 +149,23 @@ impl World {
     // ------------------------------------------------------------------ 컴포넌트
 
     /// 컴포넌트를 넣는다. 이미 있으면 값을 교체한다. 엔티티가 없으면 `false`.
+    ///
+    /// 계층 컴포넌트는 불변식을 지키도록 돌린다: `ChildOf`는 [`World::set_parent`]와 같고
+    /// (실패하면 `false`), `Children`은 파생 데이터라 넣지 않는다 (`false`).
     pub fn insert<T: Component>(&mut self, entity: Entity, component: T) -> bool {
+        let any: &dyn Any = &component;
+        if let Some(child_of) = any.downcast_ref::<ChildOf>() {
+            return self.insert_child_of(entity, child_of);
+        }
+        if any.is::<Children>() {
+            tracing::warn!(%entity, "Children은 직접 넣을 수 없습니다 (set_parent를 쓸 것)");
+            return false;
+        }
+        self.insert_raw(entity, component)
+    }
+
+    /// 계층 처리 없이 컴포넌트를 넣는다.
+    pub(crate) fn insert_raw<T: Component>(&mut self, entity: Entity, component: T) -> bool {
         let id = self.components.register::<T>();
         let Some(location) = self.entities.location(entity) else {
             return false;
@@ -166,7 +193,24 @@ impl World {
     }
 
     /// 컴포넌트를 빼서 돌려준다. 없으면 `None`.
+    ///
+    /// 계층 컴포넌트는 불변식을 지키도록 돌린다: `ChildOf`를 빼면 [`World::remove_parent`]와 같고,
+    /// `Children`을 빼면 자식들이 모두 루트가 된다.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
+        let type_id = TypeId::of::<T>();
+        if type_id == TypeId::of::<ChildOf>() {
+            let value: Box<dyn Any> = Box::new(self.take_parent(entity)?);
+            return value.downcast::<T>().ok().map(|b| *b);
+        }
+        if type_id == TypeId::of::<Children>() {
+            let value: Box<dyn Any> = Box::new(self.take_children(entity)?);
+            return value.downcast::<T>().ok().map(|b| *b);
+        }
+        self.remove_raw::<T>(entity)
+    }
+
+    /// 계층 처리 없이 컴포넌트를 뺀다.
+    pub(crate) fn remove_raw<T: Component>(&mut self, entity: Entity) -> Option<T> {
         let id = self.components.id::<T>()?;
         let location = self.entities.location(entity)?;
         let source = &mut self.archetypes[location.archetype.index()];

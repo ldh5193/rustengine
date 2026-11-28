@@ -425,15 +425,15 @@ fn update_actions(
             Binding::Key(k) => keys.pressed(k),
             Binding::Mouse(m) => buttons.pressed(m),
         });
-        let just_pressed = any(bindings, &|b| match b {
+        let any_just_pressed = any(bindings, &|b| match b {
             Binding::Key(k) => keys.just_pressed(k),
             Binding::Mouse(m) => buttons.just_pressed(m),
         });
-        let just_released = !pressed
-            && any(bindings, &|b| match b {
-                Binding::Key(k) => keys.just_released(k),
-                Binding::Mouse(m) => buttons.just_released(m),
-            });
+        // 경계는 액션 자체의 상태 변화로 본다: 이미 눌린 액션에 묶인 다른 입력을 눌러도 다시 눌린 것이 아니다.
+        // 한 프레임 안에 눌렀다 뗀 입력(누름·뗌이 같은 프레임)은 눌림·뗌 둘 다로 보인다.
+        let was_pressed = actions.get(name).0;
+        let just_pressed = !was_pressed && (pressed || any_just_pressed);
+        let just_released = !pressed && (was_pressed || just_pressed);
         if let Some(slot) = actions.state.get_mut(name) {
             *slot = (pressed, just_pressed, just_released);
         } else {

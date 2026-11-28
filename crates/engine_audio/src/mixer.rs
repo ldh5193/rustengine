@@ -106,7 +106,6 @@ pub struct AudioEngine {
     sources: HashMap<u64, AudioSource>,
     pub(crate) ring: SharedRing,
     gain: SharedGain,
-    pub(crate) sample_rate: u32,
     /// 게임 시간 구동에서 지금까지 뽑은 프레임 수
     rendered: u64,
     next_id: u64,
@@ -161,7 +160,6 @@ impl AudioEngine {
             sources: HashMap::new(),
             ring,
             gain,
-            sample_rate: CLOCK_SAMPLE_RATE,
             rendered: 0,
             next_id: 1,
             listener_at: None,
@@ -214,6 +212,21 @@ impl AudioEngine {
             Ok(Output::Device(_)) => "device",
             _ => "clock",
         }
+    }
+
+    /// 녹음 탭에 들어오는 소리의 샘플레이트. 게임 시간 구동은 항상 [`CLOCK_SAMPLE_RATE`] (결정적),
+    /// 장치 출력은 오디오 스레드가 알려 준 실제 레이트 (첫 블록 전에는 [`CLOCK_SAMPLE_RATE`]).
+    #[must_use]
+    pub fn sample_rate(&self) -> u32 {
+        if self.mode() == "clock" {
+            return CLOCK_SAMPLE_RATE;
+        }
+        self.ring
+            .lock()
+            .ok()
+            .map(|r| r.sample_rate)
+            .filter(|&r| r > 0)
+            .unwrap_or(CLOCK_SAMPLE_RATE)
     }
 
     /// 재생 중인 소리 수.
@@ -344,7 +357,7 @@ impl AudioEngine {
             clippy::cast_sign_loss,
             reason = "경과 시간(초) × 48000은 양수이고 u64 범위"
         )]
-        let target = (elapsed * f64::from(self.sample_rate)).round().max(0.0) as u64;
+        let target = (elapsed * f64::from(CLOCK_SAMPLE_RATE)).round().max(0.0) as u64;
         let frames = usize::try_from(target.saturating_sub(self.rendered)).unwrap_or(0);
         if frames == 0 {
             return;

@@ -6,7 +6,7 @@ use engine_ecs::World;
 use engine_graph::{Catalog, GraphDoc, Layout, Severity};
 use engine_ui::egui::{self, Color32};
 
-use crate::graph_view::{Live, OpenGraph, Viewer, fit_transform, from_snarl};
+use crate::graph_view::{Live, OpenGraph, Viewer, fit_transform};
 
 /// 그래프 창 상태.
 #[derive(Default)]
@@ -73,29 +73,34 @@ impl GraphWindow {
         let Some(graph) = &mut self.current else {
             return;
         };
-        let (doc, mut layout) = from_snarl(
-            &graph.base,
-            &graph.snarl,
-            catalog.0.domain(&graph.base.domain),
-        );
+        let (doc, mut layout) = graph.to_doc(catalog.0.domain(&graph.base.domain));
         layout.fill(&doc);
-        let text = doc.to_ron();
-        let wrote = engine_platform::fs::write_output_file(
-            &asset_path(world, &graph.path),
-            text.as_bytes(),
-        )
-        .and_then(|()| {
-            engine_platform::fs::write_output_file(
-                &asset_path(world, &engine_graph::layout_path(&graph.path)),
-                layout.to_ron().as_bytes(),
-            )
-        });
+        // 노드를 옮기기만 했으면 그래프 파일은 건드리지 않는다 (레이아웃 사이드카만)
+        let text = graph.dirty.then(|| doc.to_ron());
+        let wrote = text
+            .as_ref()
+            .map_or(Ok(()), |text| {
+                engine_platform::fs::write_output_file(
+                    &asset_path(world, &graph.path),
+                    text.as_bytes(),
+                )
+            })
+            .and_then(|()| {
+                engine_platform::fs::write_output_file(
+                    &asset_path(world, &engine_graph::layout_path(&graph.path)),
+                    layout.to_ron().as_bytes(),
+                )
+            });
         match wrote {
             Ok(()) => {
                 graph.dirty = false;
                 graph.layout_dirty = false;
-                "저장함 (실행 중인 트리는 다시 컴파일됨)".clone_into(&mut graph.message);
-                self.loaded_text = text;
+                if let Some(text) = text {
+                    "저장함 (실행 중인 트리는 다시 컴파일됨)".clone_into(&mut graph.message);
+                    self.loaded_text = text;
+                } else {
+                    "레이아웃만 저장함 (그래프 파일은 그대로)".clone_into(&mut graph.message);
+                }
                 tracing::info!(path = graph.path, "그래프 저장");
             }
             Err(error) => graph.message = format!("저장 실패: {error}"),
@@ -301,7 +306,7 @@ fn contents(ui: &mut egui::Ui, window: &mut GraphWindow, catalog: &Catalog) -> O
         .show(&mut graph.snarl, &mut viewer, ui);
     if viewer.changed {
         graph.dirty = true;
-        let (doc, _) = from_snarl(&graph.base, &graph.snarl, domain);
+        let (doc, _) = graph.to_doc(domain);
         graph.issues = engine_graph::check(&doc, catalog);
     }
     let positions = graph.current_positions();

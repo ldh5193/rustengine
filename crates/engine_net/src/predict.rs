@@ -41,6 +41,8 @@ pub(crate) struct PredictionState {
     moves: VecDeque<(u64, f32, Value)>,
     /// 마지막으로 내 캐릭터에 적용한 입력 번호
     predicted: u64,
+    /// 예측을 시작한 입력 번호 (이 번호까지는 예측하지 않았다 → 그 서버 값은 보정이 아니라 맞추기)
+    started: u64,
     /// 입력 번호별 예측 결과
     history: VecDeque<(u64, Transform)>,
     /// 이번 프레임에 받은 내 캐릭터의 서버 값: (틱, 처리한 입력 번호, 값)
@@ -111,6 +113,7 @@ pub(crate) fn mark_predicted(world: &mut World, client: &mut NetClient) {
             .moves
             .back()
             .map_or(state.predicted, |(seq, _, _)| *seq);
+        state.started = state.predicted;
         state.server = None;
         state.entity = mine;
         if let Some(entity) = mine {
@@ -172,22 +175,19 @@ fn reconcile(world: &mut World, entity: Entity, state: &mut PredictionState, ste
     if error <= TOLERANCE {
         return;
     }
-    if ack == 0 && expected.is_none() && state.predicted == 0 {
-        // 아직 아무 입력도 없다: 서버 값이 곧 내 값
-        if let Some(t) = world.get_mut::<Transform>(entity) {
-            *t = server;
-        }
-        return;
+    // 예측을 시작하기 전 입력까지의 서버 값: 비교할 기록이 없다 → 틀린 예측이 아니라 처음 맞추기 (보정으로 세지 않는다)
+    let syncing = expected.is_none() && ack <= state.started;
+    if !syncing {
+        state.corrections += 1;
+        state.last_error = if error.is_finite() { error } else { 0.0 };
+        tracing::debug!(
+            ack,
+            error = state.last_error,
+            replay = state.moves.len(),
+            "예측 보정"
+        );
     }
-    // 보정: 서버 값에서 시작해 확인 안 된 입력을 다시 적용
-    state.corrections += 1;
-    state.last_error = if error.is_finite() { error } else { 0.0 };
-    tracing::debug!(
-        ack,
-        error = state.last_error,
-        replay = state.moves.len(),
-        "예측 보정"
-    );
+    // 서버 값에서 시작해 확인 안 된 입력을 다시 적용
     if let Some(t) = world.get_mut::<Transform>(entity) {
         *t = server;
     }

@@ -57,9 +57,15 @@ struct Done {
     end: Instant,
 }
 
+/// 멈춘 렌더 스레드가 돌려주는 것: 렌더러와, 아직 그리지 못한 UI 텍스처 변경.
+struct Stopped {
+    renderer: Renderer,
+    ui: Option<UiInput>,
+}
+
 enum FromRender {
     Done(Box<Done>),
-    Stopped(Box<Renderer>),
+    Stopped(Box<Stopped>),
 }
 
 /// 실행 중인 렌더 스레드 (메인 쪽 손잡이).
@@ -84,9 +90,33 @@ impl Drop for RenderThread {
     }
 }
 
+/// 앞 프레임에서 그리지 못한 UI 프레임(`carry`)의 텍스처 변경을 새 프레임 앞에 붙인다.
+/// 동기 모드는 `put_ui`로 돌려놓은 프레임에 `ui_end`가 이어 붙이는데, 렌더 스레드에서도 같게 하려는 것
+/// (버리면 글꼴 아틀라스 같은 텍스처가 없어져 UI가 빠지거나 egui-wgpu가 패닉한다).
+#[cfg(feature = "ui")]
+fn carry_ui(carry: Option<UiInput>, next: Option<UiInput>) -> Option<UiInput> {
+    match (carry, next) {
+        (Some(mut old), Some(mut new)) => {
+            // 순서 유지: 옛 변경 → 새 변경
+            old.textures_delta
+                .append(std::mem::take(&mut new.textures_delta));
+            new.textures_delta = std::mem::take(&mut old.textures_delta);
+            Some(new)
+        }
+        (old, new) => new.or(old),
+    }
+}
+
+#[cfg(not(feature = "ui"))]
+fn carry_ui(carry: Option<UiInput>, next: Option<UiInput>) -> Option<UiInput> {
+    next.or(carry)
+}
+
 fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<FromRender>) {
     let mut images = Assets::<Image>::default();
     let mut models = Assets::<GltfModel>::default();
+    // 그리지 못한 UI 프레임 (텍스처 변경이 남아 있을 수 있음). 다음 프레임에 이어 붙인다.
+    let mut ui_carry: Option<UiInput> = None;
     while let Ok(message) = jobs.recv() {
         let ToRender::Frame(job) = message else {
             break;
@@ -98,7 +128,7 @@ fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<
             frame,
             size,
             screenshot,
-            mut ui,
+            ui,
             images: new_images,
             models: new_models,
         } = *job;
@@ -111,6 +141,7 @@ fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }
+        let mut ui = carry_ui(ui_carry.take(), ui);
         renderer.render(
             &frame,
             &images,
@@ -118,7 +149,8 @@ fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<
             screenshot.as_ref().map(|(p, u)| (p.as_path(), *u)),
             ui.as_mut(),
         );
-        drop(ui);
+        // 그렸으면 변경 목록이 비어 있고, 못 그렸으면 남은 것을 다음 프레임으로 넘긴다
+        ui_carry = ui;
         let result = Done {
             frame_no,
             frame,
@@ -133,7 +165,10 @@ fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<
             break;
         }
     }
-    let _ = done.send(FromRender::Stopped(Box::new(renderer)));
+    let _ = done.send(FromRender::Stopped(Box::new(Stopped {
+        renderer,
+        ui: ui_carry,
+    })));
 }
 
 /// `Renderer` 리소스를 꺼내 렌더 스레드를 띄운다.
@@ -216,24 +251,35 @@ pub(crate) fn stop(world: &mut World) {
     if let Some(jobs) = &thread.jobs {
         let _ = jobs.send(ToRender::Stop);
     }
-    let renderer = thread.done.lock().ok().and_then(|rx| {
+    let stopped = thread.done.lock().ok().and_then(|rx| {
         loop {
             match rx.recv() {
-                Ok(FromRender::Stopped(renderer)) => break Some(renderer),
+                Ok(FromRender::Stopped(stopped)) => break Some(stopped),
                 Ok(FromRender::Done(_)) => {}
                 Err(_) => break None,
             }
         }
     });
-    if let Some(renderer) = renderer {
-        world.insert_resource(*renderer);
+    if let Some(stopped) = stopped {
+        let Stopped { renderer, ui } = *stopped;
+        world.insert_resource(renderer);
+        // 그리지 못한 UI 텍스처 변경은 월드의 UI 프레임 앞에 붙여 동기 경로가 이어서 적용하게 한다
+        let merged = carry_ui(ui, crate::take_ui(world));
+        crate::put_ui(world, merged);
         tracing::info!(
             frames = thread.frames_sent,
             "렌더 스레드 끔 (렌더러를 메인 스레드로 돌려받음)"
         );
     }
+    clear_thread_stats(world);
+}
+
+/// 렌더 스레드 전용 통계를 비운다 (끈 뒤에 낡은 값이 남지 않게).
+fn clear_thread_stats(world: &mut World) {
     if let Some(stats) = world.resource_mut::<FrameStats>() {
         stats.render_thread_ns = None;
+        stats.rendered_frame = None;
+        stats.render_present_wait_ns = 0;
     }
 }
 
@@ -314,4 +360,42 @@ pub(crate) fn submit(world: &mut World) {
 
 fn nanos(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+#[cfg(all(test, feature = "ui"))]
+mod tests {
+    use engine_ui::egui::{self, Color32, ColorImage, TextureId, TextureOptions};
+
+    use super::{UiInput, carry_ui};
+
+    fn frame_with(id: u64) -> UiInput {
+        let mut frame = UiInput::default();
+        let image = egui::epaint::ImageDelta::full(
+            ColorImage::filled([1, 1], Color32::WHITE),
+            TextureOptions::LINEAR,
+        );
+        frame.textures_delta.push(TextureId::Managed(id), image);
+        frame
+    }
+
+    fn ids(frame: &UiInput) -> Vec<TextureId> {
+        let mut ids: Vec<TextureId> = frame.textures_delta.set.keys().copied().collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn unpainted_texture_changes_carry_into_next_frame() {
+        // 0번(글꼴 아틀라스)을 그리지 못한 채 다음 프레임이 1번을 실어 옴
+        let merged = carry_ui(Some(frame_with(0)), Some(frame_with(1)));
+        let merged = merged.unwrap_or_default();
+        assert_eq!(
+            ids(&merged),
+            vec![TextureId::Managed(0), TextureId::Managed(1)]
+        );
+        // 새 프레임이 없으면 남은 것을 그대로 가진다
+        let kept = carry_ui(Some(frame_with(0)), None).unwrap_or_default();
+        assert_eq!(ids(&kept), vec![TextureId::Managed(0)]);
+        assert!(carry_ui(None, None).is_none());
+    }
 }

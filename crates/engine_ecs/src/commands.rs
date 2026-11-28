@@ -56,6 +56,22 @@ impl Commands {
         });
     }
 
+    /// 부모를 지정한다 ([`World::set_parent`]). 실패(엔티티 없음·순환)하면 경고 로그만 남긴다.
+    pub fn set_parent(&mut self, child: Entity, parent: Entity) {
+        self.add(move |world| {
+            if let Err(error) = world.set_parent(child, parent) {
+                tracing::warn!(%error, "Commands::set_parent 실패");
+            }
+        });
+    }
+
+    /// 부모에서 떼어 루트로 만든다 ([`World::remove_parent`]).
+    pub fn remove_parent(&mut self, child: Entity) {
+        self.add(move |world| {
+            world.remove_parent(child);
+        });
+    }
+
     /// 임의의 월드 변경을 예약한다.
     pub fn add(&mut self, command: impl FnOnce(&mut World) + Send + 'static) {
         self.queue.push(Box::new(command));

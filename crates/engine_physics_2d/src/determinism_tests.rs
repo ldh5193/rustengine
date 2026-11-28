@@ -239,7 +239,7 @@ fn real_clock_session_replays_physics_bit_for_bit() {
 
 /// 이 값이 Windows·Linux·macOS CI에서 모두 같아야 한다. 물리 계산을 바꾸면 값이 바뀌는 것이 정상 —
 /// 그때는 의도한 변경인지 확인하고 상수를 갱신한다 (실패 메시지에 새 값이 나온다).
-const GOLDEN: u64 = 0x762f_bb13_bd57_fe36;
+const GOLDEN: u64 = 0xd584_46bc_2a9f_c661;
 
 #[test]
 fn golden_hash_is_platform_independent() {

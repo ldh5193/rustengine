@@ -153,6 +153,31 @@ fn changed(before: &Stamps, after: &Stamps) -> Vec<PathBuf> {
         .collect()
 }
 
+/// 감독하는 게임 프로세스. 버려지면(에러로 빠져나가도) 죽이고 기다린다 — 감독자가 끝난 뒤 게임이 남지 않게
+/// (xtask의 `KillOnDrop`과 같은 장치).
+struct Game(Child);
+
+impl Game {
+    /// 끝났으면 종료 상태.
+    fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.0.try_wait()
+    }
+
+    /// 죽이고 끝날 때까지 기다린다 (이미 끝났으면 기다리기만).
+    fn kill_and_wait(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+        }
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Game {
+    fn drop(&mut self) {
+        self.kill_and_wait();
+    }
+}
+
 struct Supervisor {
     options: LiveOptions,
     info: PathBuf,
@@ -205,7 +230,7 @@ impl Supervisor {
     }
 
     /// 빌드 결과를 복사해 실행한다.
-    fn launch(&mut self, restore: bool) -> Result<Child> {
+    fn launch(&mut self, restore: bool) -> Result<Game> {
         self.generation += 1;
         let dir = PathBuf::from("target/live");
         std::fs::create_dir_all(&dir)?;
@@ -239,16 +264,23 @@ impl Supervisor {
         if restore {
             command.args(["--restore", SNAPSHOT]);
         }
-        let child = command
-            .spawn()
-            .with_context(|| format!("{} 실행", copy.display()))?;
-        self.wait_for_remote(child.id())?;
-        Ok(child)
+        // 바로 감싼다: 아래에서 실패하면 `Game`이 버려지며 프로세스를 죽인다.
+        let mut game = Game(
+            command
+                .spawn()
+                .with_context(|| format!("{} 실행", copy.display()))?,
+        );
+        self.wait_for_remote(&mut game)?;
+        Ok(game)
     }
 
-    fn wait_for_remote(&self, pid: u32) -> Result<()> {
+    fn wait_for_remote(&self, game: &mut Game) -> Result<()> {
+        let pid = game.0.id();
         let deadline = Instant::now() + Duration::from_secs(60);
         while Instant::now() < deadline {
+            if let Some(status) = game.try_wait()? {
+                bail!("게임이 원격 제어 서버를 열기 전에 끝났습니다 ({status})");
+            }
             if let Ok(text) = std::fs::read_to_string(&self.info)
                 && let Ok(info) = serde_json::from_str::<Json>(&text)
                 && info["pid"].as_u64() == Some(u64::from(pid))
@@ -261,7 +293,7 @@ impl Supervisor {
     }
 
     /// 스냅샷 → 종료 → 새 실행 파일로 복원. (새 프로세스, 중단 시간)
-    fn restart(&mut self, child: &mut Child) -> Result<(Child, Duration)> {
+    fn restart(&mut self, child: &mut Game) -> Result<(Game, Duration)> {
         let stop = Instant::now();
         let mut rpc = Rpc::connect(&self.info)?;
         let snap = rpc.call("live.snapshot", &json!({ "path": SNAPSHOT }))?;
@@ -269,8 +301,7 @@ impl Supervisor {
         let deadline = Instant::now() + Duration::from_secs(5);
         while child.try_wait()?.is_none() {
             if Instant::now() > deadline {
-                let _ = child.kill();
-                let _ = child.wait();
+                child.kill_and_wait();
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -361,17 +392,48 @@ pub fn run(options: LiveOptions) -> Result<ExitCode> {
                 println!("[live] 빌드 실패 — 게임은 이전 코드로 계속 실행합니다:\n{errors}");
             }
             Ok(took) => {
+                // 빌드하는 동안 게임이 스스로 끝났으면 다시 띄우지 않고 그 종료 코드로 끝낸다.
+                if let Some(status) = child.try_wait()? {
+                    println!("[live] 게임이 종료됐습니다 ({status}) — 감독을 끝냅니다");
+                    return Ok(exit_code(status));
+                }
                 println!("[live] 빌드 {:.1}초 — 재시작 (2단)", took.as_secs_f32());
                 match supervisor.restart(&mut child) {
                     Ok((next, _)) => child = next,
                     Err(error) => {
                         println!("[live] 재시작 실패: {error:#} — 새 코드로 처음부터 시작합니다");
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        child.kill_and_wait();
                         child = supervisor.launch(false)?;
                     }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use super::Game;
+
+    #[test]
+    fn game_is_killed_when_dropped() {
+        // 표준 입력을 기다리며 스스로는 끝나지 않는 프로세스
+        let child = Command::new("rustc")
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut game = Game(child);
+        assert!(game.try_wait().unwrap().is_none(), "아직 도는 중");
+        let started = Instant::now();
+        let mut stdin = game.0.stdin.take();
+        drop(game); // 죽이고 기다린다 — 죽이지 않으면 여기서 멈춘다
+        assert!(started.elapsed() < Duration::from_secs(10));
+        stdin.take();
     }
 }

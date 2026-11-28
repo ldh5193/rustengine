@@ -145,6 +145,42 @@ fn errors_name_the_field_and_position() {
     assert!(u8::from_value(&Value::Int(300)).is_err(), "범위 초과");
 }
 
+/// 정수 필드에 정수 값의 실수(Luau 수, 타입 없는 JSON): 받는다. 소수부가 있거나 범위 밖이면 오류.
+#[test]
+fn integral_floats_fill_int_fields() {
+    assert_eq!(u32::from_value(&Value::F64(3.0)).unwrap(), 3);
+    assert_eq!(i8::from_value(&Value::F32(-4.0)).unwrap(), -4);
+    assert!(u32::from_value(&Value::F64(3.5)).is_err(), "소수부");
+    assert!(u8::from_value(&Value::F64(-1.0)).is_err(), "범위 밖");
+    assert!(u64::from_value(&Value::F64(f64::NAN)).is_err());
+    assert!(i64::from_value(&Value::F64(1e300)).is_err());
+    // 다른 변형의 데이터·None이던 Option·빈 Vec처럼 틀 없이 만든 값
+    let attack = Value::Enum {
+        variant: "Attack".into(),
+        data: Box::new(Value::Struct(vec![
+            ("power".into(), Value::F64(7.0)),
+            ("target".into(), Value::String("orc".into())),
+        ])),
+    };
+    assert_eq!(
+        State::from_value(&attack).unwrap(),
+        State::Attack {
+            target: "orc".into(),
+            power: 7
+        }
+    );
+    assert_eq!(
+        Option::<u32>::from_value(&Value::Option(Some(Box::new(Value::F64(2.0))))).unwrap(),
+        Some(2)
+    );
+    assert_eq!(
+        Vec::<i32>::from_value(&Value::List(vec![Value::F64(1.0), Value::F64(-2.0)])).unwrap(),
+        vec![1, -2]
+    );
+    // 정수는 정수로 쓴다 (RON 왕복은 그대로)
+    assert_eq!(ron::to_string(&7_u32.to_value()), "7");
+}
+
 #[test]
 fn string_escapes_round_trip() {
     let s = "따옴표 \" 역슬래시 \\ 줄바꿈 \n 탭 \t".to_owned();

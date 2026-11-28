@@ -23,7 +23,7 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 씬 예제 (로드 → 시뮬레이션 → 저장) | `cargo run -p scene_demo -- --headless --frames 120 --export-schema .engine/schema.json` |
 | 씬 검사 (엔진 없이) | `cargo run -q -p engine_cli -- asset check assets` (스키마·에셋 참조, `--fix`로 낡은 경로·빠진 UID 수정) |
 | 에셋 이름 바꾸기 | `cargo run -q -p engine_cli -- asset mv images/a.png images/b.png` (`.meta` 함께, 모든 씬 경로 갱신, `--dry-run`) |
-| 라이브 코딩 2단 (저장 → 빌드 → 월드 유지한 채 재시작) | `cargo run -q -p engine_cli -- live dodge -- --headless` (게임 인자는 `--` 뒤) |
+| 라이브 코딩 2단 (저장 → 빌드 → 월드 유지한 채 재시작) | `cargo run -q -p engine_cli -- live dodge -- --headless` (게임 인자는 `--` 뒤). 등록된 컴포넌트만 유지 — Luau 엔티티별 상태(`self.x`)·대기 중인 `wait`는 사라지고 `on_start`가 다시 돈다 (`live.doctor`·`live.status` 경고) |
 | 라이브 코딩 1단 (함수 본문 핫패치, 실행 파일 크레이트만) | `dx serve --hot-patch --interactive=false --platform windows -p dodge --features hotpatch` |
 | Luau 스크립트 실행·조회 | `script_eval {"code": "return world.find('Player').Player.coins"}`, `script_list`, `script_check`, `script_types` |
 | 게임 시나리오 테스트 | `cargo test -p dodge` (`engine_test::TestApp`: `step`, `hold(KeyCode::W)`, `get::<Player>("Player")`) |

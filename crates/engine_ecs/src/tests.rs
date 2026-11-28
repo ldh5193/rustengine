@@ -234,6 +234,79 @@ fn hierarchy_keeps_both_sides_consistent() {
     assert_eq!(world.entity_count(), 0);
 }
 
+/// 일반 insert·remove·spawn으로 들어온 계층 컴포넌트도 불변식을 깨지 못한다.
+#[test]
+fn generic_insert_remove_cannot_break_hierarchy() {
+    use crate::{ChildOf, Children};
+    let mut world = World::new();
+    let root = world.spawn(Pos(0.0));
+    let first = world.spawn(Pos(0.0));
+    let second = world.spawn(Pos(0.0));
+    world.set_parent(first, root).unwrap();
+
+    // 소유한 ChildOf를 얻는 유일한 길: remove. 빼면 부모 목록에서도 빠진다 (이중 등록 없음).
+    let taken = world.remove::<ChildOf>(first).unwrap();
+    assert_eq!(taken.parent(), root);
+    assert_eq!(world.parent(first), None);
+    assert_eq!(world.children(root), []);
+    assert!(!world.has::<Children>(root));
+
+    // ChildOf(root)를 root 자신에게 넣으면 자기 부모 → 거부.
+    assert!(!world.insert(root, taken), "자기 자신을 부모로");
+    // 일반 insert(ChildOf) = set_parent: 상대편 Children도 갱신된다.
+    world.set_parent(first, root).unwrap();
+    let to_root = world.remove::<ChildOf>(first).unwrap();
+    assert!(world.insert(second, to_root));
+    assert_eq!(world.children(root), &[second]);
+
+    // 순환: first → root인 상태에서 root에 ChildOf(first)를 일반 insert → 거부.
+    world.set_parent(first, root).unwrap();
+    let helper = world.spawn(Pos(0.0));
+    world.set_parent(helper, first).unwrap();
+    let to_first = world.remove::<ChildOf>(helper).unwrap();
+    assert!(
+        !world.insert(root, to_first),
+        "root → first → root 순환 거부"
+    );
+    assert_eq!(world.parent(root), None);
+    world.set_parent(helper, first).unwrap();
+
+    // Children을 빼면 자식들이 루트가 된다.
+    let removed = world.remove::<Children>(root).unwrap();
+    assert_eq!(removed.as_slice(), &[second, first]);
+    assert_eq!(world.parent(first), None);
+    assert_eq!(world.parent(second), None);
+    // 빼낸 Children을 다시 넣는 것은 무시된다.
+    assert!(!world.insert(root, removed));
+    assert_eq!(world.children(root), []);
+
+    // 스폰 번들에 든 ChildOf도 set_parent로 처리된다.
+    let to_first = world.remove::<ChildOf>(helper).unwrap();
+    let spawned = world.spawn((Pos(1.0), to_first));
+    assert_eq!(world.parent(spawned), Some(first));
+    assert_eq!(world.children(first), &[spawned]);
+    assert_eq!(world.get::<Pos>(spawned), Some(&Pos(1.0)));
+}
+
+#[test]
+fn commands_set_and_remove_parent() {
+    let mut world = World::new();
+    let p = world.spawn(Pos(0.0));
+    let child = world.spawn(Pos(0.0));
+    let mut commands = Commands::default();
+    commands.set_parent(child, p);
+    commands.apply(&mut world);
+    assert_eq!(world.parent(child), Some(p));
+    assert_eq!(world.children(p), &[child]);
+
+    commands.set_parent(p, child); // 순환 → 경고만, 변화 없음
+    commands.remove_parent(child);
+    commands.apply(&mut world);
+    assert_eq!(world.parent(p), None);
+    assert_eq!(world.parent(child), None);
+    assert_eq!(world.children(p), []);
+}
+
 mod system_params {
     use super::{Frozen, Pos, Vel};
     use crate::system::IntoSystem;

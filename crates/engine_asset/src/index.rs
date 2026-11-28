@@ -40,7 +40,7 @@ pub struct AssetIndex {
     by_path: HashMap<String, String>,
     /// 색인을 만들며 발견한 문제 (깨진 `.meta`, 중복 UID, 원본 없는 `.meta`).
     pub issues: Vec<IndexIssue>,
-    /// 이번에 새로 만든 `.meta` (경로).
+    /// 이번에 새로 만들었거나 새 uid를 넣어 고쳐 쓴 `.meta` (경로).
     pub created: Vec<String>,
 }
 
@@ -101,11 +101,29 @@ impl AssetIndex {
             }
             let meta_file = meta_path(file);
             let meta = if engine_platform::fs::exists(&meta_file) {
-                match engine_platform::fs::read_text(&meta_file)
+                // `create_missing`이면 uid가 빠진 .meta(중복을 풀려고 지운 경우)에 새 uid를 주고 설정은 유지해 다시 쓴다.
+                let parsed = engine_platform::fs::read_text(&meta_file)
                     .map_err(|e| e.to_string())
-                    .and_then(|t| MetaFile::parse(&t))
-                {
-                    Ok(meta) => meta,
+                    .and_then(|t| {
+                        if create_missing {
+                            MetaFile::parse_or_new_uid(&t, &rel)
+                        } else {
+                            MetaFile::parse(&t).map(|m| (m, false))
+                        }
+                    });
+                match parsed {
+                    Ok((meta, false)) => meta,
+                    Ok((meta, true)) => {
+                        if let Err(error) = engine_platform::fs::write_output_file(
+                            &meta_file,
+                            meta.to_text().as_bytes(),
+                        ) {
+                            index.issue(&rel, &format!(".meta를 고쳐 쓸 수 없습니다: {error}"));
+                            continue;
+                        }
+                        index.created.push(format!("{rel}.meta"));
+                        meta
+                    }
                     Err(error) => {
                         index.issue(&format!("{rel}.meta"), &error);
                         continue;
@@ -143,7 +161,7 @@ impl AssetIndex {
     fn add(&mut self, meta: MetaFile, path: String) {
         if let Some(existing) = self.by_uid.get(&meta.uid) {
             let message = format!(
-                "UID {}가 {}와 겹칩니다 (.meta를 복사했다면 한쪽 uid를 지우세요)",
+                "UID {}가 {}와 겹칩니다 (.meta를 복사했다면 한쪽 uid를 지우세요 — 다음 실행 때 새 uid가 만들어집니다)",
                 meta.uid, existing.path
             );
             self.issue(&path, &message);

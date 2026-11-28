@@ -115,7 +115,15 @@ pub fn find_refs(doc: &SceneDoc) -> Vec<FoundRef> {
     out
 }
 
+/// `바깥#이름`을 (바깥, `#이름`)으로 나눈다. `#`이 없으면 (전체, "").
+fn split_sub(text: &str) -> (&str, &str) {
+    text.find('#').map_or((text, ""), |i| text.split_at(i))
+}
+
 /// 참조를 색인과 맞춰 본다.
+///
+/// 하위 에셋 참조(`uid: "mdl_..#image0", path: "models/a.gltf#image0"`)는 `AssetServer::resolve`처럼
+/// `#` 앞의 바깥 에셋으로 찾는다 (색인에는 바깥 에셋만 있다).
 #[must_use]
 pub fn check_refs(file: &str, doc: &SceneDoc, index: &AssetIndex) -> Vec<RefIssue> {
     let mut issues = Vec::new();
@@ -128,32 +136,36 @@ pub fn check_refs(file: &str, doc: &SceneDoc, index: &AssetIndex) -> Vec<RefIssu
             fix,
             fixed: false,
         };
-        let by_uid = r.uid.as_deref().and_then(|u| index.by_uid(u));
-        match (by_uid, index.by_path(&r.path)) {
-            (Some(entry), _) if entry.path == r.path => {}
-            (Some(entry), _) => issues.push(issue(
-                format!(
-                    "경로가 바뀜: `{}` → `{}` (UID {}로 찾을 수 있음)",
-                    r.path, entry.path, entry.uid
-                ),
-                Some((
-                    format!("uid: \"{}\", path: \"{}\"", entry.uid, r.path),
-                    format!("uid: \"{}\", path: \"{}\"", entry.uid, entry.path),
-                )),
-            )),
+        let (outer_path, sub) = split_sub(&r.path);
+        let by_uid = r.uid.as_deref().and_then(|u| index.by_uid(split_sub(u).0));
+        match (by_uid, index.by_path(outer_path)) {
+            (Some(entry), _) if entry.path == outer_path => {}
+            (Some(entry), _) => {
+                let uid = r.uid.as_deref().unwrap_or_default();
+                issues.push(issue(
+                    format!(
+                        "경로가 바뀜: `{}` → `{}{sub}` (UID {}로 찾을 수 있음)",
+                        r.path, entry.path, entry.uid
+                    ),
+                    Some((
+                        format!("uid: \"{uid}\", path: \"{}\"", r.path),
+                        format!("uid: \"{uid}\", path: \"{}{sub}\"", entry.path),
+                    )),
+                ));
+            }
             (None, Some(entry)) => match &r.uid {
                 None => issues.push(issue(
-                    format!("UID가 없음 (경로로 찾음 → {})", entry.uid),
+                    format!("UID가 없음 (경로로 찾음 → {}{sub})", entry.uid),
                     Some((
                         format!("(path: \"{}\")", r.path),
-                        format!("(uid: \"{}\", path: \"{}\")", entry.uid, r.path),
+                        format!("(uid: \"{}{sub}\", path: \"{}\")", entry.uid, r.path),
                     )),
                 )),
                 Some(bad) => issues.push(issue(
-                    format!("UID {bad}가 색인에 없음 (경로로 찾음 → {})", entry.uid),
+                    format!("UID {bad}가 색인에 없음 (경로로 찾음 → {}{sub})", entry.uid),
                     Some((
                         format!("uid: \"{bad}\", path: \"{}\"", r.path),
-                        format!("uid: \"{}\", path: \"{}\"", entry.uid, r.path),
+                        format!("uid: \"{}{sub}\", path: \"{}\"", entry.uid, r.path),
                     )),
                 )),
             },
@@ -213,6 +225,10 @@ pub struct MoveReport {
 }
 
 /// 에셋을 옮기고 모든 씬의 참조 경로를 고친다. `from`·`to`는 에셋 폴더 기준.
+/// 하위 에셋 참조(`path: "models/a.gltf#image0"`)도 함께 고친다.
+///
+/// 순서: 에셋 → `.meta`를 먼저 옮기고(`.meta`가 실패하면 에셋을 되돌린다) 그다음 씬을 고친다.
+/// 옮기기가 실패해도 씬이 없는 경로를 가리키게 되지 않는다.
 ///
 /// # Errors
 /// 원본이 없거나, 대상이 이미 있거나, 파일을 옮길 수 없으면.
@@ -232,40 +248,63 @@ pub fn move_asset(
     if target.exists() {
         bail!("{}이(가) 이미 있습니다", target.display());
     }
-    // .meta가 없으면 여기서 만든다 (UID가 있어야 옮긴 뒤에도 찾을 수 있다).
-    let index = AssetIndex::scan(root, true).map_err(anyhow::Error::msg)?;
-    let uid = index
-        .by_path(&from)
-        .with_context(|| format!("{from}의 .meta를 읽을 수 없습니다"))?
-        .uid
-        .clone();
-    let pattern = format!("path: \"{from}\"");
-    let replacement = format!("path: \"{to}\"");
-    let mut updated = Vec::new();
+    if meta_path(&target).exists() {
+        bail!("{}이(가) 이미 있습니다", meta_path(&target).display());
+    }
+    // .meta가 없으면 여기서 만든다 (UID가 있어야 옮긴 뒤에도 찾을 수 있다). `--dry-run`은 아무것도 쓰지 않는다.
+    let index = AssetIndex::scan(root, !dry_run).map_err(anyhow::Error::msg)?;
+    let uid = match index.by_path(&from) {
+        Some(entry) => entry.uid.clone(),
+        None if dry_run && !meta_path(&source).exists() => {
+            "(.meta 없음 — 실제로 옮길 때 만든다)".to_owned()
+        }
+        None => bail!("{from}의 .meta를 읽을 수 없습니다"),
+    };
+    // 에셋 자체 `path: "a.gltf"`와 하위 에셋 `path: "a.gltf#image0"`
+    let patterns = [
+        (format!("path: \"{from}\""), format!("path: \"{to}\"")),
+        (format!("path: \"{from}#"), format!("path: \"{to}#")),
+    ];
+    let mut rewrites = Vec::new();
     for scene in scenes {
         let text =
             std::fs::read_to_string(scene).with_context(|| format!("{} 읽기", scene.display()))?;
-        let count = text.matches(pattern.as_str()).count();
+        let count: usize = patterns
+            .iter()
+            .map(|(p, _)| text.matches(p.as_str()).count())
+            .sum();
         if count > 0 {
-            if !dry_run {
-                std::fs::write(scene, text.replace(pattern.as_str(), &replacement))
-                    .with_context(|| format!("{} 쓰기", scene.display()))?;
-            }
-            updated.push((scene.display().to_string(), count));
+            let new_text = patterns
+                .iter()
+                .fold(text, |t, (p, r)| t.replace(p.as_str(), r));
+            rewrites.push((scene, new_text, count));
         }
     }
     if !dry_run {
         if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent).context("대상 폴더 만들기")?;
         }
         std::fs::rename(&source, &target).context("파일 옮기기")?;
-        std::fs::rename(meta_path(&source), meta_path(&target)).context(".meta 옮기기")?;
+        if let Err(error) = std::fs::rename(meta_path(&source), meta_path(&target)) {
+            // 에셋만 옮겨진 채로 두지 않는다 (UID가 .meta를 따라가므로).
+            let rollback = std::fs::rename(&target, &source);
+            return Err(anyhow::Error::new(error)).context(match rollback {
+                Ok(()) => ".meta 옮기기 (에셋은 원래 자리로 되돌림)".to_owned(),
+                Err(e) => format!(".meta 옮기기 (에셋을 되돌리지도 못함: {e})"),
+            });
+        }
+        for (scene, text, _) in &rewrites {
+            std::fs::write(scene, text).with_context(|| format!("{} 쓰기", scene.display()))?;
+        }
     }
     Ok(MoveReport {
         uid,
         from,
         to,
-        updated,
+        updated: rewrites
+            .into_iter()
+            .map(|(scene, _, count)| (scene.display().to_string(), count))
+            .collect(),
         applied: !dry_run,
     })
 }
@@ -278,4 +317,178 @@ fn normalize(root: &Path, path: &str) -> String {
     path.strip_prefix(&format!("{root}/"))
         .unwrap_or(&path)
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use engine_asset::{AssetIndex, meta_path};
+    use engine_scene::SceneDoc;
+
+    use super::{check_refs, move_asset};
+
+    /// 테스트마다 따로 쓰는 빈 에셋 폴더.
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir()
+            .join(format!("rengine-assets-{name}-{}", std::process::id()))
+            .join("assets");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    const MODEL_META: &str = "(format: 1, uid: \"mdl_00000001\", importer: \"gltf\")";
+
+    fn scene(path: &str, uid: &str) -> String {
+        format!(
+            "(\n    format: 1,\n    entities: {{\n        \"lamp\": (\n            components: {{\n                \"Mat\": (image: (uid: \"{uid}\", path: \"{path}\")),\n            }},\n        ),\n    }},\n)\n"
+        )
+    }
+
+    #[test]
+    fn sub_asset_refs_are_checked_against_outer_asset() {
+        let root = temp_root("subcheck");
+        write(&root.join("models/a.gltf"), "{}");
+        write(&meta_path(&root.join("models/a.gltf")), MODEL_META);
+        let index = AssetIndex::scan(&root, false).unwrap();
+
+        let ok = SceneDoc::parse(&scene("models/a.gltf#image0", "mdl_00000001#image0")).unwrap();
+        let issues = check_refs("s", &ok, &index);
+        assert!(
+            issues.is_empty(),
+            "{:?}",
+            issues.iter().map(|i| &i.message).collect::<Vec<_>>()
+        );
+
+        let moved =
+            SceneDoc::parse(&scene("models/old.gltf#image0", "mdl_00000001#image0")).unwrap();
+        let issues = check_refs("s", &moved, &index);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(
+            issues[0].fix.as_ref().unwrap().1,
+            "uid: \"mdl_00000001#image0\", path: \"models/a.gltf#image0\""
+        );
+
+        let broken =
+            SceneDoc::parse(&scene("models/nope.gltf#image0", "mdl_ffffffff#image0")).unwrap();
+        assert!(
+            check_refs("s", &broken, &index)[0]
+                .message
+                .contains("깨진 참조")
+        );
+    }
+
+    #[test]
+    fn mv_rewrites_sub_asset_paths() {
+        let root = temp_root("mvsub");
+        write(&root.join("models/a.gltf"), "{}");
+        write(&meta_path(&root.join("models/a.gltf")), MODEL_META);
+        let scene_file = root.join("scenes/s.scene.ron");
+        let text = format!(
+            "{}// (path: \"models/a.gltf\")\n",
+            scene("models/a.gltf#image0", "mdl_00000001#image0")
+        );
+        write(&scene_file, &text);
+        let report = move_asset(
+            &root,
+            "models/a.gltf",
+            "models/b.gltf",
+            std::slice::from_ref(&scene_file),
+            false,
+        )
+        .unwrap();
+        assert_eq!(report.updated[0].1, 2);
+        let after = std::fs::read_to_string(&scene_file).unwrap();
+        assert!(after.contains("path: \"models/b.gltf#image0\""), "{after}");
+        assert!(after.contains("(path: \"models/b.gltf\")"), "{after}");
+        assert!(root.join("models/b.gltf").is_file());
+        assert!(meta_path(&root.join("models/b.gltf")).is_file());
+    }
+
+    #[test]
+    fn mv_failure_leaves_scenes_untouched() {
+        let root = temp_root("mvfail");
+        write(&root.join("a.png"), "png");
+        write(
+            &meta_path(&root.join("a.png")),
+            "(format: 1, uid: \"img_00000001\")",
+        );
+        // 대상 폴더 자리에 파일이 있어 옮기기가 실패한다
+        write(&root.join("blocker"), "");
+        let scene_file = root.join("s.scene.ron");
+        let text = scene("a.png", "img_00000001");
+        write(&scene_file, &text);
+        let result = move_asset(
+            &root,
+            "a.png",
+            "blocker/a.png",
+            std::slice::from_ref(&scene_file),
+            false,
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read_to_string(&scene_file).unwrap(),
+            text,
+            "씬은 그대로"
+        );
+        assert!(root.join("a.png").is_file());
+        assert!(meta_path(&root.join("a.png")).is_file());
+    }
+
+    #[test]
+    fn mv_unreadable_meta_touches_nothing() {
+        let root = temp_root("mvmeta");
+        write(&root.join("a.png"), "png");
+        // 원본 .meta가 폴더라 읽을 수도 옮길 수도 없다 → 색인 단계에서 거부
+        std::fs::create_dir_all(meta_path(&root.join("a.png"))).unwrap();
+        let scene_file = root.join("s.scene.ron");
+        let text = scene("a.png", "img_00000001");
+        write(&scene_file, &text);
+        assert!(
+            move_asset(
+                &root,
+                "a.png",
+                "b.png",
+                std::slice::from_ref(&scene_file),
+                false
+            )
+            .is_err()
+        );
+        assert!(root.join("a.png").is_file(), "에셋은 원래 자리");
+        assert!(!root.join("b.png").exists());
+        assert_eq!(std::fs::read_to_string(&scene_file).unwrap(), text);
+    }
+
+    #[test]
+    fn mv_dry_run_writes_nothing() {
+        let root = temp_root("mvdry");
+        write(&root.join("a.png"), "png");
+        write(&root.join("other.png"), "png");
+        let scene_file = root.join("s.scene.ron");
+        let text = scene("a.png", "img_00000001");
+        write(&scene_file, &text);
+        let report = move_asset(
+            &root,
+            "a.png",
+            "b.png",
+            std::slice::from_ref(&scene_file),
+            true,
+        )
+        .unwrap();
+        assert!(!report.applied);
+        assert_eq!(report.updated[0].1, 1);
+        assert!(
+            !meta_path(&root.join("a.png")).exists(),
+            ".meta를 만들지 않는다"
+        );
+        assert!(!meta_path(&root.join("other.png")).exists());
+        assert_eq!(std::fs::read_to_string(&scene_file).unwrap(), text);
+        assert!(root.join("a.png").is_file());
+    }
 }

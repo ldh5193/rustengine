@@ -380,16 +380,18 @@ impl Solver {
     }
 
     /// 한 틱 계산. `manifolds`는 (물체 a, 물체 b, 접촉, 키) — 센서가 아닌 쌍만, 키 순서.
+    /// `disturbed`(물체 목록과 같은 순서)가 켜진 물체는 자기 섬과 닿은 상대의 섬을 깨운다.
     pub(crate) fn step(
         &mut self,
         dt: f64,
         settings: &SolverSettings,
         manifolds: &[(usize, usize, Manifold, (u64, u64))],
+        disturbed: &[bool],
     ) {
         if dt <= 0.0 {
             return;
         }
-        self.build_islands(manifolds);
+        self.build_islands(manifolds, disturbed);
         self.integrate_velocities(dt, settings);
         self.prepare_contacts(dt, settings, manifolds);
         self.warm_start();
@@ -406,7 +408,13 @@ impl Solver {
     }
 
     /// ③ 섬: 동적 강체끼리 닿아 있으면 같은 섬. 섬 안에 깨어 있는 강체가 하나라도 있으면 모두 깬다.
-    fn build_islands(&mut self, manifolds: &[(usize, usize, Manifold, (u64, u64))]) {
+    /// 밖에서 옮겼거나 움직이는 키네마틱·사라진 상대 등으로 `disturbed`인 물체는 자기 섬과,
+    /// 닿아 있는 동적 강체의 섬을 깨운다 (UE의 `WakeRigidBody`가 닿은 물체에 전파되는 것과 같다).
+    fn build_islands(
+        &mut self,
+        manifolds: &[(usize, usize, Manifold, (u64, u64))],
+        disturbed: &[bool],
+    ) {
         let n = self.motions.len();
         self.parent.clear();
         self.parent.extend(0..n);
@@ -421,6 +429,21 @@ impl Solver {
             if self.motions[i].dynamic() && !self.motions[i].sleep.asleep {
                 let root = self.find(i);
                 self.island_awake[root] = true;
+            }
+        }
+        let is_disturbed = |i: usize| disturbed.get(i).copied().unwrap_or(false);
+        for i in 0..n {
+            if is_disturbed(i) && self.motions[i].dynamic() {
+                let root = self.find(i);
+                self.island_awake[root] = true;
+            }
+        }
+        for &(a, b, ..) in manifolds {
+            for (from, to) in [(a, b), (b, a)] {
+                if is_disturbed(from) && self.motions[to].dynamic() {
+                    let root = self.find(to);
+                    self.island_awake[root] = true;
+                }
             }
         }
         for i in 0..n {
@@ -482,11 +505,12 @@ impl Solver {
                 .binary_search_by(|c| c.key.cmp(&key))
                 .ok()
                 .map(|i| self.previous[i]);
+            let matched = previous.map(|prev| match_points(&prev, &contact));
             for k in 0..contact.count {
                 let mut point = prepare_point(&ma, &mb, &contact, k, dt, settings);
-                if let Some(prev) = previous.filter(|p| k < p.count) {
-                    point.normal_impulse = prev.points[k].normal_impulse;
-                    point.tangent_impulse = prev.points[k].tangent_impulse;
+                if let (Some(prev), Some(Some(old))) = (previous, matched.map(|m| m[k])) {
+                    point.normal_impulse = prev.points[old].normal_impulse;
+                    point.tangent_impulse = prev.points[old].tangent_impulse;
                 }
                 contact.points[k] = point;
             }
@@ -632,6 +656,33 @@ impl Solver {
     /// 해결한 접촉 수 (통계).
     pub(crate) fn contact_count(&self) -> usize {
         self.contacts.len()
+    }
+}
+
+/// 웜 스타트: 이번 접촉점 k가 이어받을 지난 틱 접촉점 번호. 번호가 아니라 위치로 짝짓는다
+/// (접촉점 순서는 도형 판정에 따라 바뀔 수 있다 — `Box2D`의 특징 ID 대신 가장 가까운 점).
+/// 점이 둘씩이면 그대로/엇갈림 중 거리 합이 작은 쪽 (같으면 그대로 → 결정성), 한쪽이 하나면 가장 가까운 점.
+fn match_points(prev: &SolverContact, now: &SolverContact) -> [Option<usize>; 2] {
+    let d = |k: usize, old: usize| now.contact_points[k].distance_squared(prev.contact_points[old]);
+    match (now.count, prev.count) {
+        (2, 2) => {
+            if d(0, 1) + d(1, 0) < d(0, 0) + d(1, 1) {
+                [Some(1), Some(0)]
+            } else {
+                [Some(0), Some(1)]
+            }
+        }
+        (_, 2) => [Some(usize::from(d(0, 1) < d(0, 0))), None],
+        (2, 1) => {
+            // 지난 점 하나는 더 가까운 쪽 한 점만 이어받는다 (충격량을 두 배로 주지 않게)
+            if d(1, 0) < d(0, 0) {
+                [None, Some(0)]
+            } else {
+                [Some(0), None]
+            }
+        }
+        (1, 1) => [Some(0), None],
+        _ => [None, None],
     }
 }
 
@@ -782,5 +833,55 @@ fn apply(motions: &mut [Motion], a: usize, b: usize, r_a: DVec2, r_b: DVec2, imp
     if mb.awake {
         mb.velocity += impulse * mb.inv_mass;
         mb.angular += mb.inv_inertia * cross(r_b, impulse);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::DVec2;
+
+    use super::{PointState, SolverContact, match_points};
+
+    fn contact(points: &[DVec2]) -> SolverContact {
+        let mut c = SolverContact {
+            key: (0, 0),
+            a: 0,
+            b: 1,
+            normal: DVec2::Y,
+            friction: 0.0,
+            restitution: 0.0,
+            points: [PointState::default(); 2],
+            contact_points: [DVec2::ZERO; 2],
+            depths: [0.0; 2],
+            count: points.len(),
+            k: [0.0; 3],
+            k_inv: [0.0; 4],
+        };
+        for (slot, p) in c.contact_points.iter_mut().zip(points) {
+            *slot = *p;
+        }
+        c
+    }
+
+    /// 접촉점 순서가 바뀌어도 웜 스타트 충격량은 같은 자리의 점이 이어받는다.
+    #[test]
+    fn warm_start_matches_points_by_position() {
+        let (left, right) = (DVec2::new(-10.0, 0.0), DVec2::new(10.0, 0.0));
+        let prev = contact(&[left, right]);
+        assert_eq!(
+            match_points(&prev, &contact(&[left, right])),
+            [Some(0), Some(1)]
+        );
+        assert_eq!(
+            match_points(&prev, &contact(&[right, left])),
+            [Some(1), Some(0)]
+        );
+        assert_eq!(match_points(&prev, &contact(&[right])), [Some(1), None]);
+        let single = contact(&[right]);
+        assert_eq!(
+            match_points(&single, &contact(&[left, right])),
+            [None, Some(0)]
+        );
+        assert_eq!(match_points(&single, &contact(&[left])), [Some(0), None]);
     }
 }
