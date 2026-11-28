@@ -49,6 +49,8 @@ Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `do
 | 잡 시스템 (M12) | `cargo run -p crowd --release` (T = 1 스레드 ↔ 코어 수). 같은 스테이지의 이웃 시스템 중 접근(컴포넌트·리소스 읽기/쓰기)이 겹치지 않는 것끼리 워커에서 동시에 돈다 — 매개변수 시스템만, 독점 `fn(&mut World)`은 혼자, `Commands`를 쓰면 배치가 거기서 끝남. 결과는 `--threads 1`과 비트 단위로 같다. 한 시스템 안 병렬: `q.par_for_each_mut(\|(pos, vel)\| ..)` / `par_for_each` (그 엔티티 값만 바꿀 것). `--threads N`(0 = 코어 수, 1 = 순차), 실행 중 `JobSettings` 리소스 |
 | 병렬 실행 조사 (MCP) | `stats_schedule {"stage": "Update"}` → 배치별 시스템·스레드·`split_reason`(예: "`Transform` (이쪽이 쓰고 저쪽이 읽음) — `steer`와 겹침"), `jobs_threads {"threads": 1}`(다음 프레임부터, 병렬 버그 의심 시), `profile_capture` 트레이스의 `tid` = 워커 트랙, `stats_systems`의 `thread`·`batch` |
 | 렌더 스레드 (M13) | `--render-thread` 또는 실행 중 `render_pipeline {"enabled": true}` (기본 끔). 켜면 게임이 N+1 프레임을 계산하는 동안 렌더 스레드가 N을 그린다 → 화면·스크린숏은 한 프레임 늦고, `stats_frame`의 `rendered_frame`(= 게임 프레임 - 1)·`render_thread_ms`, `render_graph`의 `rendered_frame`으로 어느 프레임인지 본다. `vsync_wait_ms`는 메인이 렌더 스레드를 기다린 시간. 캡처에는 `render` 트랙. 렌더 버그를 의심하면 먼저 끄고 재현 |
+| 에디터 (M14) | `cargo run -p engine_editor -- --game dodge --scene scenes/dodge.scene.ron` (바이너리 `rengine-editor`). 게임 코드를 링크하지 않는다: 게임을 `--export-schema`로 한 번 돌려 받은 `.engine/editor/<게임>.schema.json`으로 인스펙터를 그리고, 미리 보기는 엔진 컴포넌트만 만든다. 왼쪽 계층(끌어 놓아 부모 변경, 오른쪽 클릭 메뉴), 오른쪽 인스펙터(`+ 컴포넌트`), 아래 에셋(뷰포트로 끌어 놓기, 씬 더블클릭 = 열기)·로그. 뷰포트: 클릭 선택, W/E/R 이동·회전·크기 기즈모(Ctrl = 스냅), 2D 오른쪽/가운데 끌기·휠, 3D 오른쪽 끌기 회전·가운데 끌기 이동·휠, F = 선택으로. Ctrl+Z/Y/S/D, Delete. Play = 문서를 `.engine/editor/play.scene.ron`에 쓰고 게임을 `--restore`로 새 창 실행, Stop = 종료(문서 그대로). 저장은 바꾼 엔티티 블록만 다시 쓴다(주석·손으로 맞춘 줄 유지) |
+| 에디터 조작 (MCP) | 에디터를 `--headless --offscreen --remote 0 --game dodge`로 띄우고 `editor_state {"entity": "player"}`(엔티티·컴포넌트 RON·Undo 목록·Play 상태·로그), `editor_open {"path": ..}`, `editor_select`, `editor_set {"key": "player", "component": "Transform", "value": "(translation: (x: 100.0))"}`(준 필드만 덮음, `remove: true`), `editor_create`, `editor_delete`, `editor_duplicate`, `editor_reparent`, `editor_place {"asset": "images/coin.png", "x": 50, "y": 50}`, `editor_undo`/`editor_redo`, `editor_save`, `editor_play`/`editor_stop`(실행 중 게임은 `.engine/editor/play-remote.json`으로 따로 붙음), `editor_view {"mode": "3d", "frame": true}` → `render_screenshot {"ui": true}` |
 | 예제 실행 (창) | `cargo run -p hello` |
 | M3 데모 게임 | `cargo run -p dodge` (WASD·방향키, **F1** 개발 도구, **F2** 통계, **F3** 충돌 범위) |
 | 창 없이 GPU로 그리기 (스크린숏) | `cargo run -p dodge -- --headless --offscreen --remote 0` → `render.screenshot` |
@@ -127,6 +129,7 @@ crates/
   engine_test       TestApp: 헤드리스 게임 시나리오 테스트 도구, port_difftest (Luau ↔ Rust 승격 동등성)
 tools/engine_cli    rengine (엔진 없이 씬 검사·조회·비교, `rengine live` 라이브 코딩 감독자)
 tools/engine_mcp    MCP 서버 ↔ 원격 제어 브리지 (명령 하나 = MCP 도구 하나)
+tools/engine_editor 독립 에디터 rengine-editor (M14): 문서(SceneDoc)+EditOp/Undo, 스키마 인스펙터, 미리 보기 월드, 뷰포트 선택·기즈모, 에셋 브라우저, Play/Stop(게임을 --restore로), editor.* 명령
 examples/hello      M0 예제 (창 + 렌더)
 examples/server     창·렌더 기능 없이 빌드하는 예제
 examples/scene_demo 텍스트 씬 로드 → 시뮬레이션 → 저장
@@ -146,7 +149,7 @@ learning/           학습용 코드 (코딩 표준 적용 제외)
 
 ## 현재 단계
 
-M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). M11 완료 (3D 물리 `engine_physics_3d`(rapier3d) + 오디오 `engine_audio`(kira) + `examples/sandbox3d`, swarm 사격·처치음; 결과 `docs/plans/physics3d-audio.md` §6). M12 완료 (잡 시스템: 배치 병렬 스케줄, `par_for_each_mut`, `stats.schedule`·`jobs.threads`, 워커 트랙, `examples/crowd`; 결과 `docs/plans/jobs.md` §6). M13 완료 (파이프라인 렌더 스레드 `engine_render::pipeline`, `render.pipeline`, `--render-thread`; 결과 `docs/plans/render-thread.md` §6). 설계 §8의 계획 마일스톤(M0~M13)을 모두 마쳤다. 마일스톤 전체는 `docs/DESIGN.md` §8.
+M9 완료 (3D 렌더러: PBR·HDR·ACES, 해 그림자, glTF, 렌더 그래프 `render.graph`; 결과 `docs/plans/renderer3d.md` §6). M8 멀티플레이·M7 2D 물리 완료. 부족한 점 목록은 `docs/notes/M6-gaps.md`. M10 완료 (도메인 그래프 인프라 `engine_graph` + 비헤이비어 트리 `engine_ai` + `examples/guard` + egui-snarl 그래프 뷰 F4; 결과 `docs/plans/graphs.md` §6). M11 완료 (3D 물리 `engine_physics_3d`(rapier3d) + 오디오 `engine_audio`(kira) + `examples/sandbox3d`, swarm 사격·처치음; 결과 `docs/plans/physics3d-audio.md` §6). M12 완료 (잡 시스템: 배치 병렬 스케줄, `par_for_each_mut`, `stats.schedule`·`jobs.threads`, 워커 트랙, `examples/crowd`; 결과 `docs/plans/jobs.md` §6). M13 완료 (파이프라인 렌더 스레드 `engine_render::pipeline`, `render.pipeline`, `--render-thread`; 결과 `docs/plans/render-thread.md` §6). 설계 §8의 계획 마일스톤(M0~M13)을 모두 마쳤다. M14 완료 (독립 에디터 `tools/engine_editor` = `rengine-editor`, `editor.*` 명령, `smoke-m14`; 결과 `docs/plans/editor.md` §6). 마일스톤 전체는 `docs/DESIGN.md` §8.
 
 ## 시스템 쓰는 법
 

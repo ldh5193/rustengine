@@ -33,6 +33,7 @@ cargo run -p swarm                                  # M6 첫 게임 (WASD 이동
 cargo run -p guard                                  # M10 비헤이비어 트리 경비병 (WASD, F4 그래프 뷰)
 cargo run -p sandbox3d                              # M11 3D 물리 + 소리 (Space 공 던지기, F3 콜라이더, R 처음부터)
 cargo run -p crowd --release                        # M12 잡 시스템: 2만 에이전트 (T = 1 스레드 ↔ 코어 수), M13: -- --render-thread
+cargo run -p engine_editor -- --game dodge --scene scenes/dodge.scene.ron   # M14 에디터 (viewer3d도 같은 방식)
 cargo run -p scene_demo -- --headless --remote 0    # 원격 제어로 띄우기 → Claude Code가 MCP로 조작
 cargo xtask check                                   # 전체 검사 (커밋 전 필수)
 ```
@@ -55,6 +56,7 @@ cargo xtask check                                   # 전체 검사 (커밋 전 
 | M11 3D 물리 + 오디오 | 완료 (2026-11-27, 결과: `docs/plans/physics3d-audio.md` §6) |
 | M12 잡 시스템 | 완료 (2026-11-27, 결과: `docs/plans/jobs.md` §6) |
 | M13 파이프라인 렌더 스레드 | 완료 (2026-11-27, 결과: `docs/plans/render-thread.md` §6) |
+| M14 독립 에디터 | 완료 (2026-11-28, 결과: `docs/plans/editor.md` §6) |
 
 ## 라이선스
 

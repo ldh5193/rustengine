@@ -1,0 +1,579 @@
+//! `editor.*` 명령: AI가 MCP로 사람과 같은 편집을 한다 (같은 [`Action`] 경로).
+
+use engine_app::App;
+use engine_command::{
+    Access, Command, CommandAppExt, CommandContext, CommandError, Json, codes, json,
+};
+use engine_ecs::World;
+use engine_reflect::{Reflect, ron};
+use glam::DVec3;
+
+use crate::actions::{Action, apply_now, display_name};
+use crate::doc::{EditOp, EditorDoc, History};
+use crate::play::PlaySession;
+use crate::schema::EditorSchema;
+use crate::viewport::{EditorCamera, ViewMode};
+use crate::{EditorState, assets_panel};
+
+/// 명령들을 등록한다.
+pub fn register(app: &mut App) {
+    app.register_command::<EditorStateCommand>()
+        .register_command::<EditorOpen>()
+        .register_command::<EditorSelect>()
+        .register_command::<EditorSet>()
+        .register_command::<EditorCreate>()
+        .register_command::<EditorDelete>()
+        .register_command::<EditorDuplicate>()
+        .register_command::<EditorReparent>()
+        .register_command::<EditorPlace>()
+        .register_command::<EditorUndo>()
+        .register_command::<EditorRedo>()
+        .register_command::<EditorSave>()
+        .register_command::<EditorPlay>()
+        .register_command::<EditorStop>()
+        .register_command::<EditorView>();
+}
+
+fn missing(what: &str) -> CommandError {
+    CommandError::new(
+        codes::UNSUPPORTED,
+        format!("{what}가 없습니다 (EditorPlugin?)"),
+    )
+}
+
+/// 에디터 상태 JSON.
+fn state_json(world: &World) -> Json {
+    let doc = world.resource::<EditorDoc>();
+    let state = world.resource::<EditorState>();
+    let (undo, redo) = world.resource::<History>().map_or_default(|h| {
+        let (u, r) = h.labels();
+        (
+            u.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+            r.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+        )
+    });
+    let entities: Vec<Json> = doc.map_or_default(|d| {
+        d.scene
+            .entities
+            .iter()
+            .map(|e| {
+                json!({
+                    "key": e.key,
+                    "name": display_name(e),
+                    "parent": e.parent,
+                    "components": e.components.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
+                })
+            })
+            .collect()
+    });
+    let play = world.resource::<PlaySession>();
+    json!({
+        "path": doc.and_then(|d| d.path.as_ref()).map(|p| p.display().to_string()),
+        "dirty": doc.is_some_and(EditorDoc::dirty),
+        "selected": state.and_then(|s| s.selected.clone()),
+        "entities": entities,
+        "undo": undo,
+        "redo": redo,
+        "schema": world.resource::<EditorSchema>().map(|s| s.source.clone()),
+        "mode": world.resource::<EditorCamera>().map(|c| if c.mode == ViewMode::ThreeD { "3d" } else { "2d" }),
+        "play": play.map(|p| format!("{:?}", p.state)),
+        "log": state.map(|s| s.log.iter().rev().take(10).rev().cloned().collect::<Vec<_>>()),
+    })
+}
+
+fn run_action(ctx: &mut CommandContext<'_>, action: Action) -> Result<Json, CommandError> {
+    if ctx.world.resource::<EditorDoc>().is_none() {
+        return Err(missing("EditorDoc"));
+    }
+    let before = ctx
+        .world
+        .resource::<EditorState>()
+        .map_or(0, |s| s.log.len());
+    apply_now(ctx.world, action);
+    let mut out = state_json(ctx.world);
+    // 이번 동작이 남긴 로그 (실패 이유 등)
+    let new_log: Vec<String> = ctx
+        .world
+        .resource::<EditorState>()
+        .map_or_default(|s| s.log.iter().skip(before).cloned().collect());
+    out["messages"] = json!(new_log);
+    Ok(out)
+}
+
+/// 에디터 상태: 연 파일, 바뀜 여부, 선택, 엔티티 목록(키·이름·부모·컴포넌트), Undo/Redo 목록, Play 상태, 최근 로그.
+#[derive(Reflect, Default)]
+pub struct EditorStateCommand {
+    /// 이 엔티티의 컴포넌트 값(채운 값, RON)도 돌려준다
+    entity: Option<String>,
+}
+
+impl Command for EditorStateCommand {
+    const NAME: &'static str = "editor.state";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let mut out = state_json(ctx.world);
+        if let Some(key) = self.entity {
+            let doc = ctx
+                .world
+                .resource::<EditorDoc>()
+                .ok_or_else(|| missing("EditorDoc"))?;
+            let schema = ctx
+                .world
+                .resource::<EditorSchema>()
+                .cloned()
+                .unwrap_or_default();
+            let entity = doc.entity(&key).ok_or_else(|| {
+                CommandError::new(
+                    codes::ENTITY_NOT_FOUND,
+                    format!("엔티티 `{key}`가 문서에 없습니다"),
+                )
+            })?;
+            let components: serde_json::Map<String, Json> = entity
+                .components
+                .iter()
+                .map(|(n, v)| (n.clone(), json!(ron::to_string(&schema.filled(n, v)))))
+                .collect();
+            out["components"] = Json::Object(components);
+        }
+        Ok(out)
+    }
+}
+
+/// 씬 파일을 연다 (에셋 폴더 기준 경로 또는 실제 경로).
+#[derive(Reflect, Default)]
+pub struct EditorOpen {
+    /// 예: scenes/dodge.scene.ron
+    path: String,
+}
+
+impl Command for EditorOpen {
+    const NAME: &'static str = "editor.open";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(ctx, Action::Open(self.path.into()))
+    }
+}
+
+/// 엔티티를 고른다 (인스펙터·기즈모 대상). 키를 비우면 해제.
+#[derive(Reflect, Default)]
+pub struct EditorSelect {
+    /// 엔티티 키
+    key: Option<String>,
+}
+
+impl Command for EditorSelect {
+    const NAME: &'static str = "editor.select";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        if let Some(key) = &self.key
+            && ctx
+                .world
+                .resource::<EditorDoc>()
+                .is_some_and(|d| d.entity(key).is_none())
+        {
+            return Err(CommandError::new(
+                codes::ENTITY_NOT_FOUND,
+                format!("엔티티 `{key}`가 없습니다"),
+            ));
+        }
+        run_action(ctx, Action::Select(self.key))
+    }
+}
+
+/// 컴포넌트를 붙이거나 바꾼다(`value` = RON, 빠진 필드는 지금 값 → 기본값). `remove: true`면 뺀다. Undo 한 칸.
+#[derive(Reflect, Default)]
+pub struct EditorSet {
+    /// 엔티티 키
+    key: String,
+    /// 컴포넌트 이름 (예: Transform)
+    component: String,
+    /// RON 값 (예: "(translation: (x: 10.0, y: 0.0, z: 0.0))")
+    value: Option<String>,
+    /// 컴포넌트를 뺀다
+    remove: Option<bool>,
+}
+
+/// 주어진 필드만 지금 값 위에 덮는다 (구조체 재귀).
+fn overlay(base: engine_reflect::Value, given: engine_reflect::Value) -> engine_reflect::Value {
+    use engine_reflect::Value;
+    match (base, given) {
+        (Value::Struct(mut fields), Value::Struct(given)) => {
+            for (name, v) in given {
+                match fields.iter_mut().find(|(n, _)| *n == name) {
+                    Some(slot) => {
+                        let old = std::mem::replace(&mut slot.1, Value::Unit);
+                        slot.1 = overlay(old, v);
+                    }
+                    None => fields.push((name, v)),
+                }
+            }
+            Value::Struct(fields)
+        }
+        (_, given) => given,
+    }
+}
+
+impl Command for EditorSet {
+    const NAME: &'static str = "editor.set";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let schema = ctx
+            .world
+            .resource::<EditorSchema>()
+            .cloned()
+            .unwrap_or_default();
+        let doc = ctx
+            .world
+            .resource::<EditorDoc>()
+            .ok_or_else(|| missing("EditorDoc"))?;
+        if doc.entity(&self.key).is_none() {
+            return Err(CommandError::new(
+                codes::ENTITY_NOT_FOUND,
+                format!("엔티티 `{}`가 없습니다", self.key),
+            ));
+        }
+        let value = if self.remove.unwrap_or(false) {
+            None
+        } else {
+            if !schema.knows(&self.component) {
+                return Err(CommandError::new(
+                    codes::UNKNOWN_COMPONENT,
+                    format!("스키마에 `{}`가 없습니다", self.component),
+                )
+                .hint("editor.state의 schema 확인, 게임 스키마 갱신"));
+            }
+            let given = match &self.value {
+                Some(text) => ron::from_str(text)
+                    .map_err(|e| CommandError::new(codes::INVALID_VALUE, format!("RON: {e}")))?,
+                None => engine_reflect::Value::Struct(Vec::new()),
+            };
+            let current = doc
+                .component(&self.key, &self.component)
+                .map(|v| schema.filled(&self.component, v))
+                .or_else(|| schema.default_of(&self.component).cloned())
+                .unwrap_or(engine_reflect::Value::Unit);
+            let full = schema.filled(&self.component, &overlay(current, given));
+            Some(schema.stored(&self.component, &full))
+        };
+        let label = format!(
+            "{}.{} {}",
+            self.key,
+            self.component,
+            if value.is_some() { "설정" } else { "빼기" }
+        );
+        run_action(
+            ctx,
+            Action::Edit {
+                label,
+                op: EditOp::SetComponent {
+                    key: self.key,
+                    name: self.component,
+                    value,
+                },
+                gesture: None,
+            },
+        )
+    }
+}
+
+/// 새 엔티티 (Name + Transform). 결과의 `selected`가 새 키.
+#[derive(Reflect, Default)]
+pub struct EditorCreate {
+    /// 부모 키
+    parent: Option<String>,
+    /// 위치 x
+    x: Option<f64>,
+    /// 위치 y
+    y: Option<f64>,
+    /// 위치 z
+    z: Option<f64>,
+}
+
+impl Command for EditorCreate {
+    const NAME: &'static str = "editor.create";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let at = DVec3::new(
+            self.x.unwrap_or(0.0),
+            self.y.unwrap_or(0.0),
+            self.z.unwrap_or(0.0),
+        );
+        run_action(
+            ctx,
+            Action::CreateEntity {
+                parent: self.parent,
+                at,
+            },
+        )
+    }
+}
+
+fn select_then(
+    ctx: &mut CommandContext<'_>,
+    key: String,
+    action: Action,
+) -> Result<Json, CommandError> {
+    if ctx
+        .world
+        .resource::<EditorDoc>()
+        .is_some_and(|d| d.entity(&key).is_none())
+    {
+        return Err(CommandError::new(
+            codes::ENTITY_NOT_FOUND,
+            format!("엔티티 `{key}`가 없습니다"),
+        ));
+    }
+    apply_now(ctx.world, Action::Select(Some(key)));
+    run_action(ctx, action)
+}
+
+/// 엔티티와 자손을 지운다 (Undo 한 칸).
+#[derive(Reflect, Default)]
+pub struct EditorDelete {
+    /// 엔티티 키
+    key: String,
+}
+
+impl Command for EditorDelete {
+    const NAME: &'static str = "editor.delete";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        select_then(ctx, self.key, Action::DeleteSelected)
+    }
+}
+
+/// 엔티티와 자손을 복제한다. 결과의 `selected`가 복제본 키.
+#[derive(Reflect, Default)]
+pub struct EditorDuplicate {
+    /// 엔티티 키
+    key: String,
+}
+
+impl Command for EditorDuplicate {
+    const NAME: &'static str = "editor.duplicate";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        select_then(ctx, self.key, Action::DuplicateSelected)
+    }
+}
+
+/// 부모를 바꾼다 (계층 패널 끌어 놓기와 같음). `parent`를 비우면 최상위.
+#[derive(Reflect, Default)]
+pub struct EditorReparent {
+    /// 엔티티 키
+    key: String,
+    /// 새 부모 키
+    parent: Option<String>,
+}
+
+impl Command for EditorReparent {
+    const NAME: &'static str = "editor.reparent";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let label = format!("`{}` 부모 변경", self.key);
+        run_action(
+            ctx,
+            Action::Edit {
+                label,
+                op: EditOp::SetParent {
+                    key: self.key,
+                    parent: self.parent,
+                },
+                gesture: None,
+            },
+        )
+    }
+}
+
+/// 에셋을 장면에 놓는다 (에셋 브라우저에서 끌어 놓기와 같음): 이미지 → Sprite, glTF → `GltfScene`.
+#[derive(Reflect, Default)]
+pub struct EditorPlace {
+    /// 에셋 폴더 기준 경로 (예: images/ship.png)
+    asset: String,
+    /// 위치 x
+    x: Option<f64>,
+    /// 위치 y
+    y: Option<f64>,
+    /// 위치 z
+    z: Option<f64>,
+}
+
+impl Command for EditorPlace {
+    const NAME: &'static str = "editor.place";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let (uid, importer) = assets_panel::lookup(ctx.world, &self.asset).ok_or_else(|| {
+            CommandError::new(
+                codes::INVALID_ARGS,
+                format!("에셋 `{}`가 색인에 없습니다", self.asset),
+            )
+            .hint("asset.list로 경로 확인")
+        })?;
+        let at = DVec3::new(
+            self.x.unwrap_or(0.0),
+            self.y.unwrap_or(0.0),
+            self.z.unwrap_or(0.0),
+        );
+        run_action(
+            ctx,
+            Action::PlaceAsset {
+                path: self.asset,
+                uid,
+                importer,
+                at,
+            },
+        )
+    }
+}
+
+/// 마지막 편집을 되돌린다.
+#[derive(Reflect, Default)]
+pub struct EditorUndo {}
+
+impl Command for EditorUndo {
+    const NAME: &'static str = "editor.undo";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(ctx, Action::Undo)
+    }
+}
+
+/// 되돌린 편집을 다시 한다.
+#[derive(Reflect, Default)]
+pub struct EditorRedo {}
+
+impl Command for EditorRedo {
+    const NAME: &'static str = "editor.redo";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(ctx, Action::Redo)
+    }
+}
+
+/// 문서를 저장한다 (경로를 주면 다른 이름으로).
+#[derive(Reflect, Default)]
+pub struct EditorSave {
+    /// 저장 경로 (에셋 폴더 기준 또는 실제 경로)
+    path: Option<String>,
+}
+
+impl Command for EditorSave {
+    const NAME: &'static str = "editor.save";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(ctx, Action::Save(self.path.map(Into::into)))
+    }
+}
+
+/// 편집 중인 문서로 게임을 실행한다 (빌드 포함, 백그라운드). `editor.state`의 `play`가 Running이 되면 실행 중.
+#[derive(Reflect, Default)]
+pub struct EditorPlay {}
+
+impl Command for EditorPlay {
+    const NAME: &'static str = "editor.play";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(ctx, Action::Play)
+    }
+}
+
+/// 실행 중인 게임을 끝낸다 (문서는 Play 전 그대로).
+#[derive(Reflect, Default)]
+pub struct EditorStop {}
+
+impl Command for EditorStop {
+    const NAME: &'static str = "editor.stop";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(ctx, Action::Stop)
+    }
+}
+
+/// 에디터 카메라: 보기 방식(2d/3d), 2D 가운데·배율, 3D 중심·거리·각, 또는 선택한 엔티티로 맞추기.
+#[derive(Reflect, Default)]
+pub struct EditorView {
+    /// "2d" 또는 "3d"
+    mode: Option<String>,
+    /// 선택한 엔티티로 맞춘다
+    frame: Option<bool>,
+    /// 2D 가운데 x / 3D 중심 x
+    x: Option<f64>,
+    /// 2D 가운데 y / 3D 중심 y
+    y: Option<f64>,
+    /// 3D 중심 z
+    z: Option<f64>,
+    /// 2D 확대 배율
+    zoom: Option<f32>,
+    /// 3D 거리 (m)
+    distance: Option<f32>,
+    /// 3D 수평 각 (도)
+    yaw: Option<f32>,
+    /// 3D 위아래 각 (도)
+    pitch: Option<f32>,
+}
+
+impl Command for EditorView {
+    const NAME: &'static str = "editor.view";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        if let Some(mode) = &self.mode {
+            let mode = match mode.as_str() {
+                "2d" => ViewMode::TwoD,
+                "3d" => ViewMode::ThreeD,
+                other => {
+                    return Err(CommandError::new(
+                        codes::INVALID_ARGS,
+                        format!("mode는 2d/3d: {other}"),
+                    ));
+                }
+            };
+            apply_now(ctx.world, Action::SetMode(mode));
+        }
+        if self.frame.unwrap_or(false) {
+            apply_now(ctx.world, Action::FrameSelected);
+        }
+        let camera = ctx
+            .world
+            .resource_mut::<EditorCamera>()
+            .ok_or_else(|| missing("EditorCamera"))?;
+        match camera.mode {
+            ViewMode::TwoD => {
+                camera.center.x = self.x.unwrap_or(camera.center.x);
+                camera.center.y = self.y.unwrap_or(camera.center.y);
+                camera.zoom = self.zoom.unwrap_or(camera.zoom);
+            }
+            ViewMode::ThreeD => {
+                camera.target.x = self.x.unwrap_or(camera.target.x);
+                camera.target.y = self.y.unwrap_or(camera.target.y);
+                camera.target.z = self.z.unwrap_or(camera.target.z);
+                camera.distance = self.distance.unwrap_or(camera.distance);
+                camera.yaw = self.yaw.map_or(camera.yaw, f32::to_radians);
+                camera.pitch = self.pitch.map_or(camera.pitch, f32::to_radians);
+            }
+        }
+        Ok(json!({
+            "mode": if camera.mode == ViewMode::ThreeD { "3d" } else { "2d" },
+            "center": [camera.center.x, camera.center.y],
+            "zoom": camera.zoom,
+            "target": [camera.target.x, camera.target.y, camera.target.z],
+            "distance": camera.distance,
+            "yaw": camera.yaw.to_degrees(),
+            "pitch": camera.pitch.to_degrees(),
+        }))
+    }
+}

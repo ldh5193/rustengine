@@ -1,0 +1,331 @@
+//! 문서 편집·Undo·저장 형식 테스트 (창·GPU 없이).
+
+use engine_reflect::{Value, ron};
+use engine_scene::SceneDoc;
+
+use crate::doc::{EditOp, EditorDoc, History};
+use crate::schema::{EditorSchema, empty_schema, normalize};
+use crate::text::render_preserving;
+
+const SCENE: &str = r#"(
+    format: 1,
+    // 손으로 쓴 주석
+    entities: {
+        "player": (
+            components: {
+                "Name": ("Player"),
+                "Transform": (translation: (x: 0.0, y: -60.0, z: 2.0)),
+            },
+        ),
+        // 칼은 플레이어의 자식
+        "player/sword": (
+            parent: "player",
+            components: {"Name": ("Sword")},
+        ),
+        "slime": (
+            components: {
+                "Name": ("Slime"),
+            },
+        ),
+    },
+)
+"#;
+
+fn doc() -> EditorDoc {
+    let scene = match SceneDoc::parse(SCENE) {
+        Ok(s) => s,
+        Err(e) => panic!("테스트 씬: {e}"),
+    };
+    EditorDoc {
+        source: Some((SCENE.to_owned(), scene.clone())),
+        scene,
+        ..EditorDoc::default()
+    }
+}
+
+fn value(text: &str) -> Value {
+    match ron::from_str(text) {
+        Ok(v) => v,
+        Err(e) => panic!("{text}: {e}"),
+    }
+}
+
+#[test]
+fn set_component_undo_redo_round_trip() {
+    let mut doc = doc();
+    let mut history = History::default();
+    let original = doc.scene.clone();
+    let op = EditOp::SetComponent {
+        key: "slime".into(),
+        name: "Health".into(),
+        value: Some(value("(current: 5.0)")),
+    };
+    assert!(history.apply(&mut doc, "체력 붙이기", op).is_ok());
+    assert!(doc.component("slime", "Health").is_some());
+    assert!(doc.dirty());
+    assert_eq!(history.undo(&mut doc).as_deref(), Some("체력 붙이기"));
+    assert_eq!(doc.scene, original);
+    assert!(!doc.dirty(), "되돌리면 저장한 내용과 같다");
+    assert!(history.redo(&mut doc).is_some());
+    assert!(doc.component("slime", "Health").is_some());
+}
+
+#[test]
+fn gesture_merges_into_one_undo() {
+    let mut doc = doc();
+    let mut history = History::default();
+    let original = doc.scene.clone();
+    for x in [1.0, 2.0, 3.0] {
+        let op = EditOp::SetComponent {
+            key: "player".into(),
+            name: "Transform".into(),
+            value: Some(value(&format!("(translation: (x: {x:.1}))"))),
+        };
+        assert!(
+            history
+                .apply_gesture(&mut doc, "이동", "player/Transform", op)
+                .is_ok()
+        );
+    }
+    history.end_gesture();
+    assert_eq!(history.labels().0, ["이동"]);
+    assert!(history.undo(&mut doc).is_some());
+    assert_eq!(doc.scene, original, "끌기 한 번 = Undo 한 번");
+}
+
+#[test]
+fn remove_subtree_and_undo_restores_order_and_parent() {
+    let mut doc = doc();
+    let mut history = History::default();
+    let original = doc.scene.clone();
+    let op = doc.remove_subtree("player");
+    assert!(history.apply(&mut doc, "지우기", op).is_ok());
+    assert_eq!(doc.scene.entities.len(), 1);
+    assert!(history.undo(&mut doc).is_some());
+    assert_eq!(doc.scene, original);
+}
+
+#[test]
+fn duplicate_copies_children_with_new_keys() {
+    let mut doc = doc();
+    let mut history = History::default();
+    let Some((op, root)) = doc.duplicate_subtree("player") else {
+        panic!("복제 연산이 없음");
+    };
+    assert!(history.apply(&mut doc, "복제", op).is_ok());
+    assert_eq!(root, "player_2");
+    let sword = doc.children("player_2");
+    assert_eq!(sword, ["player/sword_2"]);
+    assert_eq!(doc.children("player"), ["player/sword"], "원본은 그대로");
+}
+
+#[test]
+fn reparent_rejects_cycles() {
+    let mut doc = doc();
+    let op = EditOp::SetParent {
+        key: "player".into(),
+        parent: Some("player/sword".into()),
+    };
+    let before = doc.scene.clone();
+    assert!(doc.apply(op).is_err(), "자손을 부모로 둘 수 없다");
+    assert_eq!(doc.scene, before, "실패하면 그대로");
+}
+
+#[test]
+fn batch_failure_leaves_doc_untouched() {
+    let mut doc = doc();
+    let before = doc.scene.clone();
+    let op = EditOp::Batch(vec![
+        EditOp::RemoveEntity {
+            key: "slime".into(),
+        },
+        EditOp::RemoveEntity {
+            key: "없음".into()
+        },
+    ]);
+    assert!(doc.apply(op).is_err());
+    assert_eq!(doc.scene, before);
+}
+
+#[test]
+fn saving_keeps_untouched_entities_byte_for_byte() {
+    let mut doc = doc();
+    let op = EditOp::SetComponent {
+        key: "slime".into(),
+        name: "Name".into(),
+        value: Some(value("(\"Big Slime\")")),
+    };
+    assert!(doc.apply(op).is_ok());
+    let text = doc.to_text();
+    // 주석과 손으로 맞춘 줄은 그대로, 바꾼 엔티티만 다름
+    assert!(text.contains("    // 손으로 쓴 주석\n"));
+    assert!(text.contains("        // 칼은 플레이어의 자식\n"));
+    assert!(text.contains("            components: {\"Name\": (\"Sword\")},\n"));
+    assert!(text.contains("Big Slime"));
+    let changed: Vec<(&str, &str)> = SCENE
+        .lines()
+        .zip(text.lines())
+        .filter(|(a, b)| a != b)
+        .collect();
+    assert_eq!(changed.len(), 1, "바뀐 줄은 이름 한 줄: {changed:?}");
+    match SceneDoc::parse(&text) {
+        Ok(parsed) => assert_eq!(parsed, doc.scene),
+        Err(e) => panic!("저장한 텍스트를 다시 읽지 못함: {e}"),
+    }
+}
+
+#[test]
+fn preserving_falls_back_when_original_is_unusual() {
+    let one_line = "(format: 1, entities: {\"a\": (components: {})})";
+    let before = match SceneDoc::parse(one_line) {
+        Ok(s) => s,
+        Err(e) => panic!("{e}"),
+    };
+    let text = render_preserving(one_line, &before, &before);
+    assert_eq!(SceneDoc::parse(&text).ok(), Some(before));
+}
+
+#[test]
+fn stored_strips_defaults_even_from_reflected_f32() {
+    let mut schema = empty_schema();
+    schema.components.insert(
+        "Health".into(),
+        engine_scene::schema::ComponentSchema {
+            type_key: "Health".into(),
+            default: "(current: 100.0, max: 100.0)".into(),
+        },
+    );
+    let schema = EditorSchema::new(schema, "test");
+    // 리플렉션이 주는 F32 값: 파일에서 읽은 기본값(F64)과 모양이 달라도 같은 값이면 빠져야 한다
+    let full = Value::Struct(vec![
+        ("current".into(), Value::F32(50.0)),
+        ("max".into(), Value::F32(100.0)),
+    ]);
+    let stored = schema.stored("Health", &full);
+    assert_eq!(ron::to_string(&stored), "(current: 50.0)");
+    assert_eq!(normalize(&Value::F32(0.45)), Value::F64(0.45));
+}
+
+#[test]
+fn unique_keys_skip_existing() {
+    let doc = doc();
+    assert_eq!(doc.unique_key("slime"), "slime_2");
+    assert_eq!(doc.unique_key("new"), "new");
+}
+
+mod gizmo {
+    use engine_transform::{GlobalTransform, Transform};
+    use engine_ui::egui;
+    use glam::{DVec3, Quat, Vec3};
+
+    use crate::viewport::{
+        EditorCamera, GizmoDrag, GizmoMode, Handle, Projection, ViewMode, drag_transform,
+    };
+
+    fn proj_2d(zoom: f32) -> Projection {
+        let camera = EditorCamera {
+            zoom,
+            ..EditorCamera::default()
+        };
+        Projection::new(&camera, egui::vec2(800.0, 600.0), 1.0)
+    }
+
+    fn drag(mode: GizmoMode, handle: Handle, parent: GlobalTransform) -> GizmoDrag {
+        let local = Transform::from_xyz(10.0, 20.0, 0.0);
+        GizmoDrag {
+            key: "e".into(),
+            handle,
+            mode,
+            start_mouse: egui::pos2(400.0, 300.0),
+            start_local: local,
+            start_global: parent.mul_transform(&local),
+            parent,
+        }
+    }
+
+    #[test]
+    fn screen_world_round_trip_2d() {
+        let proj = proj_2d(2.0);
+        let p = DVec3::new(30.0, -12.5, 0.0);
+        let Some(screen) = proj.to_screen(p) else {
+            panic!("화면 밖");
+        };
+        let back = proj.to_world_2d(screen);
+        assert!(
+            (back.x - p.x).abs() < 1e-4 && (back.y - p.y).abs() < 1e-4,
+            "{back}"
+        );
+    }
+
+    #[test]
+    fn move_along_x_follows_mouse_in_world_units() {
+        let proj = proj_2d(2.0);
+        let d = drag(GizmoMode::Move, Handle::Axis(0), GlobalTransform::IDENTITY);
+        // 오른쪽으로 40포인트 = 배율 2에서 월드 20, y는 축이 X라 무시
+        let t = drag_transform(&d, &proj, egui::pos2(440.0, 250.0), false);
+        assert!((t.translation.x - 30.0).abs() < 1e-6, "{}", t.translation);
+        assert!((t.translation.y - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn move_respects_rotated_scaled_parent() {
+        let proj = proj_2d(1.0);
+        let parent = GlobalTransform {
+            translation: DVec3::ZERO,
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            scale: Vec3::splat(2.0),
+        };
+        let d = drag(GizmoMode::Move, Handle::Center, parent);
+        // 월드 +x 10 → 부모가 90° 돌고 2배라 로컬 -y 5
+        let t = drag_transform(&d, &proj, egui::pos2(410.0, 300.0), false);
+        assert!((t.translation.x - 10.0).abs() < 1e-5, "{}", t.translation);
+        assert!((t.translation.y - 15.0).abs() < 1e-5, "{}", t.translation);
+    }
+
+    #[test]
+    fn rotate_2d_quarter_turn_counter_clockwise() {
+        let proj = proj_2d(1.0);
+        let d = drag(
+            GizmoMode::Rotate,
+            Handle::Axis(2),
+            GlobalTransform::IDENTITY,
+        );
+        let Some(center) = proj.to_screen(d.start_global.translation) else {
+            panic!("화면 밖");
+        };
+        let mut d = d;
+        d.start_mouse = center + egui::vec2(50.0, 0.0); // 오른쪽
+        let t = drag_transform(&d, &proj, center + egui::vec2(0.0, -50.0), false); // 위 (화면 y는 아래가 +)
+        let x_axis = t.rotation * Vec3::X;
+        assert!((x_axis - Vec3::Y).length() < 1e-4, "반시계 90°: {x_axis}");
+    }
+
+    #[test]
+    fn scale_axis_and_snap() {
+        let proj = proj_2d(1.0);
+        let d = drag(GizmoMode::Scale, Handle::Axis(0), GlobalTransform::IDENTITY);
+        let t = drag_transform(&d, &proj, egui::pos2(480.0, 300.0), true);
+        assert!((t.scale.x - 2.0).abs() < 1e-6, "{}", t.scale);
+        assert!((t.scale.y - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ray_through_center_hits_target_in_3d() {
+        let camera = EditorCamera {
+            mode: ViewMode::ThreeD,
+            target: DVec3::new(1.0, 0.0, -2.0),
+            ..EditorCamera::default()
+        };
+        let proj = Projection::new(&camera, egui::vec2(800.0, 600.0), 1.0);
+        let Some(center) = proj.to_screen(camera.target) else {
+            panic!("목표가 화면 밖");
+        };
+        assert!(
+            (center.x - 400.0).abs() < 0.01 && (center.y - 300.0).abs() < 0.01,
+            "{center:?}"
+        );
+        let (origin, dir) = proj.ray(center);
+        let to_target = (camera.target - origin).normalize();
+        assert!(dir.dot(to_target) > 0.99999);
+    }
+}

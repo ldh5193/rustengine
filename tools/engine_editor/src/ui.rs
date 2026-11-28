@@ -1,0 +1,774 @@
+//! 에디터 화면: 위 툴바, 왼쪽 계층, 오른쪽 인스펙터, 아래 에셋·로그, 가운데 뷰포트(투명, 엔진 렌더러가 보임).
+
+use engine_ecs::World;
+use engine_reflect::Reflect;
+use engine_transform::Transform;
+use engine_ui::{UiContext, egui};
+use glam::DVec3;
+
+use crate::actions::{Action, PendingActions, display_name};
+use crate::assets_panel::{self, AssetPayload};
+use crate::doc::{EditOp, EditorDoc, History};
+use crate::play::{PlaySession, PlayState};
+use crate::preview::Preview;
+use crate::schema::EditorSchema;
+use crate::viewport::{self, EditorCamera, GizmoDrag, GizmoMode, Projection, ViewMode};
+use crate::{BottomTab, EditorState, inspector};
+
+/// 에디터 UI (`Update`, 독점 시스템).
+#[expect(clippy::too_many_lines, reason = "패널 배치와 리소스 꺼내기·돌려놓기")]
+pub fn editor_ui(world: &mut World) {
+    let Some(ctx) = world.resource::<UiContext>().cloned() else {
+        return;
+    };
+    if !ctx.is_active() {
+        return;
+    }
+    let ctx = ctx.0;
+    let (Some(doc), Some(mut state), Some(mut camera)) = (
+        world.remove_resource::<EditorDoc>(),
+        world.remove_resource::<EditorState>(),
+        world.remove_resource::<EditorCamera>(),
+    ) else {
+        return;
+    };
+    if !state.fonts_installed {
+        install_fonts(&ctx);
+        state.fonts_installed = true;
+    }
+    let schema = world
+        .resource::<EditorSchema>()
+        .cloned()
+        .unwrap_or_default();
+    let (undo_labels, redo_labels) = world.resource::<History>().map_or_default(|h| {
+        let (u, r) = h.labels();
+        (
+            u.last().map(|s| (*s).to_owned()),
+            r.last().map(|s| (*s).to_owned()),
+        )
+    });
+    let play = world
+        .resource::<PlaySession>()
+        .map_or((PlayState::Stopped, false), |p| (p.state, p.paused));
+    let mut actions = Vec::new();
+
+    shortcuts(&ctx, &state, &mut actions);
+    let screen = ctx.content_rect().size();
+    let proj = Projection::new(&camera, screen, ctx.pixels_per_point());
+
+    ctx.root_ui(|ui| {
+        toolbar(
+            ui,
+            &doc,
+            &mut state,
+            &camera,
+            play,
+            undo_labels.as_deref(),
+            redo_labels.as_deref(),
+            &mut actions,
+        );
+        egui::Panel::left("editor_hierarchy")
+            .default_size(230.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                hierarchy(ui, &doc, &mut state, &camera, &mut actions);
+            });
+        egui::Panel::right("editor_inspector")
+            .default_size(320.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                inspector_panel(ui, &doc, &schema, &mut state, &mut actions);
+            });
+        egui::Panel::bottom("editor_bottom")
+            .default_size(170.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut state.bottom_tab, BottomTab::Assets, "에셋");
+                    ui.selectable_value(&mut state.bottom_tab, BottomTab::Log, "로그");
+                });
+                ui.separator();
+                match state.bottom_tab {
+                    BottomTab::Assets => assets_panel::show(ui, world, &mut state, &mut actions),
+                    BottomTab::Log => {
+                        egui::ScrollArea::vertical()
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                for line in &state.log {
+                                    ui.monospace(line);
+                                }
+                            });
+                    }
+                }
+            });
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            viewport_panel(
+                ui,
+                world,
+                &doc,
+                &schema,
+                &mut state,
+                &mut camera,
+                &proj,
+                &mut actions,
+            );
+        });
+    });
+
+    // 손동작 끝: 끌기도, 입력 칸 포커스도 없으면
+    let busy = ctx.egui_is_using_pointer() || ctx.memory(|m| m.focused().is_some());
+    if !busy {
+        actions.push(Action::EndGesture);
+    }
+
+    world.insert_resource(doc);
+    world.insert_resource(state);
+    world.insert_resource(camera);
+    if let Some(pending) = world.resource_mut::<PendingActions>() {
+        pending.0.extend(actions);
+    }
+}
+
+/// 시스템 한글 글꼴을 egui에 더한다 (개발 도구와 같은 방식).
+fn install_fonts(ctx: &egui::Context) {
+    let Some((path, bytes)) = engine_platform::fonts::system_cjk_font() else {
+        tracing::warn!("한글 글꼴을 찾지 못했습니다. 에디터의 한글이 네모로 보일 수 있습니다");
+        return;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "cjk".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push("cjk".to_owned());
+    }
+    ctx.set_fonts(fonts);
+    tracing::debug!(path, "에디터 한글 글꼴");
+}
+
+fn shortcuts(ctx: &egui::Context, state: &EditorState, actions: &mut Vec<Action>) {
+    if ctx.memory(|m| m.focused().is_some()) {
+        return; // 입력 칸에서 타이핑 중
+    }
+    ctx.input_mut(|input| {
+        let ctrl = egui::Modifiers::COMMAND;
+        if input.consume_key(ctrl | egui::Modifiers::SHIFT, egui::Key::Z)
+            || input.consume_key(ctrl, egui::Key::Y)
+        {
+            actions.push(Action::Redo);
+        }
+        if input.consume_key(ctrl, egui::Key::Z) {
+            actions.push(Action::Undo);
+        }
+        if input.consume_key(ctrl, egui::Key::S) {
+            actions.push(Action::Save(None));
+        }
+        if input.consume_key(ctrl, egui::Key::D) {
+            actions.push(Action::DuplicateSelected);
+        }
+        if state.selected.is_some() && input.consume_key(egui::Modifiers::NONE, egui::Key::Delete) {
+            actions.push(Action::DeleteSelected);
+        }
+        if input.consume_key(egui::Modifiers::NONE, egui::Key::F) {
+            actions.push(Action::FrameSelected);
+        }
+    });
+}
+
+#[expect(clippy::too_many_arguments, reason = "툴바가 보여 주는 상태들")]
+fn toolbar(
+    ui: &mut egui::Ui,
+    doc: &EditorDoc,
+    state: &mut EditorState,
+    camera: &EditorCamera,
+    (play, paused): (PlayState, bool),
+    undo: Option<&str>,
+    redo: Option<&str>,
+    actions: &mut Vec<Action>,
+) {
+    egui::Panel::top("editor_toolbar").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.menu_button("파일", |ui| {
+                if ui.button("새 씬").clicked() {
+                    actions.push(Action::New);
+                    ui.close();
+                }
+                ui.menu_button("열기", |ui| {
+                    for scene in &state.scenes {
+                        if ui.button(scene).clicked() {
+                            actions.push(Action::Open(scene.into()));
+                            ui.close();
+                        }
+                    }
+                });
+                if ui.button("저장 (Ctrl+S)").clicked() {
+                    actions.push(Action::Save(None));
+                    ui.close();
+                }
+            });
+            ui.separator();
+            if ui
+                .add_enabled(undo.is_some(), egui::Button::new("되돌리기"))
+                .on_hover_text(format!("되돌리기 (Ctrl+Z): {}", undo.unwrap_or("")))
+                .clicked()
+            {
+                actions.push(Action::Undo);
+            }
+            if ui
+                .add_enabled(redo.is_some(), egui::Button::new("다시"))
+                .on_hover_text(format!("다시 하기 (Ctrl+Y): {}", redo.unwrap_or("")))
+                .clicked()
+            {
+                actions.push(Action::Redo);
+            }
+            ui.separator();
+            for (mode, label, key) in [
+                (GizmoMode::Move, "이동", "W"),
+                (GizmoMode::Rotate, "회전", "E"),
+                (GizmoMode::Scale, "크기", "R"),
+            ] {
+                ui.selectable_value(&mut state.gizmo, mode, label)
+                    .on_hover_text(key);
+            }
+            ui.separator();
+            let mut mode = camera.mode;
+            ui.selectable_value(&mut mode, ViewMode::TwoD, "2D");
+            ui.selectable_value(&mut mode, ViewMode::ThreeD, "3D");
+            if mode != camera.mode {
+                actions.push(Action::SetMode(mode));
+            }
+            ui.separator();
+            match play {
+                PlayState::Stopped => {
+                    if ui.button("▶ Play").clicked() {
+                        actions.push(Action::Play);
+                    }
+                }
+                PlayState::Starting => {
+                    ui.spinner();
+                    ui.label("빌드 중");
+                    if ui.button("■ Stop").clicked() {
+                        actions.push(Action::Stop);
+                    }
+                }
+                PlayState::Running => {
+                    if ui.button(if paused { "계속" } else { "멈춤" }).clicked() {
+                        actions.push(Action::TogglePause);
+                    }
+                    if ui.button("한 프레임").clicked() {
+                        actions.push(Action::Step);
+                    }
+                    if ui.button("■ Stop").clicked() {
+                        actions.push(Action::Stop);
+                    }
+                }
+            }
+            ui.separator();
+            let title = doc
+                .path
+                .as_ref()
+                .map_or_else(|| "(새 씬)".to_owned(), |p| p.display().to_string());
+            ui.label(format!("{title}{}", if doc.dirty() { " *" } else { "" }));
+        });
+    });
+    // 키 W/E/R (입력 칸 밖에서)
+    if !ui.ctx().memory(|m| m.focused().is_some()) {
+        ui.ctx().input(|i| {
+            if i.key_pressed(egui::Key::W) && !i.modifiers.command {
+                state.gizmo = GizmoMode::Move;
+            }
+            if i.key_pressed(egui::Key::E) {
+                state.gizmo = GizmoMode::Rotate;
+            }
+            if i.key_pressed(egui::Key::R) {
+                state.gizmo = GizmoMode::Scale;
+            }
+        });
+    }
+}
+
+#[derive(Debug, Clone)]
+struct EntityDrag(String);
+
+fn hierarchy(
+    ui: &mut egui::Ui,
+    doc: &EditorDoc,
+    state: &mut EditorState,
+    camera: &EditorCamera,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        ui.heading("계층");
+        if ui.button("+ 엔티티").clicked() {
+            let at = match camera.mode {
+                ViewMode::TwoD => DVec3::new(camera.center.x, camera.center.y, 0.0),
+                ViewMode::ThreeD => camera.target,
+            };
+            actions.push(Action::CreateEntity { parent: None, at });
+        }
+    });
+    ui.separator();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        let roots: Vec<String> = doc
+            .scene
+            .entities
+            .iter()
+            .filter(|e| e.parent.as_ref().is_none_or(|p| doc.entity(p).is_none()))
+            .map(|e| e.key.clone())
+            .collect();
+        for key in roots {
+            tree_row(ui, doc, state, &key, 0, actions);
+        }
+        // 빈 곳에 놓으면 최상위로
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 40.0_f32.max(ui.available_height())),
+            egui::Sense::click(),
+        );
+        if let Some(dragged) = response.dnd_release_payload::<EntityDrag>() {
+            actions.push(Action::Edit {
+                label: format!("`{}` 최상위로", dragged.0),
+                op: EditOp::SetParent {
+                    key: dragged.0.clone(),
+                    parent: None,
+                },
+                gesture: None,
+            });
+        }
+        if response.dnd_hover_payload::<EntityDrag>().is_some() {
+            ui.painter().rect_stroke(
+                rect,
+                2.0,
+                egui::Stroke::new(1.0, egui::Color32::GRAY),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if response.clicked() {
+            actions.push(Action::Select(None));
+        }
+    });
+}
+
+fn tree_row(
+    ui: &mut egui::Ui,
+    doc: &EditorDoc,
+    state: &mut EditorState,
+    key: &str,
+    depth: usize,
+    actions: &mut Vec<Action>,
+) {
+    if depth > 64 {
+        return;
+    }
+    let Some(entity) = doc.entity(key) else {
+        return;
+    };
+    let name = display_name(entity);
+    let selected = state.selected.as_deref() == Some(key);
+    let row = ui.horizontal(|ui| {
+        #[expect(clippy::cast_precision_loss, reason = "들여쓰기")]
+        ui.add_space(depth as f32 * 14.0);
+        let inner = ui.dnd_drag_source(
+            ui.scope_id().with(("entity", key)),
+            EntityDrag(key.to_owned()),
+            |ui| ui.selectable_label(selected, &name),
+        );
+        if name != key {
+            ui.weak(key);
+        }
+        inner
+    });
+    let label = row.inner.inner;
+    if label.clicked() {
+        actions.push(Action::Select(Some(key.to_owned())));
+    }
+    let response = row.response;
+    if let Some(dragged) = response.dnd_release_payload::<EntityDrag>()
+        && dragged.0 != key
+    {
+        actions.push(Action::Edit {
+            label: format!("`{}` → `{key}` 아래로", dragged.0),
+            op: EditOp::SetParent {
+                key: dragged.0.clone(),
+                parent: Some(key.to_owned()),
+            },
+            gesture: None,
+        });
+    }
+    if response.dnd_hover_payload::<EntityDrag>().is_some() {
+        ui.painter().rect_stroke(
+            response.rect,
+            2.0,
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 200, 60)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    label.context_menu(|ui| {
+        if ui.button("자식 만들기").clicked() {
+            actions.push(Action::CreateEntity {
+                parent: Some(key.to_owned()),
+                at: DVec3::ZERO,
+            });
+            ui.close();
+        }
+        if ui.button("복제 (Ctrl+D)").clicked() {
+            actions.push(Action::Select(Some(key.to_owned())));
+            actions.push(Action::DuplicateSelected);
+            ui.close();
+        }
+        if ui.button("지우기 (Delete)").clicked() {
+            actions.push(Action::Select(Some(key.to_owned())));
+            actions.push(Action::DeleteSelected);
+            ui.close();
+        }
+    });
+    for child in doc.children(key) {
+        tree_row(ui, doc, state, &child, depth + 1, actions);
+    }
+}
+
+fn inspector_panel(
+    ui: &mut egui::Ui,
+    doc: &EditorDoc,
+    schema: &EditorSchema,
+    state: &mut EditorState,
+    actions: &mut Vec<Action>,
+) {
+    ui.heading("인스펙터");
+    ui.weak(format!("스키마: {}", schema.source));
+    ui.separator();
+    let Some(key) = state.selected.clone() else {
+        ui.label("엔티티를 고르세요 (계층 또는 뷰포트 클릭)");
+        return;
+    };
+    let Some(entity) = doc.entity(&key).cloned() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label("키");
+        ui.monospace(&entity.key);
+        if let Some(p) = &entity.parent {
+            ui.weak(format!("부모 {p}"));
+        }
+    });
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        for (name, stored) in &entity.components {
+            let id = format!("{key}/{name}");
+            let header = egui::CollapsingHeader::new(egui::RichText::new(name).strong())
+                .id_salt(&id)
+                .default_open(true)
+                .show(ui, |ui| {
+                    let Some(type_key) = schema.component_type(name).map(str::to_owned) else {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(230, 160, 60),
+                            "스키마에 없는 컴포넌트 (게임을 --export-schema로 다시 실행)",
+                        );
+                        ui.monospace(engine_reflect::ron::to_string(stored));
+                        return;
+                    };
+                    let mut full = schema.filled(name, stored);
+                    if inspector::edit_value(ui, schema, &type_key, &mut full, &id) {
+                        actions.push(Action::Edit {
+                            label: format!("{key}.{name} 편집"),
+                            op: EditOp::SetComponent {
+                                key: key.clone(),
+                                name: name.clone(),
+                                value: Some(schema.stored(name, &full)),
+                            },
+                            gesture: Some(id.clone()),
+                        });
+                    }
+                });
+            header.header_response.context_menu(|ui| {
+                if ui.button("컴포넌트 빼기").clicked() {
+                    actions.push(Action::Edit {
+                        label: format!("{key}.{name} 빼기"),
+                        op: EditOp::SetComponent {
+                            key: key.clone(),
+                            name: name.clone(),
+                            value: None,
+                        },
+                        gesture: None,
+                    });
+                    ui.close();
+                }
+            });
+            if let Some(t) = schema
+                .component_type(name)
+                .and_then(|t| schema.type_schema(t))
+                && !t.docs.is_empty()
+            {
+                header.header_response.on_hover_text(&t.docs);
+            }
+        }
+        ui.separator();
+        ui.menu_button("+ 컴포넌트", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut state.add_filter).hint_text("검색"));
+            let filter = state.add_filter.to_lowercase();
+            for name in schema.component_names() {
+                if entity.components.iter().any(|(n, _)| n == name) {
+                    continue;
+                }
+                if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+                    continue;
+                }
+                if ui.button(name).clicked() {
+                    actions.push(Action::Edit {
+                        label: format!("{key}.{name} 붙이기"),
+                        op: EditOp::SetComponent {
+                            key: key.clone(),
+                            name: name.to_owned(),
+                            value: Some(schema.new_component(name)),
+                        },
+                        gesture: None,
+                    });
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
+#[expect(clippy::too_many_arguments, reason = "뷰포트가 쓰는 상태들")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "카메라·선택·기즈모·놓기 입력을 한곳에서"
+)]
+fn viewport_panel(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    doc: &EditorDoc,
+    schema: &EditorSchema,
+    state: &mut EditorState,
+    camera: &mut EditorCamera,
+    proj: &Projection,
+    actions: &mut Vec<Action>,
+) {
+    let rect = ui.max_rect();
+    let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+    let mouse = response.hover_pos();
+
+    // 카메라
+    let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+    if response.hovered() && scroll.abs() > 0.0 {
+        let factor = (scroll * 0.002).exp();
+        match camera.mode {
+            ViewMode::TwoD => {
+                if let Some(m) = mouse {
+                    let before = proj.to_world_2d(m);
+                    camera.zoom = (camera.zoom * factor).clamp(0.02, 64.0);
+                    let after = Projection::new(camera, proj.screen, ui.ctx().pixels_per_point())
+                        .to_world_2d(m);
+                    camera.center += before - after;
+                }
+            }
+            ViewMode::ThreeD => camera.distance = (camera.distance / factor).clamp(0.2, 2000.0),
+        }
+    }
+    let delta = response.drag_delta();
+    let secondary = response.dragged_by(egui::PointerButton::Secondary);
+    let middle = response.dragged_by(egui::PointerButton::Middle);
+    match camera.mode {
+        ViewMode::TwoD if secondary || middle => {
+            camera.center -=
+                glam::DVec2::new(f64::from(delta.x), f64::from(-delta.y)) / proj.points_per_unit();
+        }
+        ViewMode::ThreeD if secondary => {
+            camera.yaw -= delta.x * 0.008;
+            camera.pitch = (camera.pitch - delta.y * 0.008).clamp(-1.55, 1.55);
+        }
+        ViewMode::ThreeD if middle => {
+            let (right, up) = proj.camera_axes();
+            let k = proj.units_per_point(camera.target);
+            camera.target += (-right * f64::from(delta.x) + up * f64::from(delta.y)) * k;
+        }
+        _ => {}
+    }
+
+    // 격자
+    paint_grid(&painter, proj, camera);
+    viewport::paint_markers(&painter, world, proj);
+
+    // 선택·기즈모
+    let preview_entity = state.selected.as_ref().and_then(|k| {
+        world
+            .resource::<Preview>()
+            .and_then(|p| p.entities.get(k).copied())
+    });
+    if let Some(entity) = preview_entity {
+        viewport::paint_selection(&painter, world, proj, entity);
+    }
+    let gizmo_target = preview_entity
+        .filter(|_| {
+            state
+                .selected
+                .as_ref()
+                .is_some_and(|k| doc.component(k, "Transform").is_some())
+        })
+        .and_then(|e| viewport::transforms_of(world, e).map(|t| (e, t)));
+    let mut hot = None;
+    if let (Some((_, (_, global, _))), Some(m)) = (&gizmo_target, mouse) {
+        hot = viewport::hit_handle(proj, global.translation, state.gizmo, m);
+    }
+    let primary_started = response.drag_started_by(egui::PointerButton::Primary);
+    if primary_started
+        && let (Some((_, (local, global, parent))), Some(handle), Some(key)) =
+            (&gizmo_target, hot, state.selected.clone())
+    {
+        state.drag = Some(GizmoDrag {
+            key,
+            handle,
+            mode: state.gizmo,
+            start_mouse: response.interact_pointer_pos().unwrap_or_default(),
+            start_local: *local,
+            start_global: *global,
+            parent: *parent,
+        });
+    }
+    if let Some(drag) = state.drag.clone() {
+        let snap = ui.ctx().input(|i| i.modifiers.ctrl);
+        if let (Some(m), Some((entity, _))) =
+            (response.interact_pointer_pos().or(mouse), &gizmo_target)
+        {
+            let local = viewport::drag_transform(&drag, proj, m, snap);
+            if let Some(t) = world.get_mut::<Transform>(*entity) {
+                *t = local; // 미리 보기만 (문서는 놓을 때)
+            }
+            if response.drag_stopped() {
+                actions.push(Action::Edit {
+                    label: format!(
+                        "{} {}",
+                        drag.key,
+                        match drag.mode {
+                            GizmoMode::Move => "이동",
+                            GizmoMode::Rotate => "회전",
+                            GizmoMode::Scale => "크기",
+                        }
+                    ),
+                    op: EditOp::SetComponent {
+                        key: drag.key.clone(),
+                        name: "Transform".to_owned(),
+                        value: Some(schema.stored("Transform", &local.to_value())),
+                    },
+                    gesture: None,
+                });
+                state.drag = None;
+            }
+        } else {
+            state.drag = None;
+        }
+    }
+    if let Some((_, (_, global, _))) = &gizmo_target {
+        let showing = state.drag.as_ref().map(|d| d.handle).or(hot);
+        viewport::paint_gizmo(&painter, proj, global.translation, state.gizmo, showing);
+    }
+
+    // 클릭 선택 (기즈모를 잡지 않은 클릭)
+    if response.clicked_by(egui::PointerButton::Primary)
+        && hot.is_none()
+        && let Some(m) = response.interact_pointer_pos()
+    {
+        let picked = viewport::pick(world, proj, m);
+        actions.push(Action::Select(picked));
+    }
+
+    // 에셋 놓기
+    if let Some(payload) = response.dnd_release_payload::<AssetPayload>() {
+        let at = response
+            .interact_pointer_pos()
+            .or(mouse)
+            .map_or(DVec3::ZERO, |m| match camera.mode {
+                ViewMode::TwoD => {
+                    let p = proj.to_world_2d(m);
+                    DVec3::new(p.x, p.y, 0.0)
+                }
+                ViewMode::ThreeD => proj.ground(m),
+            });
+        if payload.importer == "scene" {
+            actions.push(Action::Open(payload.path.clone().into()));
+        } else {
+            actions.push(Action::PlaceAsset {
+                path: payload.path.clone(),
+                uid: payload.uid.clone(),
+                importer: payload.importer.clone(),
+                at,
+            });
+        }
+    }
+
+    // 미리 보기 오류
+    if let Some(error) = world.resource::<Preview>().and_then(|p| p.error.clone()) {
+        painter.text(
+            rect.left_top() + egui::vec2(8.0, 8.0),
+            egui::Align2::LEFT_TOP,
+            format!("미리 보기 실패: {error}"),
+            egui::FontId::proportional(13.0),
+            egui::Color32::from_rgb(255, 120, 90),
+        );
+    }
+}
+
+fn paint_grid(painter: &egui::Painter, proj: &Projection, camera: &EditorCamera) {
+    let color = egui::Color32::from_white_alpha(18);
+    let axis = egui::Color32::from_white_alpha(45);
+    match camera.mode {
+        ViewMode::TwoD => {
+            let rect = painter.clip_rect();
+            let mut step = 32.0;
+            while step * proj.points_per_unit() < 16.0 {
+                step *= 4.0;
+            }
+            let min = proj.to_world_2d(rect.left_bottom());
+            let max = proj.to_world_2d(rect.right_top());
+            let mut x = (min.x / step).floor() * step;
+            while x <= max.x {
+                if let (Some(a), Some(b)) = (
+                    proj.to_screen(DVec3::new(x, min.y, 0.0)),
+                    proj.to_screen(DVec3::new(x, max.y, 0.0)),
+                ) {
+                    painter.line_segment(
+                        [a, b],
+                        egui::Stroke::new(1.0, if x == 0.0 { axis } else { color }),
+                    );
+                }
+                x += step;
+            }
+            let mut y = (min.y / step).floor() * step;
+            while y <= max.y {
+                if let (Some(a), Some(b)) = (
+                    proj.to_screen(DVec3::new(min.x, y, 0.0)),
+                    proj.to_screen(DVec3::new(max.x, y, 0.0)),
+                ) {
+                    painter.line_segment(
+                        [a, b],
+                        egui::Stroke::new(1.0, if y == 0.0 { axis } else { color }),
+                    );
+                }
+                y += step;
+            }
+        }
+        ViewMode::ThreeD => {
+            let center = (camera.target / 1.0).round();
+            let half = 20;
+            for i in -half..=half {
+                let f = f64::from(i);
+                let c = if i == 0 { axis } else { color };
+                let a = proj.to_screen(DVec3::new(center.x + f, 0.0, center.z - f64::from(half)));
+                let b = proj.to_screen(DVec3::new(center.x + f, 0.0, center.z + f64::from(half)));
+                if let (Some(a), Some(b)) = (a, b) {
+                    painter.line_segment([a, b], egui::Stroke::new(1.0, c));
+                }
+                let a = proj.to_screen(DVec3::new(center.x - f64::from(half), 0.0, center.z + f));
+                let b = proj.to_screen(DVec3::new(center.x + f64::from(half), 0.0, center.z + f));
+                if let (Some(a), Some(b)) = (a, b) {
+                    painter.line_segment([a, b], egui::Stroke::new(1.0, c));
+                }
+            }
+        }
+    }
+}

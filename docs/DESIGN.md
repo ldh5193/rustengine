@@ -718,6 +718,7 @@ rustengine/
 | M11 ✅ 3D 물리 + 오디오 | (계획 `docs/plans/physics3d-audio.md`) P0 `engine_physics_3d`(rapier3d, M7과 같은 모양 `Collider3d`..) → P1 3D 디버그 선·`examples/sandbox3d` → A0 `engine_audio`(kira, 장치/게임 시간 구동, 녹음 탭) → A1 충돌음·swarm 소리·AI 스모크 | 10단 탑 안정·되감기 비트 동일, AI가 `audio_capture`로 소리 방향·충돌음을 숫자로 확인 |
 | M12 ✅ 잡 시스템 | (계획 `docs/plans/jobs.md`) J0 `engine_platform::jobs`(rayon) → J1 배치 병렬 스케줄·`stats.schedule` → J2 `par_for_each_mut`·워커 트랙 → J3 `examples/crowd`·AI 스모크. `--threads 1` = 웹·디버깅 폴백 | 병렬 = 순차 비트 동일, AI가 `profile_capture`로 Update 3.6배(24코어) 확인 |
 | M13 ✅ 파이프라인 렌더 스레드 | (계획 `docs/plans/render-thread.md`) R0 렌더 스레드(한 프레임 앞서 가기, 프레임 두 벌, 바뀐 에셋만 전달, 실행 중 켜고 끄기) → R1 `render_thread_ms`·`rendered_frame`·캡처 `render` 트랙·AI 스모크 | AI가 crowd 오프스크린에서 켜고 끈 프레임 시간 비교 (8.33 → 5.31 ms), 스크린숏 픽셀 동일 |
+| M14 ✅ 독립 에디터 | (계획 `docs/plans/editor.md`) E0 뼈대(문서·스키마·미리 보기·카메라) → E1 편집 + Undo → E2 뷰포트 선택·기즈모 → E3 에셋 브라우저 → E4 Play/Stop·AI 스모크 | AI가 MCP로 열기·편집·Undo·놓기·저장(안 바꾼 줄 그대로)·Play/Stop (`smoke-m14`) |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 
 > 위험 완화: subsecond의 Win11 + MSVC 동작 여부는 M0 직후 1일 스파이크로 확인 — **완료 (2026-11-24, 동작 확인)**, `docs/spikes/subsecond.md`.
@@ -728,7 +729,7 @@ rustengine/
 
 - [x] ~~스크립팅 지원 여부~~ → Luau 확정 (§4.9)
 - [ ] 자동 Luau → Rust 변환기 — **보류**, 재검토 조건은 §4.9
-- [ ] 에디터 범위 (egui 인스펙터 수준 vs 독립 에디터)
+- [x] ~~에디터 범위~~ → **독립 에디터 실행 파일** (2026-11-28, M14). 게임 코드를 링크하지 않고 스키마(`--export-schema`)와 텍스트 씬으로 편집, Play는 게임 실행 파일을 `--restore`로
 - [ ] 명령 저널의 입력 기록 정밀도 (OS 이벤트 단위 vs 프레임 단위 입력 상태)
 - [ ] 프리팹(씬 중첩)과 속성 오버라이드 방식 — 오버라이드를 필드 경로로 저장할 예정 (`"Transform.translation.y": 3.0`), M5 이후 상세 설계
 - [ ] git 병합 드라이버 (의미 단위 병합) 필요 여부

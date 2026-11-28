@@ -1,0 +1,145 @@
+//! 독립 에디터 (M14): 어느 게임이든 씬을 편집한다 — 게임 코드를 링크하지 않고, 게임이 내보낸 스키마와
+//! 텍스트 씬만으로.
+//!
+//! ```text
+//! 게임 --export-schema ──► .engine/editor/<게임>.schema.json ──► 인스펙터 (게임 컴포넌트 포함)
+//! assets/scenes/*.scene.ron ──► EditorDoc ──(EditOp, Undo)──► 저장
+//!                                   │
+//!                                   └─► 미리 보기 월드 (엔진 컴포넌트만) ──► 엔진 렌더러 ──► 뷰포트
+//! Play ──► 문서를 .engine/editor/play.scene.ron에 쓰고 게임을 --restore로 실행 (새 창), Stop = 종료
+//! ```
+//!
+//! | 에디터 | UE |
+//! |---|---|
+//! | 계층 패널 (끌어 놓아 부모 변경) | 월드 아웃라이너 |
+//! | 인스펙터 (스키마로 그림) | 디테일 패널 |
+//! | 에셋 브라우저 (끌어서 배치) | 콘텐츠 브라우저 |
+//! | `EditOp` + `History` | 트랜잭션 (`Ctrl+Z`) |
+//! | Play / Stop (게임 실행 파일을 새 창으로) | PIE "New Editor Window" |
+
+pub mod actions;
+pub mod assets_panel;
+pub mod commands;
+pub mod doc;
+pub mod inspector;
+pub mod play;
+pub mod preview;
+pub mod project;
+pub mod schema;
+pub mod text;
+pub mod ui;
+pub mod viewport;
+
+use std::path::PathBuf;
+
+use engine_app::{App, Plugin, Stage};
+
+pub use crate::actions::{Action, apply_actions};
+pub use crate::doc::{EditOp, EditorDoc, History};
+pub use crate::project::Project;
+pub use crate::schema::EditorSchema;
+pub use crate::viewport::{EditorCamera, GizmoMode, ViewMode};
+
+/// 에디터 UI 상태 (문서에 저장되지 않음).
+#[derive(Debug)]
+pub struct EditorState {
+    /// 선택한 엔티티 키.
+    pub selected: Option<String>,
+    /// 기즈모 종류.
+    pub gizmo: GizmoMode,
+    /// 진행 중인 기즈모 드래그.
+    pub drag: Option<viewport::GizmoDrag>,
+    /// 에디터 로그 (최근 것이 끝).
+    pub log: Vec<String>,
+    /// 에셋 브라우저에서 보고 있는 폴더 (`""` = 맨 위).
+    pub folder: String,
+    /// 아래 패널 탭.
+    pub bottom_tab: BottomTab,
+    /// 컴포넌트 추가 검색어.
+    pub add_filter: String,
+    /// 이름 바꾸는 중인 엔티티 키와 입력 중인 키.
+    pub renaming: Option<(String, String)>,
+    /// "열기" 목록에 보일 씬 파일 (에셋 폴더 기준).
+    pub scenes: Vec<String>,
+    /// 한글 글꼴을 넣었는지.
+    pub fonts_installed: bool,
+}
+
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            gizmo: GizmoMode::Move,
+            drag: None,
+            log: Vec::new(),
+            folder: String::new(),
+            bottom_tab: BottomTab::Assets,
+            add_filter: String::new(),
+            renaming: None,
+            scenes: Vec::new(),
+            fonts_installed: false,
+        }
+    }
+}
+
+impl EditorState {
+    /// 로그 한 줄 (에디터 패널 + tracing).
+    pub fn log(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        tracing::info!(target: "editor", "{line}");
+        self.log.push(line);
+        if self.log.len() > 500 {
+            self.log.drain(..100);
+        }
+    }
+}
+
+/// 아래 패널 탭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BottomTab {
+    /// 에셋 브라우저.
+    Assets,
+    /// 로그.
+    Log,
+}
+
+/// 에디터 기능: 문서·Undo·미리 보기·UI·명령.
+#[derive(Debug, Clone)]
+pub struct EditorPlugin {
+    /// 프로젝트 설정.
+    pub project: Project,
+    /// 시작할 때 열 씬 (에셋 폴더 기준 또는 경로).
+    pub open: Option<PathBuf>,
+}
+
+impl Plugin for EditorPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(self.project.clone())
+            .insert_resource(EditorDoc::default())
+            .insert_resource(History::default())
+            .insert_resource(EditorState::default())
+            .insert_resource(EditorCamera::default())
+            .insert_resource(preview::Preview::default())
+            .insert_resource(actions::PendingActions::default())
+            .insert_resource(assets_panel::Thumbnails::default())
+            .insert_resource(play::PlaySession::default())
+            .add_startup_system(project::load_schema)
+            .add_systems(Stage::Update, project::poll_schema)
+            .add_systems(Stage::Update, ui::editor_ui)
+            .add_systems(Stage::Update, apply_actions)
+            .add_systems(Stage::Update, viewport::drive_camera)
+            .add_systems(Stage::Update, preview::sync_preview)
+            .add_systems(Stage::Update, play::poll_play);
+        commands::register(app);
+        let open = self.open.clone();
+        app.add_startup_system(move |world: &mut engine_ecs::World| {
+            project::scan_scenes(world);
+            if let Some(path) = &open {
+                actions::push(world, Action::Open(path.clone()));
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;
