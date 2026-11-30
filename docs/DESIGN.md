@@ -720,6 +720,7 @@ rustengine/
 | M13 ✅ 파이프라인 렌더 스레드 | (계획 `docs/plans/render-thread.md`) R0 렌더 스레드(한 프레임 앞서 가기, 프레임 두 벌, 바뀐 에셋만 전달, 실행 중 켜고 끄기) → R1 `render_thread_ms`·`rendered_frame`·캡처 `render` 트랙·AI 스모크 | AI가 crowd 오프스크린에서 켜고 끈 프레임 시간 비교 (8.33 → 5.31 ms), 스크린숏 픽셀 동일 |
 | M14 ✅ 독립 에디터 | (계획 `docs/plans/editor.md`) E0 뼈대(문서·스키마·미리 보기·카메라) → E1 편집 + Undo → E2 뷰포트 선택·기즈모 → E3 에셋 브라우저 → E4 Play/Stop·AI 스모크 | AI가 MCP로 열기·편집·Undo·놓기·저장(안 바꾼 줄 그대로)·Play/Stop (`smoke-m14`) |
 | M15 ✅ 프리팹 | (계획 `docs/plans/prefabs.md`) P0 `engine_scene::prefab`(형식·펼치기·스냅샷 왕복) → P1 `rengine asset check/show/diff` → P2 에디터(덮어쓰기 편집·되돌리기·만들기·풀기) → P3 스키마 갱신 조건·최근 파일 → P4 dodge 프리팹·AI 스모크 | AI가 MCP로 프리팹 놓기·덮어쓰기·되돌리기·만들기, 프리팹 수정이 덮어쓰지 않은 인스턴스에만 반영, Play까지 (`smoke-m15`) |
+| M17 ✅ 프리팹 마무리 | (`docs/plans/prefabs.md` §7) 덮어쓰기를 프리팹에 적용(UE Apply Instance Changes), 실행 중 프리팹 핫 리로드(엔티티 유지, 덮어쓴 값·실행 중 값 유지) | AI가 에디터에서 적용 → 실행 중 게임에 바로 반영 (`smoke-m17`) |
 | M16 ✅ 게임 UI | (계획 `docs/plans/game-ui.md`) U0 `engine_widgets`(씬 위젯·배치·바인딩·입력·버튼 = 명령) → U1 그리기(epaint → 렌더 그래프 `ui_game`, 스크린숏에 찍힘) → U2 `ui.tree/hit/click` → U3 dodge HUD·AI 스모크 | AI가 MCP로 HUD를 읽고(`ui_tree`) 스크린숏 픽셀로 보고 버튼을 누름(`ui_click` → `dodge.reset`), 에디터 뷰포트 미리 보기 (`smoke-m16`) |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 

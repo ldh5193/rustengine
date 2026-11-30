@@ -12,7 +12,9 @@ use engine_ecs::{ChildOf, Children, Component, Entity, Name, World};
 
 use crate::defaults::{fill_defaults, strip_defaults};
 use crate::doc::{SceneDoc, SceneEntityDoc, SceneError};
-use crate::prefab::{Expanded, PrefabInstance, PrefabOverride, PrefabPart, PrefabUse, delta};
+use crate::prefab::{
+    Expanded, PrefabInstance, PrefabLink, PrefabOverride, PrefabPart, PrefabUse, delta,
+};
 use crate::registry::TypeRegistry;
 
 /// 씬에서 온 엔티티의 키와 파일 속 순서. 다시 저장할 때 같은 키·같은 순서로 써서 diff를 깨끗하게 유지한다.
@@ -367,25 +369,12 @@ pub fn spawn_expanded(
         let Some(link) = link else {
             continue;
         };
-        let base = link
-            .base
-            .iter()
-            .filter_map(|(name, partial)| {
-                let registration = registry.get(name)?;
-                let full =
-                    fill_defaults(registration.default_value(), partial, "", &mut Vec::new());
-                registration
-                    .canonical(&full)
-                    .ok()
-                    .map(|v| (name.clone(), v))
-            })
-            .collect();
         world.insert(
             *entity,
             PrefabPart {
                 instance: link.instance.clone(),
                 local: link.local.clone(),
-                base,
+                base: canonical_values(registry, &link.base),
             },
         );
         if link.local.is_empty()
@@ -400,4 +389,192 @@ pub fn spawn_expanded(
         }
     }
     Ok(report)
+}
+
+/// 부분 값 목록 → 기본값을 채워 타입을 한 번 거친 전체 값 목록 (등록된 컴포넌트만).
+fn canonical_values(
+    registry: &TypeRegistry,
+    partial: &[(String, engine_reflect::Value)],
+) -> Vec<(String, engine_reflect::Value)> {
+    partial
+        .iter()
+        .filter_map(|(name, value)| {
+            let registration = registry.get(name)?;
+            let full = fill_defaults(registration.default_value(), value, "", &mut Vec::new());
+            registration
+                .canonical(&full)
+                .ok()
+                .map(|v| (name.clone(), v))
+        })
+        .collect()
+}
+
+/// [`refresh_prefab_instances`] 결과.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrefabRefresh {
+    /// 다시 펼친 인스턴스 수.
+    pub instances: usize,
+    /// 값이 바뀐 컴포넌트 (`slime_a/eye.Sprite`, 뺀 것은 `.. (제거)`).
+    pub changed: Vec<String>,
+    /// 프리팹에 새로 생겨 만든 엔티티 키.
+    pub spawned: Vec<String>,
+    /// 프리팹에서 빠져 지운 엔티티 키.
+    pub despawned: Vec<String>,
+    /// 펼치지 못한 인스턴스와 이유 (그 인스턴스는 그대로 둔다).
+    pub errors: Vec<String>,
+}
+
+/// 프리팹 파일이 바뀐 뒤 월드의 모든 인스턴스를 다시 펼쳐 맞춘다 (실행 중 핫 리로드).
+///
+/// 인스턴스마다 지금 값과 옛 원본 값의 차이(= 덮어쓰기, 실행 중에 바꾼 값 포함)를 구해 새 프리팹 위에 다시 얹는다.
+/// 그래서 덮어쓰지 않은 값만 새 프리팹을 따르고, 엔티티 ID와 같은 값인 컴포넌트는 그대로다
+/// (다시 만들지 않으므로 스크립트 상태·물리 상태가 유지된다). 중첩 프리팹 때문에 바뀐 파일과 상관없이 모든 인스턴스를 본다 —
+/// 안 바뀐 인스턴스는 비교만 하고 지나간다.
+///
+/// UE의 블루프린트 컴파일 뒤 레벨 인스턴스 재구성(덮어쓴 속성 유지)에 해당한다.
+pub fn refresh_prefab_instances(world: &mut World, registry: &TypeRegistry) -> PrefabRefresh {
+    let mut out = PrefabRefresh::default();
+    let doc = snapshot(world, registry);
+    let roots: Vec<String> = world
+        .query::<(&PrefabInstance, &PrefabPart)>()
+        .map(|(_, p)| p.instance.clone())
+        .collect();
+    for key in roots {
+        let Some(root_doc) = doc.entity(&key) else {
+            continue;
+        };
+        let single = SceneDoc {
+            entities: vec![SceneEntityDoc {
+                parent: None,
+                ..root_doc.clone()
+            }],
+        };
+        let expanded = match crate::prefab::expand_in_world(world, &single) {
+            Ok(expanded) => expanded,
+            Err(error) => {
+                out.errors.push(format!("{key}: {error}"));
+                continue;
+            }
+        };
+        out.instances += 1;
+        let mut parts: HashMap<String, Entity> = world
+            .query::<(Entity, &PrefabPart)>()
+            .filter(|(_, p)| p.instance == key)
+            .map(|(e, p)| (p.local.clone(), e))
+            .collect();
+        let mut fresh = Vec::new();
+        for (entity_doc, link) in expanded.doc.entities.iter().zip(&expanded.links) {
+            let Some(link) = link else {
+                continue;
+            };
+            let Some(entity) = parts.remove(&link.local) else {
+                fresh.push((entity_doc.clone(), link.clone()));
+                continue;
+            };
+            sync_components(world, registry, entity, entity_doc, &mut out);
+            if let Some(part) = world.get_mut::<PrefabPart>(entity) {
+                part.base = canonical_values(registry, &link.base);
+            }
+        }
+        for (local, entity) in parts {
+            world.despawn_recursive(entity);
+            out.despawned.push(crate::prefab::world_key(&key, &local));
+        }
+        spawn_fresh(world, registry, &key, fresh, &mut out);
+    }
+    out
+}
+
+/// 엔티티의 등록된 컴포넌트를 문서 값과 같게 만든다 (같은 값은 건드리지 않는다).
+fn sync_components(
+    world: &mut World,
+    registry: &TypeRegistry,
+    entity: Entity,
+    entity_doc: &SceneEntityDoc,
+    out: &mut PrefabRefresh,
+) {
+    for registration in registry.iter() {
+        let name = registration.name();
+        let desired = entity_doc
+            .components
+            .iter()
+            .find(|(n, _)| n == name)
+            .and_then(|(_, v)| {
+                let full = fill_defaults(registration.default_value(), v, "", &mut Vec::new());
+                registration.canonical(&full).ok()
+            });
+        let current = registration.value_of(world, entity);
+        match (desired, current) {
+            (Some(d), Some(c)) if d == c => {}
+            (Some(d), _) => {
+                if let Err(error) = registration.insert(world, entity, &d) {
+                    out.errors
+                        .push(format!("{}.{name}: {error}", entity_doc.key));
+                } else {
+                    out.changed.push(format!("{}.{name}", entity_doc.key));
+                }
+            }
+            (None, Some(_)) => {
+                registration.remove(world, entity);
+                out.changed
+                    .push(format!("{}.{name} (제거)", entity_doc.key));
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// 프리팹에 새로 생긴 부품을 만든다. 부모가 이미 있는 엔티티면 그 밑에 붙인다.
+fn spawn_fresh(
+    world: &mut World,
+    registry: &TypeRegistry,
+    instance: &str,
+    fresh: Vec<(SceneEntityDoc, PrefabLink)>,
+    out: &mut PrefabRefresh,
+) {
+    if fresh.is_empty() {
+        return;
+    }
+    let new_keys: HashSet<String> = fresh.iter().map(|(d, _)| d.key.clone()).collect();
+    let mut outer_parents = Vec::new();
+    let docs: Vec<SceneEntityDoc> = fresh
+        .iter()
+        .map(|(d, _)| {
+            let mut d = d.clone();
+            if let Some(parent) = d.parent.take_if(|p| !new_keys.contains(p.as_str())) {
+                outer_parents.push((d.key.clone(), parent));
+            }
+            d
+        })
+        .collect();
+    let report = match spawn_scene(world, registry, &SceneDoc { entities: docs }) {
+        Ok(report) => report,
+        Err(error) => {
+            out.errors
+                .push(format!("{instance}: 새 부품 만들기 실패: {error}"));
+            return;
+        }
+    };
+    let by_key: HashMap<String, Entity> = world
+        .query::<(Entity, &SceneKey)>()
+        .map(|(e, k)| (k.key.clone(), e))
+        .collect();
+    for (child_key, parent_key) in outer_parents {
+        if let (Some(&child), Some(&parent)) = (by_key.get(&child_key), by_key.get(&parent_key))
+            && let Err(error) = world.set_parent(child, parent)
+        {
+            out.errors.push(format!("{child_key}: {error}"));
+        }
+    }
+    for ((key, entity), (_, link)) in report.entities.iter().zip(&fresh) {
+        world.insert(
+            *entity,
+            PrefabPart {
+                instance: link.instance.clone(),
+                local: link.local.clone(),
+                base: canonical_values(registry, &link.base),
+            },
+        );
+        out.spawned.push(key.clone());
+    }
 }

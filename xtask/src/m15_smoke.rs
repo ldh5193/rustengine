@@ -21,7 +21,7 @@ use serde_json::{Value as Json, json};
 use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
 use crate::path_str;
 
-fn connect(root: &Path, info: &Path, name: &str) -> Result<Mcp> {
+pub(crate) fn connect(root: &Path, info: &Path, name: &str) -> Result<Mcp> {
     let mut mcp = start_bridge(root, info)?;
     mcp.request(
         "initialize",
@@ -32,7 +32,7 @@ fn connect(root: &Path, info: &Path, name: &str) -> Result<Mcp> {
     Ok(mcp)
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
@@ -46,7 +46,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn wait_state(
+pub(crate) fn wait_state(
     mcp: &mut Mcp,
     what: &str,
     timeout: Duration,

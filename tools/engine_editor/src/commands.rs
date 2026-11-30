@@ -34,7 +34,8 @@ pub fn register(app: &mut App) {
         .register_command::<EditorView>()
         .register_command::<EditorPrefabCreate>()
         .register_command::<EditorPrefabUnpack>()
-        .register_command::<EditorRevert>();
+        .register_command::<EditorRevert>()
+        .register_command::<EditorPrefabApply>();
 }
 
 /// 엔티티의 프리팹 정보 (프리팹에서 오지 않았으면 `null`).
@@ -662,6 +663,32 @@ pub struct EditorRevert {
     key: String,
     /// 컴포넌트 (없으면 이 엔티티의 덮어쓰기 전부)
     component: Option<String>,
+}
+
+/// 프리팹 안 엔티티(인스턴스 루트 포함)의 덮어쓰기를 프리팹 파일에 써 넣는다 (UE "Apply Instance Changes to Blueprint").
+/// 덮어쓰기는 지워지고, 같은 프리팹의 다른 인스턴스는 덮어쓰지 않은 값이면 새 값을 따른다.
+/// 실행 중인 게임은 파일 감시로 바로 반영된다 (`prefab.reload`). Undo는 이 문서의 덮어쓰기만 되살린다.
+#[derive(Reflect, Default)]
+pub struct EditorPrefabApply {
+    /// 엔티티 키 (펼친 키, 예: `slime_b` 또는 `slime_b/eye`)
+    key: String,
+    /// 컴포넌트 (없으면 이 엔티티의 덮어쓰기 전부)
+    component: Option<String>,
+}
+
+impl Command for EditorPrefabApply {
+    const NAME: &'static str = "editor.prefab_apply";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(
+            ctx,
+            Action::ApplyOverride {
+                key: self.key,
+                component: self.component,
+            },
+        )
+    }
 }
 
 impl Command for EditorRevert {

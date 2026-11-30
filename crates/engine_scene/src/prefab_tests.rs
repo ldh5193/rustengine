@@ -405,3 +405,124 @@ fn changed_parts_become_field_overrides() {
         "인스턴스 부품에 붙인 자식 유지"
     );
 }
+
+// ── 핫 리로드 ──────────────────────────────────────────────────────────────
+
+/// 바꿀 수 있는 프리팹 파일 표 (핫 리로드 테스트용).
+struct TestFiles(HashMap<String, String>);
+
+fn files_loader(world: &World, source: &PrefabRef) -> Result<String, String> {
+    world
+        .resource::<TestFiles>()
+        .and_then(|f| f.0.get(&source.path).cloned())
+        .ok_or_else(|| format!("{} 없음", source.path))
+}
+
+fn reload_world() -> World {
+    let mut world = new_world();
+    world.insert_resource(TestFiles(
+        files()
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+    ));
+    world.insert_resource(PrefabLoader(files_loader));
+    world
+}
+
+fn set_file(world: &mut World, path: &str, text: &str) {
+    if let Some(files) = world.resource_mut::<TestFiles>() {
+        files.0.insert(path.to_owned(), text.to_owned());
+    }
+}
+
+fn refresh(world: &mut World) -> crate::PrefabRefresh {
+    let Some(registry) = world.remove_resource::<TypeRegistry>() else {
+        panic!("레지스트리 없음");
+    };
+    let out = crate::refresh_prefab_instances(world, &registry);
+    world.insert_resource(registry);
+    out
+}
+
+#[test]
+fn hot_reload_keeps_overrides_and_entity_ids() {
+    let mut world = reload_world();
+    if let Err(e) = load_scene(&mut world, LEVEL) {
+        panic!("{e}");
+    }
+    let b = by_key(&mut world, "slime_b");
+    // 실행 중에 바꾼 값도 덮어쓰기로 본다
+    if let Some(h) = world.get_mut::<Health>(b) {
+        h.current = 5.0;
+    }
+    let changed = SLIME
+        .replace("\"Health\": (current: 30.0, max: 30.0)", "\"Health\": (current: 30.0, max: 40.0)")
+        .replace("\"Speed\": (1.5)", "\"Speed\": (3.0)")
+        .replace("\"Look\": (tint: 0.7)", "\"Look\": (tint: 0.6)")
+        .replace(
+            "    },\n)",
+            "        \"slime/tail\": (parent: \"slime\", components: {\"Name\": (\"Tail\")}),\n    },\n)",
+        );
+    set_file(&mut world, "prefabs/slime.prefab.ron", &changed);
+    let out = refresh(&mut world);
+    assert_eq!(out.instances, 2);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    assert_eq!(out.spawned, ["slime_a/tail", "slime_b/tail"]);
+
+    let a = by_key(&mut world, "slime_a");
+    assert_eq!(by_key(&mut world, "slime_b"), b, "엔티티 ID 유지");
+    assert_eq!(world.get::<Speed>(a), Some(&Speed(3.0)));
+    assert_eq!(
+        world.get::<Health>(a),
+        Some(&Health {
+            current: 10.0,
+            max: 40.0
+        }),
+        "덮어쓴 current 유지, 원본 max는 새 값"
+    );
+    assert_eq!(
+        world.get::<Health>(b),
+        Some(&Health {
+            current: 5.0,
+            max: 40.0
+        })
+    );
+    let eye_a = by_key(&mut world, "slime_a/eye");
+    let eye_b = by_key(&mut world, "slime_b/eye");
+    assert_eq!(world.get::<Look>(eye_a).map(|l| l.tint), Some(0.25));
+    assert_eq!(world.get::<Look>(eye_b).map(|l| l.tint), Some(0.6));
+    let tail = by_key(&mut world, "slime_a/tail");
+    assert_eq!(world.parent(tail), Some(a));
+    let rock = find(&mut world, "Rock");
+    assert_eq!(
+        world.parent(rock),
+        Some(eye_b),
+        "인스턴스에 붙인 엔티티 유지"
+    );
+
+    // 저장: 실행 중 값만 덮어쓰기, 새 부품은 따로 저장하지 않는다
+    let saved = save(&world);
+    let doc = parse(&saved);
+    assert_eq!(
+        ron::to_string(component(&doc, "slime_b", "Health")),
+        "(current: 5.0)"
+    );
+    assert!(doc.entity("slime_a/tail").is_none());
+
+    // 꼬리를 다시 빼면 지운다. 바뀐 것이 없으면 아무것도 안 한다
+    set_file(
+        &mut world,
+        "prefabs/slime.prefab.ron",
+        SLIME
+            .replace("\"Speed\": (1.5)", "\"Speed\": (3.0)")
+            .as_str(),
+    );
+    let out = refresh(&mut world);
+    assert_eq!(out.despawned.len(), 2, "{out:?}");
+    let again = refresh(&mut world);
+    assert!(
+        again.changed.is_empty() && again.spawned.is_empty() && again.despawned.is_empty(),
+        "{again:?}"
+    );
+}

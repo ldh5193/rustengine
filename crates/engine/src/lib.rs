@@ -49,6 +49,10 @@ pub use engine_widgets as widgets;
 #[cfg(feature = "window")]
 pub use engine_window as window;
 
+mod prefab_reload;
+
+pub use prefab_reload::{PrefabChanges, PrefabReload};
+
 use std::io::Write;
 
 use engine_app::{App, AppArgs, ClockMode, Plugin, Rng};
@@ -192,6 +196,7 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_input::InputPlugin)
             .add_plugins(engine_asset::AssetPlugin)
             .insert_resource(engine_scene::PrefabLoader(load_prefab_text))
+            .add_plugins(prefab_reload::PrefabReloadPlugin)
             .add_plugins(engine_graphics::GraphicsPlugin)
             .add_plugins(engine_graph::GraphPlugin);
         #[cfg(feature = "ai")]

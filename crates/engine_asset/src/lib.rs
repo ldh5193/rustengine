@@ -393,6 +393,17 @@ impl AssetServer {
         Ok((bytes, path))
     }
 
+    /// 에셋 파일을 감시 대상에 넣는다 (직접 읽지 않는 에셋 — 예: 다른 기능이 경로로 읽는 프리팹).
+    /// 바뀌면 [`AssetServer::take_changed`]로 나온다. 감시가 꺼져 있으면(헤드리스, 원격 제어 없음) 아무것도 하지 않는다.
+    pub fn watch(&mut self, id: AssetId) {
+        let Some(path) = self.entry_for(id).map(|e| self.root.join(&e.path)) else {
+            return;
+        };
+        if let Some(watcher) = &self.watcher {
+            watcher.watch(id, path);
+        }
+    }
+
     /// 바뀐 에셋 중 `importer`(예: `"script"`)인 것을 가져간다 (핫 리로드).
     pub fn take_changed(&mut self, importer: &str) -> Vec<AssetId> {
         let mut taken = Vec::new();

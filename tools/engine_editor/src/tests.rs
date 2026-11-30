@@ -524,4 +524,99 @@ mod prefabs {
             Some("(\"Slime A\")")
         );
     }
+
+    /// 실제 파일 모양 (여러 줄 블록 + 주석): 적용 뒤 바꾸지 않은 블록과 주석이 그대로 남는지 본다.
+    const SLIME_FILE: &str = r#"(
+    format: 1,
+    entities: {
+        "slime": (
+            components: {
+                "Health": (current: 30.0, max: 30.0),
+                "Name": ("Slime"),
+            },
+        ),
+        // 눈은 손으로 맞춘 줄
+        "slime/eye": (
+            parent: "slime",
+            components: {"Look": (tint: 0.7)},
+        ),
+    },
+)
+"#;
+
+    const TWO: &str = r#"(
+    format: 1,
+    entities: {
+        "a": (
+            prefab: (
+                source: (path: "prefabs/slime.prefab.ron"),
+            ),
+            components: {
+                "Health": (current: 10.0),
+            },
+        ),
+        "b": (
+            prefab: (
+                source: (path: "prefabs/slime.prefab.ron"),
+            ),
+            components: {},
+        ),
+    },
+)
+"#;
+
+    #[test]
+    fn apply_writes_override_into_prefab_file() {
+        let assets = std::env::temp_dir().join(format!("rustengine-apply-{}", std::process::id()));
+        let scene = match SceneDoc::parse(TWO) {
+            Ok(s) => s,
+            Err(e) => panic!("{e}"),
+        };
+        let mut doc = EditorDoc {
+            source: Some((TWO.to_owned(), scene.clone())),
+            scene,
+            ..EditorDoc::default()
+        };
+        doc.prefab_texts
+            .insert("prefabs/slime.prefab.ron".into(), SLIME_FILE.into());
+        doc.rebuild_view();
+        assert!(doc.is_overridden("a", "Health"));
+        let mut world = engine_ecs::World::new();
+        world.insert_resource(doc);
+        world.insert_resource(History::default());
+        world.insert_resource(crate::EditorState::default());
+        world.insert_resource(crate::actions::PendingActions::default());
+        world.insert_resource(crate::Project {
+            root: assets.clone(),
+            assets: assets.clone(),
+            game: None,
+            schema: None,
+            refresh_schema: crate::project::SchemaRefresh::Never,
+        });
+        apply_now(
+            &mut world,
+            Action::ApplyOverride {
+                key: "a".into(),
+                component: Some("Health".into()),
+            },
+        );
+        let written = engine_platform::fs::read_text(&assets.join("prefabs/slime.prefab.ron"))
+            .unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&assets);
+        let expected =
+            SLIME_FILE.replace("(current: 30.0, max: 30.0)", "(current: 10.0, max: 30.0)");
+        assert_eq!(
+            written, expected,
+            "바꾼 블록만 다시 쓰고 주석·손으로 맞춘 줄은 그대로"
+        );
+        let Some(doc) = world.resource::<EditorDoc>() else {
+            panic!("문서 없음");
+        };
+        assert!(!doc.is_overridden("a", "Health"), "덮어쓰기는 지워짐");
+        assert_eq!(
+            doc.component("b", "Health").map(ron::to_string).as_deref(),
+            Some("(current: 10.0, max: 30.0)"),
+            "다른 인스턴스도 따라온다"
+        );
+    }
 }

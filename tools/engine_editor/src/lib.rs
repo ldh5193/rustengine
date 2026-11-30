@@ -128,6 +128,7 @@ impl Plugin for EditorPlugin {
             .insert_resource(play::PlaySession::default())
             .add_startup_system(project::load_schema)
             .add_systems(Stage::Update, project::poll_schema)
+            .add_systems(Stage::Update, watch_prefab_files)
             .add_systems(Stage::Update, ui::editor_ui)
             .add_systems(Stage::Update, apply_actions)
             .add_systems(Stage::Update, viewport::drive_camera)
@@ -152,3 +153,29 @@ impl Plugin for EditorPlugin {
 
 #[cfg(test)]
 mod tests;
+
+/// 마지막으로 본 프리팹 변경 번호.
+#[derive(Debug, Default)]
+struct SeenPrefabChanges(u64);
+
+/// 프리팹 파일이 밖에서 바뀌면(다른 에디터·AI·`editor.prefab_apply`) 열린 문서가 쓰는 프리팹을 다시 읽는다.
+/// 감시는 엔진(`engine::PrefabChanges`)이 하고, 여기서는 번호가 바뀌었는지만 본다.
+fn watch_prefab_files(world: &mut engine_ecs::World) {
+    let Some(changes) = world.resource::<engine::PrefabChanges>().cloned() else {
+        return;
+    };
+    let seen = world.resource::<SeenPrefabChanges>().map_or(0, |s| s.0);
+    if changes.generation == seen {
+        return;
+    }
+    world.insert_resource(SeenPrefabChanges(changes.generation));
+    let used = world.resource::<doc::EditorDoc>().is_some_and(|d| {
+        changes
+            .paths
+            .iter()
+            .any(|p| d.prefab_texts.contains_key(p.as_str()))
+    });
+    if used {
+        actions::push(world, actions::Action::ReloadPrefabs);
+    }
+}

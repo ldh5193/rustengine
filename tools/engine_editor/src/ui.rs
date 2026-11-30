@@ -500,6 +500,14 @@ fn tree_row(
             });
             ui.close();
         }
+        if (instance.is_some() || part) && ui.button("덮어쓰기 모두 프리팹에 적용").clicked()
+        {
+            actions.push(Action::ApplyOverride {
+                key: key.to_owned(),
+                component: None,
+            });
+            ui.close();
+        }
         if (instance.is_some() || part) && ui.button("덮어쓰기 모두 되돌리기").clicked() {
             actions.push(Action::RevertOverride {
                 key: key.to_owned(),
@@ -558,7 +566,7 @@ fn inspector_panel(
                 ));
             }
         });
-        ui.weak("굵은 노란 이름 = 이 배치에서 덮어쓴 컴포넌트 (오른쪽 클릭 → 프리팹 값으로)");
+        ui.weak("굵은 노란 이름 = 이 배치에서 덮어쓴 컴포넌트 (오른쪽 클릭 → 프리팹 값으로 / 프리팹에 적용)");
         let removed = doc.removed_components(&key);
         if !removed.is_empty() {
             ui.horizontal_wrapped(|ui| {
@@ -613,6 +621,13 @@ fn inspector_panel(
             header.header_response.context_menu(|ui| {
                 if overridden && ui.button("프리팹 값으로").clicked() {
                     actions.push(Action::RevertOverride {
+                        key: key.clone(),
+                        component: Some(name.clone()),
+                    });
+                    ui.close();
+                }
+                if overridden && ui.button("프리팹에 적용").clicked() {
+                    actions.push(Action::ApplyOverride {
                         key: key.clone(),
                         component: Some(name.clone()),
                     });
