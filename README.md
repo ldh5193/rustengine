@@ -2,76 +2,68 @@
 
 **Rust로 만든, AI 에이전트 친화적인 2D/3D 게임 엔진.**
 
-사람이 에디터와 개발 도구로 하는 일을 AI 에이전트도 똑같이 할 수 있게 만든다.
-에이전트는 실행 중인 게임을 MCP로 멈추고, 엔티티를 찾아 값을 바꾸고, 한 프레임씩 진행하고, 스크린숏·소리·물리·프로파일을 숫자로 확인한다.
+![dodge 데모 게임 — 왼쪽 위 HUD도 씬 파일로 만든 게임 UI다](docs/images/dodge.png)
 
-## AI 에이전트 친화적이라는 것
+## 어떤 엔진인가
 
-| 무엇 | 어떻게 |
+게임 엔진은 보통 사람이 마우스로 쓰도록 만들어진다. 에디터의 버튼과 디테일 패널, 화면에 띄운 디버그 정보는 AI가 쓰기 어렵다.
+
+rustengine은 처음부터 **AI 에이전트가 사람과 똑같이 엔진을 다룰 수 있게** 설계했다. 에디터나 개발 도구에서 사람이 하는 일은 모두 엔진 명령으로도 할 수 있고, AI는 [MCP](https://modelcontextprotocol.io)로 그 명령을 부른다. Claude Code 같은 에이전트를 붙이면 실행 중인 게임을 멈추고 들여다보고 고치고 확인한다. 결과는 스크린숏 픽셀이나 녹음한 소리의 크기처럼 숫자로 확인한다.
+
+예를 들어 "보이지 않는 적이 자꾸 나를 때린다"고 말하면 에이전트는 이렇게 움직인다.
+
+1. 게임을 멈추고 적 엔티티를 모두 조회한다.
+2. 그중 하나의 `Sprite` 색 알파값이 0인 것을 찾는다.
+3. 그 값을 1로 바꾼 뒤 스크린숏을 찍는다.
+4. 그 자리에 슬라임이 보이는지 픽셀로 확인한다.
+
+이 과정은 실제로 엔진의 자동 테스트에 들어 있다.
+
+## 특징
+
+- **모든 조작이 명령이다.** 시간 멈춤·한 프레임 진행, 엔티티 조회·수정, 물리 광선, 소리 녹음, 에디터 편집, UI 버튼 클릭까지 모두 같은 명령 목록에 있다. 사람의 도구와 AI가 같은 길을 쓴다.
+- **같은 입력이면 같은 결과가 나온다.** 창 없이 돌리면 시간이 고정 간격으로 흐르고 난수도 고정된다. 여러 스레드로 돌려도 결과가 한 스레드와 비트 단위로 같다. 명령 기록을 다시 재생하면 버그가 그대로 재현된다.
+- **에셋은 사람이 읽을 수 있는 텍스트다.** 씬, 프리팹, 비헤이비어 트리, 게임 UI가 모두 텍스트 파일이다. 엔진을 띄우지 않고도 검사하고, 바뀐 내용을 의미 단위로 비교한다.
+- **눈 대신 숫자로 확인한다.** 구조화 로그, 크래시 리포트, 창 없는 스크린숏, 소리 크기 곡선, 렌더 패스 목록, 시스템별 시간을 모두 제공한다.
+
+## 들어 있는 것
+
+| 분야 | 내용 |
 |---|---|
-| **모든 조작 = 명령** | 엔진 기능은 명령 레지스트리(`time.step`, `entity.get`, `physics.raycast`, `editor.set` …)로 노출된다. 사람의 UI와 AI가 같은 경로를 쓴다 |
-| **MCP 내장** | `tools/engine_mcp`가 원격 제어(TCP JSON-RPC)를 MCP 도구로 1:1 연결한다. `.mcp.json`이 있어 Claude Code 같은 에이전트가 바로 붙는다 |
-| **결정성·재현** | 헤드리스는 고정 1/60초, 시드 고정, 병렬 = 순차 비트 동일. 명령 저널로 버그를 그대로 재생한다. 물리 스냅샷·복원으로 되감는다 |
-| **관찰 가능성** | 구조화 로그(JSONL, 프레임 번호), 크래시 리포트, 오프스크린 스크린숏(UI 포함), 오디오 캡처(RMS·곡선), 렌더 그래프, 시스템별 통계·병렬 배치, Chrome Trace 캡처 |
-| **텍스트 에셋** | 씬·비헤이비어 트리는 RON 텍스트(기본값 생략, 의미 단위 diff). 엔진 없이 `rengine asset check/diff`, `rengine graph check`로 검사한다 |
-| **스키마** | 리플렉션에서 컴포넌트 스키마·Luau 타입 정의(`.d.luau`)·그래프 카탈로그를 내보낸다 |
-| **저장소 안내** | [`AGENTS.md`](AGENTS.md)에 명령·결과 읽는 법·규칙을 모았다. `cargo xtask check`가 코딩 표준을 도구로 강제한다 |
+| 코어 | ECS, 리플렉션, 잡 시스템(자동 병렬), 렌더 스레드 |
+| 그래픽 | 2D 스프라이트, 3D PBR·HDR·그림자, glTF 2.0 |
+| 게임플레이 | 2D 물리, 3D 물리, 공간 음향, 입력 액션, 비헤이비어 트리, 멀티플레이(예측·보간) |
+| 게임 UI | 씬 파일로 만드는 HUD·버튼, 값 바인딩, 버튼 = 명령 |
+| 빠른 반복 | Luau 스크립트(저장하면 바로 반영), 라이브 코딩, 에셋 핫 리로드 |
+| 도구 | 독립 에디터(프리팹·Undo·Play), 게임 안 개발 도구(인스펙터·콘솔·통계·그래프 뷰), CLI `rengine`, MCP 서버 |
 
-## 기능
+![rengine-editor — 계층, 뷰포트(게임 UI 미리 보기 포함), 인스펙터](docs/images/editor.png)
 
-- **코어**: 아키타입 ECS(unsafe 없음), `derive(Component, Reflect)`, 시스템 매개변수, 잡 시스템(배치 병렬·`par_for_each_mut`), 파이프라인 렌더 스레드
-- **렌더**: wgpu, 2D 스프라이트, 3D 포워드 PBR·HDR·ACES·그림자, glTF 2.0, 렌더 그래프
-- **게임플레이**: 2D 물리(자체, 결정적), 3D 물리(rapier3d), 오디오(kira, 공간 음향), 액션 입력, 비헤이비어 트리, 멀티플레이(서버 권한·예측·보간)
-- **반복 속도**: Luau 스크립팅(핫 리로드), 라이브 코딩(스냅샷 재시작 + subsecond 핫패치), 에셋 UID·`.meta`·핫 리로드
-- **도구**: egui 개발 도구(인스펙터·콘솔·통계·그래프 뷰), 독립 에디터 `rengine-editor`(기즈모·Undo·에셋 브라우저·Play/Stop), CLI `rengine`
+## 해 보기
 
-## 배경
+[Rust](https://rustup.rs)를 설치한 뒤 저장소를 받는다. Windows에서 개발하고 확인한다.
 
-언리얼 엔진 컨텐츠 프로그래머가 엔진 아키텍처·그래픽스·Rust를 배우며 직접 설계하고 구현하는 엔진이다. 설계 문서와 코드 곳곳에 UE 대응 개념을 적어 두었다 ([설계 §3 언리얼 ↔ rustengine 대응표](docs/DESIGN.md)).
+```
+git clone https://github.com/ldh5193/rustengine
+cd rustengine
+cargo run -p dodge          # 데모 게임: WASD로 슬라임을 피해 동전 모으기 (F1 개발 도구)
+cargo run -p sandbox3d      # 3D 물리 + 소리: Space로 공 던지기
+cargo run -p engine_editor -- --game dodge --scene scenes/dodge.scene.ron   # 에디터
+```
 
-## 문서
+AI 에이전트를 붙이려면 저장소 폴더에서 Claude Code를 연 뒤 게임을 `--remote 0`으로 띄운다 (`.mcp.json`이 들어 있다). Gemini CLI, Cursor, VS Code Copilot용 설정도 함께 들어 있다.
 
-- [학습 커리큘럼](docs/CURRICULUM.md)
-- [아키텍처 설계](docs/DESIGN.md)
+## 상태
+
+개인 프로젝트이고 아직 실험 단계다. API와 파일 형식이 바뀔 수 있다.
+
+언리얼 엔진 컨텐츠 프로그래머가 엔진 구조와 Rust를 배우면서 설계하고 만들고 있다. 그래서 문서와 코드에 언리얼의 대응 개념을 함께 적어 두었다.
+
+## 더 알아보기
+
+- [설계 문서](docs/DESIGN.md): 구조, 결정과 그 이유, 마일스톤, 언리얼 ↔ rustengine 대응표
+- [AGENTS.md](AGENTS.md): 엔진을 다루는 사람과 AI 에이전트를 위한 작업 안내 (명령, 결과 읽는 법, 규칙)
 - [코딩 표준](docs/CODING_STANDARD.md)
-- [작업 안내 (사람·AI 공용)](AGENTS.md)
-- [조사 보고서](docs/research/)
-
-## 빠른 시작
-
-```
-cargo run -p hello                                  # 창 모드 예제
-cargo run -p hello -- --headless --frames 120       # 창 없이 120프레임
-cargo run -p dodge                                  # M3 데모 게임 (WASD, F1 개발 도구, F2 통계)
-cargo run -p swarm                                  # M6 첫 게임 (WASD 이동, 방향키 사격, R 재시작)
-cargo run -p guard                                  # M10 비헤이비어 트리 경비병 (WASD, F4 그래프 뷰)
-cargo run -p sandbox3d                              # M11 3D 물리 + 소리 (Space 공 던지기, F3 콜라이더, R 처음부터)
-cargo run -p crowd --release                        # M12 잡 시스템: 2만 에이전트 (T = 1 스레드 ↔ 코어 수), M13: -- --render-thread
-cargo run -p engine_editor -- --game dodge --scene scenes/dodge.scene.ron   # M14 에디터 (viewer3d도 같은 방식)
-cargo run -p scene_demo -- --headless --remote 0    # 원격 제어로 띄우기 → Claude Code가 MCP로 조작
-cargo xtask check                                   # 전체 검사 (커밋 전 필수)
-```
-
-## 진행 상황
-
-| 마일스톤 | 상태 |
-|---|---|
-| M0 기반 + 관찰성 | 완료 (2026-11-24) |
-| M1 ECS + 리플렉션 + RON 씬 | 완료 (2026-11-24) |
-| M2 명령 + 원격 제어 + MCP | 완료 (2026-11-24) |
-| M3 2D 렌더 + 사람용 도구 | 완료 (2026-11-24) |
-| M4 에셋 시스템 | 완료 (2026-11-24) |
-| M5 라이브 코딩 + Luau 스크립팅 | 완료 (2026-11-24, 웹 wasm 스파이크 통과) |
-| M6 첫 2D 게임 + 스크립트 승격 | 완료 (2026-11-24, 부족한 점: `docs/notes/M6-gaps.md`) |
-| M7 2D 물리 | 완료 (2026-11-24, 결과: `docs/plans/physics.md` §6) |
-| M8 멀티플레이 | 완료 (2026-11-26, 결과: `docs/plans/multiplayer.md` §6) |
-| M9 3D 렌더러 | 완료 (2026-11-26, 결과: `docs/plans/renderer3d.md` §6) |
-| M10 도메인 그래프 | 완료 (2026-11-27, 결과: `docs/plans/graphs.md` §6) |
-| M11 3D 물리 + 오디오 | 완료 (2026-11-27, 결과: `docs/plans/physics3d-audio.md` §6) |
-| M12 잡 시스템 | 완료 (2026-11-27, 결과: `docs/plans/jobs.md` §6) |
-| M13 파이프라인 렌더 스레드 | 완료 (2026-11-27, 결과: `docs/plans/render-thread.md` §6) |
-| M14 독립 에디터 | 완료 (2026-11-28, 결과: `docs/plans/editor.md` §6) |
-| M15 프리팹 | 완료 (2026-11-30, 결과: `docs/plans/prefabs.md` §6) |
 
 ## 라이선스
 
