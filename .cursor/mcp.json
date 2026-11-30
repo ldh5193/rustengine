@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rustengine": {
+      "command": "cargo",
+      "args": ["run", "--quiet", "-p", "engine_mcp", "--"]
+    }
+  }
+}

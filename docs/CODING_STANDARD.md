@@ -101,6 +101,10 @@ mem_forget = "deny"
 - 크레이트 루트 `//!`에 역할과 UE 대응 개념 한 줄.
 - 예제가 있는 문서 주석은 `cargo test`가 실행하는 doctest로.
 - 리플렉트된 필드의 문서 주석은 인스펙터 툴팁, `.d.luau`, MCP 설명으로 그대로 쓰인다 (UE의 `meta=(ToolTip)`와 같은 역할).
+- **언어**: 주석·문서·로그 메시지·명령 오류의 `hint`는 한국어, 식별자·커밋 메시지·명령 이름은 영어. 외부 표준 용어(ECS, PBR, ack 등)는 번역하지 않는다.
+- **무엇을 쓰나**: 코드를 다시 읽으면 알 수 있는 것(무엇)보다 코드에 없는 것(왜·제약·불변식·측정 수치·관련 설계 절 `§4.12`)을 쓴다. 바꾼 이력·작성자·"AI가 생성함" 같은 메타 주석은 쓰지 않는다 (git이 기록한다).
+- **흐름은 그림으로**: 단계가 셋 이상인 흐름·자료 구조 배치는 모듈 문서(`//!`)에 ```` ```text ```` 그림으로 (예: `tools/engine_editor/src/text.rs`).
+- 주석의 문체는 평서문 현재형 ("~한다"). 할 일은 `// TODO(이유):`로, 이유 없는 TODO는 남기지 않는다.
 
 ## 7. 테스트
 
@@ -156,6 +160,7 @@ mem_forget = "deny"
 
 ## 13. AI 에이전트
 
-- `AGENTS.md`에 이 문서의 요약과 `cargo xtask check` 사용법을 넣는다.
-- AI 에이전트도 같은 규칙·같은 검사. 작업 완료 전 `cargo xtask check` 통과가 필수.
+- 규칙의 원본은 `AGENTS.md` 하나다. `CLAUDE.md`·`GEMINI.md`·`.github/copilot-instructions.md`는 그것을 가리키기만 하고, MCP 설정(`.mcp.json`·`.cursor/mcp.json`·`.vscode/mcp.json`·`.gemini/settings.json`)은 모두 같은 `engine_mcp`를 띄운다 (`cargo xtask policy` 검사). 특정 모델·도구 전용 규칙을 만들지 않는다.
+- AI 에이전트도 같은 규칙·같은 검사. 작업 완료 전 `cargo xtask check` 통과가 필수, 훅 우회 금지.
 - lint 예외(`#[expect]`)를 AI가 추가할 때는 `reason`에 근거를 쓴다.
+- 엔진 조작·확인 규칙(명령으로 관찰, `time_pause`, 새 기능 = 명령 함께, 숫자로 확인)은 `AGENTS.md` "AI 에이전트 공통 규칙".

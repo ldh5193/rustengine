@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "rustengine": {
+      "type": "stdio",
+      "command": "cargo",
+      "args": ["run", "--quiet", "-p", "engine_mcp", "--"]
+    }
+  }
+}

@@ -6,6 +6,7 @@
 //! | `std::fs`, 스레드 직접 생성, 플랫폼 `cfg`는 `engine_platform`만 (proc-macro 크레이트 제외) | §10, 설계 §4.11 |
 //! | `wgpu` 의존성은 `engine_render`만 | 설계 §4.11 (RHI 경계) |
 //! | git이 추적하는 텍스트 파일은 모두 UTF-8 (BOM 없음) | 저장소 규칙 (한글 주석·문서가 깨지지 않게) |
+//! | 에이전트 도구별 안내 파일은 `AGENTS.md`만 가리키고, MCP 설정은 모두 `engine_mcp`를 띄운다 | AGENTS.md "AI 에이전트 공통 규칙" (규칙 원본은 하나) |
 //!
 //! 문자열 하나를 찾는 대신 속성(`#[..]`, 여러 줄이어도)·`cfg!(..)`·`use std::{..}` 묶음을 통째로 꺼내 토큰으로 본다:
 //! `cfg(not(windows))`, `cfg_attr(unix, ..)`, `use std::{fs, ..}`, 여러 줄 `#![expect(\n unsafe_code, ..)]`도 잡는다.
@@ -67,6 +68,7 @@ pub fn check(root: &Path) -> Result<()> {
         }
     }
     violations.extend(encoding_violations(root)?);
+    violations.extend(agent_config_violations(root));
 
     if violations.is_empty() {
         println!("    정책 위반 없음");
@@ -77,6 +79,51 @@ pub fn check(root: &Path) -> Result<()> {
         }
         bail!("정책 위반 {}건", violations.len())
     }
+}
+
+/// 에이전트 도구별 안내 파일: 규칙을 따로 적지 않고 `AGENTS.md`를 가리키기만 한다.
+const AGENT_POINTERS: &[&str] = &["CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"];
+
+/// 에이전트 도구별 MCP 설정: 모두 같은 브리지(`engine_mcp`)를 띄운다.
+const MCP_CONFIGS: &[&str] = &[
+    ".mcp.json",
+    ".cursor/mcp.json",
+    ".vscode/mcp.json",
+    ".gemini/settings.json",
+];
+
+/// 안내 파일 한 개의 문제 (없으면 `None`). 길게 쓰면 규칙이 두 곳으로 갈라진다.
+fn pointer_problem(text: &str) -> Option<&'static str> {
+    if !text.contains("AGENTS.md") {
+        return Some("AGENTS.md를 가리키지 않습니다");
+    }
+    if text.lines().count() > 15 {
+        return Some("규칙은 AGENTS.md에만 적습니다 (안내 파일은 15줄 이하로 가리키기만)");
+    }
+    None
+}
+
+/// 도구별 안내·MCP 설정이 빠졌거나 `AGENTS.md`·`engine_mcp`와 어긋난 것.
+fn agent_config_violations(root: &Path) -> Vec<String> {
+    let mut violations = Vec::new();
+    for name in AGENT_POINTERS {
+        match std::fs::read_to_string(root.join(name)) {
+            Ok(text) => {
+                if let Some(message) = pointer_problem(&text) {
+                    violations.push(format!("{name}: {message}"));
+                }
+            }
+            Err(_) => violations.push(format!("{name}: 없습니다 (AGENTS.md를 가리키는 안내 파일)")),
+        }
+    }
+    for name in MCP_CONFIGS {
+        match std::fs::read_to_string(root.join(name)) {
+            Ok(text) if text.contains("engine_mcp") => {}
+            Ok(_) => violations.push(format!("{name}: engine_mcp를 띄우지 않습니다")),
+            Err(_) => violations.push(format!("{name}: 없습니다 (engine_mcp MCP 설정)")),
+        }
+    }
+    violations
 }
 
 /// 바이너리로 보는 확장자 (`.gitattributes`의 binary와 같게).
@@ -518,6 +565,32 @@ mod tests {
             "[dependencies]\nengine_render = { path = \"../engine_render\" }\n# wgpu는 여기 없음"
         ));
         assert!(!manifest_uses_wgpu("[features]\nwgpu-trace = []"));
+    }
+
+    #[test]
+    fn agent_pointer_must_point_and_stay_short() {
+        assert!(
+            super::pointer_problem(
+                "@AGENTS.md
+"
+            )
+            .is_none()
+        );
+        assert!(
+            super::pointer_problem(
+                "규칙: 테스트를 돌린다
+"
+            )
+            .is_some()
+        );
+        let long = format!(
+            "AGENTS.md
+{}",
+            "규칙
+"
+            .repeat(20)
+        );
+        assert!(super::pointer_problem(&long).is_some());
     }
 
     #[test]

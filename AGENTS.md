@@ -12,6 +12,28 @@ Rust로 만드는 AI 에이전트 친화적 2D/3D 게임 엔진 — 사람이 UI
 6. 공개 항목에는 문서 주석. 새 기능에는 테스트.
 7. 브랜치는 `main` 기준 `feat/…`·`fix/…`·`docs/…`, 커밋 메시지는 Conventional Commits.
 8. 모든 텍스트 파일(코드·문서·씬·설정)은 **BOM 없는 UTF-8**, 줄 끝 LF (`.editorconfig`, `cargo xtask policy`가 검사). PowerShell 5.1의 `-Encoding utf8`은 BOM을 붙이므로 쓰지 않는다.
+9. **주석·문서는 한국어, 식별자·커밋 메시지는 영어.** 주석에는 코드가 *무엇*을 하는지보다 *왜* 그렇게 하는지(제약·불변식·측정 근거)를 쓴다. UE에 대응 개념이 있으면 적는다 (`// UE의 ensure와 같다`). 자세한 것은 `docs/CODING_STANDARD.md` §6.
+10. 커밋 메시지 첫 줄은 Conventional Commits (`feat(ecs): ...`, `fix: ...`) — `.githooks/commit-msg`가 거부한다. 훅을 건너뛰지 않는다 (`--no-verify` 금지).
+
+## AI 에이전트 공통 규칙 (모델·도구 무관)
+
+이 파일이 **규칙의 유일한 원본**이다. 도구별 파일은 여기를 가리키기만 한다 — 규칙을 바꿀 때는 이 파일만 고친다 (`cargo xtask policy`가 도구별 파일이 이 파일을 가리키는지, MCP 설정이 모두 `engine_mcp`를 띄우는지 검사).
+
+| 도구 | 읽는 안내 파일 | MCP 설정 |
+|---|---|---|
+| Codex, Cursor, Copilot 코딩 에이전트 등 `AGENTS.md` 지원 도구 | `AGENTS.md` | Cursor `.cursor/mcp.json` |
+| Claude Code | `CLAUDE.md` → `@AGENTS.md` | `.mcp.json` |
+| Gemini CLI | `GEMINI.md` → `@AGENTS.md` (`.gemini/settings.json`이 `AGENTS.md`도 읽게 함) | `.gemini/settings.json` |
+| GitHub Copilot (VS Code) | `.github/copilot-instructions.md` → `AGENTS.md` | `.vscode/mcp.json` |
+
+규칙은 말이 아니라 검사로 지킨다: `cargo xtask check`(pre-commit 훅·CI), `.githooks/commit-msg`. 어떤 모델이든 같은 검사를 통과해야 한다.
+
+1. **엔진은 명령으로 조작하고 명령으로 확인한다.** 실행 중인 게임은 MCP(또는 원격 제어 TCP)의 엔진 명령으로 보고 바꾼다 — 로그 출력을 넣으려고 코드를 고치기 전에 `world_query`·`entity_get`·`render_screenshot`·`stats_*`로 먼저 관찰한다. 사용자의 실제 마우스·키보드는 쓰지 않는다 (입력은 `input_key` 등 합성 입력).
+2. **값을 바꾸기 전에 `time_pause`**, 진행은 `time_step`. 결과의 `frame`으로 언제 일어난 일인지 적는다 (재현 가능하게).
+3. **새 기능은 명령과 함께.** 사람이 UI(개발 도구·에디터)로만 할 수 있는 기능을 만들지 않는다 — 같은 일을 하는 엔진 명령(`분류.동사`, 문서 주석 = MCP 설명)을 같이 등록하고, 가능하면 `cargo xtask smoke`에 AI 시나리오를 넣는다.
+4. **확인은 숫자로.** "될 것 같다" 대신 테스트·스모크·스크린숏 픽셀·`audio_capture`·통계 값으로 확인하고, 확인하지 못한 것은 확인하지 못했다고 보고한다. 검사 실패를 숨기거나 테스트를 지워서 통과시키지 않는다.
+5. **씬·그래프는 텍스트로 고친 뒤 검사한다.** `rengine asset check`·`graph check`로 확인, 바뀐 내용은 `asset diff`·`graph diff`(의미 단위)로 보고한다. 에셋을 옮길 때는 `rengine asset mv` (`.meta`·참조 함께).
+6. lint 예외·의존성 추가·예산 초과는 이유를 남긴다 (`reason = ".."`, 커밋 메시지).
 
 ## 명령
 

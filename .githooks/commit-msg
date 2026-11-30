@@ -1,0 +1,13 @@
+#!/bin/sh
+# 코딩 표준 §12: 커밋 메시지 첫 줄은 Conventional Commits (사람·AI 모두, 도구와 무관하게).
+# 설치: git config core.hooksPath .githooks
+first=$(head -n 1 "$1")
+case "$first" in
+    Merge\ *|Revert\ *|fixup!\ *|squash!\ *) exit 0 ;;
+esac
+if ! printf '%s\n' "$first" | grep -Eq '^(feat|fix|docs|chore|perf|refactor|test|build|ci|style|spike)(\([a-z0-9_,./-]+\))?!?: .+'; then
+    echo "commit-msg: 첫 줄이 Conventional Commits 형식이 아닙니다: $first"
+    echo "  예: feat(ecs): add archetype storage / fix(render): ... / docs: ..."
+    echo "  종류: feat fix docs chore perf refactor test build ci style spike"
+    exit 1
+fi
