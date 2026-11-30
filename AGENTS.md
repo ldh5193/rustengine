@@ -1,6 +1,6 @@
 # AGENTS.md — rustengine 작업 안내 (사람·AI 에이전트 공용)
 
-Rust로 만드는 2D/3D 게임 엔진. 설계는 `docs/DESIGN.md`, 규칙은 `docs/CODING_STANDARD.md`.
+Rust로 만드는 AI 에이전트 친화적 2D/3D 게임 엔진 — 사람이 UI로 하는 일을 에이전트도 명령·MCP로 똑같이 한다. 설계는 `docs/DESIGN.md`, 규칙은 `docs/CODING_STANDARD.md`.
 
 ## 반드시 지킬 것
 
@@ -144,7 +144,7 @@ examples/crowd      M12 잡 시스템 (2만 에이전트 흐름장, 열 격자, 
 examples/swarm      M6 첫 게임 (Rust + Luau, wait() 웨이브, chaser.luau → Rust 승격, 일부러 남긴 버그: 이중 처치)
 assets/             텍스트 에셋 (씬, 이미지). 스키마는 게임마다 다르므로 씬은 그 게임의 스키마로 검사한다
 xtask               cargo xtask (검사 도구)
-docs/               설계, 코딩 표준, 커리큘럼
+docs/               설계, 코딩 표준, 커리큘럼, 계획·결과(plans), 조사(research)
 learning/           학습용 코드 (코딩 표준 적용 제외)
 ```
 
