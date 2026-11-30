@@ -5,3 +5,5 @@ saved/
 .engine/
 # 에셋 임포트 캐시 (언제든 다시 만들어짐)
 .cache/
+# Claude Code 로컬 설정·에이전트 작업 폴더 (개인 환경)
+.claude/
