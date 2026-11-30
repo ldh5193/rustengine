@@ -31,7 +31,26 @@ pub fn register(app: &mut App) {
         .register_command::<EditorSave>()
         .register_command::<EditorPlay>()
         .register_command::<EditorStop>()
-        .register_command::<EditorView>();
+        .register_command::<EditorView>()
+        .register_command::<EditorPrefabCreate>()
+        .register_command::<EditorPrefabUnpack>()
+        .register_command::<EditorRevert>();
+}
+
+/// 엔티티의 프리팹 정보 (프리팹에서 오지 않았으면 `null`).
+fn prefab_json(doc: &EditorDoc, key: &str) -> Json {
+    let Some(link) = doc.link(key) else {
+        return Json::Null;
+    };
+    let source = doc
+        .raw_entity(&link.instance)
+        .and_then(|e| e.prefab.as_ref())
+        .map(|p| p.source.path.clone());
+    json!({
+        "instance": link.instance,
+        "local": link.local,
+        "source": source,
+    })
 }
 
 fn missing(what: &str) -> CommandError {
@@ -53,16 +72,21 @@ fn state_json(world: &World) -> Json {
         )
     });
     let entities: Vec<Json> = doc.map_or_default(|d| {
-        d.scene
+        d.shown()
             .entities
             .iter()
             .map(|e| {
-                json!({
+                let mut row = json!({
                     "key": e.key,
                     "name": display_name(e),
                     "parent": e.parent,
                     "components": e.components.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>(),
-                })
+                });
+                let prefab = prefab_json(d, &e.key);
+                if !prefab.is_null() {
+                    row["prefab"] = prefab;
+                }
+                row
             })
             .collect()
     });
@@ -77,6 +101,7 @@ fn state_json(world: &World) -> Json {
         "schema": world.resource::<EditorSchema>().map(|s| s.source.clone()),
         "mode": world.resource::<EditorCamera>().map(|c| if c.mode == ViewMode::ThreeD { "3d" } else { "2d" }),
         "play": play.map(|p| format!("{:?}", p.state)),
+        "prefab_error": doc.and_then(|d| d.view_error.clone()),
         "log": state.map(|s| s.log.iter().rev().take(10).rev().cloned().collect::<Vec<_>>()),
     })
 }
@@ -100,7 +125,7 @@ fn run_action(ctx: &mut CommandContext<'_>, action: Action) -> Result<Json, Comm
     Ok(out)
 }
 
-/// 에디터 상태: 연 파일, 바뀜 여부, 선택, 엔티티 목록(키·이름·부모·컴포넌트), Undo/Redo 목록, Play 상태, 최근 로그.
+/// 에디터 상태: 연 파일, 바뀜 여부, 선택, 엔티티 목록(키·이름·부모·컴포넌트·프리팹 링크 — 프리팹은 펼친 모양), Undo/Redo 목록, Play 상태, 최근 로그.
 #[derive(Reflect, Default)]
 pub struct EditorStateCommand {
     /// 이 엔티티의 컴포넌트 값(채운 값, RON)도 돌려준다
@@ -135,6 +160,18 @@ impl Command for EditorStateCommand {
                 .map(|(n, v)| (n.clone(), json!(ron::to_string(&schema.filled(n, v)))))
                 .collect();
             out["components"] = Json::Object(components);
+            let mut prefab = prefab_json(doc, &key);
+            if !prefab.is_null() {
+                let overridden: Vec<&str> = entity
+                    .components
+                    .iter()
+                    .map(|(n, _)| n.as_str())
+                    .filter(|n| doc.is_overridden(&key, n))
+                    .collect();
+                prefab["overridden"] = json!(overridden);
+                prefab["removed"] = json!(doc.removed_components(&key));
+                out["prefab"] = prefab;
+            }
         }
         Ok(out)
     }
@@ -393,7 +430,7 @@ impl Command for EditorReparent {
     }
 }
 
-/// 에셋을 장면에 놓는다 (에셋 브라우저에서 끌어 놓기와 같음): 이미지 → Sprite, glTF → `GltfScene`.
+/// 에셋을 장면에 놓는다 (에셋 브라우저에서 끌어 놓기와 같음): 이미지 → Sprite, glTF → `GltfScene`, `.prefab.ron` → 프리팹 인스턴스(위치만 덮어씀).
 #[derive(Reflect, Default)]
 pub struct EditorPlace {
     /// 에셋 폴더 기준 경로 (예: images/ship.png)
@@ -575,5 +612,69 @@ impl Command for EditorView {
             "yaw": camera.yaw.to_degrees(),
             "pitch": camera.pitch.to_degrees(),
         }))
+    }
+}
+
+/// 엔티티(자손 포함)를 프리팹 파일로 만들고 그 자리를 인스턴스로 바꾼다. 결과 `messages`에 만든 경로.
+#[derive(Reflect, Default)]
+pub struct EditorPrefabCreate {
+    /// 엔티티 키
+    key: String,
+    /// 저장 경로 (에셋 폴더 기준, 예: prefabs/enemy.prefab.ron). 없으면 prefabs/<이름>.prefab.ron
+    path: Option<String>,
+}
+
+impl Command for EditorPrefabCreate {
+    const NAME: &'static str = "editor.prefab_create";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(
+            ctx,
+            Action::MakePrefab {
+                key: self.key,
+                path: self.path,
+            },
+        )
+    }
+}
+
+/// 프리팹 인스턴스를 보통 엔티티로 푼다 (덮어쓴 값 반영, 안쪽 프리팹까지). Undo 한 칸.
+#[derive(Reflect, Default)]
+pub struct EditorPrefabUnpack {
+    /// 인스턴스 키
+    key: String,
+}
+
+impl Command for EditorPrefabUnpack {
+    const NAME: &'static str = "editor.prefab_unpack";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(ctx, Action::UnpackPrefab { key: self.key })
+    }
+}
+
+/// 프리팹에서 온 엔티티의 덮어쓰기를 지워 프리팹 값으로 되돌린다 (인스펙터의 "프리팹 값으로"와 같음).
+#[derive(Reflect, Default)]
+pub struct EditorRevert {
+    /// 엔티티 키 (펼친 키, 예: `slime_a` 또는 `slime_a/eye`)
+    key: String,
+    /// 컴포넌트 (없으면 이 엔티티의 덮어쓰기 전부)
+    component: Option<String>,
+}
+
+impl Command for EditorRevert {
+    const NAME: &'static str = "editor.revert";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        run_action(
+            ctx,
+            Action::RevertOverride {
+                key: self.key,
+                component: self.component,
+            },
+        )
     }
 }

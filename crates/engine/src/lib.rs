@@ -184,6 +184,7 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_transform::TransformPlugin)
             .add_plugins(engine_input::InputPlugin)
             .add_plugins(engine_asset::AssetPlugin)
+            .insert_resource(engine_scene::PrefabLoader(load_prefab_text))
             .add_plugins(engine_graphics::GraphicsPlugin)
             .add_plugins(engine_graph::GraphPlugin);
         #[cfg(feature = "ai")]
@@ -219,6 +220,23 @@ impl Plugin for DefaultPlugins {
             self.add_presentation(app);
         }
     }
+}
+
+/// 프리팹 파일 텍스트: UID로 먼저, 없으면 경로로 에셋 폴더에서 찾는다 (`AssetRef`와 같은 규칙).
+fn load_prefab_text(
+    world: &engine_ecs::World,
+    source: &engine_scene::PrefabRef,
+) -> Result<String, String> {
+    let server = world
+        .resource::<engine_asset::AssetServer>()
+        .ok_or_else(|| "AssetServer가 없습니다".to_owned())?;
+    let index = server.index();
+    let path = source
+        .uid
+        .as_deref()
+        .and_then(|uid| index.by_uid(uid))
+        .map_or(source.path.as_str(), |entry| entry.path.as_str());
+    engine_platform::fs::read_text(&server.path(path)).map_err(|e| format!("{path}: {e}"))
 }
 
 impl DefaultPlugins {

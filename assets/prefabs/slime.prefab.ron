@@ -1,0 +1,14 @@
+// 슬라임 프리팹: 플레이어를 쫓는다. 배치(인스턴스)마다 이름·속도·위치만 덮어쓴다.
+(
+    format: 1,
+    entities: {
+        "slime": (
+            components: {
+                "Chaser": (speed: 16.0),
+                "Name": ("Slime"),
+                "Sprite": (image: (uid: "img_757097bd", path: "images/slime.png"), size: (x: 16.0, y: 16.0)),
+                "Transform": (translation: (z: 1.0)),
+            },
+        ),
+    },
+)

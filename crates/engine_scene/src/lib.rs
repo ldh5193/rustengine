@@ -14,6 +14,7 @@
 mod defaults;
 pub mod diff;
 mod doc;
+pub mod prefab;
 mod registry;
 mod rollback;
 pub mod schema;
@@ -27,10 +28,13 @@ use engine_reflect::Reflect;
 
 pub use defaults::{fill_defaults, strip_defaults};
 pub use doc::{FORMAT, SceneDoc, SceneEntityDoc, SceneError};
+pub use prefab::{PrefabInstance, PrefabLoader, PrefabPart, PrefabRef};
 pub use registry::{ComponentRegistration, TypeRegistry};
 pub use rollback::{RestoreReport, WorldState, capture_state, restore_state};
 pub use schema::Schema;
-pub use world_io::{LoadReport, SceneKey, Transient, clear_scene_entities, snapshot, spawn_scene};
+pub use world_io::{
+    LoadReport, SceneKey, Transient, clear_scene_entities, snapshot, spawn_expanded, spawn_scene,
+};
 
 /// 씬 기능: [`TypeRegistry`] 리소스를 넣고, `--export-schema <경로>`가 있으면 시작 시 스키마를 쓴다.
 #[derive(Debug, Clone, Copy, Default)]
@@ -119,16 +123,17 @@ pub fn save_scene(world: &World) -> Result<String, SceneError> {
     Ok(snapshot(world, registry).to_ron())
 }
 
-/// 씬 텍스트를 읽어 월드에 엔티티를 만든다.
+/// 씬 텍스트를 읽어 월드에 엔티티를 만든다. 프리팹 인스턴스는 [`PrefabLoader`]로 펼친다.
 ///
 /// # Errors
-/// 문법·구조·타입 오류. 실패하면 월드는 호출 전 상태 그대로다.
+/// 문법·구조·타입 오류, 프리팹을 찾을 수 없음. 실패하면 월드는 호출 전 상태 그대로다.
 pub fn load_scene(world: &mut World, text: &str) -> Result<LoadReport, SceneError> {
     let doc = SceneDoc::parse(text)?;
+    let expanded = prefab::expand_in_world(world, &doc)?;
     let registry = world
         .remove_resource::<TypeRegistry>()
         .ok_or_else(missing_registry)?;
-    let result = spawn_scene(world, &registry, &doc);
+    let result = spawn_expanded(world, &registry, &expanded);
     world.insert_resource(registry);
     result
 }
@@ -158,5 +163,7 @@ pub fn default_schema_path() -> PathBuf {
     PathBuf::from(".engine/schema.json")
 }
 
+#[cfg(test)]
+mod prefab_tests;
 #[cfg(test)]
 mod tests;

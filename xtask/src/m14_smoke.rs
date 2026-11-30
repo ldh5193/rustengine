@@ -93,7 +93,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = std::fs::remove_file(&info);
     let editor = Command::new(exe(root, "rengine-editor"))
         .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--game", "dodge"])
+        .args(["--game", "dodge", "--schema-refresh"])
         .args(["--remote", "0", "--remote-info", path_str(&info)?])
         .args(["--log-dir", path_str(&out.join("logs"))?])
         .args(["--journal-dir", path_str(&out.join("journal"))?])

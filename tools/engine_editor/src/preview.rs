@@ -51,6 +51,7 @@ pub fn filter(doc: &SceneDoc, registry: &TypeRegistry) -> SceneDoc {
                     .filter(|(n, _)| registry.get(n).is_some() && !SKIPPED.contains(&n.as_str()))
                     .cloned()
                     .collect(),
+                prefab: e.prefab.clone(),
             })
             .collect(),
     }
@@ -79,7 +80,7 @@ pub fn rebuild(world: &mut World) {
         world.despawn_recursive(entity); // glTF가 펼친 Transient 자식까지
     }
     let (doc, revision) = match world.resource::<EditorDoc>() {
-        Some(d) => (d.scene.clone(), d.revision),
+        Some(d) => (d.shown().clone(), d.revision),
         None => (SceneDoc::default(), 0),
     };
     preview.revision = Some(revision);

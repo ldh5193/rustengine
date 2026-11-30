@@ -12,6 +12,7 @@ type GetFn = fn(&World, Entity) -> Option<Value>;
 type HasFn = fn(&World, Entity) -> bool;
 type InsertFn = fn(&mut World, Entity, &Value) -> Result<(), ReflectError>;
 type RemoveFn = fn(&mut World, Entity) -> bool;
+type CanonFn = fn(&Value) -> Result<Value, ReflectError>;
 
 /// 등록된 컴포넌트 하나.
 pub struct ComponentRegistration {
@@ -22,6 +23,7 @@ pub struct ComponentRegistration {
     has: HasFn,
     insert: InsertFn,
     remove: RemoveFn,
+    canon: CanonFn,
 }
 
 impl ComponentRegistration {
@@ -72,6 +74,15 @@ impl ComponentRegistration {
         value: &Value,
     ) -> Result<(), ReflectError> {
         (self.insert)(world, entity, value)
+    }
+
+    /// 값을 타입에 한 번 통과시킨 모양 (`T::from_value → to_value`). 파일 값(`F64`, `Some` 생략형)과
+    /// 실행 중 값(`F32`, `Some(..)`)을 같은 모양으로 맞춰 비교할 때 쓴다 (프리팹 덮어쓰기 계산).
+    ///
+    /// # Errors
+    /// 값이 타입과 맞지 않으면 [`ReflectError`] (모든 필드가 채워진 값이어야 함).
+    pub fn canonical(&self, value: &Value) -> Result<Value, ReflectError> {
+        (self.canon)(value)
     }
 
     /// 엔티티에서 이 컴포넌트를 뗀다. 없었으면 `false`.
@@ -129,6 +140,7 @@ impl TypeRegistry {
                     Ok(())
                 },
                 remove: |world, entity| world.remove::<T>(entity).is_some(),
+                canon: |value| T::from_value(value).map(|t| t.to_value()),
             },
         );
         self

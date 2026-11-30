@@ -111,8 +111,37 @@ pub fn find_refs(doc: &SceneDoc) -> Vec<FoundRef> {
         for (component, value) in &entity.components {
             walk(value, component, &entity.key, &mut out);
         }
+        if let Some(prefab) = &entity.prefab {
+            out.push(FoundRef {
+                entity: entity.key.clone(),
+                at: "prefab.source".to_owned(),
+                uid: prefab.source.uid.clone(),
+                path: prefab.source.path.clone(),
+            });
+            for (local, o) in &prefab.overrides {
+                for (component, value) in &o.components {
+                    let at = format!("prefab.overrides.{local}.{component}");
+                    walk(value, &at, &entity.key, &mut out);
+                }
+            }
+        }
     }
     out
+}
+
+/// 엔진 없이 프리팹을 읽는 로더: UID로 먼저(색인), 없으면 경로로 에셋 폴더에서.
+pub fn prefab_loader<'a>(
+    root: &'a Path,
+    index: Option<&'a AssetIndex>,
+) -> impl FnMut(&engine_scene::PrefabRef) -> Result<String, String> + 'a {
+    move |source| {
+        let path = source
+            .uid
+            .as_deref()
+            .and_then(|uid| index.and_then(|i| i.by_uid(uid)))
+            .map_or(source.path.as_str(), |entry| entry.path.as_str());
+        std::fs::read_to_string(root.join(path)).map_err(|e| format!("{path}: {e}"))
+    }
 }
 
 /// `바깥#이름`을 (바깥, `#이름`)으로 나눈다. `#`이 없으면 (전체, "").

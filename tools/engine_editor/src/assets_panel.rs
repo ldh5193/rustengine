@@ -49,6 +49,7 @@ fn icon(importer: &str) -> &'static str {
         "audio" => "[소리]",
         "graph" => "[그래프]",
         "scene" => "[씬]",
+        "prefab" => "[프리팹]",
         _ => "[파일]",
     }
 }
@@ -208,7 +209,10 @@ pub fn show(
                                 "{}\n{} {}",
                                 item.path, item.importer, item.uid
                             ));
-                        if response.double_clicked() && item.importer == "scene" {
+                        // 씬·프리팹 더블클릭 = 열기 (프리팹도 씬과 같은 형식이라 그대로 편집한다)
+                        if response.double_clicked()
+                            && (item.importer == "scene" || item.importer == "prefab")
+                        {
                             actions.push(Action::Open(item.path.clone().into()));
                         }
                     }

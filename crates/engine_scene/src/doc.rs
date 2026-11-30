@@ -25,6 +25,8 @@ use engine_ecs::HierarchyError;
 use engine_reflect::ron::{self, ParseError};
 use engine_reflect::{ReflectError, Value};
 
+use crate::prefab::{self, PrefabUse};
+
 /// 지원하는 씬 형식 버전.
 pub const FORMAT: i128 = 1;
 
@@ -42,8 +44,23 @@ pub struct SceneEntityDoc {
     pub key: String,
     /// 부모 엔티티의 키.
     pub parent: Option<String>,
-    /// (컴포넌트 이름, 값). 이름순.
+    /// (컴포넌트 이름, 값). 이름순. 프리팹 인스턴스면 루트에 덮어쓸 부분 값.
     pub components: Vec<(String, Value)>,
+    /// 프리팹 인스턴스면 원본·뺀 컴포넌트·자식 덮어쓰기 (`docs/plans/prefabs.md`).
+    pub prefab: Option<PrefabUse>,
+}
+
+impl SceneEntityDoc {
+    /// 부모·프리팹 없는 엔티티.
+    #[must_use]
+    pub fn new(key: impl Into<String>, components: Vec<(String, Value)>) -> Self {
+        Self {
+            key: key.into(),
+            parent: None,
+            components,
+            prefab: None,
+        }
+    }
 }
 
 /// 씬 읽기·적용 실패.
@@ -155,6 +172,7 @@ impl SceneDoc {
                 ));
             };
             let mut parent = None;
+            let mut prefab = None;
             let mut components = Vec::new();
             for (name, value) in items {
                 match name.as_str() {
@@ -168,6 +186,9 @@ impl SceneDoc {
                                 .to_owned(),
                         );
                     }
+                    "prefab" => {
+                        prefab = Some(PrefabUse::from_value(value, &format!("{path}.prefab"))?);
+                    }
                     "components" => {
                         for (component, value) in entries(value, &format!("{path}.components"))? {
                             let name = key_str(component, &format!("{path}.components"))?;
@@ -177,7 +198,7 @@ impl SceneDoc {
                     other => {
                         return Err(shape(
                             format!("{path}.{other}"),
-                            "알 수 없는 항목 (허용: parent, components)",
+                            "알 수 없는 항목 (허용: parent, prefab, components)",
                         ));
                     }
                 }
@@ -187,6 +208,7 @@ impl SceneDoc {
                 key,
                 parent,
                 components,
+                prefab,
             });
         }
         Ok(Self { entities })
@@ -202,6 +224,9 @@ impl SceneDoc {
                 let mut body = Vec::new();
                 if let Some(parent) = &e.parent {
                     body.push(("parent".to_owned(), Value::String(parent.clone())));
+                }
+                if let Some(prefab) = &e.prefab {
+                    body.push(("prefab".to_owned(), prefab.to_value()));
                 }
                 body.push((
                     "components".to_owned(),
@@ -235,6 +260,10 @@ impl SceneDoc {
             if let Some(parent) = &entity.parent {
                 let _ = writeln!(out, "            parent: {},", quoted(parent));
             }
+            if let Some(prefab) = &entity.prefab {
+                out.push_str("            ");
+                prefab::write_ron(&mut out, prefab, 12);
+            }
             if entity.components.is_empty() {
                 out.push_str("            components: {},\n");
             } else {
@@ -254,6 +283,12 @@ impl SceneDoc {
         }
         out.push_str("    },\n)\n");
         out
+    }
+
+    /// 프리팹 인스턴스가 있는지 (있으면 [`crate::prefab::expand`]로 펼친 뒤 월드에 만든다).
+    #[must_use]
+    pub fn has_prefabs(&self) -> bool {
+        self.entities.iter().any(|e| e.prefab.is_some())
     }
 
     /// 키로 엔티티를 찾는다.

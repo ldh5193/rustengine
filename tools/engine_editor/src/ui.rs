@@ -181,6 +181,10 @@ fn shortcuts(ctx: &egui::Context, state: &EditorState, actions: &mut Vec<Action>
 }
 
 #[expect(clippy::too_many_arguments, reason = "툴바가 보여 주는 상태들")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "파일 메뉴(최근 파일 포함)·편집·기즈모·보기·Play 버튼 줄"
+)]
 fn toolbar(
     ui: &mut egui::Ui,
     doc: &EditorDoc,
@@ -199,6 +203,16 @@ fn toolbar(
                     ui.close();
                 }
                 ui.menu_button("열기", |ui| {
+                    if !state.recent.is_empty() {
+                        ui.weak("최근");
+                        for path in &state.recent {
+                            if ui.button(path).clicked() {
+                                actions.push(Action::Open(path.into()));
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                    }
                     for scene in &state.scenes {
                         if ui.button(scene).clicked() {
                             actions.push(Action::Open(scene.into()));
@@ -315,7 +329,7 @@ fn hierarchy(
     ui.separator();
     egui::ScrollArea::vertical().show(ui, |ui| {
         let roots: Vec<String> = doc
-            .scene
+            .shown()
             .entities
             .iter()
             .filter(|e| e.parent.as_ref().is_none_or(|p| doc.entity(p).is_none()))
@@ -353,6 +367,10 @@ fn hierarchy(
     });
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "행 하나의 표시·끌어 놓기·오른쪽 클릭 메뉴"
+)]
 fn tree_row(
     ui: &mut egui::Ui,
     doc: &EditorDoc,
@@ -369,20 +387,41 @@ fn tree_row(
     };
     let name = display_name(entity);
     let selected = state.selected.as_deref() == Some(key);
+    // 프리팹: 인스턴스 루트는 파란 이름 + 원본 파일, 프리팹 안 엔티티는 흐리게(옮기거나 지울 수 없음)
+    let instance = doc.raw_entity(key).and_then(|e| e.prefab.as_ref());
+    let part = doc.is_part(key);
+    let text = if instance.is_some() {
+        egui::RichText::new(&name).color(egui::Color32::from_rgb(110, 170, 255))
+    } else if part {
+        egui::RichText::new(&name)
+            .italics()
+            .color(egui::Color32::from_rgb(140, 160, 190))
+    } else {
+        egui::RichText::new(&name)
+    };
     let row = ui.horizontal(|ui| {
         #[expect(clippy::cast_precision_loss, reason = "들여쓰기")]
         ui.add_space(depth as f32 * 14.0);
-        let inner = ui.dnd_drag_source(
-            ui.scope_id().with(("entity", key)),
-            EntityDrag(key.to_owned()),
-            |ui| ui.selectable_label(selected, &name),
-        );
+        let label = if part {
+            ui.selectable_label(selected, text)
+        } else {
+            ui.dnd_drag_source(
+                ui.scope_id().with(("entity", key)),
+                EntityDrag(key.to_owned()),
+                |ui| ui.selectable_label(selected, text),
+            )
+            .inner
+        };
         if name != key {
             ui.weak(key);
         }
-        inner
+        if let Some(prefab) = instance {
+            let file = prefab.source.path.rsplit('/').next().unwrap_or_default();
+            ui.weak(format!("[프리팹 {file}]"));
+        }
+        label
     });
-    let label = row.inner.inner;
+    let label = row.inner;
     if label.clicked() {
         actions.push(Action::Select(Some(key.to_owned())));
     }
@@ -425,12 +464,42 @@ fn tree_row(
             actions.push(Action::DeleteSelected);
             ui.close();
         }
+        ui.separator();
+        if let Some(prefab) = instance {
+            if ui.button("프리팹 열기").clicked() {
+                actions.push(Action::Open(prefab.source.path.clone().into()));
+                ui.close();
+            }
+            if ui.button("프리팹 풀기 (보통 엔티티로)").clicked() {
+                actions.push(Action::UnpackPrefab {
+                    key: key.to_owned(),
+                });
+                ui.close();
+            }
+        } else if !part && ui.button("프리팹으로 만들기").clicked() {
+            actions.push(Action::MakePrefab {
+                key: key.to_owned(),
+                path: None,
+            });
+            ui.close();
+        }
+        if (instance.is_some() || part) && ui.button("덮어쓰기 모두 되돌리기").clicked() {
+            actions.push(Action::RevertOverride {
+                key: key.to_owned(),
+                component: None,
+            });
+            ui.close();
+        }
     });
     for child in doc.children(key) {
         tree_row(ui, doc, state, &child, depth + 1, actions);
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "프리팹 정보·컴포넌트별 편집·추가 메뉴를 한 패널에"
+)]
 fn inspector_panel(
     ui: &mut egui::Ui,
     doc: &EditorDoc,
@@ -455,10 +524,51 @@ fn inspector_panel(
             ui.weak(format!("부모 {p}"));
         }
     });
+    if let Some(link) = doc.link(&key) {
+        let source = doc
+            .raw_entity(&link.instance)
+            .and_then(|e| e.prefab.as_ref())
+            .map_or_default(|p| p.source.path.clone());
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                egui::Color32::from_rgb(110, 170, 255),
+                format!("프리팹 {source}"),
+            );
+            if !link.local.is_empty() {
+                ui.weak(format!(
+                    "안의 `{}` (인스턴스 {})",
+                    link.local, link.instance
+                ));
+            }
+        });
+        ui.weak("굵은 노란 이름 = 이 배치에서 덮어쓴 컴포넌트 (오른쪽 클릭 → 프리팹 값으로)");
+        let removed = doc.removed_components(&key);
+        if !removed.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.weak("뺀 컴포넌트:");
+                for name in removed {
+                    if ui.small_button(format!("{name} 되살리기")).clicked() {
+                        actions.push(Action::RevertOverride {
+                            key: key.clone(),
+                            component: Some(name),
+                        });
+                    }
+                }
+            });
+        }
+    }
     egui::ScrollArea::vertical().show(ui, |ui| {
         for (name, stored) in &entity.components {
             let id = format!("{key}/{name}");
-            let header = egui::CollapsingHeader::new(egui::RichText::new(name).strong())
+            let overridden = doc.is_overridden(&key, name);
+            let title = if overridden {
+                egui::RichText::new(format!("{name} *"))
+                    .strong()
+                    .color(egui::Color32::from_rgb(255, 200, 80))
+            } else {
+                egui::RichText::new(name).strong()
+            };
+            let header = egui::CollapsingHeader::new(title)
                 .id_salt(&id)
                 .default_open(true)
                 .show(ui, |ui| {
@@ -484,6 +594,13 @@ fn inspector_panel(
                     }
                 });
             header.header_response.context_menu(|ui| {
+                if overridden && ui.button("프리팹 값으로").clicked() {
+                    actions.push(Action::RevertOverride {
+                        key: key.clone(),
+                        component: Some(name.clone()),
+                    });
+                    ui.close();
+                }
                 if ui.button("컴포넌트 빼기").clicked() {
                     actions.push(Action::Edit {
                         label: format!("{key}.{name} 빼기"),
@@ -690,6 +807,7 @@ fn viewport_panel(
                 ViewMode::ThreeD => proj.ground(m),
             });
         if payload.importer == "scene" {
+            // 씬은 끌어 놓으면 연다 (프리팹은 인스턴스로 놓는다)
             actions.push(Action::Open(payload.path.clone().into()));
         } else {
             actions.push(Action::PlaceAsset {

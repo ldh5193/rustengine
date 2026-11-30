@@ -1,11 +1,11 @@
 //! `rengine` — 엔진을 켜지 않고 에셋을 검증·조회·비교하는 CLI (설계 §4.7.6).
 //!
 //! ```text
-//! rengine asset check [경로..]      씬 문법 + 스키마 검증 + 에셋 참조(UID·경로) 검사 (기본 경로: --assets 폴더)
+//! rengine asset check [경로..]      씬·프리팹 문법 + 스키마 검증(프리팹은 펼쳐서) + 에셋 참조(UID·경로) 검사 (기본 경로: --assets 폴더)
 //!         --fix                     바뀐 경로·빠진 UID를 씬 파일에 반영 (주석·줄 배치는 그대로)
 //! rengine asset mv <from> <to>      에셋 이름 바꾸기: 파일 + .meta를 옮기고 모든 씬의 경로를 고친다
 //!         --dry-run                 바꿀 내용만 보여 준다
-//! rengine asset show <파일>         기본값까지 채운 전체 내용
+//! rengine asset show <파일>         기본값까지 채운 전체 내용 (프리팹 인스턴스는 펼쳐서)
 //! rengine asset diff <a> <b>        의미 단위 비교 ("player  Health.max: 100.0 → 120.0")
 //! rengine schema [타입]             컴포넌트·타입 스키마 조회
 //! rengine graph check [경로..]      도메인 그래프 검사 (모르는 노드·핀, 타입, 끊긴 핀, 순환) — 카탈로그 .engine/graphs.json
@@ -155,7 +155,11 @@ fn scene_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     for path in entries {
         if path.is_dir() {
             scene_files(&path, out)?;
-        } else if path.to_string_lossy().ends_with(".scene.ron") {
+        } else if path.to_string_lossy().ends_with(".scene.ron")
+            || path
+                .to_string_lossy()
+                .ends_with(engine_scene::prefab::PREFAB_SUFFIX)
+        {
             out.push(path);
         }
     }
@@ -235,30 +239,15 @@ fn check(options: &Options) -> Result<bool> {
                 path: String::new(),
                 message: other.to_string(),
             }),
-            Ok(doc) => {
-                if let Some(schema) = &schema {
-                    issues.extend(schema.validate(&doc).into_iter().map(|i| CheckIssue {
-                        file: name.clone(),
-                        path: i.path,
-                        message: i.message,
-                    }));
-                }
-                if let Some(index) = &index {
-                    let mut ref_issues = assets::check_refs(&name, &doc, index);
-                    if options.fix {
-                        assets::apply_fixes(file, &mut ref_issues)?;
-                    }
-                    issues.extend(ref_issues.into_iter().map(|i| CheckIssue {
-                        file: i.file,
-                        path: i.at,
-                        message: if i.fixed {
-                            format!("{} → 고침", i.message)
-                        } else {
-                            i.message
-                        },
-                    }));
-                }
-            }
+            Ok(doc) => check_doc(
+                options,
+                schema.as_ref(),
+                index.as_ref(),
+                file,
+                &name,
+                &doc,
+                &mut issues,
+            )?,
         }
     }
     if let Some(index) = &index {
@@ -306,11 +295,83 @@ fn check(options: &Options) -> Result<bool> {
     Ok(unfixed == 0)
 }
 
+/// 씬·프리팹 문서 하나: 프리팹 루트, 펼친 뒤 스키마, 에셋 참조 (`--fix`면 고침).
+fn check_doc(
+    options: &Options,
+    schema: Option<&Schema>,
+    index: Option<&engine_asset::AssetIndex>,
+    file: &Path,
+    name: &str,
+    doc: &SceneDoc,
+    issues: &mut Vec<CheckIssue>,
+) -> Result<()> {
+    let name = name.to_owned();
+    if name.ends_with(engine_scene::prefab::PREFAB_SUFFIX)
+        && let Err(e) = engine_scene::prefab::prefab_root(doc, "entities")
+    {
+        issues.push(CheckIssue {
+            file: name.clone(),
+            path: String::new(),
+            message: e.to_string(),
+        });
+    }
+    // 프리팹 인스턴스는 펼쳐서 검사한다: 덮어쓴 값까지 스키마로, 없는 프리팹·로컬 키·순환은 문제로.
+    let mut load = assets::prefab_loader(&options.assets, index);
+    let flat = match engine_scene::prefab::expand(doc, &mut load) {
+        Ok(expanded) => expanded.doc,
+        Err(e) => {
+            issues.push(CheckIssue {
+                file: name.clone(),
+                path: String::new(),
+                message: e.to_string(),
+            });
+            doc.clone()
+        }
+    };
+    if let Some(schema) = schema
+        && !flat.has_prefabs()
+    {
+        issues.extend(schema.validate(&flat).into_iter().map(|i| CheckIssue {
+            file: name.clone(),
+            path: i.path,
+            message: i.message,
+        }));
+    }
+    if let Some(index) = index {
+        let mut ref_issues = assets::check_refs(&name, doc, index);
+        if options.fix {
+            assets::apply_fixes(file, &mut ref_issues)?;
+        }
+        issues.extend(ref_issues.into_iter().map(|i| CheckIssue {
+            file: i.file,
+            path: i.at,
+            message: if i.fixed {
+                format!("{} → 고침", i.message)
+            } else {
+                i.message
+            },
+        }));
+    }
+    Ok(())
+}
+
 fn show(options: &Options) -> Result<bool> {
     let [file] = options.positional.as_slice() else {
         bail!("파일 하나가 필요합니다\n{}", usage());
     };
     let doc = read_doc(file)?;
+    // 프리팹 인스턴스는 펼쳐서 보여 준다 (덮어쓴 값이 반영된 실제 내용).
+    let index = options
+        .assets
+        .is_dir()
+        .then(|| engine_asset::AssetIndex::scan(&options.assets, false))
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+    let mut load = assets::prefab_loader(&options.assets, index.as_ref());
+    let expanded = engine_scene::prefab::expand(&doc, &mut load)
+        .map_err(|e| anyhow::anyhow!("{file}: {e}"))?;
+    let links = expanded.links.clone();
+    let doc = expanded.doc;
     let doc = match load_schema(&options.schema_path)? {
         Some(schema) => schema.fill_defaults(&doc),
         None => doc,
@@ -319,10 +380,12 @@ fn show(options: &Options) -> Result<bool> {
         let entities: Vec<serde_json::Value> = doc
             .entities
             .iter()
-            .map(|e| {
+            .zip(&links)
+            .map(|(e, link)| {
                 serde_json::json!({
                     "key": e.key,
                     "parent": e.parent,
+                    "prefab": link.as_ref().map(|l| serde_json::json!({"instance": l.instance, "local": l.local})),
                     "components": e.components.iter()
                         .map(|(n, v)| (n.clone(), serde_json::Value::String(engine_reflect::ron::to_string(v))))
                         .collect::<serde_json::Map<_, _>>(),

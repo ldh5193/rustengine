@@ -11,6 +11,9 @@ const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb", "wav", "ogg"]
 /// 도메인 그래프 파일 이름 끝 (M10, `engine_graph`). 임포터 `graph`, UID 접두사 `gph_`.
 pub const GRAPH_SUFFIXES: &[&str] = &[".bt.ron"];
 
+/// 프리팹 파일 이름 끝 (M15, `engine_scene::prefab::PREFAB_SUFFIX`와 같음). 임포터 `prefab`, UID 접두사 `pfb_`.
+pub const PREFAB_SUFFIX: &str = ".prefab.ron";
+
 /// 색인 항목 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
@@ -59,7 +62,7 @@ fn is_source(path: &Path) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default();
-    if GRAPH_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+    if GRAPH_SUFFIXES.iter().any(|s| name.ends_with(s)) || name.ends_with(PREFAB_SUFFIX) {
         return true;
     }
     path.extension()

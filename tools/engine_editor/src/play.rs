@@ -101,9 +101,18 @@ pub fn start(world: &mut World) {
         .is_some_and(|a| a.headless);
     let (sender, receiver) = channel();
     let root = project.root.clone();
+    let assets = project.assets.clone();
     let info_arg = info.clone();
     let spawned = engine_platform::thread::spawn_named("editor-play", move || {
-        let _ = sender.send(build_and_launch(&root, &game, &scene, &info_arg, headless));
+        let launch = Launch {
+            root: &root,
+            game: &game,
+            scene: &scene,
+            info: &info_arg,
+            assets: &assets,
+            headless,
+        };
+        let _ = sender.send(build_and_launch(&launch));
     });
     if let Err(e) = spawned {
         log(world, format!("Play 스레드 실패: {e}"));
@@ -119,13 +128,26 @@ pub fn start(world: &mut World) {
     log(world, "Play: 빌드·실행 중…");
 }
 
-fn build_and_launch(
-    root: &Path,
-    game: &str,
-    scene: &Path,
-    info: &Path,
+/// Play로 띄울 게임 실행 정보.
+struct Launch<'a> {
+    root: &'a Path,
+    game: &'a str,
+    scene: &'a Path,
+    info: &'a Path,
+    /// 에디터가 편집하는 에셋 폴더 — 게임도 같은 폴더를 읽어야 편집한 프리팹·씬이 그대로 보인다.
+    assets: &'a Path,
     headless: bool,
-) -> Result<Child, String> {
+}
+
+fn build_and_launch(launch: &Launch<'_>) -> Result<Child, String> {
+    let Launch {
+        root,
+        game,
+        scene,
+        info,
+        assets,
+        headless,
+    } = *launch;
     let status = Command::new("cargo")
         .args(["build", "-q", "-p", game])
         .current_dir(root)
@@ -140,6 +162,8 @@ fn build_and_launch(
     command
         .arg("--restore")
         .arg(scene)
+        .arg("--assets")
+        .arg(assets)
         .args(["--remote", "0", "--remote-info"])
         .arg(info)
         .arg("--log-dir")

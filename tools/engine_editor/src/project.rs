@@ -25,7 +25,18 @@ pub struct Project {
     /// 스키마 파일을 직접 줄 때.
     pub schema: Option<PathBuf>,
     /// 게임을 돌려 스키마를 갱신할지.
-    pub refresh_schema: bool,
+    pub refresh_schema: SchemaRefresh,
+}
+
+/// 게임 스키마 갱신 규칙.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemaRefresh {
+    /// 받아 둔 스키마보다 게임·엔진 소스(`.rs`·`.toml`, `Cargo.lock`)가 새로울 때만 (기본).
+    Auto,
+    /// 시작할 때마다.
+    Always,
+    /// 하지 않음.
+    Never,
 }
 
 impl Project {
@@ -85,7 +96,18 @@ pub fn load_schema(world: &mut World) {
         }
     }
     world.insert_resource(schema);
-    if project.refresh_schema
+    let fresh = project.refresh_schema == SchemaRefresh::Auto
+        && project
+            .schema_path()
+            .is_some_and(|p| schema_is_fresh(&project, &p));
+    if fresh {
+        lines.push(
+            "게임 스키마 최신: 게임·엔진 소스가 그 뒤로 바뀌지 않아 갱신 생략 (--schema-refresh로 강제)"
+                .to_owned(),
+        );
+    }
+    if project.refresh_schema != SchemaRefresh::Never
+        && !fresh
         && project.schema.is_none()
         && let (Some(game), Some(path)) = (project.game.clone(), project.schema_path())
     {
@@ -109,6 +131,45 @@ pub fn load_schema(world: &mut World) {
             state.log(line);
         }
     }
+}
+
+/// 게임 패키지 폴더 (`examples/<게임>`, `tools/<게임>`, `crates/<게임>` 중 이름이 맞는 것).
+fn package_dir(root: &Path, game: &str) -> Option<PathBuf> {
+    ["examples", "tools", "crates"].iter().find_map(|group| {
+        let dir = root.join(group).join(game);
+        let manifest = engine_platform::fs::read_text(&dir.join("Cargo.toml")).ok()?;
+        manifest
+            .lines()
+            .any(|l| l.replace(' ', "") == format!("name=\"{game}\""))
+            .then_some(dir)
+    })
+}
+
+/// 받아 둔 스키마가 게임·엔진 소스보다 새로운지 (그러면 게임을 다시 돌려도 같은 스키마가 나온다).
+/// 컴포넌트는 게임 크레이트와 엔진 크레이트(`crates/`)에서만 등록되므로 그 둘과 `Cargo.lock`만 본다.
+fn schema_is_fresh(project: &Project, schema: &Path) -> bool {
+    let Some((_, written)) = engine_platform::fs::stamp(schema) else {
+        return false;
+    };
+    let Some(dir) = project
+        .game
+        .as_ref()
+        .and_then(|g| package_dir(&project.root, g))
+    else {
+        return false;
+    };
+    let mut sources = vec![project.root.join("Cargo.lock")];
+    for folder in [dir, project.root.join("crates")] {
+        sources.extend(
+            engine_platform::fs::list_files(&folder)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| p.extension().is_some_and(|e| e == "rs" || e == "toml")),
+        );
+    }
+    sources
+        .iter()
+        .all(|p| engine_platform::fs::stamp(p).is_none_or(|(_, t)| t <= written))
 }
 
 /// 게임을 한 프레임 돌려 스키마를 내보낸다.
@@ -180,6 +241,59 @@ pub fn poll_schema(world: &mut World) {
     }
 }
 
+fn settings_path(world: &World) -> Option<PathBuf> {
+    world
+        .resource::<Project>()
+        .map(|p| p.editor_dir().join("settings.json"))
+}
+
+/// 시작할 때 설정을 읽는다 (없거나 깨졌으면 빈 설정).
+pub fn load_settings(world: &mut World) {
+    let Some(path) = settings_path(world) else {
+        return;
+    };
+    // 에디터 설정 파일 `{"recent": [..]}` (최근 것이 앞)
+    let recent: Vec<String> = engine_platform::fs::read_text(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| {
+            v["recent"].as_array().map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    if let Some(state) = world.resource_mut::<EditorState>() {
+        state.recent = recent;
+    }
+}
+
+/// 최근 파일 맨 앞에 넣고 설정을 쓴다 (에셋 폴더 안이면 에셋 폴더 기준 경로로).
+pub fn remember(world: &mut World, path: &Path) {
+    let Some(assets) = world.resource::<Project>().map(|p| p.assets.clone()) else {
+        return;
+    };
+    let shown = path.strip_prefix(&assets).map_or_else(
+        |_| path.display().to_string(),
+        |r| r.to_string_lossy().replace('\\', "/"),
+    );
+    let Some(state) = world.resource_mut::<EditorState>() else {
+        return;
+    };
+    state.recent.retain(|p| *p != shown);
+    state.recent.insert(0, shown);
+    state.recent.truncate(10);
+    let settings = serde_json::json!({ "recent": state.recent });
+    if let (Some(file), Ok(text)) = (
+        settings_path(world),
+        serde_json::to_string_pretty(&settings),
+    ) {
+        // 설정 저장 실패는 편집을 막지 않는다 (다음 실행 때 최근 목록만 빠짐).
+        let _ = engine_platform::fs::write_output_file(&file, text.as_bytes());
+    }
+}
+
 /// 에셋 폴더의 씬 파일 목록을 다시 읽는다.
 pub fn scan_scenes(world: &mut World) {
     let Some(assets) = world.resource::<Project>().map(|p| p.assets.clone()) else {
@@ -188,7 +302,10 @@ pub fn scan_scenes(world: &mut World) {
     let scenes: Vec<String> = engine_platform::fs::list_files(&assets)
         .unwrap_or_default()
         .into_iter()
-        .filter(|p| p.to_string_lossy().ends_with(".scene.ron"))
+        .filter(|p| {
+            let name = p.to_string_lossy();
+            name.ends_with(".scene.ron") || name.ends_with(engine_scene::prefab::PREFAB_SUFFIX)
+        })
         .filter_map(|p| {
             p.strip_prefix(&assets)
                 .ok()

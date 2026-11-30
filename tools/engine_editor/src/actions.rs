@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use engine_ecs::World;
 use engine_reflect::{Reflect, Value};
-use engine_scene::{SceneDoc, SceneEntityDoc};
+use engine_scene::prefab::{self, PrefabRef, PrefabUse};
+use engine_scene::{PrefabLoader, SceneDoc, SceneEntityDoc};
 use engine_transform::Transform;
 use glam::DVec3;
 
@@ -75,6 +76,27 @@ pub enum Action {
     TogglePause,
     /// 실행 중인 게임 한 프레임.
     Step,
+    /// 엔티티(자손 포함)를 프리팹 파일로 만들고 그 자리를 인스턴스로 바꾼다 (UE "Convert to Blueprint").
+    MakePrefab {
+        /// 엔티티 키.
+        key: String,
+        /// 저장할 경로 (에셋 폴더 기준, `.prefab.ron`). `None`이면 `prefabs/<이름>.prefab.ron`.
+        path: Option<String>,
+    },
+    /// 프리팹 인스턴스를 보통 엔티티로 푼다 (덮어쓴 값 반영, 안쪽 프리팹까지). UE "Break Link".
+    UnpackPrefab {
+        /// 인스턴스 키.
+        key: String,
+    },
+    /// 프리팹 안 엔티티의 덮어쓰기를 지운다 (프리팹 값으로 되돌림).
+    RevertOverride {
+        /// 엔티티 키 (펼친 키).
+        key: String,
+        /// 컴포넌트 (`None` = 이 엔티티의 덮어쓰기 전부).
+        component: Option<String>,
+    },
+    /// 프리팹 파일을 다시 읽는다 (밖에서 고쳤을 때).
+    ReloadPrefabs,
 }
 
 /// 쌓인 동작.
@@ -175,20 +197,145 @@ fn edit(world: &mut World, label: &str, op: EditOp) {
     });
 }
 
+/// 편집을 문서 연산으로 바꾼다: 프리팹 안 엔티티의 컴포넌트 편집 → 인스턴스의 덮어쓰기
+/// (프리팹 값과 다른 필드만). 프리팹 안 엔티티를 옮기거나 지우는 것은 거부한다.
+///
+/// # Errors
+/// 프리팹 안 엔티티를 옮기거나 지우려 할 때 (이유 문장).
+pub fn resolve_edit(doc: &EditorDoc, schema: &EditorSchema, op: EditOp) -> Result<EditOp, String> {
+    match op {
+        EditOp::Batch(ops) => ops
+            .into_iter()
+            .map(|o| resolve_edit(doc, schema, o))
+            .collect::<Result<Vec<_>, _>>()
+            .map(EditOp::Batch),
+        EditOp::SetComponent { key, name, value } => {
+            let Some(link) = doc.link(&key).cloned() else {
+                return Ok(EditOp::SetComponent { key, name, value });
+            };
+            let base = link
+                .base
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.clone());
+            let (value, removed) = match (value, base) {
+                (Some(stored), Some(base)) => {
+                    let full = prefab::normalize(&schema.filled(&name, &stored));
+                    let base_full = prefab::normalize(&schema.filled(&name, &base));
+                    (prefab::delta(&full, &base_full), false)
+                }
+                (Some(stored), None) => (Some(stored), false),
+                (None, Some(_)) => (None, true),
+                (None, None) => (None, false),
+            };
+            Ok(EditOp::SetPrefabOverride {
+                instance: link.instance,
+                local: link.local,
+                name,
+                value,
+                removed,
+            })
+        }
+        EditOp::SetParent { key, .. } | EditOp::RemoveEntity { key } if doc.is_part(&key) => {
+            Err(format!(
+                "`{key}`는 프리팹 안 엔티티라 옮기거나 지울 수 없습니다 (프리팹 파일을 열어 고치거나, 인스턴스를 풀기)"
+            ))
+        }
+        other => Ok(other),
+    }
+}
+
+fn prefab_refs(doc: &SceneDoc) -> Vec<PrefabRef> {
+    doc.entities
+        .iter()
+        .filter_map(|e| e.prefab.as_ref().map(|p| p.source.clone()))
+        .collect()
+}
+
+/// 문서가 가리키는 프리팹 파일(안쪽 프리팹까지)을 읽어 두고 펼친 모양을 다시 만든다. `force`면 다시 읽는다.
+pub fn load_prefabs(world: &mut World, force: bool) {
+    let Some(mut doc) = world.remove_resource::<EditorDoc>() else {
+        return;
+    };
+    if force {
+        doc.prefab_texts.clear();
+    }
+    if let Some(server) = world.resource::<engine_asset::AssetServer>() {
+        doc.prefab_uids = server
+            .index()
+            .iter()
+            .filter(|e| e.importer == "prefab")
+            .map(|e| (e.uid.clone(), e.path.clone()))
+            .collect();
+    }
+    let loader = world.resource::<PrefabLoader>().map(|l| l.0);
+    let mut queue = prefab_refs(&doc.scene);
+    let mut read_count = 0;
+    while let (Some(source), Some(load)) = (queue.pop(), loader) {
+        let path = source
+            .uid
+            .as_ref()
+            .and_then(|u| doc.prefab_uids.get(u))
+            .cloned()
+            .unwrap_or_else(|| source.path.clone());
+        if doc.prefab_texts.contains_key(&path) || read_count > 256 {
+            continue;
+        }
+        read_count += 1;
+        if let Ok(text) = load(world, &source) {
+            if let Ok(inner) = SceneDoc::parse(&text) {
+                queue.extend(prefab_refs(&inner));
+            }
+            doc.prefab_texts.insert(path, text);
+        }
+    }
+    let had = doc.view_error.clone();
+    doc.rebuild_view();
+    let error = doc.view_error.clone();
+    world.insert_resource(doc);
+    if let (Some(e), Some(state)) = (error, world.resource_mut::<EditorState>())
+        && had.as_ref() != Some(&e)
+    {
+        state.log(format!("프리팹 펼치기 실패: {e}"));
+    }
+}
+
+/// 문서가 아직 읽지 않은 프리팹을 가리키면 읽는다 (놓기·Undo 뒤).
+fn ensure_prefabs(world: &mut World) {
+    let missing = world.resource::<EditorDoc>().is_some_and(|d| {
+        d.view_revision != Some(d.revision) || (d.view_error.is_some() && d.scene.has_prefabs())
+    });
+    if missing {
+        load_prefabs(world, false);
+    }
+}
+
 /// 동작 하나를 지금 처리한다 (명령이 결과를 바로 돌려줄 때).
 pub fn apply_now(world: &mut World, action: Action) {
     apply_one(world, action);
 }
 
-#[expect(clippy::too_many_lines, reason = "동작 종류별 분기")]
 fn apply_one(world: &mut World, action: Action) {
     let schema = world
         .resource::<EditorSchema>()
         .cloned()
         .unwrap_or_default();
+    apply_action(world, &schema, action);
+    ensure_prefabs(world);
+}
+
+#[expect(clippy::too_many_lines, reason = "동작 종류별 분기")]
+fn apply_action(world: &mut World, schema: &EditorSchema, action: Action) {
     match action {
         Action::Edit { label, op, gesture } => {
             with_doc(world, |doc, history, state| {
+                let op = match resolve_edit(doc, schema, op) {
+                    Ok(op) => op,
+                    Err(e) => {
+                        state.log(format!("편집 실패 ({label}): {e}"));
+                        return;
+                    }
+                };
                 let result = match &gesture {
                     Some(g) => history.apply_gesture(doc, &label, g, op),
                     None => history.apply(doc, &label, op),
@@ -244,8 +391,9 @@ fn apply_one(world: &mut World, action: Action) {
                 parent,
                 components: vec![
                     ("Name".to_owned(), name_value(&key)),
-                    ("Transform".to_owned(), transform_value(&schema, at)),
+                    ("Transform".to_owned(), transform_value(schema, at)),
                 ],
+                prefab: None,
             };
             edit(
                 world,
@@ -261,6 +409,9 @@ fn apply_one(world: &mut World, action: Action) {
             else {
                 return;
             };
+            if refuse_part(world, &key, "지울") {
+                return;
+            }
             let Some(op) = world
                 .resource::<EditorDoc>()
                 .map(|d| d.remove_subtree(&key))
@@ -277,6 +428,9 @@ fn apply_one(world: &mut World, action: Action) {
             else {
                 return;
             };
+            if refuse_part(world, &key, "복제할") {
+                return;
+            }
             let Some((op, copy)) = world
                 .resource::<EditorDoc>()
                 .and_then(|d| d.duplicate_subtree(&key))
@@ -291,7 +445,7 @@ fn apply_one(world: &mut World, action: Action) {
             uid,
             importer,
             at,
-        } => place_asset(world, &schema, &path, &uid, &importer, at),
+        } => place_asset(world, schema, &path, &uid, &importer, at),
         Action::FrameSelected => frame_selected(world),
         Action::SetMode(mode) => {
             if let Some(c) = world.resource_mut::<EditorCamera>() {
@@ -302,7 +456,258 @@ fn apply_one(world: &mut World, action: Action) {
         Action::Stop => play::stop(world),
         Action::TogglePause => play::toggle_pause(world),
         Action::Step => play::step(world),
+        Action::MakePrefab { key, path } => make_prefab(world, &key, path),
+        Action::UnpackPrefab { key } => unpack_prefab(world, &key),
+        Action::RevertOverride { key, component } => revert_override(world, &key, component),
+        Action::ReloadPrefabs => {
+            if let Some(server) = world.resource_mut::<engine_asset::AssetServer>() {
+                server.rescan();
+            }
+            load_prefabs(world, true);
+            preview::rebuild(world);
+            if let Some(s) = world.resource_mut::<EditorState>() {
+                s.log("프리팹을 다시 읽었습니다");
+            }
+        }
     }
+}
+
+/// 프리팹 안 엔티티면 로그를 남기고 `true`.
+fn refuse_part(world: &mut World, key: &str, verb: &str) -> bool {
+    let part = world
+        .resource::<EditorDoc>()
+        .is_some_and(|d| d.is_part(key));
+    if part && let Some(s) = world.resource_mut::<EditorState>() {
+        s.log(format!(
+            "`{key}`는 프리팹 안 엔티티라 {verb} 수 없습니다 (인스턴스를 고르거나, 프리팹을 풀기)"
+        ));
+    }
+    part
+}
+
+fn log(world: &mut World, line: impl Into<String>) {
+    if let Some(s) = world.resource_mut::<EditorState>() {
+        s.log(line);
+    }
+}
+
+/// 새 프리팹 파일 경로: `prefabs/<이름>.prefab.ron` (겹치면 `_2`..).
+fn new_prefab_path(assets: &Path, stem: &str) -> String {
+    let free = |p: &str| !engine_platform::fs::exists(&assets.join(p));
+    let first = format!("prefabs/{stem}{}", prefab::PREFAB_SUFFIX);
+    if free(&first) {
+        return first;
+    }
+    (2..10_000)
+        .map(|n| format!("prefabs/{stem}_{n}{}", prefab::PREFAB_SUFFIX))
+        .find(|p| free(p))
+        .unwrap_or(first)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "검사 → 파일 쓰기 → 색인 → 문서 연산을 순서대로 (중간 실패마다 로그)"
+)]
+fn make_prefab(world: &mut World, key: &str, path: Option<String>) {
+    let assets = world
+        .resource::<Project>()
+        .map_or_default(|p| p.assets.clone());
+    let Some(doc) = world.resource::<EditorDoc>() else {
+        return;
+    };
+    let Some(root) = doc.raw_entity(key).cloned() else {
+        let why = if doc.is_part(key) {
+            "프리팹 안 엔티티입니다"
+        } else {
+            "엔티티가 없습니다"
+        };
+        log(world, format!("프리팹으로 만들기 실패: `{key}` {why}"));
+        return;
+    };
+    let stem = slug(&display_name(&root));
+    let path = path.unwrap_or_else(|| new_prefab_path(&assets, &stem));
+    if !path.ends_with(prefab::PREFAB_SUFFIX) {
+        log(
+            world,
+            format!(
+                "프리팹 경로는 `{}`로 끝나야 합니다: {path}",
+                prefab::PREFAB_SUFFIX
+            ),
+        );
+        return;
+    }
+    let target = assets.join(&path);
+    if engine_platform::fs::exists(&target) {
+        log(world, format!("{path}가 이미 있습니다"));
+        return;
+    }
+    // 프리팹 안 키: 루트 = 이름, 자손 = `이름/나머지` (인스턴스 안 로컬 키와 같은 규칙)
+    let rename = |k: &str| match k.strip_prefix(key).and_then(|r| r.strip_prefix('/')) {
+        _ if k == key => stem.clone(),
+        Some(rest) => format!("{stem}/{rest}"),
+        None => format!("{stem}/{k}"),
+    };
+    let mut keys = Vec::new();
+    collect_raw_subtree(doc, key, &mut keys);
+    let entities: Vec<SceneEntityDoc> = keys
+        .iter()
+        .filter_map(|k| doc.raw_entity(k))
+        .map(|e| SceneEntityDoc {
+            key: rename(&e.key),
+            parent: if e.key == key {
+                None
+            } else {
+                e.parent.as_deref().map(rename)
+            },
+            components: e.components.clone(),
+            prefab: e.prefab.clone(),
+        })
+        .collect();
+    let text = format!(
+        "// 프리팹: 에디터에서 `{key}`로 만듦. 배치(인스턴스)는 바꾼 필드만 덮어쓴다.\n{}",
+        SceneDoc { entities }.to_ron()
+    );
+    if let Err(e) = engine_platform::fs::write_output_file(&target, text.as_bytes()) {
+        log(world, format!("프리팹 쓰기 실패 {}: {e}", target.display()));
+        return;
+    }
+    // 색인에 넣어 UID(.meta)를 받는다
+    let uid = world
+        .resource_mut::<engine_asset::AssetServer>()
+        .and_then(|server| {
+            server.rescan();
+            server.index().by_path(&path).map(|e| e.uid.clone())
+        });
+    let Some(doc) = world.resource_mut::<EditorDoc>() else {
+        return;
+    };
+    doc.prefab_texts.insert(path.clone(), text);
+    if let Some(uid) = &uid {
+        doc.prefab_uids.insert(uid.clone(), path.clone());
+    }
+    let index = doc.index_of(key).unwrap_or(doc.scene.entities.len());
+    let instance = SceneEntityDoc {
+        key: key.to_owned(),
+        parent: root.parent.clone(),
+        components: Vec::new(),
+        prefab: Some(PrefabUse::new(PrefabRef {
+            uid,
+            path: path.clone(),
+        })),
+    };
+    let EditOp::Batch(mut ops) = doc.remove_subtree(key) else {
+        return;
+    };
+    ops.push(EditOp::InsertEntity {
+        index,
+        entity: instance,
+    });
+    edit(
+        world,
+        &format!("`{key}` → 프리팹 {path}"),
+        EditOp::Batch(ops),
+    );
+    log(
+        world,
+        format!("프리팹 만듦: {path} (Undo는 씬만 되돌린다 — 파일은 남음)"),
+    );
+    project::scan_scenes(world);
+}
+
+/// 파일 문서의 엔티티와 자손 키 (프리팹 안 엔티티를 부모로 둔 것 포함), 부모가 먼저.
+fn collect_raw_subtree(doc: &EditorDoc, key: &str, out: &mut Vec<String>) {
+    if out.iter().any(|k| k == key) || out.len() > 100_000 {
+        return;
+    }
+    if doc.raw_entity(key).is_some() {
+        out.push(key.to_owned());
+    }
+    for child in doc.children(key) {
+        collect_raw_subtree(doc, &child, out);
+    }
+}
+
+fn unpack_prefab(world: &mut World, key: &str) {
+    let Some(doc) = world.resource::<EditorDoc>() else {
+        return;
+    };
+    let Some(raw) = doc.raw_entity(key).filter(|e| e.prefab.is_some()).cloned() else {
+        log(world, format!("`{key}`는 프리팹 인스턴스가 아닙니다"));
+        return;
+    };
+    let Some(index) = doc.index_of(key) else {
+        return;
+    };
+    let parts: Vec<SceneEntityDoc> = doc
+        .view
+        .doc
+        .entities
+        .iter()
+        .zip(&doc.view.links)
+        .filter(|(_, l)| l.as_ref().is_some_and(|l| l.instance == key))
+        .map(|(e, _)| e.clone())
+        .collect();
+    let Some(root) = parts.iter().find(|e| e.key == key).cloned() else {
+        log(
+            world,
+            format!("`{key}`를 펼칠 수 없습니다 (프리팹 파일 확인)"),
+        );
+        return;
+    };
+    let mut ops = vec![EditOp::ReplaceEntity {
+        entity: SceneEntityDoc {
+            parent: raw.parent.clone(),
+            prefab: None,
+            ..root
+        },
+    }];
+    for (i, part) in parts.into_iter().filter(|e| e.key != key).enumerate() {
+        ops.push(EditOp::InsertEntity {
+            index: index + 1 + i,
+            entity: part,
+        });
+    }
+    edit(world, &format!("`{key}` 프리팹 풀기"), EditOp::Batch(ops));
+}
+
+fn revert_override(world: &mut World, key: &str, component: Option<String>) {
+    let Some(doc) = world.resource::<EditorDoc>() else {
+        return;
+    };
+    let Some(link) = doc.link(key).cloned() else {
+        log(world, format!("`{key}`는 프리팹에서 온 엔티티가 아닙니다"));
+        return;
+    };
+    let names: Vec<String> = component.map_or_else(
+        || {
+            let mut names: Vec<String> = doc
+                .entity(key)
+                .map_or_default(|e| e.components.iter().map(|(n, _)| n.clone()).collect());
+            names.extend(doc.removed_components(key));
+            names.retain(|n| doc.is_overridden(key, n));
+            names
+        },
+        |name| vec![name],
+    );
+    if names.is_empty() {
+        log(world, format!("`{key}`에 되돌릴 덮어쓰기가 없습니다"));
+        return;
+    }
+    let ops = names
+        .iter()
+        .map(|name| EditOp::SetPrefabOverride {
+            instance: link.instance.clone(),
+            local: link.local.clone(),
+            name: name.clone(),
+            value: None,
+            removed: false,
+        })
+        .collect();
+    edit(
+        world,
+        &format!("{key} 프리팹 값으로 ({})", names.join(", ")),
+        EditOp::Batch(ops),
+    );
 }
 
 fn drop_missing_selection(world: &mut World) {
@@ -331,6 +736,10 @@ fn place_asset(
         ("uid".to_owned(), Value::String(uid.to_owned())),
         ("path".to_owned(), Value::String(path.to_owned())),
     ]);
+    if importer == "prefab" {
+        place_prefab(world, path, uid, at);
+        return;
+    }
     let (component, value) = match importer {
         "image" => {
             // 크기 0 = 이미지 크기 그대로 (`Sprite::image`와 같음)
@@ -380,6 +789,7 @@ fn place_asset(
             c.sort_by(|a, b| a.0.cmp(&b.0));
             c
         },
+        prefab: None,
     };
     edit(
         world,
@@ -389,10 +799,55 @@ fn place_asset(
     apply_one(world, Action::Select(Some(key)));
 }
 
+/// 프리팹 인스턴스를 놓는다: 위치만 덮어쓴다 (2D는 x·y만 — 프리팹의 앞뒤 순서 z를 지킨다).
+fn place_prefab(world: &mut World, path: &str, uid: &str, at: DVec3) {
+    let three_d = world
+        .resource::<EditorCamera>()
+        .is_some_and(|c| c.mode == ViewMode::ThreeD);
+    let mut axes = vec![
+        ("x".to_owned(), Value::F64(at.x)),
+        ("y".to_owned(), Value::F64(at.y)),
+    ];
+    if three_d {
+        axes.push(("z".to_owned(), Value::F64(at.z)));
+    }
+    let stem = path
+        .rsplit('/')
+        .next()
+        .and_then(|f| f.strip_suffix(prefab::PREFAB_SUFFIX))
+        .unwrap_or("prefab")
+        .to_owned();
+    let Some(doc) = world.resource::<EditorDoc>() else {
+        return;
+    };
+    let key = doc.unique_key(&slug(&stem));
+    let index = doc.scene.entities.len();
+    let entity = SceneEntityDoc {
+        key: key.clone(),
+        parent: None,
+        components: vec![(
+            "Transform".to_owned(),
+            Value::Struct(vec![("translation".to_owned(), Value::Struct(axes))]),
+        )],
+        prefab: Some(PrefabUse::new(PrefabRef {
+            uid: (!uid.is_empty()).then(|| uid.to_owned()),
+            path: path.to_owned(),
+        })),
+    };
+    edit(
+        world,
+        &format!("`{path}` 놓기"),
+        EditOp::InsertEntity { index, entity },
+    );
+    load_prefabs(world, false);
+    apply_one(world, Action::Select(Some(key)));
+}
+
 fn save(world: &mut World, path: Option<PathBuf>) {
     let root = world
         .resource::<Project>()
         .map_or_default(|p| p.assets.clone());
+    let mut saved = None;
     with_doc(world, |doc, _, state| {
         let Some(target) = path
             .map(|p| project::resolve(&root, &p))
@@ -408,10 +863,21 @@ fn save(world: &mut World, path: Option<PathBuf>) {
                 doc.path = Some(target.clone());
                 doc.saved_revision = doc.revision;
                 state.log(format!("저장: {}", target.display()));
+                saved = Some(target.clone());
             }
             Err(e) => state.log(format!("저장 실패 {}: {e}", target.display())),
         }
     });
+    if let Some(target) = saved {
+        project::remember(world, &target);
+        // 프리팹 파일을 저장했으면 그것을 쓰는 다른 문서가 다시 읽게 (지금 문서의 펼친 모양도)
+        if target.to_string_lossy().ends_with(prefab::PREFAB_SUFFIX) {
+            if let Some(server) = world.resource_mut::<engine_asset::AssetServer>() {
+                server.rescan();
+            }
+            load_prefabs(world, true);
+        }
+    }
     project::scan_scenes(world);
 }
 
@@ -428,6 +894,7 @@ fn open(world: &mut World, path: &Path) {
                 .map_err(|e| e.to_string())
         });
     let mut is_3d = false;
+    let mut opened = false;
     with_doc(world, |doc, history, state| match parsed {
         Ok((text, scene)) => {
             is_3d = scene.entities.iter().any(|e| {
@@ -444,9 +911,11 @@ fn open(world: &mut World, path: &Path) {
                 path: Some(target.clone()),
                 revision: doc.revision + 1,
                 saved_revision: doc.revision + 1,
+                ..EditorDoc::default()
             };
             history.clear();
             state.selected = None;
+            opened = true;
             state.log(format!(
                 "열기: {} (엔티티 {}개)",
                 target.display(),
@@ -476,6 +945,10 @@ fn open(world: &mut World, path: &Path) {
             has_camera.then(|| e.key.clone())
         })
     });
+    load_prefabs(world, true);
+    if opened {
+        project::remember(world, &target);
+    }
     if let Some(key) = scene_camera {
         frame_key(world, &key, true);
     }

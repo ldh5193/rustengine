@@ -2,6 +2,9 @@
 //!
 //! - [`snapshot`]: 월드 → 씬 문서 (기본값 생략, 이름순, 안정적인 키)
 //! - [`spawn_scene`]: 씬 문서 → 월드 (빠진 필드는 기본값, 실패하면 이번에 만든 엔티티를 모두 되돌림)
+//! - [`spawn_expanded`]: 프리팹을 펼친 문서 → 월드 + 프리팹 링크(`PrefabInstance`·`PrefabPart`)
+//!
+//! 스냅샷은 프리팹에서 온 엔티티를 따로 쓰지 않고, 원본 값과 비교해 바뀐 필드만 인스턴스의 덮어쓰기로 되돌린다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,6 +12,7 @@ use engine_ecs::{ChildOf, Children, Component, Entity, Name, World};
 
 use crate::defaults::{fill_defaults, strip_defaults};
 use crate::doc::{SceneDoc, SceneEntityDoc, SceneError};
+use crate::prefab::{Expanded, PrefabInstance, PrefabOverride, PrefabPart, PrefabUse, delta};
 use crate::registry::TypeRegistry;
 
 /// 씬에서 온 엔티티의 키와 파일 속 순서. 다시 저장할 때 같은 키·같은 순서로 써서 diff를 깨끗하게 유지한다.
@@ -152,10 +156,106 @@ pub fn snapshot(world: &World, registry: &TypeRegistry) -> SceneDoc {
                 key,
                 parent,
                 components,
+                prefab: None,
             }
         })
         .collect();
-    SceneDoc { entities: docs }
+    SceneDoc {
+        entities: fold_prefabs(world, registry, &entities, docs),
+    }
+}
+
+/// 프리팹 부품 하나의 (덮어쓸 부분 값, 뺀 컴포넌트): 원본 값과 지금 값의 차이.
+fn part_delta(
+    world: &World,
+    registry: &TypeRegistry,
+    entity: Entity,
+    part: &PrefabPart,
+) -> (Vec<(String, engine_reflect::Value)>, Vec<String>) {
+    let mut components = Vec::new();
+    let mut removed = Vec::new();
+    for registration in registry.iter() {
+        let name = registration.name();
+        let base = part.base.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+        match (registration.value_of(world, entity), base) {
+            (Some(current), Some(base)) => {
+                if let Some(d) = delta(&current, base) {
+                    components.push((name.to_owned(), d));
+                }
+            }
+            (Some(current), None) => components.push((
+                name.to_owned(),
+                strip_defaults(&current, registration.default_value()),
+            )),
+            (None, Some(_)) => removed.push(name.to_owned()),
+            (None, None) => {}
+        }
+    }
+    (components, removed)
+}
+
+/// 프리팹 부품을 인스턴스로 되접는다. 루트가 사라진 부품은 보통 엔티티로 남는다.
+fn fold_prefabs(
+    world: &World,
+    registry: &TypeRegistry,
+    entities: &[Entity],
+    mut docs: Vec<SceneEntityDoc>,
+) -> Vec<SceneEntityDoc> {
+    let mut roots: HashMap<&str, usize> = HashMap::new();
+    for (i, &e) in entities.iter().enumerate() {
+        if let Some(part) = world.get::<PrefabPart>(e)
+            && part.local.is_empty()
+            && world.has::<PrefabInstance>(e)
+        {
+            roots.insert(part.instance.as_str(), i);
+        }
+    }
+    if roots.is_empty() {
+        return docs;
+    }
+    let mut folded = vec![false; docs.len()];
+    let mut overrides: HashMap<usize, Vec<(String, PrefabOverride)>> = HashMap::new();
+    for (i, &e) in entities.iter().enumerate() {
+        let Some(part) = world.get::<PrefabPart>(e) else {
+            continue;
+        };
+        let Some(&root) = roots.get(part.instance.as_str()) else {
+            continue;
+        };
+        let (components, removed) = part_delta(world, registry, e, part);
+        if part.local.is_empty() {
+            let Some(instance) = world.get::<PrefabInstance>(e) else {
+                continue;
+            };
+            docs[i].components = components;
+            docs[i].prefab = Some(PrefabUse {
+                source: instance.source.clone(),
+                removed,
+                overrides: Vec::new(),
+            });
+        } else {
+            folded[i] = true;
+            let o = PrefabOverride {
+                components,
+                removed,
+            };
+            if !o.is_empty() {
+                overrides
+                    .entry(root)
+                    .or_default()
+                    .push((part.local.clone(), o));
+            }
+        }
+    }
+    for (root, list) in overrides {
+        if let Some(prefab) = docs[root].prefab.as_mut() {
+            prefab.overrides = list;
+        }
+    }
+    docs.into_iter()
+        .zip(folded)
+        .filter_map(|(doc, folded)| (!folded).then_some(doc))
+        .collect()
 }
 
 /// 씬 대상 엔티티([`snapshot`]이 저장하는 것)를 모두 지운다. 지운 수를 돌려준다 (라이브 재시작 복원 전에 쓴다).
@@ -180,6 +280,14 @@ pub fn spawn_scene(
     registry: &TypeRegistry,
     doc: &SceneDoc,
 ) -> Result<LoadReport, SceneError> {
+    if let Some(instance) = doc.entities.iter().find(|e| e.prefab.is_some()) {
+        return Err(SceneError::Shape {
+            path: format!("entities.{}.prefab", instance.key),
+            message:
+                "프리팹 인스턴스는 먼저 펼쳐야 합니다 (load_scene, 또는 prefab::expand → spawn_expanded)"
+                    .to_owned(),
+        });
+    }
     let mut report = LoadReport::default();
     if let Err(error) = spawn_inner(world, registry, doc, &mut report) {
         for &(_, entity) in &report.entities {
@@ -242,4 +350,54 @@ fn spawn_inner(
         }
     }
     Ok(())
+}
+
+/// 프리팹을 펼친 문서를 월드에 만들고, 프리팹에서 온 엔티티에 링크(`PrefabPart`, 루트에 `PrefabInstance`)를 붙인다.
+/// 링크의 원본 값은 타입을 한 번 거친 전체 값이라, 스냅샷이 바뀐 필드만 정확히 골라낸다.
+///
+/// # Errors
+/// [`spawn_scene`]과 같음.
+pub fn spawn_expanded(
+    world: &mut World,
+    registry: &TypeRegistry,
+    expanded: &Expanded,
+) -> Result<LoadReport, SceneError> {
+    let report = spawn_scene(world, registry, &expanded.doc)?;
+    for ((_, entity), link) in report.entities.iter().zip(&expanded.links) {
+        let Some(link) = link else {
+            continue;
+        };
+        let base = link
+            .base
+            .iter()
+            .filter_map(|(name, partial)| {
+                let registration = registry.get(name)?;
+                let full =
+                    fill_defaults(registration.default_value(), partial, "", &mut Vec::new());
+                registration
+                    .canonical(&full)
+                    .ok()
+                    .map(|v| (name.clone(), v))
+            })
+            .collect();
+        world.insert(
+            *entity,
+            PrefabPart {
+                instance: link.instance.clone(),
+                local: link.local.clone(),
+                base,
+            },
+        );
+        if link.local.is_empty()
+            && let Some((_, source)) = expanded.instances.iter().find(|(k, _)| *k == link.instance)
+        {
+            world.insert(
+                *entity,
+                PrefabInstance {
+                    source: source.clone(),
+                },
+            );
+        }
+    }
+    Ok(report)
 }

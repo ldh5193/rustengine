@@ -83,6 +83,55 @@ fn component_leaves(entity: &SceneEntityDoc, name: &str) -> Vec<(String, String)
     leaves
 }
 
+/// 프리팹 인스턴스 정보를 잎 목록으로: `prefab.source`, `prefab.removed.Speed`, `prefab.overrides.eye.Look.tint`.
+fn prefab_leaves(entity: &SceneEntityDoc) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Some(prefab) = &entity.prefab else {
+        return out;
+    };
+    out.push((
+        "prefab.source".to_owned(),
+        ron::to_string(&Value::String(prefab.source.path.clone())),
+    ));
+    for name in &prefab.removed {
+        out.push((format!("prefab.removed.{name}"), "(뺌)".to_owned()));
+    }
+    for (local, o) in &prefab.overrides {
+        for (name, value) in &o.components {
+            flatten(value, &format!("prefab.overrides.{local}.{name}"), &mut out);
+        }
+        for name in &o.removed {
+            out.push((
+                format!("prefab.overrides.{local}.removed.{name}"),
+                "(뺌)".to_owned(),
+            ));
+        }
+    }
+    out
+}
+
+fn compare_leaves(
+    changes: &mut Vec<Change>,
+    key: &str,
+    la: &[(String, String)],
+    lb: &[(String, String)],
+) {
+    for (path, value) in lb {
+        match la.iter().find(|(p, _)| p == path) {
+            Some((_, old)) if old != value => {
+                changes.push(change("changed", key, path, Some(old), Some(value)));
+            }
+            Some(_) => {}
+            None => changes.push(change("added", key, path, None, Some(value))),
+        }
+    }
+    for (path, old) in la {
+        if !lb.iter().any(|(p, _)| p == path) {
+            changes.push(change("removed", key, path, Some(old), None));
+        }
+    }
+}
+
 fn change(
     op: &'static str,
     entity: &str,
@@ -133,29 +182,11 @@ pub fn diff(before: &SceneDoc, after: &SceneDoc) -> Vec<Change> {
                 (false, true) => changes.push(change("added", &b.key, name, None, None)),
                 _ => {
                     let (la, lb) = (component_leaves(a, name), component_leaves(b, name));
-                    for (path, value) in &lb {
-                        match la.iter().find(|(p, _)| p == path) {
-                            Some((_, old)) if old != value => {
-                                changes.push(change(
-                                    "changed",
-                                    &b.key,
-                                    path,
-                                    Some(old),
-                                    Some(value),
-                                ));
-                            }
-                            Some(_) => {}
-                            None => changes.push(change("added", &b.key, path, None, Some(value))),
-                        }
-                    }
-                    for (path, old) in &la {
-                        if !lb.iter().any(|(p, _)| p == path) {
-                            changes.push(change("removed", &b.key, path, Some(old), None));
-                        }
-                    }
+                    compare_leaves(&mut changes, &b.key, &la, &lb);
                 }
             }
         }
+        compare_leaves(&mut changes, &b.key, &prefab_leaves(a), &prefab_leaves(b));
     }
     for a in &before.entities {
         if after.entity(&a.key).is_none() {

@@ -71,6 +71,7 @@ cargo xtask check                                   # 전체 검사 (커밋 전 
 | M12 잡 시스템 | 완료 (2026-11-27, 결과: `docs/plans/jobs.md` §6) |
 | M13 파이프라인 렌더 스레드 | 완료 (2026-11-27, 결과: `docs/plans/render-thread.md` §6) |
 | M14 독립 에디터 | 완료 (2026-11-28, 결과: `docs/plans/editor.md` §6) |
+| M15 프리팹 | 완료 (2026-11-30, 결과: `docs/plans/prefabs.md` §6) |
 
 ## 라이선스
 

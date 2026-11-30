@@ -1,0 +1,15 @@
+// 동전 프리팹: 닿으면 점수 (스크립트가 빙글빙글 돌린다). 배치마다 이름·위치만 덮어쓴다.
+(
+    format: 1,
+    entities: {
+        "coin": (
+            components: {
+                "Coin": (),
+                "Name": ("Coin"),
+                "Script": (source: (uid: "scr_655b4357", path: "scripts/coin.luau")),
+                "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
+                "Transform": (),
+            },
+        ),
+    },
+)

@@ -7,12 +7,14 @@
 //! ```
 //!
 //! 에디터 전용 인자: `--game <패키지>`(스키마·Play), `--scene <경로>`(시작할 때 열 씬),
-//! `--schema <경로>`(스키마 파일 직접), `--no-schema-refresh`(게임을 돌려 스키마를 갱신하지 않음).
+//! `--schema <경로>`(스키마 파일 직접), `--no-schema-refresh`(게임을 돌려 스키마를 갱신하지 않음),
+//! `--schema-refresh`(게임·엔진 소스가 그대로여도 갱신 — 기본은 소스가 스키마보다 새로울 때만).
 //! 나머지는 엔진 공통 인자 (`--assets`, `--remote` ...).
 
 use std::path::PathBuf;
 
 use engine::prelude::*;
+use engine_editor::project::SchemaRefresh;
 use engine_editor::{EditorPlugin, Project};
 
 fn main() -> anyhow::Result<()> {
@@ -20,7 +22,7 @@ fn main() -> anyhow::Result<()> {
     let mut game = None;
     let mut scene = None;
     let mut schema = None;
-    let mut refresh = true;
+    let mut refresh = SchemaRefresh::Auto;
     let mut rest = args.rest.iter();
     while let Some(arg) = rest.next() {
         let mut value = |name: &str| {
@@ -32,7 +34,8 @@ fn main() -> anyhow::Result<()> {
             "--game" => game = Some(value("--game")?),
             "--scene" => scene = Some(PathBuf::from(value("--scene")?)),
             "--schema" => schema = Some(PathBuf::from(value("--schema")?)),
-            "--no-schema-refresh" => refresh = false,
+            "--no-schema-refresh" => refresh = SchemaRefresh::Never,
+            "--schema-refresh" => refresh = SchemaRefresh::Always,
             other => anyhow::bail!("알 수 없는 인자: {other}"),
         }
     }

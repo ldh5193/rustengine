@@ -719,6 +719,7 @@ rustengine/
 | M12 ✅ 잡 시스템 | (계획 `docs/plans/jobs.md`) J0 `engine_platform::jobs`(rayon) → J1 배치 병렬 스케줄·`stats.schedule` → J2 `par_for_each_mut`·워커 트랙 → J3 `examples/crowd`·AI 스모크. `--threads 1` = 웹·디버깅 폴백 | 병렬 = 순차 비트 동일, AI가 `profile_capture`로 Update 3.6배(24코어) 확인 |
 | M13 ✅ 파이프라인 렌더 스레드 | (계획 `docs/plans/render-thread.md`) R0 렌더 스레드(한 프레임 앞서 가기, 프레임 두 벌, 바뀐 에셋만 전달, 실행 중 켜고 끄기) → R1 `render_thread_ms`·`rendered_frame`·캡처 `render` 트랙·AI 스모크 | AI가 crowd 오프스크린에서 켜고 끈 프레임 시간 비교 (8.33 → 5.31 ms), 스크린숏 픽셀 동일 |
 | M14 ✅ 독립 에디터 | (계획 `docs/plans/editor.md`) E0 뼈대(문서·스키마·미리 보기·카메라) → E1 편집 + Undo → E2 뷰포트 선택·기즈모 → E3 에셋 브라우저 → E4 Play/Stop·AI 스모크 | AI가 MCP로 열기·편집·Undo·놓기·저장(안 바꾼 줄 그대로)·Play/Stop (`smoke-m14`) |
+| M15 ✅ 프리팹 | (계획 `docs/plans/prefabs.md`) P0 `engine_scene::prefab`(형식·펼치기·스냅샷 왕복) → P1 `rengine asset check/show/diff` → P2 에디터(덮어쓰기 편집·되돌리기·만들기·풀기) → P3 스키마 갱신 조건·최근 파일 → P4 dodge 프리팹·AI 스모크 | AI가 MCP로 프리팹 놓기·덮어쓰기·되돌리기·만들기, 프리팹 수정이 덮어쓰지 않은 인스턴스에만 반영, Play까지 (`smoke-m15`) |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 
 > 위험 완화: subsecond의 Win11 + MSVC 동작 여부는 M0 직후 1일 스파이크로 확인 — **완료 (2026-11-24, 동작 확인)**, `docs/spikes/subsecond.md`.
@@ -731,7 +732,7 @@ rustengine/
 - [ ] 자동 Luau → Rust 변환기 — **보류**, 재검토 조건은 §4.9
 - [x] ~~에디터 범위~~ → **독립 에디터 실행 파일** (2026-11-28, M14). 게임 코드를 링크하지 않고 스키마(`--export-schema`)와 텍스트 씬으로 편집, Play는 게임 실행 파일을 `--restore`로
 - [ ] 명령 저널의 입력 기록 정밀도 (OS 이벤트 단위 vs 프레임 단위 입력 상태)
-- [ ] 프리팹(씬 중첩)과 속성 오버라이드 방식 — 오버라이드를 필드 경로로 저장할 예정 (`"Transform.translation.y": 3.0`), M5 이후 상세 설계
+- [x] ~~프리팹(씬 중첩)과 속성 오버라이드 방식~~ → `*.prefab.ron`(씬과 같은 형식, 루트 하나) + 인스턴스의 **부분 값 병합** 덮어쓰기 (필드 경로 문자열 대신, 씬의 기본값 생략과 같은 모양 — 스키마 검사·diff 재사용). M15, `docs/plans/prefabs.md`
 - [ ] git 병합 드라이버 (의미 단위 병합) 필요 여부
 
 **v0.4.3 점검에서 추가된 항목** (괄호 안은 권장안, 결정 시점)

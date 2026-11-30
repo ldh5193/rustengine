@@ -23,7 +23,7 @@ use engine_app::{App, AppArgs, Plugin, Stage};
 use engine_command::CommandAppExt;
 use engine_ecs::World;
 use engine_reflect::{TypeInfo, TypeKind, VariantKind};
-use engine_scene::{SceneDoc, TypeRegistry, clear_scene_entities, snapshot, spawn_scene};
+use engine_scene::{SceneDoc, TypeRegistry, clear_scene_entities, snapshot, spawn_expanded};
 use engine_time::Time;
 use serde_json::{Value as Json, json};
 
@@ -287,6 +287,9 @@ pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport,
     let text =
         engine_platform::fs::read_text(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc = SceneDoc::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    // 프리팹 인스턴스는 지금의 프리팹 파일로 펼친다 (프리팹을 고치고 재시작하면 모든 인스턴스에 반영).
+    let expanded = engine_scene::prefab::expand_in_world(world, &doc)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     let meta: Json = engine_platform::fs::read_text(&meta_path(path))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -297,7 +300,7 @@ pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport,
         .ok_or_else(|| "TypeRegistry가 없습니다".to_owned())?;
     let after = schema_fields(&registry);
     let cleared = clear_scene_entities(world, &registry);
-    let result = spawn_scene(world, &registry, &doc);
+    let result = spawn_expanded(world, &registry, &expanded);
     let scripted = scripted_entities(world, &registry);
     world.insert_resource(registry);
     let mut loaded = result.map_err(|e| format!("{}: {e}", path.display()))?;

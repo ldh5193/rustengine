@@ -329,3 +329,199 @@ mod gizmo {
         assert!(dir.dot(to_target) > 0.99999);
     }
 }
+
+mod prefabs {
+    //! 프리팹 인스턴스 편집: 펼친 모양 읽기, 프리팹 안 엔티티 편집 = 덮어쓰기, 거부, 지우기·복제·풀기.
+
+    use engine_reflect::{Value, ron};
+    use engine_scene::SceneDoc;
+
+    use crate::actions::{Action, apply_now, resolve_edit};
+    use crate::doc::{EditOp, EditorDoc, History};
+    use crate::schema::{EditorSchema, empty_schema};
+
+    const SLIME: &str = r#"(
+    format: 1,
+    entities: {
+        "slime": (components: {"Health": (current: 30.0, max: 30.0), "Name": ("Slime")}),
+        "slime/eye": (parent: "slime", components: {"Look": (tint: 0.7)}),
+    },
+)
+"#;
+
+    const LEVEL: &str = r#"(
+    format: 1,
+    entities: {
+        "a": (
+            prefab: (
+                source: (path: "prefabs/slime.prefab.ron"),
+            ),
+            components: {
+                "Name": ("Slime A"),
+            },
+        ),
+        "a/hat": (
+            parent: "a/eye",
+            components: {"Name": ("Hat")},
+        ),
+        "rock": (
+            components: {"Name": ("Rock")},
+        ),
+    },
+)
+"#;
+
+    fn schema() -> EditorSchema {
+        let mut schema = empty_schema();
+        schema.components.insert(
+            "Health".into(),
+            engine_scene::schema::ComponentSchema {
+                type_key: "Health".into(),
+                default: "(current: 100.0, max: 100.0)".into(),
+            },
+        );
+        EditorSchema::new(schema, "test")
+    }
+
+    fn doc() -> EditorDoc {
+        let scene = match SceneDoc::parse(LEVEL) {
+            Ok(s) => s,
+            Err(e) => panic!("{e}"),
+        };
+        let mut doc = EditorDoc {
+            source: Some((LEVEL.to_owned(), scene.clone())),
+            scene,
+            ..EditorDoc::default()
+        };
+        doc.prefab_texts
+            .insert("prefabs/slime.prefab.ron".into(), SLIME.into());
+        doc.rebuild_view();
+        assert_eq!(doc.view_error, None);
+        doc
+    }
+
+    fn value(text: &str) -> Value {
+        match ron::from_str(text) {
+            Ok(v) => v,
+            Err(e) => panic!("{text}: {e}"),
+        }
+    }
+
+    #[test]
+    fn view_shows_prefab_parts_with_overrides() {
+        let doc = doc();
+        assert_eq!(doc.children("a"), ["a/eye"]);
+        assert_eq!(doc.children("a/eye"), ["a/hat"]);
+        assert!(doc.is_part("a/eye") && !doc.is_part("a") && !doc.is_part("rock"));
+        assert!(doc.is_overridden("a", "Name") && !doc.is_overridden("a", "Health"));
+        let name = doc.component("a", "Name").map(ron::to_string);
+        assert_eq!(name.as_deref(), Some("(\"Slime A\")"));
+    }
+
+    #[test]
+    fn editing_a_part_writes_only_changed_fields_as_override() {
+        let mut doc = doc();
+        let mut history = History::default();
+        let schema = schema();
+        // 인스펙터는 채운 값을 파일 모양(기본값 생략)으로 보낸다: max 30 → 기본값 100과 달라 남고 current만 바뀜
+        let op = EditOp::SetComponent {
+            key: "a".into(),
+            name: "Health".into(),
+            value: Some(schema.stored("Health", &value("(current: 5.0, max: 30.0)"))),
+        };
+        let resolved = match resolve_edit(&doc, &schema, op) {
+            Ok(op) => op,
+            Err(e) => panic!("{e}"),
+        };
+        assert!(history.apply(&mut doc, "체력", resolved).is_ok());
+        let root = doc.raw_entity("a").map(|e| e.components.clone());
+        let health = root
+            .as_ref()
+            .and_then(|c| c.iter().find(|(n, _)| n == "Health"))
+            .map(|(_, v)| ron::to_string(v));
+        assert_eq!(health.as_deref(), Some("(current: 5.0)"), "바뀐 필드만");
+        // 프리팹 안 엔티티: 새 컴포넌트 + 원래 값으로 되돌리면 덮어쓰기가 사라짐
+        let look = |tint: &str| EditOp::SetComponent {
+            key: "a/eye".into(),
+            name: "Look".into(),
+            value: Some(value(&format!("(tint: {tint})"))),
+        };
+        for (tint, expected) in [("0.2", true), ("0.7", false)] {
+            let op = match resolve_edit(&doc, &schema, look(tint)) {
+                Ok(op) => op,
+                Err(e) => panic!("{e}"),
+            };
+            assert!(history.apply(&mut doc, "눈", op).is_ok());
+            let has = doc
+                .raw_entity("a")
+                .and_then(|e| e.prefab.as_ref())
+                .is_some_and(|p| p.override_of("eye").is_some());
+            assert_eq!(has, expected, "tint {tint}");
+        }
+        assert_eq!(
+            doc.component("a/eye", "Look")
+                .map(ron::to_string)
+                .as_deref(),
+            Some("(tint: 0.7)")
+        );
+        // 저장: 인스턴스 블록만 바뀌고 나머지 줄은 그대로
+        let text = doc.to_text();
+        assert!(text.contains("            components: {\"Name\": (\"Hat\")},\n"));
+        assert!(text.contains("\"Health\": (current: 5.0)"), "{text}");
+        while history.undo(&mut doc).is_some() {}
+        assert!(!doc.dirty(), "Undo를 다 하면 원래대로");
+    }
+
+    #[test]
+    fn parts_cannot_be_moved_or_deleted_but_instances_can() {
+        let mut doc = doc();
+        let schema = schema();
+        let refuse = EditOp::SetParent {
+            key: "a/eye".into(),
+            parent: Some("rock".into()),
+        };
+        assert!(resolve_edit(&doc, &schema, refuse).is_err());
+        // 프리팹 안 엔티티 아래로 옮기는 것은 된다
+        let under = EditOp::SetParent {
+            key: "rock".into(),
+            parent: Some("a/eye".into()),
+        };
+        assert!(doc.apply(under).is_ok());
+        // 인스턴스를 지우면 프리팹 안에 붙인 엔티티도 함께
+        let op = doc.remove_subtree("a");
+        assert!(doc.apply(op).is_ok(), "{:?}", doc.scene);
+        assert!(doc.scene.entities.is_empty(), "{:?}", doc.scene);
+    }
+
+    #[test]
+    fn duplicate_instance_remaps_children_of_parts() {
+        let mut doc = doc();
+        let Some((op, copy)) = doc.duplicate_subtree("a") else {
+            panic!("복제 연산 없음");
+        };
+        assert!(doc.apply(op).is_ok());
+        assert_eq!(copy, "a_2");
+        assert_eq!(doc.children("a_2/eye"), ["a/hat_2"]);
+        assert!(doc.raw_entity("a_2").is_some_and(|e| e.prefab.is_some()));
+    }
+
+    #[test]
+    fn unpack_flattens_with_overrides() {
+        let mut world = engine_ecs::World::new();
+        world.insert_resource(doc());
+        world.insert_resource(History::default());
+        world.insert_resource(crate::EditorState::default());
+        world.insert_resource(crate::actions::PendingActions::default());
+        apply_now(&mut world, Action::UnpackPrefab { key: "a".into() });
+        let Some(doc) = world.resource::<EditorDoc>() else {
+            panic!("문서 없음");
+        };
+        assert!(!doc.scene.has_prefabs(), "{:?}", doc.scene);
+        let keys: Vec<&str> = doc.scene.entities.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["a", "a/eye", "a/hat", "rock"]);
+        assert_eq!(
+            doc.component("a", "Name").map(ron::to_string).as_deref(),
+            Some("(\"Slime A\")")
+        );
+    }
+}

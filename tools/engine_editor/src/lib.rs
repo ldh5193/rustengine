@@ -59,8 +59,10 @@ pub struct EditorState {
     pub add_filter: String,
     /// 이름 바꾸는 중인 엔티티 키와 입력 중인 키.
     pub renaming: Option<(String, String)>,
-    /// "열기" 목록에 보일 씬 파일 (에셋 폴더 기준).
+    /// "열기" 목록에 보일 씬·프리팹 파일 (에셋 폴더 기준).
     pub scenes: Vec<String>,
+    /// 최근에 열거나 저장한 파일 (최근 것이 앞, `.engine/editor/settings.json`에 저장).
+    pub recent: Vec<String>,
     /// 한글 글꼴을 넣었는지.
     pub fonts_installed: bool,
 }
@@ -77,6 +79,7 @@ impl Default for EditorState {
             add_filter: String::new(),
             renaming: None,
             scenes: Vec::new(),
+            recent: Vec::new(),
             fonts_installed: false,
         }
     }
@@ -134,8 +137,14 @@ impl Plugin for EditorPlugin {
         let open = self.open.clone();
         app.add_startup_system(move |world: &mut engine_ecs::World| {
             project::scan_scenes(world);
-            if let Some(path) = &open {
-                actions::push(world, Action::Open(path.clone()));
+            project::load_settings(world);
+            // --scene이 없으면 지난번에 마지막으로 연 파일
+            let last = world
+                .resource::<EditorState>()
+                .and_then(|s| s.recent.first().cloned())
+                .map(PathBuf::from);
+            if let Some(path) = open.clone().or(last) {
+                actions::push(world, Action::Open(path));
             }
         });
     }
