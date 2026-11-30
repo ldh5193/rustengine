@@ -1,6 +1,7 @@
 //! 합성 입력 명령: AI·테스트·저널 재생이 실제 입력과 같은 큐로 입력을 넣는다.
 
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
+use engine_ecs::World;
 use engine_reflect::Reflect;
 use glam::Vec2;
 
@@ -22,33 +23,61 @@ pub enum PressMode {
 }
 
 fn queue(ctx: &CommandContext<'_>) -> Result<InputQueue, CommandError> {
-    ctx.world.resource::<InputQueue>().cloned().ok_or_else(|| {
+    queue_of(ctx.world)
+}
+
+fn queue_of(world: &World) -> Result<InputQueue, CommandError> {
+    world.resource::<InputQueue>().cloned().ok_or_else(|| {
         CommandError::new(codes::INTERNAL, "InputQueue가 없습니다 (InputPlugin 필요)")
     })
 }
 
+/// 명령이 마우스 클릭을 합성한다: 커서를 `at`(창 물리 픽셀)으로 옮기고 다음 프레임에 누르고 그다음 프레임에 뗀다.
+/// `input.mouse {x, y, button}`과 같은 경로라 게임은 실제 클릭과 구분하지 못한다 (`ui.click`이 쓴다).
+///
+/// # Errors
+/// `InputPlugin`이 없으면 `INTERNAL`.
+pub fn synthesize_click(
+    world: &mut World,
+    at: Vec2,
+    button: MouseButton,
+) -> Result<(), CommandError> {
+    queue_of(world)?.push_synthetic(InputEvent::MouseMoved(Some(at)));
+    push_press(
+        world,
+        InputEvent::MouseButton {
+            button,
+            pressed: true,
+        },
+        InputEvent::MouseButton {
+            button,
+            pressed: false,
+        },
+        PressMode::Tap,
+    )
+}
+
 fn push_press(
-    ctx: &mut CommandContext<'_>,
+    world: &mut World,
     pressed: InputEvent,
     released: InputEvent,
     mode: PressMode,
 ) -> Result<(), CommandError> {
-    let queue = queue(ctx)?;
+    let queue = queue_of(world)?;
     match mode {
         PressMode::Tap => {
             // 이미 누른 채인 것(Press·실제 키)에 Tap하면 뗌을 예약하지 않는다 — 누름이 풀리면 안 된다.
             let held = match pressed {
                 InputEvent::Key { key, .. } => {
-                    ctx.world.resource::<Keys>().is_some_and(|k| k.pressed(key))
+                    world.resource::<Keys>().is_some_and(|k| k.pressed(key))
                 }
-                InputEvent::MouseButton { button, .. } => ctx
-                    .world
+                InputEvent::MouseButton { button, .. } => world
                     .resource::<MouseButtons>()
                     .is_some_and(|b| b.pressed(button)),
                 _ => false,
             };
             queue.push_synthetic(pressed);
-            if !held && let Some(pending) = ctx.world.resource_mut::<PendingRelease>() {
+            if !held && let Some(pending) = world.resource_mut::<PendingRelease>() {
                 pending.requested.push(released);
             }
         }
@@ -78,7 +107,7 @@ impl Command for InputKey {
         }
         let mode = self.mode.unwrap_or_default();
         push_press(
-            ctx,
+            ctx.world,
             InputEvent::Key {
                 key: self.key,
                 pressed: true,
@@ -122,7 +151,7 @@ impl Command for InputMouse {
         }
         if let Some(button) = self.button {
             push_press(
-                ctx,
+                ctx.world,
                 InputEvent::MouseButton {
                     button,
                     pressed: true,

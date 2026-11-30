@@ -42,7 +42,7 @@ use engine_ecs::{Res, ResMut, World};
 use engine_time::Time;
 pub use glam::Vec2;
 
-pub use commands::{InputKey, InputMouse, InputState};
+pub use commands::{InputKey, InputMouse, InputState, synthesize_click};
 pub use keys::{KeyCode, MouseButton};
 
 /// 누름 상태 집합: 지금 눌린 것, 이번 프레임에 눌린 것, 이번 프레임에 떼어진 것.

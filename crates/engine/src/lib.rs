@@ -44,6 +44,8 @@ pub use engine_time as time;
 pub use engine_transform as transform;
 #[cfg(feature = "ui")]
 pub use engine_ui as ui;
+#[cfg(feature = "ui")]
+pub use engine_widgets as widgets;
 #[cfg(feature = "window")]
 pub use engine_window as window;
 
@@ -91,6 +93,11 @@ pub mod prelude {
     pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
     #[cfg(feature = "ui")]
     pub use engine_ui::{UiContext, egui};
+    #[cfg(feature = "ui")]
+    pub use engine_widgets::{
+        UiAlign, UiButton, UiEdges, UiImage, UiLayout, UiNode, UiPanel, UiProgress, UiScale,
+        UiSettings, UiSize, UiState, UiText,
+    };
     pub use tracing::{debug, error, info, trace, warn};
 }
 
@@ -199,6 +206,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_audio::AudioPlugin);
         #[cfg(feature = "net")]
         app.add_plugins(engine_net::NetPlugin);
+        #[cfg(feature = "ui")]
+        app.add_plugins(engine_widgets::WidgetsPlugin);
         app.add_plugins(engine_live::LivePlugin);
         #[cfg(feature = "remote")]
         app.add_plugins(engine_remote::RemotePlugin);

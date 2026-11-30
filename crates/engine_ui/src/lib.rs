@@ -66,6 +66,40 @@ impl Drop for UiFrame {
     }
 }
 
+/// 게임 UI(`engine_widgets`)의 이번 프레임 그리기 결과. 개발 도구 UI([`UiFrame`])와 달리 **메인 텍스처에** 그려져
+/// 스크린숏에 찍힌다 (렌더 그래프 `ui_game` 패스). 컨텍스트가 따로라 텍스처 번호도 따로다.
+#[derive(Default)]
+pub struct GameUiFrame(pub UiFrame);
+
+/// 화면(창 또는 헤드리스 오프스크린)이 있어 UI를 그릴 곳이 있는지. 없으면 배치만 하고 삼각형은 만들지 않는다.
+#[must_use]
+pub fn has_screen(world: &World) -> bool {
+    world.contains_resource::<PrimaryWindow>() || world.contains_resource::<OffscreenUi>()
+}
+
+/// 컨텍스트에 시스템 한글 글꼴을 더한다 (egui 기본 글꼴에는 한글이 없다). 찾지 못하면 `false`.
+pub fn install_cjk_fonts(ctx: &egui::Context) -> bool {
+    let Some((path, bytes)) = engine_platform::fonts::system_cjk_font() else {
+        tracing::warn!("한글 글꼴을 찾지 못했습니다. UI의 한글이 네모로 보일 수 있습니다");
+        return false;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "cjk".to_owned(),
+        Arc::new(egui::FontData::from_owned(bytes)),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .push("cjk".to_owned());
+    }
+    ctx.set_fonts(fonts);
+    tracing::debug!(path, "UI 한글 글꼴");
+    true
+}
+
 /// 창 입력 상태 (egui-winit). 훅과 시스템이 함께 쓴다.
 #[derive(Clone, Default)]
 struct WinitState(Arc<Mutex<Option<egui_winit::State>>>);

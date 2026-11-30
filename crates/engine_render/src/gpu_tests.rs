@@ -73,7 +73,7 @@ fn center_pixel(renderer: &mut Renderer, frame: &ExtractedFrame, name: &str) -> 
         &images,
         &Assets::default(),
         Some((path.as_path(), false)),
-        None,
+        &mut crate::renderer::UiFrames::default(),
     );
     let bytes = engine_platform::fs::read_bytes(&path).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));

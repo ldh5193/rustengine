@@ -73,3 +73,51 @@ fn coin_script_animates_the_coins() {
         "스크립트가 건드리지 않은 위치는 그대로"
     );
 }
+
+fn ui_node(tree: &Json, key: &str) -> Json {
+    let found = tree["nodes"]
+        .as_array()
+        .and_then(|nodes| nodes.iter().find(|n| n["key"] == key))
+        .cloned();
+    assert!(found.is_some(), "UI 노드 `{key}` 없음: {tree}");
+    found.unwrap_or_default()
+}
+
+#[test]
+fn hud_binds_player_values_and_reset_button_runs_command() {
+    let mut app = game();
+    app.step(2); // 씬 로드 → 배치
+    let tree = app.command("ui.tree", json!({})).unwrap();
+    assert_eq!(ui_node(&tree, "hud/coins")["text"], "동전 0");
+    assert_eq!(tree["errors"], json!([]), "바인딩 오류 없음");
+    let hud = ui_node(&tree, "hud")["rect"].clone();
+    assert_eq!(
+        (hud[0].as_f64(), hud[1].as_f64()),
+        (Some(12.0), Some(12.0)),
+        "왼쪽 위 offset"
+    );
+
+    // 값이 바뀌면 다음 배치에서 글자·막대가 따라온다
+    {
+        let player = app.entity("Player").unwrap();
+        let p = app.world().get_mut::<Player>(player).unwrap();
+        p.coins = 3;
+        p.hits = 5;
+    }
+    app.step(1);
+    let tree = app.command("ui.tree", json!({})).unwrap();
+    assert_eq!(ui_node(&tree, "hud/coins")["text"], "동전 3");
+    assert_eq!(ui_node(&tree, "hud/hits")["text"], "피격 5 / 10");
+    assert_eq!(ui_node(&tree, "hud/damage")["progress"], 0.5);
+
+    // 버튼 클릭 = 합성 마우스 (누름 다음 프레임, 뗌 그다음 프레임) → dodge.reset
+    let click = app
+        .command("ui.click", json!({"node": "hud/reset"}))
+        .unwrap();
+    assert_eq!(click["button"], true);
+    app.step(3);
+    assert_eq!(app.get::<Player>("Player").coins, 0);
+    let tree = app.command("ui.tree", json!({})).unwrap();
+    assert_eq!(tree["last_command"], "hud/reset → dodge.reset: ok");
+    assert_eq!(ui_node(&tree, "hud/coins")["text"], "동전 0");
+}

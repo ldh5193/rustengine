@@ -37,6 +37,7 @@ engine_test = { path = "crates/engine_test" }
 engine_time = { path = "crates/engine_time" }
 engine_transform = { path = "crates/engine_transform" }
 engine_ui = { path = "crates/engine_ui" }
+engine_widgets = { path = "crates/engine_widgets" }
 engine_devtools = { path = "crates/engine_devtools" }
 engine_window = { path = "crates/engine_window" }
 

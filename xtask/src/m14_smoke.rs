@@ -123,7 +123,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let state = mcp.tool("editor_open", &json!({ "path": path_str(&scene)? }))?;
     let opened = keys(&state);
-    if opened.len() != 9 || !opened.iter().any(|k| k == "player") {
+    if opened.len() != 14 || !opened.iter().any(|k| k == "player") {
         bail!("dodge 씬 엔티티가 이상함: {opened:?}");
     }
     let player = mcp.tool("editor_state", &json!({ "entity": "player" }))?;
@@ -215,7 +215,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let game_frame = found["frame"].as_u64().unwrap_or(0);
     drop(game);
     let stopped = mcp.tool("editor_stop", &json!({}))?;
-    if stopped["play"] != "Stopped" || stopped["dirty"] != false || keys(&stopped).len() != 10 {
+    if stopped["play"] != "Stopped" || stopped["dirty"] != false || keys(&stopped).len() != 15 {
         bail!("Stop 뒤 문서가 바뀜: {stopped}");
     }
 
@@ -225,7 +225,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("에디터 종료 상태 {status}");
     }
     println!(
-        "    M14 에디터 (AI): 게임 스키마 갱신 → dodge 열기 (엔티티 9, Player 필드 스키마로) → Transform 편집·Undo → coin.png 놓기 (740,260) 픽셀 {at:?} → 복제·지우기·부모 변경 (Undo {undo_count}칸) → 저장: 주석·안 바꾼 줄 그대로 → Play: 게임 프레임 {game_frame}에 놓은 coin 있음 → Stop: 문서 그대로"
+        "    M14 에디터 (AI): 게임 스키마 갱신 → dodge 열기 (엔티티 14, Player 필드 스키마로) → Transform 편집·Undo → coin.png 놓기 (740,260) 픽셀 {at:?} → 복제·지우기·부모 변경 (Undo {undo_count}칸) → 저장: 주석·안 바꾼 줄 그대로 → Play: 게임 프레임 {game_frame}에 놓은 coin 있음 → Stop: 문서 그대로"
     );
     Ok(())
 }

@@ -140,6 +140,30 @@ fn show_touch_radius(
 #[derive(Debug, Default)]
 struct ShowRadius(bool);
 
+/// 우주선이 처음 놓인 자리 (`dodge.reset`이 되돌린다).
+const START: DVec3 = DVec3::new(0.0, -60.0, 2.0);
+
+/// 처음부터: 동전·피격 수를 0으로, 우주선을 처음 자리로 (HUD의 "처음부터" 버튼이 부른다).
+#[derive(Reflect, Default)]
+pub struct DodgeReset;
+
+impl Command for DodgeReset {
+    const NAME: &'static str = "dodge.reset";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let mut reset = 0;
+        for (player, transform) in ctx.world.query::<(&mut Player, &mut Transform)>() {
+            player.coins = 0;
+            player.hits = 0;
+            transform.translation = START;
+            reset += 1;
+        }
+        info!(players = reset, "처음부터");
+        Ok(json!({ "reset": reset }))
+    }
+}
+
 /// dodge 게임: 컴포넌트 등록, 입력 매핑, 씬 로드, 시스템. `DefaultPlugins` 뒤에 넣는다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DodgePlugin;
@@ -160,6 +184,7 @@ impl Plugin for DodgePlugin {
                     .bind("down", KeyCode::S)
                     .bind("down", KeyCode::ArrowDown),
             )
+            .register_command::<DodgeReset>()
             .insert_resource(HitCooldown::default())
             .insert_resource(ShowRadius::default())
             .add_startup_system(load)

@@ -29,14 +29,14 @@ use engine_window::WindowSize;
 
 use crate::RenderInfo;
 use crate::extract::ExtractedFrame;
-use crate::renderer::{Renderer, UiInput};
+use crate::renderer::{Renderer, UiFrames, UiInput};
 
 struct Job {
     frame_no: u64,
     frame: ExtractedFrame,
     size: Option<WindowSize>,
     screenshot: Option<(PathBuf, bool)>,
-    ui: Option<UiInput>,
+    ui: UiFrames,
     images: Vec<(AssetId, Image)>,
     models: Vec<(AssetId, GltfModel)>,
 }
@@ -60,7 +60,7 @@ struct Done {
 /// 멈춘 렌더 스레드가 돌려주는 것: 렌더러와, 아직 그리지 못한 UI 텍스처 변경.
 struct Stopped {
     renderer: Renderer,
-    ui: Option<UiInput>,
+    ui: UiFrames,
 }
 
 enum FromRender {
@@ -112,11 +112,19 @@ fn carry_ui(carry: Option<UiInput>, next: Option<UiInput>) -> Option<UiInput> {
     next.or(carry)
 }
 
+/// 개발 도구·게임 UI 각각 [`carry_ui`].
+fn carry_frames(carry: UiFrames, next: UiFrames) -> UiFrames {
+    UiFrames {
+        tools: carry_ui(carry.tools, next.tools),
+        game: carry_ui(carry.game, next.game),
+    }
+}
+
 fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<FromRender>) {
     let mut images = Assets::<Image>::default();
     let mut models = Assets::<GltfModel>::default();
     // 그리지 못한 UI 프레임 (텍스처 변경이 남아 있을 수 있음). 다음 프레임에 이어 붙인다.
-    let mut ui_carry: Option<UiInput> = None;
+    let mut ui_carry = UiFrames::default();
     while let Ok(message) = jobs.recv() {
         let ToRender::Frame(job) = message else {
             break;
@@ -141,13 +149,13 @@ fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }
-        let mut ui = carry_ui(ui_carry.take(), ui);
+        let mut ui = carry_frames(std::mem::take(&mut ui_carry), ui);
         renderer.render(
             &frame,
             &images,
             &models,
             screenshot.as_ref().map(|(p, u)| (p.as_path(), *u)),
-            ui.as_mut(),
+            &mut ui,
         );
         // 그렸으면 변경 목록이 비어 있고, 못 그렸으면 남은 것을 다음 프레임으로 넘긴다
         ui_carry = ui;
@@ -264,7 +272,7 @@ pub(crate) fn stop(world: &mut World) {
         let Stopped { renderer, ui } = *stopped;
         world.insert_resource(renderer);
         // 그리지 못한 UI 텍스처 변경은 월드의 UI 프레임 앞에 붙여 동기 경로가 이어서 적용하게 한다
-        let merged = carry_ui(ui, crate::take_ui(world));
+        let merged = carry_frames(ui, crate::take_ui(world));
         crate::put_ui(world, merged);
         tracing::info!(
             frames = thread.frames_sent,

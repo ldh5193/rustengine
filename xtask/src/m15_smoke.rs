@@ -132,7 +132,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
                         x.starts_with("게임 스키마 갱신:") || x.starts_with("게임 스키마 최신")
                     })
                 })
-            }) && s["entities"].as_array().is_some_and(|e| e.len() == 9)
+            }) && s["entities"].as_array().is_some_and(|e| e.len() == 14)
         },
     )?;
     let (sprite, state) = component(&mut mcp, "slime_a", "Sprite")?;

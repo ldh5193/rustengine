@@ -82,5 +82,42 @@
                 "Transform": (translation: (x: 0.0, y: 40.0)),
             },
         ),
+        // HUD (M16 게임 UI): 왼쪽 위 상자. 글자는 플레이어 값에 바인딩, 버튼은 `dodge.reset` 명령
+        "hud": (
+            components: {
+                "UiNode": (gap: 6.0, offset: (x: 12.0, y: 12.0), padding: (left: 12.0, top: 10.0, right: 12.0, bottom: 10.0)),
+                "UiPanel": (border: 1.0, border_color: (r: 0.35, g: 0.45, b: 0.9, a: 0.8), color: (r: 0.02, g: 0.03, b: 0.08, a: 0.75), radius: 8.0),
+            },
+        ),
+        "hud/coins": (
+            parent: "hud",
+            components: {
+                "UiNode": (order: 0),
+                "UiText": (color: (r: 1.0, g: 0.85, b: 0.2, a: 1.0), size: 22.0, text: "동전 {Player:Player.coins}"),
+            },
+        ),
+        "hud/hits": (
+            parent: "hud",
+            components: {
+                "UiNode": (order: 1),
+                "UiText": (size: 16.0, text: "피격 {Player:Player.hits} / 10"),
+            },
+        ),
+        "hud/damage": (
+            parent: "hud",
+            components: {
+                "UiNode": (height: Px(10.0), order: 2, width: Px(160.0)),
+                "UiProgress": (bind: "Player:Player.hits", fill: (r: 0.9, g: 0.2, b: 0.2, a: 1.0), max: 10.0),
+            },
+        ),
+        "hud/reset": (
+            parent: "hud",
+            components: {
+                "UiButton": (command: "dodge.reset"),
+                "UiNode": (order: 3, padding: (left: 10.0, top: 5.0, right: 10.0, bottom: 5.0)),
+                "UiPanel": (color: (r: 0.15, g: 0.25, b: 0.6, a: 1.0), radius: 4.0),
+                "UiText": (align: Center, size: 16.0, text: "처음부터"),
+            },
+        ),
     },
 )

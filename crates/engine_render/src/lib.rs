@@ -169,7 +169,7 @@ fn render_frame(world: &mut World) {
             &images,
             &models,
             screenshot.as_ref().map(|(p, u)| (p.as_path(), *u)),
-            ui.as_mut(),
+            &mut ui,
         );
         report = Some(renderer.report.clone());
         let gpu_ns = renderer.gpu_ns();
@@ -196,21 +196,30 @@ fn render_frame(world: &mut World) {
 }
 
 #[cfg(feature = "ui")]
-pub(crate) fn take_ui(world: &mut World) -> Option<renderer::UiInput> {
-    world.remove_resource::<engine_ui::UiFrame>()
+pub(crate) fn take_ui(world: &mut World) -> renderer::UiFrames {
+    renderer::UiFrames {
+        tools: world.remove_resource::<engine_ui::UiFrame>(),
+        game: world
+            .remove_resource::<engine_ui::GameUiFrame>()
+            .map(|g| g.0),
+    }
 }
 
+/// 그린 뒤(또는 그리지 못한) UI 프레임을 돌려놓는다. 다음 프레임의 UI 끝 단계가 텍스처 변경을 이어 붙인다.
 #[cfg(feature = "ui")]
-pub(crate) fn put_ui(world: &mut World, ui: Option<renderer::UiInput>) {
-    if let Some(ui) = ui {
-        world.insert_resource(ui);
+pub(crate) fn put_ui(world: &mut World, ui: renderer::UiFrames) {
+    if let Some(tools) = ui.tools {
+        world.insert_resource(tools);
+    }
+    if let Some(game) = ui.game {
+        world.insert_resource(engine_ui::GameUiFrame(game));
     }
 }
 
 #[cfg(not(feature = "ui"))]
-pub(crate) fn take_ui(_world: &mut World) -> Option<renderer::UiInput> {
-    None
+pub(crate) fn take_ui(_world: &mut World) -> renderer::UiFrames {
+    renderer::UiFrames::default()
 }
 
 #[cfg(not(feature = "ui"))]
-pub(crate) fn put_ui(_world: &mut World, _ui: Option<renderer::UiInput>) {}
+pub(crate) fn put_ui(_world: &mut World, _ui: renderer::UiFrames) {}

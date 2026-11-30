@@ -720,6 +720,7 @@ rustengine/
 | M13 ✅ 파이프라인 렌더 스레드 | (계획 `docs/plans/render-thread.md`) R0 렌더 스레드(한 프레임 앞서 가기, 프레임 두 벌, 바뀐 에셋만 전달, 실행 중 켜고 끄기) → R1 `render_thread_ms`·`rendered_frame`·캡처 `render` 트랙·AI 스모크 | AI가 crowd 오프스크린에서 켜고 끈 프레임 시간 비교 (8.33 → 5.31 ms), 스크린숏 픽셀 동일 |
 | M14 ✅ 독립 에디터 | (계획 `docs/plans/editor.md`) E0 뼈대(문서·스키마·미리 보기·카메라) → E1 편집 + Undo → E2 뷰포트 선택·기즈모 → E3 에셋 브라우저 → E4 Play/Stop·AI 스모크 | AI가 MCP로 열기·편집·Undo·놓기·저장(안 바꾼 줄 그대로)·Play/Stop (`smoke-m14`) |
 | M15 ✅ 프리팹 | (계획 `docs/plans/prefabs.md`) P0 `engine_scene::prefab`(형식·펼치기·스냅샷 왕복) → P1 `rengine asset check/show/diff` → P2 에디터(덮어쓰기 편집·되돌리기·만들기·풀기) → P3 스키마 갱신 조건·최근 파일 → P4 dodge 프리팹·AI 스모크 | AI가 MCP로 프리팹 놓기·덮어쓰기·되돌리기·만들기, 프리팹 수정이 덮어쓰지 않은 인스턴스에만 반영, Play까지 (`smoke-m15`) |
+| M16 ✅ 게임 UI | (계획 `docs/plans/game-ui.md`) U0 `engine_widgets`(씬 위젯·배치·바인딩·입력·버튼 = 명령) → U1 그리기(epaint → 렌더 그래프 `ui_game`, 스크린숏에 찍힘) → U2 `ui.tree/hit/click` → U3 dodge HUD·AI 스모크 | AI가 MCP로 HUD를 읽고(`ui_tree`) 스크린숏 픽셀로 보고 버튼을 누름(`ui_click` → `dodge.reset`), 에디터 뷰포트 미리 보기 (`smoke-m16`) |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 
 > 위험 완화: subsecond의 Win11 + MSVC 동작 여부는 M0 직후 1일 스파이크로 확인 — **완료 (2026-11-24, 동작 확인)**, `docs/spikes/subsecond.md`.
@@ -748,8 +749,8 @@ M0·M1 전 결정 (2026-11-23 확정)
 
 M3–M6 사이에 정할 것
 - [ ] 입력 매핑: 액션 기반 (UE Enhanced Input 같은 액션·컨텍스트 방식)
-- [ ] 게임 내 UI 시스템 (UE UMG 대응) — egui는 디버그 전용; 자체 UI vs 외부 크레이트
-- [ ] 텍스트·폰트 렌더링, 현지화
+- [x] ~~게임 내 UI 시스템 (UE UMG 대응)~~ → **자체 리테인드 UI**(씬 엔티티 + `UiNode`·`UiText`·`UiButton`.., 열·행·겹침 + 앵커 배치 직접 구현, `{엔티티:컴포넌트.필드}` 바인딩, 버튼 = 엔진 명령) + 그리기만 epaint 재사용 (새 의존성 없음). M16, `docs/plans/game-ui.md`
+- [ ] 텍스트·폰트 렌더링, 현지화 — 글자는 M16에서 epaint(시스템 한글 글꼴)로 해결, 현지화·게임 글꼴 에셋은 남음
 - [ ] 세이브 게임 (월드 스냅샷 재사용 범위)
 - [ ] 비헤이비어 층 상세: 엔티티당 스크립트 수, 스크립트 간 호출, 상속 여부
 - [ ] 모딩 허용 여부 (허용 시 Luau 샌드박스 권한 등급 필요)

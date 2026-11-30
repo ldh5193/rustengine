@@ -25,6 +25,16 @@ pub(crate) type UiInput = engine_ui::UiFrame;
 #[cfg(not(feature = "ui"))]
 pub(crate) struct UiInput;
 
+/// 이번 프레임의 UI 두 벌. 개발 도구(`tools`)는 화면에만, 게임 UI(`game`)는 메인 텍스처에 그려 스크린숏에 찍힌다.
+/// egui 컨텍스트가 따로라 텍스처 번호가 겹치므로 egui 렌더러도 따로 둔다.
+#[derive(Default)]
+pub(crate) struct UiFrames {
+    /// 개발 도구 (`engine_ui::UiFrame`).
+    pub tools: Option<UiInput>,
+    /// 게임 UI (`engine_ui::GameUiFrame`).
+    pub game: Option<UiInput>,
+}
+
 /// 게임 화면 텍스처 형식. sRGB라 셰이더는 선형으로 계산하고 저장 시 감마가 적용된다. PNG로 그대로 읽어낼 수 있다.
 const MAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// 스프라이트 인스턴스 하나의 f32 개수 (`center` 2, `size` 2, `axis` 2, `anchor` 2, `color` 4, `uv_min` 2, `uv_max` 2).
@@ -117,6 +127,9 @@ pub(crate) struct Renderer {
     /// egui 렌더러 (`ui` 기능). 첫 UI 프레임에 만든다.
     #[cfg(feature = "ui")]
     ui: Option<egui_wgpu::Renderer>,
+    /// 게임 UI용 egui 렌더러 (메인 텍스처 형식).
+    #[cfg(feature = "ui")]
+    game_ui: Option<egui_wgpu::Renderer>,
     /// 3D 패스 (M9)
     three: Renderer3d,
     /// 마지막 프레임의 렌더 그래프 (`render.graph`)
@@ -223,6 +236,8 @@ impl Renderer {
             present_wait_ns: 0,
             #[cfg(feature = "ui")]
             ui: None,
+            #[cfg(feature = "ui")]
+            game_ui: None,
             three,
             report: RenderGraphReport::default(),
             adapter: adapter_name,
@@ -317,21 +332,13 @@ impl Renderer {
         self.textures.get(&key).map(|(t, _)| t)
     }
 
-    /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다.
-    /// UI는 보통 찍히지 않는다 (창 서피스에만 그림). 오프스크린에서 `(경로, true)`면 UI를 메인 텍스처 위에 그린 뒤 찍는다.
-    pub(crate) fn render(
+    /// 장면 준비: 2D 카메라·인스턴스·선, 3D 그리기 목록과 그 텍스처. 3D 물체 수를 돌려준다.
+    fn prepare_scene(
         &mut self,
         frame: &ExtractedFrame,
         images: &Assets<Image>,
         models: &Assets<engine_graphics::GltfModel>,
-        screenshot: Option<(&Path, bool)>,
-        mut ui: Option<&mut UiInput>,
-    ) {
-        let ui_shot = matches!(self.target, Target::Offscreen)
-            && screenshot.is_some_and(|(_, u)| u)
-            && ui.is_some();
-        let screenshot = screenshot.map(|(path, _)| path);
-        self.timer_poll();
+    ) -> u32 {
         let (width, height) = self.size();
         let zoom = frame.zoom;
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
@@ -366,9 +373,36 @@ impl Renderer {
         for key in keys {
             let _ = self.texture_for(key, images);
         }
+        objects
+    }
+
+    /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다.
+    /// UI는 보통 찍히지 않는다 (창 서피스에만 그림). 오프스크린에서 `(경로, true)`면 UI를 메인 텍스처 위에 그린 뒤 찍는다.
+    pub(crate) fn render(
+        &mut self,
+        frame: &ExtractedFrame,
+        images: &Assets<Image>,
+        models: &Assets<engine_graphics::GltfModel>,
+        screenshot: Option<(&Path, bool)>,
+        ui: &mut UiFrames,
+    ) {
+        let mut game = ui.game.as_mut();
+        let mut ui = ui.tools.as_mut();
+        let ui_shot = matches!(self.target, Target::Offscreen)
+            && screenshot.is_some_and(|(_, u)| u)
+            && ui.is_some();
+        let screenshot = screenshot.map(|(path, _)| path);
+        self.timer_poll();
+        let objects = self.prepare_scene(frame, images, models);
 
         let has_blit = matches!(self.target, Target::Surface { .. });
-        let passes = self.declare_passes(objects, screenshot.is_some() && !ui_shot, has_blit);
+        let game_draws = game_ui_draws(game.as_deref());
+        let passes = self.declare_passes(
+            objects,
+            game_draws,
+            screenshot.is_some() && !ui_shot,
+            has_blit,
+        );
         let outputs: &[&str] = if has_blit {
             &["surface", "readback"]
         } else {
@@ -388,14 +422,22 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        let mut readback = self.run_passes(&mut encoder, &passes, &plan, clear, has_blit);
+        let mut extra = self.prepare_game_ui(&mut encoder, game.as_deref_mut());
+        let mut readback = self.run_passes(
+            &mut encoder,
+            &passes,
+            &plan,
+            clear,
+            has_blit,
+            game.as_deref(),
+        );
+        self.finish_game_ui(game);
         self.report = self.graph_report(&passes, &plan);
-        let mut extra = Vec::new();
         if ui_shot && let Some(ui) = ui.take() {
             // 오프스크린 UI 스크린숏: 메인 텍스처 위에 UI → 복사 (그래프 밖의 한 번짜리 단계)
             let (w, h) = (self.main.width, self.main.height);
             let texture = self.main.texture.clone();
-            extra = self.paint_ui(&mut encoder, &texture, MAIN_FORMAT, (w, h), ui);
+            extra.extend(self.paint_ui(&mut encoder, &texture, MAIN_FORMAT, (w, h), ui));
             readback = Some(self.copy_main(&mut encoder));
         }
 
@@ -410,7 +452,7 @@ impl Renderer {
             (&surface_frame, ui, &self.target)
         {
             let (format, size) = (config.format, (config.width, config.height));
-            extra = self.paint_ui(&mut encoder, &target.texture, format, size, ui);
+            extra.extend(self.paint_ui(&mut encoder, &target.texture, format, size, ui));
         }
         self.timer_resolve(&mut encoder);
         self.queue
@@ -424,7 +466,10 @@ impl Renderer {
         self.present_wait_ns = u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX);
         if let (Some(path), Some((buffer, padded))) = (screenshot, readback) {
             match self.save_readback(&buffer, padded, path) {
-                Ok(()) => tracing::info!(path = %path.display(), width, height, "스크린숏 저장"),
+                Ok(()) => {
+                    let (width, height) = self.size();
+                    tracing::info!(path = %path.display(), width, height, "스크린숏 저장");
+                }
                 Err(error) => tracing::error!(path = %path.display(), %error, "스크린숏 저장 실패"),
             }
         }
@@ -529,6 +574,7 @@ impl Renderer {
         plan: &crate::graph::Schedule,
         clear: wgpu::Color,
         has_blit: bool,
+        game_ui: Option<&UiInput>,
     ) -> Option<(wgpu::Buffer, u32)> {
         let first_gpu = plan.order.first().copied();
         let stamp = |index: usize, end: bool| {
@@ -566,6 +612,7 @@ impl Renderer {
                     plan.clears(index, "main").then_some(clear),
                     stamp(index, !has_blit),
                 ),
+                "ui_game" => self.draw_game_ui(encoder, game_ui),
                 "screenshot" => readback = Some(self.copy_main(encoder)),
                 _ => {}
             }
@@ -574,7 +621,13 @@ impl Renderer {
     }
 
     /// 이번 프레임의 패스 선언 (렌더 그래프 입력).
-    fn declare_passes(&self, objects: u32, screenshot: bool, has_blit: bool) -> Vec<Pass> {
+    fn declare_passes(
+        &self,
+        objects: u32,
+        game_ui: u32,
+        screenshot: bool,
+        has_blit: bool,
+    ) -> Vec<Pass> {
         let shadows = self.three.shadows && objects > 0;
         let mut opaque = Pass::new("opaque3d")
             .writes(&["hdr", "depth"])
@@ -605,6 +658,12 @@ impl Renderer {
                 })
                 .optional(),
             Pass::new("main2d").writes(&["main"]).draws(draws_2d),
+            // 게임 UI (M16): 장면 위, 스크린숏·화면 복사 전 → 스크린숏에 찍힌다
+            Pass::new("ui_game")
+                .reads(&["main"])
+                .writes(&["main"])
+                .draws(game_ui)
+                .optional(),
             Pass::new("screenshot")
                 .reads(&["main"])
                 .writes(&["readback"])
@@ -807,6 +866,106 @@ impl Renderer {
         ui.primitives.clear();
         extra
     }
+
+    /// 게임 UI 텍스처·버퍼를 올린다 (그리기는 렌더 그래프의 `ui_game` 패스에서).
+    #[cfg(feature = "ui")]
+    fn prepare_game_ui(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        game: Option<&mut UiInput>,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let Some(game) = game else {
+            return Vec::new();
+        };
+        let screen = self.game_screen(game);
+        let device = &self.device;
+        let queue = &self.queue;
+        let renderer = self.game_ui.get_or_insert_with(|| {
+            egui_wgpu::Renderer::new(
+                device,
+                MAIN_FORMAT.remove_srgb_suffix(),
+                egui_wgpu::RendererOptions::default(),
+            )
+        });
+        for (id, images) in &game.textures_delta.set {
+            for image in images {
+                renderer.update_texture(device, queue, *id, image);
+            }
+        }
+        renderer.update_buffers(device, queue, encoder, &game.primitives, &screen)
+    }
+
+    #[cfg(feature = "ui")]
+    fn game_screen(&self, game: &UiInput) -> egui_wgpu::ScreenDescriptor {
+        egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.main.width, self.main.height],
+            pixels_per_point: game.pixels_per_point.max(0.1),
+        }
+    }
+
+    /// `ui_game` 패스: 메인 텍스처의 sRGB가 아닌 뷰에 게임 UI를 그린다 (egui는 감마 공간 색을 낸다).
+    #[cfg(feature = "ui")]
+    fn draw_game_ui(&self, encoder: &mut wgpu::CommandEncoder, game: Option<&UiInput>) {
+        let (Some(game), Some(renderer)) = (game, &self.game_ui) else {
+            return;
+        };
+        let view = self.main.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(MAIN_FORMAT.remove_srgb_suffix()),
+            ..Default::default()
+        });
+        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ui_game pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        renderer.render(
+            &mut pass.forget_lifetime(),
+            &game.primitives,
+            &self.game_screen(game),
+        );
+    }
+
+    /// 그린 뒤 정리: 지울 텍스처를 지우고 변경 목록을 비운다 (egui 규칙: 적용한 변경은 clear 후 버린다).
+    #[cfg(feature = "ui")]
+    fn finish_game_ui(&mut self, game: Option<&mut UiInput>) {
+        let Some(game) = game else {
+            return;
+        };
+        let mut delta = std::mem::take(&mut game.textures_delta);
+        if let Some(renderer) = self.game_ui.as_mut() {
+            for id in &delta.free {
+                renderer.free_texture(id);
+            }
+        }
+        delta.clear();
+        game.primitives.clear();
+    }
+
+    #[cfg(not(feature = "ui"))]
+    #[expect(clippy::unused_self, reason = "ui 기능이 있는 빌드와 같은 시그니처")]
+    fn prepare_game_ui(
+        &mut self,
+        _encoder: &mut wgpu::CommandEncoder,
+        _game: Option<&mut UiInput>,
+    ) -> Vec<wgpu::CommandBuffer> {
+        Vec::new()
+    }
+
+    #[cfg(not(feature = "ui"))]
+    #[expect(clippy::unused_self, reason = "ui 기능이 있는 빌드와 같은 시그니처")]
+    fn draw_game_ui(&self, _encoder: &mut wgpu::CommandEncoder, _game: Option<&UiInput>) {}
+
+    #[cfg(not(feature = "ui"))]
+    #[expect(clippy::unused_self, reason = "ui 기능이 있는 빌드와 같은 시그니처")]
+    fn finish_game_ui(&mut self, _game: Option<&mut UiInput>) {}
 
     #[cfg(not(feature = "ui"))]
     #[expect(clippy::unused_self, reason = "ui 기능이 있는 빌드와 같은 시그니처")]
@@ -1359,4 +1518,15 @@ fn device_linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
         min_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     })
+}
+
+/// 게임 UI 그리기 수 (`render.graph`의 `ui_game` 패스).
+#[cfg(feature = "ui")]
+fn game_ui_draws(game: Option<&UiInput>) -> u32 {
+    game.map_or(0, |g| u32::try_from(g.primitives.len()).unwrap_or(u32::MAX))
+}
+
+#[cfg(not(feature = "ui"))]
+fn game_ui_draws(_game: Option<&UiInput>) -> u32 {
+    0
 }

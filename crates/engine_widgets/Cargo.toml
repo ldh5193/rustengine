@@ -1,0 +1,28 @@
+[package]
+name = "engine_widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 게임 UI (M16, UMG 대응): 위젯 컴포넌트·배치·바인딩·입력·ui.* 명령. 그리기는 engine_ui의 egui(epaint)로 도형만 만든다.
+[dependencies]
+engine_app.workspace = true
+engine_asset.workspace = true
+engine_command.workspace = true
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_input.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_time.workspace = true
+engine_ui.workspace = true
+engine_window.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+
+[lints]
+workspace = true

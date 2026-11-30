@@ -1,0 +1,249 @@
+//! 바인딩: `"동전 {Player:Player.coins}"`의 `{..}`를 월드 값으로 채운다 (UMG 속성 바인딩).
+//!
+//! 형식 `{엔티티:컴포넌트.필드.필드|자릿수}` — 엔티티는 이름·씬 키·ID (`entity.get`과 같은 규칙),
+//! 컴포넌트는 등록 이름, 필드는 리플렉션 값 트리 경로 (튜플은 `0`, `1`). `|1`은 실수 소수 자릿수.
+//! `{{`·`}}`는 중괄호 글자. 값은 매 프레임 리플렉션으로 읽는다 (HUD 몇 줄이면 무시할 비용).
+
+use engine_ecs::World;
+use engine_reflect::Value;
+use engine_scene::TypeRegistry;
+
+/// 템플릿 조각.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// 그대로 쓸 글자.
+    Text(String),
+    /// 채울 값.
+    Bind(Binding),
+}
+
+/// `{엔티티:컴포넌트.필드|자릿수}` 하나.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Binding {
+    /// 이름·씬 키·ID.
+    pub entity: String,
+    /// 컴포넌트 이름.
+    pub component: String,
+    /// 컴포넌트 안 필드 경로 (비면 컴포넌트 전체).
+    pub path: Vec<String>,
+    /// 실수 소수 자릿수.
+    pub digits: Option<usize>,
+    /// 원문 (`{` `}` 제외, 오류 표시용).
+    pub source: String,
+}
+
+/// 템플릿을 조각으로 나눈다.
+///
+/// # Errors
+/// 닫히지 않은 `{`, `:`가 없는 바인딩, 잘못된 자릿수.
+pub fn parse(template: &str) -> Result<Vec<Part>, String> {
+    let mut parts = Vec::new();
+    let mut text = String::new();
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                text.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                text.push('}');
+            }
+            '{' => {
+                let mut inner = String::new();
+                loop {
+                    match chars.next() {
+                        Some('}') => break,
+                        Some(c) => inner.push(c),
+                        None => return Err(format!("닫히지 않은 `{{{inner}`")),
+                    }
+                }
+                if !text.is_empty() {
+                    parts.push(Part::Text(std::mem::take(&mut text)));
+                }
+                parts.push(Part::Bind(parse_binding(&inner)?));
+            }
+            c => text.push(c),
+        }
+    }
+    if !text.is_empty() {
+        parts.push(Part::Text(text));
+    }
+    Ok(parts)
+}
+
+/// `엔티티:컴포넌트.필드|자릿수` (중괄호 없이). 진행 막대 `bind`도 이 형식.
+///
+/// # Errors
+/// `:`가 없거나 컴포넌트가 비었거나 자릿수가 숫자가 아니면.
+pub fn parse_binding(text: &str) -> Result<Binding, String> {
+    let (body, digits) = match text.rsplit_once('|') {
+        Some((body, d)) => (
+            body,
+            Some(
+                d.trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("`{text}`: `|` 뒤는 소수 자릿수(숫자)"))?,
+            ),
+        ),
+        None => (text, None),
+    };
+    let Some((entity, path)) = body.rsplit_once(':') else {
+        return Err(format!(
+            "`{text}`: `엔티티:컴포넌트.필드` 형식이어야 합니다 (예: `Player:Player.coins`)"
+        ));
+    };
+    let mut segments = path.trim().split('.').map(str::to_owned);
+    let component = segments.next().unwrap_or_default();
+    if entity.trim().is_empty() || component.is_empty() {
+        return Err(format!("`{text}`: 엔티티와 컴포넌트 이름이 필요합니다"));
+    }
+    Ok(Binding {
+        entity: entity.trim().to_owned(),
+        component,
+        path: segments.collect(),
+        digits,
+        source: text.to_owned(),
+    })
+}
+
+/// 바인딩 값을 읽는다.
+///
+/// # Errors
+/// 엔티티·컴포넌트·필드가 없을 때 이유.
+pub fn read(world: &mut World, binding: &Binding) -> Result<Value, String> {
+    let entity = engine_command::resolve_entity(world, &binding.entity)
+        .map_err(|e| format!("`{}`: {}", binding.source, e.message))?;
+    let registry = world
+        .resource::<TypeRegistry>()
+        .ok_or_else(|| "TypeRegistry 없음".to_owned())?;
+    let registration = registry.get(&binding.component).ok_or_else(|| {
+        format!(
+            "`{}`: 등록되지 않은 컴포넌트 `{}`",
+            binding.source, binding.component
+        )
+    })?;
+    let mut value = registration.value_of(world, entity).ok_or_else(|| {
+        format!(
+            "`{}`: `{}`에 `{}` 컴포넌트가 없습니다",
+            binding.source, binding.entity, binding.component
+        )
+    })?;
+    for field in &binding.path {
+        value = field_of(value, field)
+            .ok_or_else(|| format!("`{}`: 필드 `{field}`가 없습니다", binding.source))?;
+    }
+    Ok(value)
+}
+
+fn field_of(value: Value, field: &str) -> Option<Value> {
+    match value {
+        Value::Struct(fields) => fields.into_iter().find(|(n, _)| n == field).map(|(_, v)| v),
+        Value::Tuple(items) | Value::List(items) => {
+            let i: usize = field.parse().ok()?;
+            items.into_iter().nth(i)
+        }
+        Value::Enum { data, .. } => field_of(*data, field),
+        Value::Option(Some(inner)) => field_of(*inner, field),
+        _ => None,
+    }
+}
+
+/// 값을 화면 글자로 (정수는 그대로, 실수는 자릿수 또는 짧은 표기, 단위 변형은 이름).
+#[must_use]
+pub fn format(value: &Value, digits: Option<usize>) -> String {
+    match (value, digits) {
+        (Value::F32(v), Some(d)) => format!("{v:.d$}"),
+        (Value::F64(v), Some(d)) => format!("{v:.d$}"),
+        (Value::F32(v), None) => v.to_string(),
+        (Value::F64(v), None) => v.to_string(),
+        (Value::Int(v), _) => v.to_string(),
+        (Value::Bool(v), _) => v.to_string(),
+        (Value::String(s), _) => s.clone(),
+        (Value::Enum { variant, data }, _) if matches!(**data, Value::Unit) => variant.clone(),
+        (Value::Option(None), _) => String::new(),
+        (Value::Option(Some(inner)), _) => format(inner, digits),
+        (other, _) => engine_reflect::ron::to_string(other),
+    }
+}
+
+/// 값을 수로 (진행 막대). 수가 아니면 `None`.
+#[must_use]
+pub fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::F32(v) => Some(f64::from(*v)),
+        Value::F64(v) => Some(*v),
+        #[expect(clippy::cast_precision_loss, reason = "UI에 보일 정수 (2^53 미만)")]
+        Value::Int(v) => Some(*v as f64),
+        Value::Bool(v) => Some(if *v { 1.0 } else { 0.0 }),
+        _ => None,
+    }
+}
+
+/// 템플릿을 채운다. 실패한 바인딩은 `{?원문}`으로 남기고 이유를 `errors`에 넣는다.
+pub fn render(world: &mut World, parts: &[Part], errors: &mut Vec<String>) -> String {
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            Part::Text(t) => out.push_str(t),
+            Part::Bind(b) => match read(world, b) {
+                Ok(v) => out.push_str(&format(&v, b.digits)),
+                Err(e) => {
+                    out.push_str("{?");
+                    out.push_str(&b.source);
+                    out.push('}');
+                    errors.push(e);
+                }
+            },
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use engine_reflect::Value;
+
+    use super::{Part, format, parse, parse_binding};
+
+    #[test]
+    fn parses_text_bindings_and_escapes() {
+        let parts = parse("동전 {Player:Player.coins} {{x}} {hud/bar:Health.current|1}").unwrap();
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[0], Part::Text("동전 ".into()));
+        let Part::Bind(b) = &parts[1] else { panic!() };
+        assert_eq!(
+            (b.entity.as_str(), b.component.as_str()),
+            ("Player", "Player")
+        );
+        assert_eq!(b.path, vec!["coins".to_owned()]);
+        assert_eq!(parts[2], Part::Text(" {x} ".into()));
+        let Part::Bind(b) = &parts[3] else { panic!() };
+        assert_eq!(b.entity, "hud/bar");
+        assert_eq!(b.digits, Some(1));
+    }
+
+    #[test]
+    fn reports_bad_templates() {
+        assert!(parse("a {Player").is_err());
+        assert!(
+            parse("{Player.coins}")
+                .unwrap_err()
+                .contains("엔티티:컴포넌트")
+        );
+        assert!(parse_binding("P:Health.current|x").is_err());
+    }
+
+    #[test]
+    fn formats_values() {
+        assert_eq!(format(&Value::F32(1.25), Some(1)), "1.2");
+        assert_eq!(format(&Value::F32(3.0), None), "3");
+        assert_eq!(format(&Value::Int(7), Some(2)), "7");
+        let idle = Value::Enum {
+            variant: "Idle".into(),
+            data: Box::new(Value::Unit),
+        };
+        assert_eq!(format(&idle, None), "Idle");
+    }
+}

@@ -56,6 +56,7 @@ pub fn editor_ui(world: &mut World) {
     let screen = ctx.content_rect().size();
     let proj = Projection::new(&camera, screen, ctx.pixels_per_point());
 
+    let mut viewport_rect = None;
     ctx.root_ui(|ui| {
         toolbar(
             ui,
@@ -102,6 +103,7 @@ pub fn editor_ui(world: &mut World) {
                 }
             });
         egui::CentralPanel::no_frame().show(ui, |ui| {
+            viewport_rect = Some(ui.max_rect());
             viewport_panel(
                 ui,
                 world,
@@ -114,6 +116,21 @@ pub fn editor_ui(world: &mut World) {
             );
         });
     });
+
+    // 게임 UI(M16)는 뷰포트 안에 보여 주고(UMG 디자이너), 에디터에서는 버튼이 눌리지 않게 한다.
+    // 게임 컴포넌트 값이 없으므로 바인딩은 원문 그대로 (디자인 모드)
+    if let (Some(rect), Some(settings)) = (
+        viewport_rect,
+        world.resource_mut::<engine::widgets::UiSettings>(),
+    ) {
+        let ppp = ctx.pixels_per_point();
+        settings.area = Some(engine::widgets::Rect::new(
+            glam::Vec2::new(rect.min.x, rect.min.y) * ppp,
+            glam::Vec2::new(rect.width(), rect.height()) * ppp,
+        ));
+        settings.interactive = false;
+        settings.design = true;
+    }
 
     // 손동작 끝: 끌기도, 입력 칸 포커스도 없으면
     let busy = ctx.egui_is_using_pointer() || ctx.memory(|m| m.focused().is_some());
