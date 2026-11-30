@@ -7,3 +7,5 @@ saved/
 .cache/
 # Claude Code 로컬 설정·에이전트 작업 폴더 (개인 환경)
 .claude/
+# GitHub Actions CI: 원격 저장소에 올리지 않는다 (push 토큰에 workflow 권한이 필요). 로컬 pre-commit 훅이 같은 검사를 한다.
+.github/workflows/
