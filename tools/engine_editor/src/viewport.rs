@@ -461,6 +461,25 @@ pub struct GizmoDrag {
     pub start_global: GlobalTransform,
     /// 부모 월드 트랜스폼 (없으면 원점).
     pub parent: GlobalTransform,
+    /// 함께 선택해 같이 움직이는 것: (키, 미리 보기 엔티티, 시작 로컬 트랜스폼).
+    pub others: Vec<(String, engine_ecs::Entity, Transform)>,
+}
+
+/// 주 선택이 `from` → `to`로 바뀐 만큼 다른 선택(`start`)도 바꾼다: 위치는 더하고, 회전은 곱하고, 크기는 비율로.
+/// 부모가 같거나 둘 다 없을 때 정확하다 (다르면 로컬 공간 기준 근사 — UE도 다중 선택 이동은 같은 양을 더한다).
+#[must_use]
+pub fn follow(from: &Transform, to: &Transform, start: &Transform) -> Transform {
+    let ratio = |a: f32, b: f32| if a.abs() > 1e-6 { b / a } else { 1.0 };
+    let scale = glam::Vec3::new(
+        ratio(from.scale.x, to.scale.x),
+        ratio(from.scale.y, to.scale.y),
+        ratio(from.scale.z, to.scale.z),
+    );
+    Transform {
+        translation: start.translation + (to.translation - from.translation),
+        rotation: (to.rotation * from.rotation.inverse() * start.rotation).normalize(),
+        scale: start.scale * scale,
+    }
 }
 
 /// 손잡이를 그릴 위치 (화면): (축 끝 3개, 가운데).

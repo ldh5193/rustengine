@@ -35,7 +35,8 @@ pub fn register(app: &mut App) {
         .register_command::<EditorPrefabCreate>()
         .register_command::<EditorPrefabUnpack>()
         .register_command::<EditorRevert>()
-        .register_command::<EditorPrefabApply>();
+        .register_command::<EditorPrefabApply>()
+        .register_command::<EditorLayout>();
 }
 
 /// 엔티티의 프리팹 정보 (프리팹에서 오지 않았으면 `null`).
@@ -96,6 +97,8 @@ fn state_json(world: &World) -> Json {
         "path": doc.and_then(|d| d.path.as_ref()).map(|p| p.display().to_string()),
         "dirty": doc.is_some_and(EditorDoc::dirty),
         "selected": state.and_then(|s| s.selected.clone()),
+        "selection": state.map(EditorState::selection),
+        "layout": state.map(|s| json!({"left": s.layout.left, "right": s.layout.right, "bottom": s.layout.bottom})),
         "entities": entities,
         "undo": undo,
         "redo": redo,
@@ -197,8 +200,12 @@ impl Command for EditorOpen {
 /// 엔티티를 고른다 (인스펙터·기즈모 대상). 키를 비우면 해제.
 #[derive(Reflect, Default)]
 pub struct EditorSelect {
-    /// 엔티티 키
+    /// 엔티티 키 (없고 `keys`도 없으면 선택 해제)
     key: Option<String>,
+    /// 여럿 선택 (첫 키가 주 선택 — 인스펙터·기즈모 기준)
+    keys: Option<Vec<String>>,
+    /// `true`면 지금 선택에 `key`를 넣거나 뺀다 (Ctrl+클릭)
+    toggle: Option<bool>,
 }
 
 impl Command for EditorSelect {
@@ -206,18 +213,23 @@ impl Command for EditorSelect {
     const ACCESS: Access = Access::Read;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        if let Some(key) = &self.key
-            && ctx
-                .world
+        let all: Vec<&String> = self.key.iter().chain(self.keys.iter().flatten()).collect();
+        if let Some(key) = all.iter().find(|k| {
+            ctx.world
                 .resource::<EditorDoc>()
-                .is_some_and(|d| d.entity(key).is_none())
-        {
+                .is_some_and(|d| d.entity(k).is_none())
+        }) {
             return Err(CommandError::new(
                 codes::ENTITY_NOT_FOUND,
                 format!("엔티티 `{key}`가 없습니다"),
             ));
         }
-        run_action(ctx, Action::Select(self.key))
+        let action = match (self.keys, self.key, self.toggle.unwrap_or(false)) {
+            (Some(keys), _, _) => Action::SelectMany(keys),
+            (None, Some(key), true) => Action::ToggleSelect(key),
+            (None, key, _) => Action::Select(key),
+        };
+        run_action(ctx, action)
     }
 }
 
@@ -232,6 +244,9 @@ pub struct EditorSet {
     value: Option<String>,
     /// 컴포넌트를 뺀다
     remove: Option<bool>,
+    /// `true`면 지금 선택한 엔티티 모두에 (바꾼 필드만 같은 값으로, 그 컴포넌트가 있는 것만 — 디테일 패널 다중 편집).
+    /// `key`가 값의 기준이다
+    selection: Option<bool>,
 }
 
 /// 주어진 필드만 지금 값 위에 덮는다 (구조체 재귀).
@@ -303,6 +318,18 @@ impl Command for EditorSet {
             self.component,
             if value.is_some() { "설정" } else { "빼기" }
         );
+        if let (Some(value), true) = (&value, self.selection.unwrap_or(false)) {
+            return run_action(
+                ctx,
+                Action::EditAll {
+                    label,
+                    key: self.key,
+                    name: self.component,
+                    value: value.clone(),
+                    gesture: None,
+                },
+            );
+        }
         run_action(
             ctx,
             Action::Edit {
@@ -373,8 +400,8 @@ fn select_then(
 /// 엔티티와 자손을 지운다 (Undo 한 칸).
 #[derive(Reflect, Default)]
 pub struct EditorDelete {
-    /// 엔티티 키
-    key: String,
+    /// 엔티티 키 (없으면 지금 선택 전부)
+    key: Option<String>,
 }
 
 impl Command for EditorDelete {
@@ -382,15 +409,18 @@ impl Command for EditorDelete {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        select_then(ctx, self.key, Action::DeleteSelected)
+        match self.key {
+            Some(key) => select_then(ctx, key, Action::DeleteSelected),
+            None => run_action(ctx, Action::DeleteSelected),
+        }
     }
 }
 
 /// 엔티티와 자손을 복제한다. 결과의 `selected`가 복제본 키.
 #[derive(Reflect, Default)]
 pub struct EditorDuplicate {
-    /// 엔티티 키
-    key: String,
+    /// 엔티티 키 (없으면 지금 선택 전부 — 결과의 `selection`이 복제본들)
+    key: Option<String>,
 }
 
 impl Command for EditorDuplicate {
@@ -398,7 +428,44 @@ impl Command for EditorDuplicate {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        select_then(ctx, self.key, Action::DuplicateSelected)
+        match self.key {
+            Some(key) => select_then(ctx, key, Action::DuplicateSelected),
+            None => run_action(ctx, Action::DuplicateSelected),
+        }
+    }
+}
+
+/// 에디터 패널 크기를 바꾸고 저장한다 (다음 실행에도 같은 배치). 준 것만 바꾼다. 지금 크기는 `editor_state`의 `layout`.
+#[derive(Reflect, Default)]
+pub struct EditorLayout {
+    /// 왼쪽 계층 패널 너비 (포인트)
+    left: Option<f32>,
+    /// 오른쪽 인스펙터 너비
+    right: Option<f32>,
+    /// 아래 에셋·로그 패널 높이
+    bottom: Option<f32>,
+}
+
+impl Command for EditorLayout {
+    const NAME: &'static str = "editor.layout";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let mut layout = ctx
+            .world
+            .resource::<EditorState>()
+            .map_or_default(|s| s.layout);
+        let clamp = |v: f32| v.clamp(80.0, 2000.0);
+        if let Some(v) = self.left {
+            layout.left = clamp(v);
+        }
+        if let Some(v) = self.right {
+            layout.right = clamp(v);
+        }
+        if let Some(v) = self.bottom {
+            layout.bottom = clamp(v);
+        }
+        run_action(ctx, Action::SetLayout(layout))
     }
 }
 

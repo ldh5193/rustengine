@@ -252,20 +252,51 @@ pub fn load_settings(world: &mut World) {
     let Some(path) = settings_path(world) else {
         return;
     };
-    // 에디터 설정 파일 `{"recent": [..]}` (최근 것이 앞)
-    let recent: Vec<String> = engine_platform::fs::read_text(&path)
+    // 에디터 설정 파일 `{"recent": [..], "layout": {"left": .., "right": .., "bottom": ..}}` (최근 것이 앞)
+    let settings = engine_platform::fs::read_text(&path)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| {
-            v["recent"].as_array().map(|a| {
-                a.iter()
-                    .filter_map(|p| p.as_str().map(str::to_owned))
-                    .collect()
-            })
-        })
         .unwrap_or_default();
+    let recent: Vec<String> = settings["recent"].as_array().map_or_default(|a| {
+        a.iter()
+            .filter_map(|p| p.as_str().map(str::to_owned))
+            .collect()
+    });
+    let mut layout = crate::PanelLayout::default();
+    #[expect(clippy::cast_possible_truncation, reason = "패널 크기 (포인트)")]
+    let size = |name: &str, fallback: f32| {
+        settings["layout"][name]
+            .as_f64()
+            .map_or(fallback, |v| (v as f32).clamp(80.0, 2000.0))
+    };
+    layout.left = size("left", layout.left);
+    layout.right = size("right", layout.right);
+    layout.bottom = size("bottom", layout.bottom);
     if let Some(state) = world.resource_mut::<EditorState>() {
         state.recent = recent;
+        state.layout = layout;
+    }
+}
+
+/// 설정 파일을 쓴다 (최근 파일·패널 크기). 실패는 편집을 막지 않는다 (다음 실행 때 기본값).
+pub fn write_settings(world: &mut World) {
+    let Some(file) = settings_path(world) else {
+        return;
+    };
+    let Some(state) = world.resource_mut::<EditorState>() else {
+        return;
+    };
+    state.layout_dirty = false;
+    let settings = serde_json::json!({
+        "recent": state.recent,
+        "layout": {
+            "left": state.layout.left,
+            "right": state.layout.right,
+            "bottom": state.layout.bottom,
+        },
+    });
+    if let Ok(text) = serde_json::to_string_pretty(&settings) {
+        let _ = engine_platform::fs::write_output_file(&file, text.as_bytes());
     }
 }
 
@@ -284,14 +315,7 @@ pub fn remember(world: &mut World, path: &Path) {
     state.recent.retain(|p| *p != shown);
     state.recent.insert(0, shown);
     state.recent.truncate(10);
-    let settings = serde_json::json!({ "recent": state.recent });
-    if let (Some(file), Ok(text)) = (
-        settings_path(world),
-        serde_json::to_string_pretty(&settings),
-    ) {
-        // 설정 저장 실패는 편집을 막지 않는다 (다음 실행 때 최근 목록만 빠짐).
-        let _ = engine_platform::fs::write_output_file(&file, text.as_bytes());
-    }
+    write_settings(world);
 }
 
 /// 에셋 폴더의 씬 파일 목록을 다시 읽는다.

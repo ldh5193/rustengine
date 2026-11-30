@@ -43,8 +43,16 @@ pub use crate::viewport::{EditorCamera, GizmoMode, ViewMode};
 /// 에디터 UI 상태 (문서에 저장되지 않음).
 #[derive(Debug)]
 pub struct EditorState {
-    /// 선택한 엔티티 키.
+    /// 선택한 엔티티 키 (여럿이면 주 선택 — 인스펙터·기즈모가 보는 것).
     pub selected: Option<String>,
+    /// 함께 선택한 엔티티 키 (Ctrl·Shift 클릭, 주 선택 제외). UE 아웃라이너 다중 선택.
+    pub extra: Vec<String>,
+    /// 패널 크기 (`.engine/editor/settings.json`에 저장).
+    pub layout: PanelLayout,
+    /// 다음 프레임에 패널 크기를 `layout`으로 강제 (`editor.layout`).
+    pub force_layout: bool,
+    /// 패널 크기가 바뀌어 아직 저장하지 않음.
+    pub layout_dirty: bool,
     /// 기즈모 종류.
     pub gizmo: GizmoMode,
     /// 진행 중인 기즈모 드래그.
@@ -71,6 +79,10 @@ impl Default for EditorState {
     fn default() -> Self {
         Self {
             selected: None,
+            extra: Vec::new(),
+            layout: PanelLayout::default(),
+            force_layout: false,
+            layout_dirty: false,
             gizmo: GizmoMode::Move,
             drag: None,
             log: Vec::new(),
@@ -86,6 +98,26 @@ impl Default for EditorState {
 }
 
 impl EditorState {
+    /// 선택한 키 전부 (주 선택이 맨 앞).
+    #[must_use]
+    pub fn selection(&self) -> Vec<String> {
+        self.selected
+            .iter()
+            .chain(
+                self.extra
+                    .iter()
+                    .filter(|k| self.selected.as_ref() != Some(*k)),
+            )
+            .cloned()
+            .collect()
+    }
+
+    /// 선택돼 있는지 (주 선택 또는 함께 선택).
+    #[must_use]
+    pub fn is_selected(&self, key: &str) -> bool {
+        self.selected.as_deref() == Some(key) || self.extra.iter().any(|k| k == key)
+    }
+
     /// 로그 한 줄 (에디터 패널 + tracing).
     pub fn log(&mut self, line: impl Into<String>) {
         let line = line.into();
@@ -93,6 +125,27 @@ impl EditorState {
         self.log.push(line);
         if self.log.len() > 500 {
             self.log.drain(..100);
+        }
+    }
+}
+
+/// 에디터 패널 크기 (논리 포인트). UE의 에디터 레이아웃 저장에 해당 — 창을 다시 열어도 같은 배치.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PanelLayout {
+    /// 왼쪽 계층 패널 너비.
+    pub left: f32,
+    /// 오른쪽 인스펙터 너비.
+    pub right: f32,
+    /// 아래 에셋·로그 패널 높이.
+    pub bottom: f32,
+}
+
+impl Default for PanelLayout {
+    fn default() -> Self {
+        Self {
+            left: 230.0,
+            right: 320.0,
+            bottom: 170.0,
         }
     }
 }

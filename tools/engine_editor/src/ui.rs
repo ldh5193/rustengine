@@ -68,20 +68,34 @@ pub fn editor_ui(world: &mut World) {
             redo_labels.as_deref(),
             &mut actions,
         );
-        egui::Panel::left("editor_hierarchy")
-            .default_size(230.0)
+        // 패널 크기: 저장된 값으로 시작 (`editor.layout`이면 그 프레임만 강제), 사람이 끌어 바꾸면 놓을 때 저장
+        let layout = state.layout;
+        let force = std::mem::take(&mut state.force_layout);
+        let sized = |panel: egui::Panel, size: f32| {
+            if force {
+                panel.exact_size(size)
+            } else {
+                panel.default_size(size)
+            }
+        };
+        let left = sized(egui::Panel::left("editor_hierarchy"), layout.left)
             .resizable(true)
             .show(ui, |ui| {
                 hierarchy(ui, &doc, &mut state, &camera, &mut actions);
-            });
-        egui::Panel::right("editor_inspector")
-            .default_size(320.0)
+            })
+            .response
+            .rect
+            .width();
+        let right = sized(egui::Panel::right("editor_inspector"), layout.right)
             .resizable(true)
             .show(ui, |ui| {
                 inspector_panel(ui, &doc, &schema, &mut state, &mut actions);
-            });
-        egui::Panel::bottom("editor_bottom")
-            .default_size(170.0)
+            })
+            .response
+            .rect
+            .width();
+        let bottom_panel = sized(egui::Panel::bottom("editor_bottom"), layout.bottom);
+        let bottom = bottom_panel
             .resizable(true)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -101,7 +115,24 @@ pub fn editor_ui(world: &mut World) {
                             });
                     }
                 }
-            });
+            })
+            .response
+            .rect
+            .height();
+        let now = crate::PanelLayout {
+            left,
+            right,
+            bottom,
+        };
+        let moved = |a: f32, b: f32| (a - b).abs() > 0.5;
+        if !force
+            && (moved(now.left, layout.left)
+                || moved(now.right, layout.right)
+                || moved(now.bottom, layout.bottom))
+        {
+            state.layout = now;
+            state.layout_dirty = true;
+        }
         egui::CentralPanel::no_frame().show(ui, |ui| {
             viewport_rect = Some(ui.max_rect());
             viewport_panel(
@@ -132,6 +163,10 @@ pub fn editor_ui(world: &mut World) {
         settings.design = true;
     }
 
+    // 패널 크기를 끌어 바꿨으면 놓은 뒤 저장
+    let pointer_down = ctx.input(|i| i.pointer.any_down());
+    let save_layout = state.layout_dirty && !pointer_down;
+
     // 손동작 끝: 끌기도, 입력 칸 포커스도 없으면
     let busy = ctx.egui_is_using_pointer() || ctx.memory(|m| m.focused().is_some());
     if !busy {
@@ -143,6 +178,9 @@ pub fn editor_ui(world: &mut World) {
     world.insert_resource(camera);
     if let Some(pending) = world.resource_mut::<PendingActions>() {
         pending.0.extend(actions);
+    }
+    if save_layout {
+        crate::project::write_settings(world);
     }
 }
 
@@ -403,7 +441,7 @@ fn tree_row(
         return;
     };
     let name = display_name(entity);
-    let selected = state.selected.as_deref() == Some(key);
+    let selected = state.is_selected(key);
     // 프리팹: 인스턴스 루트는 파란 이름 + 원본 파일, 프리팹 안 엔티티는 흐리게(옮기거나 지울 수 없음)
     let instance = doc.raw_entity(key).and_then(|e| e.prefab.as_ref());
     let part = doc.is_part(key);
@@ -440,7 +478,15 @@ fn tree_row(
     });
     let label = row.inner;
     if label.clicked() {
-        actions.push(Action::Select(Some(key.to_owned())));
+        // UE 아웃라이너와 같다: Ctrl = 넣고 빼기, Shift = 범위
+        let modifiers = ui.ctx().input(|i| i.modifiers);
+        actions.push(if modifiers.command {
+            Action::ToggleSelect(key.to_owned())
+        } else if modifiers.shift {
+            Action::SelectRange(key.to_owned())
+        } else {
+            Action::Select(Some(key.to_owned()))
+        });
     }
     let response = row.response;
     if let Some(dragged) = response.dnd_release_payload::<EntityDrag>()
@@ -542,6 +588,16 @@ fn inspector_panel(
     let Some(entity) = doc.entity(&key).cloned() else {
         return;
     };
+    let multi = !state.extra.is_empty();
+    if multi {
+        ui.colored_label(
+            egui::Color32::from_rgb(110, 170, 255),
+            format!(
+                "{}개 선택 — 여기서 바꾼 필드는 같은 컴포넌트가 있는 선택 모두에 적용",
+                state.extra.len() + 1
+            ),
+        );
+    }
     ui.horizontal(|ui| {
         ui.label("키");
         ui.monospace(&entity.key);
@@ -607,14 +663,26 @@ fn inspector_panel(
                     };
                     let mut full = schema.filled(name, stored);
                     if inspector::edit_value(ui, schema, &type_key, &mut full, &id) {
-                        actions.push(Action::Edit {
-                            label: format!("{key}.{name} 편집"),
-                            op: EditOp::SetComponent {
+                        let label = format!("{key}.{name} 편집");
+                        let value = schema.stored(name, &full);
+                        actions.push(if multi {
+                            Action::EditAll {
+                                label,
                                 key: key.clone(),
                                 name: name.clone(),
-                                value: Some(schema.stored(name, &full)),
-                            },
-                            gesture: Some(id.clone()),
+                                value,
+                                gesture: Some(id.clone()),
+                            }
+                        } else {
+                            Action::Edit {
+                                label,
+                                op: EditOp::SetComponent {
+                                    key: key.clone(),
+                                    name: name.clone(),
+                                    value: Some(value),
+                                },
+                                gesture: Some(id.clone()),
+                            }
                         });
                     }
                 });
@@ -752,6 +820,19 @@ fn viewport_panel(
     if let Some(entity) = preview_entity {
         viewport::paint_selection(&painter, world, proj, entity);
     }
+    let extra_entities: Vec<(String, engine_ecs::Entity)> = state
+        .extra
+        .iter()
+        .filter_map(|k| {
+            world
+                .resource::<Preview>()
+                .and_then(|p| p.entities.get(k).copied())
+                .map(|e| (k.clone(), e))
+        })
+        .collect();
+    for (_, entity) in &extra_entities {
+        viewport::paint_selection(&painter, world, proj, *entity);
+    }
     let gizmo_target = preview_entity
         .filter(|_| {
             state
@@ -769,6 +850,14 @@ fn viewport_panel(
         && let (Some((_, (local, global, parent))), Some(handle), Some(key)) =
             (&gizmo_target, hot, state.selected.clone())
     {
+        // 함께 선택한 것도 같은 만큼 움직인다 (Transform이 있는 것만)
+        let others = extra_entities
+            .iter()
+            .filter(|(k, _)| doc.component(k, "Transform").is_some())
+            .filter_map(|(k, e)| {
+                viewport::transforms_of(world, *e).map(|(l, _, _)| (k.clone(), *e, l))
+            })
+            .collect();
         state.drag = Some(GizmoDrag {
             key,
             handle,
@@ -777,6 +866,7 @@ fn viewport_panel(
             start_local: *local,
             start_global: *global,
             parent: *parent,
+            others,
         });
     }
     if let Some(drag) = state.drag.clone() {
@@ -788,22 +878,39 @@ fn viewport_panel(
             if let Some(t) = world.get_mut::<Transform>(*entity) {
                 *t = local; // 미리 보기만 (문서는 놓을 때)
             }
+            let moved: Vec<(String, Transform)> = drag
+                .others
+                .iter()
+                .map(|(k, e, start)| {
+                    let t = viewport::follow(&drag.start_local, &local, start);
+                    if let Some(slot) = world.get_mut::<Transform>(*e) {
+                        *slot = t;
+                    }
+                    (k.clone(), t)
+                })
+                .collect();
             if response.drag_stopped() {
-                actions.push(Action::Edit {
-                    label: format!(
-                        "{} {}",
-                        drag.key,
-                        match drag.mode {
-                            GizmoMode::Move => "이동",
-                            GizmoMode::Rotate => "회전",
-                            GizmoMode::Scale => "크기",
-                        }
-                    ),
-                    op: EditOp::SetComponent {
-                        key: drag.key.clone(),
+                let verb = match drag.mode {
+                    GizmoMode::Move => "이동",
+                    GizmoMode::Rotate => "회전",
+                    GizmoMode::Scale => "크기",
+                };
+                let label = if moved.is_empty() {
+                    format!("{} {verb}", drag.key)
+                } else {
+                    format!("{} 외 {}개 {verb}", drag.key, moved.len())
+                };
+                let ops = std::iter::once((drag.key.clone(), local))
+                    .chain(moved)
+                    .map(|(key, t)| EditOp::SetComponent {
+                        key,
                         name: "Transform".to_owned(),
-                        value: Some(schema.stored("Transform", &local.to_value())),
-                    },
+                        value: Some(schema.stored("Transform", &t.to_value())),
+                    })
+                    .collect();
+                actions.push(Action::Edit {
+                    label,
+                    op: EditOp::Batch(ops),
                     gesture: None,
                 });
                 state.drag = None;
@@ -823,7 +930,11 @@ fn viewport_panel(
         && let Some(m) = response.interact_pointer_pos()
     {
         let picked = viewport::pick(world, proj, m);
-        actions.push(Action::Select(picked));
+        let toggle = ui.ctx().input(|i| i.modifiers.command);
+        actions.push(match picked {
+            Some(key) if toggle => Action::ToggleSelect(key),
+            picked => Action::Select(picked),
+        });
     }
 
     // 에셋 놓기

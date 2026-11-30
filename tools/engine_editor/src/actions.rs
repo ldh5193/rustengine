@@ -30,8 +30,30 @@ pub enum Action {
     },
     /// 진행 중인 손동작 끝.
     EndGesture,
-    /// 선택 (`None` = 해제).
+    /// 선택 (`None` = 해제). 함께 선택도 지운다.
     Select(Option<String>),
+    /// 여럿 선택 (첫 키가 주 선택).
+    SelectMany(Vec<String>),
+    /// 선택에 넣거나 뺀다 (Ctrl+클릭).
+    ToggleSelect(String),
+    /// 주 선택부터 이 키까지 계층 순서로 선택 (Shift+클릭).
+    SelectRange(String),
+    /// 선택한 엔티티들에 같은 편집: 주 선택의 컴포넌트를 `value`로 바꾸고, 바뀐 필드만 다른 선택에도 같은 값으로
+    /// (그 컴포넌트가 있는 것만). Undo 한 칸. UE 디테일 패널의 다중 편집.
+    EditAll {
+        /// Undo 이름.
+        label: String,
+        /// 주 선택 키 (값의 기준).
+        key: String,
+        /// 컴포넌트.
+        name: String,
+        /// 주 선택의 새 값 (저장 모양).
+        value: Value,
+        /// 같은 키의 연속 편집은 하나로 합침.
+        gesture: Option<String>,
+    },
+    /// 패널 크기를 바꾸고 저장한다.
+    SetLayout(crate::PanelLayout),
     /// 되돌리기.
     Undo,
     /// 다시 하기.
@@ -49,9 +71,9 @@ pub enum Action {
         /// 월드 위치.
         at: DVec3,
     },
-    /// 선택한 엔티티(자손 포함) 지우기.
+    /// 선택한 엔티티들(자손 포함) 지우기. Undo 한 칸.
     DeleteSelected,
-    /// 선택한 엔티티(자손 포함) 복제.
+    /// 선택한 엔티티들(자손 포함) 복제. 복제본이 새 선택. Undo 한 칸.
     DuplicateSelected,
     /// 에셋을 장면에 놓기 (에셋 폴더 기준 경로, UID, 임포터, 위치).
     PlaceAsset {
@@ -361,8 +383,26 @@ fn apply_action(world: &mut World, schema: &EditorSchema, action: Action) {
         Action::Select(key) => {
             if let Some(s) = world.resource_mut::<EditorState>() {
                 s.selected = key;
+                s.extra.clear();
                 s.drag = None;
             }
+        }
+        Action::SelectMany(keys) => select_many(world, keys),
+        Action::ToggleSelect(key) => toggle_select(world, key),
+        Action::SelectRange(key) => select_range(world, &key),
+        Action::EditAll {
+            label,
+            key,
+            name,
+            value,
+            gesture,
+        } => edit_all(world, schema, label, &key, &name, &value, gesture),
+        Action::SetLayout(layout) => {
+            if let Some(s) = world.resource_mut::<EditorState>() {
+                s.layout = layout;
+                s.force_layout = true;
+            }
+            project::write_settings(world);
         }
         Action::Undo => {
             with_doc(world, |doc, history, state| match history.undo(doc) {
@@ -410,44 +450,8 @@ fn apply_action(world: &mut World, schema: &EditorSchema, action: Action) {
             );
             apply_one(world, Action::Select(Some(key)));
         }
-        Action::DeleteSelected => {
-            let Some(key) = world
-                .resource::<EditorState>()
-                .and_then(|s| s.selected.clone())
-            else {
-                return;
-            };
-            if refuse_part(world, &key, "지울") {
-                return;
-            }
-            let Some(op) = world
-                .resource::<EditorDoc>()
-                .map(|d| d.remove_subtree(&key))
-            else {
-                return;
-            };
-            edit(world, &format!("`{key}` 지우기"), op);
-            apply_one(world, Action::Select(None));
-        }
-        Action::DuplicateSelected => {
-            let Some(key) = world
-                .resource::<EditorState>()
-                .and_then(|s| s.selected.clone())
-            else {
-                return;
-            };
-            if refuse_part(world, &key, "복제할") {
-                return;
-            }
-            let Some((op, copy)) = world
-                .resource::<EditorDoc>()
-                .and_then(|d| d.duplicate_subtree(&key))
-            else {
-                return;
-            };
-            edit(world, &format!("`{key}` 복제"), op);
-            apply_one(world, Action::Select(Some(copy)));
-        }
+        Action::DeleteSelected => delete_selected(world),
+        Action::DuplicateSelected => duplicate_selected(world),
         Action::PlaceAsset {
             path,
             uid,
@@ -832,16 +836,209 @@ fn apply_override(world: &mut World, key: &str, component: Option<String>) {
 }
 
 fn drop_missing_selection(world: &mut World) {
-    let missing = match (
+    let (missing, gone) = match (
         world.resource::<EditorState>(),
         world.resource::<EditorDoc>(),
     ) {
-        (Some(s), Some(d)) => s.selected.as_ref().is_some_and(|k| d.entity(k).is_none()),
-        _ => false,
+        (Some(s), Some(d)) => (
+            s.selected.as_ref().is_some_and(|k| d.entity(k).is_none()),
+            s.extra
+                .iter()
+                .filter(|k| d.entity(k).is_none())
+                .cloned()
+                .collect::<Vec<_>>(),
+        ),
+        _ => (false, Vec::new()),
     };
-    if missing && let Some(s) = world.resource_mut::<EditorState>() {
-        s.selected = None;
+    if let Some(s) = world.resource_mut::<EditorState>() {
+        s.extra.retain(|k| !gone.contains(k));
+        if missing {
+            s.selected = if s.extra.is_empty() {
+                None
+            } else {
+                Some(s.extra.remove(0))
+            };
+        }
     }
+}
+
+// ── 다중 선택 ─────────────────────────────────────────────────────────────
+
+fn select_many(world: &mut World, keys: Vec<String>) {
+    let mut unique: Vec<String> = Vec::new();
+    for k in keys {
+        if !unique.contains(&k) {
+            unique.push(k);
+        }
+    }
+    if let Some(s) = world.resource_mut::<EditorState>() {
+        let mut keys = unique.into_iter();
+        s.selected = keys.next();
+        s.extra = keys.collect();
+        s.drag = None;
+    }
+}
+
+fn toggle_select(world: &mut World, key: String) {
+    let Some(s) = world.resource_mut::<EditorState>() else {
+        return;
+    };
+    s.drag = None;
+    if s.selected.is_none() {
+        s.selected = Some(key);
+    } else if s.selected.as_deref() == Some(key.as_str()) {
+        // 주 선택을 빼면 다음 것이 주 선택
+        s.selected = if s.extra.is_empty() {
+            None
+        } else {
+            Some(s.extra.remove(0))
+        };
+    } else if s.extra.contains(&key) {
+        s.extra.retain(|k| *k != key);
+    } else {
+        s.extra.push(key);
+    }
+}
+
+fn select_range(world: &mut World, key: &str) {
+    let order: Vec<String> = world
+        .resource::<EditorDoc>()
+        .map_or_default(|d| d.shown().entities.iter().map(|e| e.key.clone()).collect());
+    let Some(primary) = world
+        .resource::<EditorState>()
+        .and_then(|s| s.selected.clone())
+    else {
+        apply_one(world, Action::Select(Some(key.to_owned())));
+        return;
+    };
+    let (Some(a), Some(b)) = (
+        order.iter().position(|k| *k == primary),
+        order.iter().position(|k| k == key),
+    ) else {
+        return;
+    };
+    let (from, to) = (a.min(b), a.max(b));
+    let mut keys = vec![primary.clone()];
+    keys.extend(order[from..=to].iter().filter(|k| **k != primary).cloned());
+    select_many(world, keys);
+}
+
+/// 선택 중 자기 조상이 함께 선택된 것은 뺀다 (조상과 함께 지워지고 복제되므로).
+fn selection_roots(world: &World) -> Vec<String> {
+    let (Some(state), Some(doc)) = (
+        world.resource::<EditorState>(),
+        world.resource::<EditorDoc>(),
+    ) else {
+        return Vec::new();
+    };
+    let keys = state.selection();
+    keys.iter()
+        .filter(|k| !keys.iter().any(|a| a != *k && doc.is_ancestor(a, k)))
+        .cloned()
+        .collect()
+}
+
+fn delete_selected(world: &mut World) {
+    let mut keys = selection_roots(world);
+    keys.retain(|k| !refuse_part(world, k, "지울"));
+    let Some(doc) = world.resource::<EditorDoc>() else {
+        return;
+    };
+    if keys.is_empty() {
+        return;
+    }
+    let op = EditOp::Batch(keys.iter().map(|k| doc.remove_subtree(k)).collect());
+    let label = match keys.as_slice() {
+        [one] => format!("`{one}` 지우기"),
+        [first, rest @ ..] => format!("`{first}` 외 {}개 지우기", rest.len()),
+        [] => return,
+    };
+    edit(world, &label, op);
+    apply_one(world, Action::Select(None));
+}
+
+fn duplicate_selected(world: &mut World) {
+    let mut keys = selection_roots(world);
+    keys.retain(|k| !refuse_part(world, k, "복제할"));
+    let Some(doc) = world.resource::<EditorDoc>() else {
+        return;
+    };
+    // 복제 연산은 지금 문서 기준(새 키·위치)이라, 사본 문서에 하나씩 적용하며 만든 뒤 한 묶음으로 실제 문서에 적용한다
+    let mut scratch = doc.clone();
+    let mut ops = Vec::new();
+    let mut copies = Vec::new();
+    for key in &keys {
+        let Some((op, copy)) = scratch.duplicate_subtree(key) else {
+            continue;
+        };
+        if scratch.apply(op.clone()).is_err() {
+            continue;
+        }
+        ops.push(op);
+        copies.push(copy);
+    }
+    let label = match keys.as_slice() {
+        [one] => format!("`{one}` 복제"),
+        [first, rest @ ..] => format!("`{first}` 외 {}개 복제", rest.len()),
+        [] => return,
+    };
+    edit(world, &label, EditOp::Batch(ops));
+    select_many(world, copies);
+}
+
+/// 다중 편집: 주 선택의 새 값과 지금 값의 차이(바꾼 필드)를 다른 선택에도 같은 값으로 얹는다.
+fn edit_all(
+    world: &mut World,
+    schema: &EditorSchema,
+    label: String,
+    key: &str,
+    name: &str,
+    value: &Value,
+    gesture: Option<String>,
+) {
+    let others: Vec<String> = world
+        .resource::<EditorState>()
+        .map_or_default(|s| s.selection().into_iter().filter(|k| k != key).collect());
+    let Some(doc) = world.resource::<EditorDoc>() else {
+        return;
+    };
+    let new_full = prefab::normalize(&schema.filled(name, value));
+    let changed = doc
+        .component(key, name)
+        .map(|old| prefab::normalize(&schema.filled(name, old)))
+        .and_then(|old| prefab::delta(&new_full, &old));
+    let mut ops = vec![EditOp::SetComponent {
+        key: key.to_owned(),
+        name: name.to_owned(),
+        value: Some(value.clone()),
+    }];
+    if let Some(changed) = &changed {
+        for other in &others {
+            let Some(stored) = doc.component(other, name) else {
+                continue;
+            };
+            let merged = prefab::merge(&schema.filled(name, stored), changed);
+            ops.push(EditOp::SetComponent {
+                key: other.clone(),
+                name: name.to_owned(),
+                value: Some(schema.stored(name, &merged)),
+            });
+        }
+    }
+    let count = ops.len();
+    let label = if count > 1 {
+        format!("{label} ({count}개)")
+    } else {
+        label
+    };
+    apply_one(
+        world,
+        Action::Edit {
+            label,
+            op: EditOp::Batch(ops),
+            gesture,
+        },
+    );
 }
 
 fn place_asset(

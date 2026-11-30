@@ -240,6 +240,7 @@ mod gizmo {
             start_local: local,
             start_global: parent.mul_transform(&local),
             parent,
+            others: Vec::new(),
         }
     }
 
@@ -618,5 +619,172 @@ mod prefabs {
             Some("(current: 10.0, max: 30.0)"),
             "다른 인스턴스도 따라온다"
         );
+    }
+}
+
+mod multi {
+    //! 다중 선택: Ctrl·Shift 선택, 한 번에 지우기·복제(Undo 한 칸), 다중 편집(바꾼 필드만), 함께 움직이기.
+
+    use engine_ecs::World;
+    use engine_reflect::ron;
+    use engine_transform::{Quat, Transform};
+
+    use crate::actions::{Action, apply_now};
+    use crate::doc::{EditorDoc, History};
+    use crate::schema::{EditorSchema, empty_schema};
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.insert_resource(super::doc());
+        world.insert_resource(History::default());
+        world.insert_resource(crate::EditorState::default());
+        world.insert_resource(crate::actions::PendingActions::default());
+        let mut schema = empty_schema();
+        schema.components.insert(
+            "Health".into(),
+            engine_scene::schema::ComponentSchema {
+                type_key: "Health".into(),
+                default: "(current: 100.0, max: 100.0)".into(),
+            },
+        );
+        world.insert_resource(EditorSchema::new(schema, "test"));
+        world
+    }
+
+    fn selection(world: &World) -> Vec<String> {
+        world
+            .resource::<crate::EditorState>()
+            .map_or_default(crate::EditorState::selection)
+    }
+
+    fn keys(world: &World) -> Vec<String> {
+        world
+            .resource::<EditorDoc>()
+            .map_or_default(|d| d.scene.entities.iter().map(|e| e.key.clone()).collect())
+    }
+
+    #[test]
+    fn toggle_and_range_select() {
+        let mut world = world();
+        apply_now(&mut world, Action::Select(Some("slime".into())));
+        apply_now(&mut world, Action::ToggleSelect("player".into()));
+        assert_eq!(selection(&world), ["slime", "player"]);
+        apply_now(&mut world, Action::ToggleSelect("slime".into()));
+        assert_eq!(
+            selection(&world),
+            ["player"],
+            "주 선택을 빼면 다음 것이 주 선택"
+        );
+        apply_now(&mut world, Action::SelectRange("slime".into()));
+        assert_eq!(selection(&world), ["player", "player/sword", "slime"]);
+        apply_now(&mut world, Action::Select(Some("slime".into())));
+        assert_eq!(
+            selection(&world),
+            ["slime"],
+            "보통 클릭은 함께 선택을 지운다"
+        );
+    }
+
+    #[test]
+    fn delete_and_duplicate_many_are_one_undo_each() {
+        let mut world = world();
+        let original = keys(&world);
+        apply_now(
+            &mut world,
+            Action::SelectMany(vec!["player".into(), "player/sword".into(), "slime".into()]),
+        );
+        apply_now(&mut world, Action::DuplicateSelected);
+        assert_eq!(keys(&world).len(), 6, "{:?}", keys(&world));
+        let copies = selection(&world);
+        assert_eq!(copies.len(), 2, "자식은 부모와 함께 복제: {copies:?}");
+        assert!(copies.iter().all(|k| !original.contains(k)));
+        apply_now(&mut world, Action::Undo);
+        assert_eq!(keys(&world), original, "복제는 Undo 한 번");
+
+        apply_now(
+            &mut world,
+            Action::SelectMany(vec!["player/sword".into(), "slime".into()]),
+        );
+        apply_now(&mut world, Action::DeleteSelected);
+        assert_eq!(keys(&world), ["player"]);
+        assert_eq!(selection(&world), Vec::<String>::new());
+        apply_now(&mut world, Action::Undo);
+        assert_eq!(keys(&world), original, "지우기도 Undo 한 번");
+    }
+
+    #[test]
+    fn edit_all_applies_only_changed_fields() {
+        let mut world = world();
+        // 서로 다른 체력: 바꾼 필드(max)만 같은 값이 되고 current는 각자 유지
+        for (key, value) in [("player", "(current: 10.0)"), ("slime", "(current: 70.0)")] {
+            apply_now(
+                &mut world,
+                Action::Edit {
+                    label: "준비".into(),
+                    op: crate::doc::EditOp::SetComponent {
+                        key: key.into(),
+                        name: "Health".into(),
+                        value: Some(super::value(value)),
+                    },
+                    gesture: None,
+                },
+            );
+        }
+        apply_now(
+            &mut world,
+            Action::SelectMany(vec!["player".into(), "slime".into(), "player/sword".into()]),
+        );
+        apply_now(
+            &mut world,
+            Action::EditAll {
+                label: "체력".into(),
+                key: "player".into(),
+                name: "Health".into(),
+                value: super::value("(current: 10.0, max: 250.0)"),
+                gesture: None,
+            },
+        );
+        let health = |world: &World, key: &str| {
+            world
+                .resource::<EditorDoc>()
+                .and_then(|d| d.component(key, "Health").map(ron::to_string))
+        };
+        assert_eq!(
+            health(&world, "player").as_deref(),
+            Some("(current: 10.0, max: 250.0)")
+        );
+        assert_eq!(
+            health(&world, "slime").as_deref(),
+            Some("(current: 70.0, max: 250.0)")
+        );
+        assert_eq!(
+            health(&world, "player/sword"),
+            None,
+            "그 컴포넌트가 없는 선택은 건드리지 않는다"
+        );
+        apply_now(&mut world, Action::Undo);
+        assert_eq!(
+            health(&world, "slime").as_deref(),
+            Some("(current: 70.0)"),
+            "Undo 한 번"
+        );
+    }
+
+    #[test]
+    fn others_follow_the_primary_gizmo_delta() {
+        let from = Transform::from_xyz(10.0, 0.0, 0.0);
+        let to = Transform {
+            translation: engine_transform::DVec3::new(15.0, 2.0, 0.0),
+            rotation: Quat::from_rotation_z(0.5),
+            scale: engine_transform::Vec3::splat(2.0),
+        };
+        let start = Transform::from_xyz(-3.0, 4.0, 1.0);
+        let moved = crate::viewport::follow(&from, &to, &start);
+        assert_eq!(
+            moved.translation,
+            engine_transform::DVec3::new(2.0, 6.0, 1.0)
+        );
+        assert!(moved.rotation.angle_between(Quat::from_rotation_z(0.5)) < 1e-5);
+        assert_eq!(moved.scale, engine_transform::Vec3::splat(2.0));
     }
 }
