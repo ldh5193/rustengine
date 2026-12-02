@@ -1,4 +1,4 @@
-// M20 타일맵 예제: 벽돌 벽, 돌 발판, 풀 바닥 (충돌 층) + 흙 배경 (그림만), 공 둘.
+// M20 타일맵 예제: 벽돌 벽, 돌 발판, 풀 바닥 (충돌 층) + 흙 배경 (그림만), 공 둘, 길찾기 Seeker(M23).
 (
     format: 1,
     entities: {
@@ -67,6 +67,14 @@
                 "RigidBody": (kind: Dynamic),
                 "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (y: 40.0, z: 1.0)),
+            },
+        ),
+        "seeker": (
+            components: {
+                "Name": ("Seeker"),
+                "NavAgent": (target: Some((x: 60.0, y: -46.0)), speed: 50.0),
+                "Sprite": (color: (r: 0.4, g: 1.0, b: 0.5, a: 1.0), size: (x: 8.0, y: 8.0)),
+                "Transform": (translation: (x: -60.0, y: -46.0, z: 1.0)),
             },
         ),
         "roller": (

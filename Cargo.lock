@@ -960,6 +960,7 @@ dependencies = [
  "engine_graphics",
  "engine_input",
  "engine_live",
+ "engine_nav",
  "engine_net",
  "engine_particles",
  "engine_physics_2d",
@@ -1270,6 +1271,27 @@ dependencies = [
 name = "engine_mcp"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "engine_nav"
+version = "0.1.0"
+dependencies = [
+ "engine_ai",
+ "engine_app",
+ "engine_command",
+ "engine_diag",
+ "engine_ecs",
+ "engine_graph",
+ "engine_graphics",
+ "engine_reflect",
+ "engine_scene",
+ "engine_script",
+ "engine_tilemap",
+ "engine_time",
+ "engine_transform",
+ "glam 0.34.3",
  "serde_json",
 ]
 

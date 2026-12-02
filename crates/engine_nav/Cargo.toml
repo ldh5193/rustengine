@@ -1,0 +1,34 @@
+[package]
+name = "engine_nav"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 길찾기 (M23): 타일맵 충돌 층 → 격자, A*·직선 다듬기, NavAgent, nav.* 명령, 비헤이비어 트리 MoveToPath.
+[dependencies]
+engine_ai = { workspace = true, optional = true }
+engine_app.workspace = true
+engine_command.workspace = true
+engine_diag.workspace = true
+engine_graph = { workspace = true, optional = true }
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_script = { workspace = true, optional = true }
+engine_tilemap.workspace = true
+engine_time.workspace = true
+engine_transform.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+
+[features]
+# 비헤이비어 트리 태스크 MoveToPath
+ai = ["dep:engine_ai", "dep:engine_graph"]
+# Luau nav.path
+script = ["dep:engine_script"]
+
+[lints]
+workspace = true

@@ -30,6 +30,8 @@ pub use engine_graph as graph;
 pub use engine_graphics as graphics;
 pub use engine_input as input;
 pub use engine_live as live;
+#[cfg(feature = "nav")]
+pub use engine_nav as nav;
 #[cfg(feature = "net")]
 pub use engine_net as net;
 #[cfg(feature = "particles")]
@@ -94,6 +96,8 @@ pub mod prelude {
         ImageRect, Material3d, Mesh3d, PointLight, Sprite,
     };
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
+    #[cfg(feature = "nav")]
+    pub use engine_nav::{NavAgent, NavGrids};
     #[cfg(feature = "particles")]
     pub use engine_particles::{ParticleEffect, ParticleEmitter};
     #[cfg(feature = "physics")]
@@ -219,6 +223,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_particles::ParticlesPlugin);
         #[cfg(feature = "flow")]
         app.add_plugins(engine_flow::FlowPlugin);
+        #[cfg(feature = "nav")]
+        app.add_plugins(engine_nav::NavPlugin);
         #[cfg(feature = "physics")]
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "physics3d")]

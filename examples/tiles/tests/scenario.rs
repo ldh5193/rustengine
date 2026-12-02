@@ -71,3 +71,77 @@ fn painted_wall_stops_the_roller() {
     assert_eq!(picked["cell"], json!([5, 8]));
     assert_eq!(picked["tiles"][1]["tile"], "#");
 }
+
+fn ground_at(app: &mut TestApp, x: f64, y: f64) -> String {
+    app.command("tilemap.pick", json!({ "entity": "Level", "x": x, "y": y }))
+        .unwrap_or_default()["tiles"][1]["tile"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn seeker_walks_around_the_platform_without_entering_walls() {
+    let mut app = game();
+    let mut status = String::new();
+    for _ in 0..600 {
+        app.step(1);
+        let (x, y) = pos(&mut app, "Seeker");
+        assert_eq!(ground_at(&mut app, x, y), ".", "({x:.1}, {y:.1})가 벽 안");
+        status = app
+            .command("nav.status", json!({ "entity": "Seeker" }))
+            .unwrap_or_default()["agents"][0]["status"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if status == "arrived" {
+            break;
+        }
+    }
+    assert_eq!(status, "arrived");
+    let (x, y) = pos(&mut app, "Seeker");
+    assert!(
+        (x - 60.0).abs() < 2.5 && (y + 46.0).abs() < 2.5,
+        "목표 (60, -46): ({x}, {y})"
+    );
+}
+
+#[test]
+fn walling_off_the_goal_blocks_and_reopening_resumes() {
+    let mut app = game();
+    app.step(1);
+    let fill = |app: &mut TestApp, tile: &str| {
+        app.command(
+            "tilemap.fill",
+            json!({ "entity": "Level", "layer": "ground", "x": 10, "y": 0, "w": 1, "h": 10, "tile": tile }),
+        )
+        .unwrap_or_default();
+    };
+    fill(&mut app, "#");
+    app.step(2);
+    let blocked = app
+        .command("nav.status", json!({ "entity": "Seeker" }))
+        .unwrap_or_default();
+    assert_eq!(blocked["agents"][0]["status"], "blocked", "{blocked}");
+    fill(&mut app, ".");
+    app.step(2);
+    let moving = app
+        .command("nav.status", json!({ "entity": "Seeker" }))
+        .unwrap_or_default();
+    assert_eq!(moving["agents"][0]["status"], "moving", "{moving}");
+    let path = app
+        .command(
+            "nav.path",
+            json!({ "x0": -60.0, "y0": -46.0, "x1": 60.0, "y1": -46.0 }),
+        )
+        .unwrap_or_default();
+    assert_eq!(path["found"], true);
+    assert!(
+        path["points"].as_array().map_or(0, Vec::len) >= 3,
+        "발판을 돌아감: {path}"
+    );
+    assert!(
+        path["length"].as_f64().unwrap_or(0.0) > 120.0,
+        "직선(120)보다 길다: {path}"
+    );
+}

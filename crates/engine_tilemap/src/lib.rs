@@ -102,6 +102,7 @@ impl PartialEq for TilemapCache {
 
 #[derive(Debug, Clone)]
 struct MapState {
+    revision: u64,
     frames: Vec<u32>,
     sheet_generation: u64,
     layers: Vec<LayerState>,
@@ -199,6 +200,9 @@ impl Tilemap {
                 grid::set_symbol(rows, xx, yy, if is_blank(symbol) { '.' } else { symbol });
             }
         }
+        if let Some(state) = &mut self.cache.0 {
+            state.revision = REVISION.fetch_add(1, Ordering::Relaxed);
+        }
         if let Some(state) = &mut self.cache.0
             && let Some(l) = state.layers.get_mut(layer)
         {
@@ -210,6 +214,41 @@ impl Tilemap {
             }
         }
         Ok(())
+    }
+
+    /// 충돌 층에 채워진 칸인지.
+    #[must_use]
+    pub fn solid(&self, x: usize, y: usize) -> bool {
+        match &self.cache.0 {
+            Some(state) => self
+                .layers
+                .iter()
+                .zip(&state.layers)
+                .any(|(l, s)| l.collision && s.grid.get(x, y) != EMPTY),
+            None => self
+                .layers
+                .iter()
+                .any(|l| l.collision && !is_blank(grid::symbol_at(&l.rows, x, y))),
+        }
+    }
+
+    /// 격자 크기 (칸, 가장 넓은·높은 층 기준).
+    #[must_use]
+    pub fn size(&self) -> (usize, usize) {
+        let width = self
+            .layers
+            .iter()
+            .flat_map(|l| l.rows.iter().map(|r| r.chars().count()))
+            .max()
+            .unwrap_or(0);
+        let height = self.layers.iter().map(|l| l.rows.len()).max().unwrap_or(0);
+        (width, height)
+    }
+
+    /// 칸이 바뀔 때마다 바뀌는 번호 (아직 풀지 않았으면 0).
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.cache.0.as_ref().map_or(0, |s| s.revision)
     }
 
     /// 줄 글자를 코드에서 직접 바꾼 뒤 부른다: 다음 프레임에 전부 다시 푼다.
@@ -284,6 +323,7 @@ impl Tilemap {
             })
             .collect();
         MapState {
+            revision: REVISION.fetch_add(1, Ordering::Relaxed),
             frames: self.legend.iter().map(|l| l.frame).collect(),
             sheet_generation: u64::MAX,
             layers,
