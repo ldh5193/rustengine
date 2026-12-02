@@ -12,7 +12,8 @@ use engine_asset::{AssetId, Assets, Filter, Image};
 
 use engine_graphics::{PassReport, RenderGraphReport};
 
-use crate::extract::ExtractedFrame;
+use crate::batches::{self, BatchCache};
+use crate::extract::{BatchData, ExtractedFrame};
 use crate::graph::{Pass, schedule};
 use crate::render3d::{Renderer3d, frame_uniform};
 use crate::shaders;
@@ -34,7 +35,7 @@ pub(crate) struct UiFrames {
 /// 게임 화면 텍스처 형식 (sRGB).
 const MAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// 스프라이트 인스턴스 하나의 f32 개수.
-const INSTANCE_FLOATS: usize = 16;
+pub(crate) const INSTANCE_FLOATS: usize = 16;
 /// 선 정점 하나의 f32 개수.
 const LINE_FLOATS: usize = 6;
 
@@ -94,12 +95,20 @@ const RESOLVED: u8 = 1;
 const READY: u8 = 2;
 const MAPPING: u8 = 3;
 
+/// 2D 그리기 한 번: 낱개 스프라이트 범위 (텍스처, 시작, 끝) 또는 미리 올린 묶음 (열쇠, 텍스처).
+#[derive(Debug, Clone, Copy)]
+enum Draw {
+    Sprites(u64, u32, u32),
+    Batch(u64, u64),
+}
+
 pub(crate) struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     target: Target,
     main: MainTexture,
     camera: wgpu::Buffer,
+    camera_layout: wgpu::BindGroupLayout,
     camera_group: wgpu::BindGroup,
     sprite_pipeline: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
@@ -114,7 +123,8 @@ pub(crate) struct Renderer {
     timer: Option<GpuTimer>,
     instance_data: Vec<f32>,
     line_data: Vec<f32>,
-    batches: Vec<(u64, u32, u32)>,
+    draws: Vec<Draw>,
+    batch_cache: BatchCache,
     /// 이번 프레임에 화면 표시를 기다린 시간 (ns).
     present_wait_ns: u64,
     #[cfg(feature = "ui")]
@@ -209,6 +219,7 @@ impl Renderer {
             target,
             main,
             camera,
+            camera_layout,
             camera_group,
             sprite_pipeline,
             texture_layout,
@@ -220,7 +231,8 @@ impl Renderer {
             timer,
             instance_data: Vec::new(),
             line_data: Vec::new(),
-            batches: Vec::new(),
+            draws: Vec::new(),
+            batch_cache: BatchCache::default(),
             present_wait_ns: 0,
             #[cfg(feature = "ui")]
             ui: None,
@@ -334,7 +346,7 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(&scale));
 
-        self.build_instances(frame, images);
+        self.build_instances(frame, images, [scale[0], scale[1]]);
         self.build_lines(frame);
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
         let aspect = width as f32 / height.max(1) as f32;
@@ -456,10 +468,19 @@ impl Renderer {
         }
     }
 
-    fn build_instances(&mut self, frame: &ExtractedFrame, images: &Assets<Image>) {
+    fn build_instances(&mut self, frame: &ExtractedFrame, images: &Assets<Image>, scale: [f32; 2]) {
         self.instance_data.clear();
-        self.batches.clear();
+        self.draws.clear();
+        let half = [1.0 / scale[0], 1.0 / scale[1]];
+        let mut pending = frame
+            .batches
+            .iter()
+            .filter(|b| batches::visible(b, half))
+            .peekable();
         for (index, sprite) in frame.sprites.iter().enumerate() {
+            while let Some(batch) = pending.next_if(|b| b.z <= sprite.z) {
+                self.prepare_batch(batch, images, scale);
+            }
             let found = if sprite.missing {
                 None
             } else {
@@ -514,11 +535,17 @@ impl Renderer {
                 uv[3],
             ]);
             let index = u32::try_from(index).unwrap_or(u32::MAX);
-            match self.batches.last_mut() {
-                Some((key, _, end)) if *key == texture_key => *end = index + 1,
-                _ => self.batches.push((texture_key, index, index + 1)),
+            match self.draws.last_mut() {
+                Some(Draw::Sprites(key, _, end)) if *key == texture_key => *end = index + 1,
+                _ => self
+                    .draws
+                    .push(Draw::Sprites(texture_key, index, index + 1)),
             }
         }
+        for batch in pending {
+            self.prepare_batch(batch, images, scale);
+        }
+        self.batch_cache.retain(&frame.batches);
         let bytes: &[u8] = bytemuck::cast_slice(&self.instance_data);
         ensure_capacity(
             &self.device,
@@ -528,6 +555,28 @@ impl Renderer {
             wgpu::BufferUsages::VERTEX,
         );
         self.queue.write_buffer(&self.instances, 0, bytes);
+    }
+
+    fn prepare_batch(&mut self, batch: &BatchData, images: &Assets<Image>, scale: [f32; 2]) {
+        let version = images.get(AssetId(batch.image)).map_or(0, |i| i.version);
+        let Some(texture) = self.texture_for(batch.image, images) else {
+            return;
+        };
+        #[expect(clippy::cast_precision_loss, reason = "이미지 크기는 f32로 정확")]
+        let info = (
+            [texture.width as f32, texture.height as f32],
+            texture.linear,
+            version,
+        );
+        self.batch_cache.prepare(
+            &self.device,
+            &self.queue,
+            &self.camera_layout,
+            scale,
+            batch,
+            info,
+        );
+        self.draws.push(Draw::Batch(batch.key, batch.image));
     }
 
     fn build_lines(&mut self, frame: &ExtractedFrame) {
@@ -618,7 +667,7 @@ impl Renderer {
         if shadows {
             opaque = opaque.reads(&["shadow_map"]);
         }
-        let draws_2d = u32::try_from(self.batches.len()).unwrap_or(u32::MAX)
+        let draws_2d = u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
             + u32::from(!self.line_data.is_empty());
         vec![
             Pass::new("shadow")
@@ -707,18 +756,38 @@ impl Renderer {
             timestamp_writes: timestamps,
             ..Default::default()
         });
-        if !self.batches.is_empty() {
+        if !self.draws.is_empty() {
             pass.set_pipeline(&self.sprite_pipeline);
-            pass.set_bind_group(0, &self.camera_group, &[]);
-            pass.set_vertex_buffer(0, self.instances.slice(..));
-            for &(key, start, end) in &self.batches {
-                let texture = if key == 0 {
-                    Some(&self.white)
+            let texture = |key: u64| {
+                if key == 0 {
+                    &self.white
                 } else {
-                    self.textures.get(&key).map(|(t, _)| t)
-                };
-                pass.set_bind_group(1, &texture.unwrap_or(&self.white).bind_group, &[]);
-                pass.draw(0..6, start..end);
+                    self.textures.get(&key).map_or(&self.white, |(t, _)| t)
+                }
+            };
+            let mut sprites_bound = false;
+            for draw in &self.draws {
+                match *draw {
+                    Draw::Sprites(key, start, end) => {
+                        if !sprites_bound {
+                            pass.set_bind_group(0, &self.camera_group, &[]);
+                            pass.set_vertex_buffer(0, self.instances.slice(..));
+                            sprites_bound = true;
+                        }
+                        pass.set_bind_group(1, &texture(key).bind_group, &[]);
+                        pass.draw(0..6, start..end);
+                    }
+                    Draw::Batch(key, image) => {
+                        let Some(gpu) = self.batch_cache.gpu.get(&key) else {
+                            continue;
+                        };
+                        pass.set_bind_group(0, &gpu.group, &[]);
+                        pass.set_vertex_buffer(0, gpu.buffer.slice(..));
+                        pass.set_bind_group(1, &texture(image).bind_group, &[]);
+                        pass.draw(0..6, 0..gpu.count);
+                        sprites_bound = false;
+                    }
+                }
             }
         }
         if !self.line_data.is_empty() {
@@ -1480,7 +1549,7 @@ fn upload_texture(
 }
 
 /// 영역의 크기와 UV `[u0, v0, u1, v1]`. 선형 필터는 이웃 프레임이 번지지 않게 반 텍셀 안쪽으로.
-fn sprite_uv(rect: [f32; 4], image: [f32; 2], linear: bool) -> ([f32; 2], [f32; 4]) {
+pub(crate) fn sprite_uv(rect: [f32; 4], image: [f32; 2], linear: bool) -> ([f32; 2], [f32; 4]) {
     let [x, y, w, h] = rect;
     if w <= 0.0 || h <= 0.0 {
         return (image, [0.0, 0.0, 1.0, 1.0]);

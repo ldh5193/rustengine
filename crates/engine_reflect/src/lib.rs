@@ -100,6 +100,21 @@ pub mod __private {
         T::from_value(value).map_err(|e| e.at(name))
     }
 
+    /// 필드 하나를 이름으로 찾아 변환한다. 없으면 `fallback`.
+    ///
+    /// # Errors
+    /// 변환에 실패하면 에러 (필드 이름이 에러 경로에 붙는다).
+    pub fn field_or<T: Reflect>(
+        fields: &[(String, Value)],
+        name: &'static str,
+        fallback: T,
+    ) -> Result<T, ReflectError> {
+        match fields.iter().find(|(key, _)| key == name) {
+            Some((_, value)) => T::from_value(value).map_err(|e| e.at(name)),
+            None => Ok(fallback),
+        }
+    }
+
     /// 튜플 요소 하나를 변환한다.
     ///
     /// # Errors

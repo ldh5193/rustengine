@@ -607,6 +607,33 @@ mod prefabs {
     }
 }
 
+fn multi_world(extra: &[(&str, String)]) -> engine_ecs::World {
+    let mut world = engine_ecs::World::new();
+    world.insert_resource(doc());
+    world.insert_resource(History::default());
+    world.insert_resource(crate::EditorState::default());
+    world.insert_resource(crate::actions::PendingActions::default());
+    let mut schema = empty_schema();
+    schema.components.insert(
+        "Health".into(),
+        engine_scene::schema::ComponentSchema {
+            type_key: "Health".into(),
+            default: "(current: 100.0, max: 100.0)".into(),
+        },
+    );
+    for (name, default) in extra {
+        schema.components.insert(
+            (*name).into(),
+            engine_scene::schema::ComponentSchema {
+                type_key: (*name).into(),
+                default: default.clone(),
+            },
+        );
+    }
+    world.insert_resource(EditorSchema::new(schema, "test"));
+    world
+}
+
 mod multi {
     //! 다중 선택: Ctrl·Shift 선택, 한 번에 지우기·복제(Undo 한 칸), 다중 편집(바꾼 필드만), 함께 움직이기.
 
@@ -615,25 +642,10 @@ mod multi {
     use engine_transform::{Quat, Transform};
 
     use crate::actions::{Action, apply_now};
-    use crate::doc::{EditorDoc, History};
-    use crate::schema::{EditorSchema, empty_schema};
+    use crate::doc::EditorDoc;
 
     fn world() -> World {
-        let mut world = World::new();
-        world.insert_resource(super::doc());
-        world.insert_resource(History::default());
-        world.insert_resource(crate::EditorState::default());
-        world.insert_resource(crate::actions::PendingActions::default());
-        let mut schema = empty_schema();
-        schema.components.insert(
-            "Health".into(),
-            engine_scene::schema::ComponentSchema {
-                type_key: "Health".into(),
-                default: "(current: 100.0, max: 100.0)".into(),
-            },
-        );
-        world.insert_resource(EditorSchema::new(schema, "test"));
-        world
+        super::multi_world(&[])
     }
 
     fn selection(world: &World) -> Vec<String> {
@@ -770,5 +782,73 @@ mod multi {
         );
         assert!(moved.rotation.angle_between(Quat::from_rotation_z(0.5)) < 1e-5);
         assert_eq!(moved.scale, engine_transform::Vec3::splat(2.0));
+    }
+}
+
+mod tiles {
+    use engine::tilemap::Tilemap;
+    use engine_ecs::World;
+    use engine_reflect::{Reflect, ron};
+
+    use crate::actions::{Action, apply_now};
+    use crate::doc::{EditOp, EditorDoc};
+    use crate::schema::EditorSchema;
+
+    fn world() -> World {
+        let default = ron::to_string(&Tilemap::default().to_value());
+        let mut world = super::multi_world(&[("Tilemap", default)]);
+        apply_now(
+            &mut world,
+            Action::Edit {
+                label: "타일맵".into(),
+                op: EditOp::SetComponent {
+                    key: "slime".into(),
+                    name: "Tilemap".into(),
+                    value: Some(super::value(
+                        r##"(legend: [(symbol: "#", frame: 0)], layers: [(name: "g", rows: [".."])])"##,
+                    )),
+                },
+                gesture: None,
+            },
+        );
+        world
+    }
+
+    fn rows(world: &World) -> Vec<String> {
+        let (Some(doc), Some(schema)) = (
+            world.resource::<EditorDoc>(),
+            world.resource::<EditorSchema>(),
+        ) else {
+            return Vec::new();
+        };
+        doc.component("slime", "Tilemap")
+            .and_then(|v| Tilemap::from_value(&schema.filled("Tilemap", v)).ok())
+            .map_or_else(Vec::new, |m| m.layers[0].rows.clone())
+    }
+
+    fn paint(world: &mut World, cells: Vec<(usize, usize)>, symbol: char) {
+        apply_now(
+            world,
+            Action::PaintTiles {
+                key: "slime".into(),
+                layer: 0,
+                cells,
+                symbol,
+                gesture: Some("stroke".into()),
+            },
+        );
+    }
+
+    #[test]
+    fn brush_stroke_edits_rows_and_undoes_in_one_step() {
+        let mut world = world();
+        paint(&mut world, vec![(1, 0), (2, 1)], '#');
+        paint(&mut world, vec![(0, 0)], '#');
+        apply_now(&mut world, Action::EndGesture);
+        assert_eq!(rows(&world), ["##", "..#"]);
+        paint(&mut world, vec![(9, 9)], '?');
+        assert_eq!(rows(&world), ["##", "..#"], "범례에 없는 글자는 거부");
+        apply_now(&mut world, Action::Undo);
+        assert_eq!(rows(&world), [".."]);
     }
 }

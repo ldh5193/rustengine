@@ -18,7 +18,7 @@ use engine_scene::SceneAppExt;
 use engine_time::Time;
 
 pub use commands::{AnimPlay, AnimStatus};
-pub use sheet::{ClipEvent, PlayMode, SheetClip, SheetGrid, SpriteSheet};
+pub use sheet::{ClipEvent, PlayMode, SheetCache, SheetClip, SheetGrid, SpriteSheet};
 
 /// 스프라이트 시트의 클립을 재생해 같은 엔티티의 `Sprite` 이미지·영역을 바꾼다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
@@ -35,9 +35,14 @@ pub struct SpriteAnimator {
     pub step: u32,
     /// 지금 프레임에서 흐른 시간 (초)
     pub time: f32,
+    /// 실행 중 캐시 (저장하지 않음, `..Default::default()`로 채운다)
     #[reflect(skip)]
-    bound: Option<Bound>,
+    pub cache: AnimatorCache,
 }
+
+/// `SpriteAnimator`의 실행 중 캐시. 내용은 엔진만 쓴다.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnimatorCache(Option<Bound>);
 
 /// 마지막으로 맞춘 시트·클립. 매 프레임 해시 찾기 없이 재생하려고 둔다.
 #[derive(Debug, Clone)]
@@ -64,7 +69,7 @@ impl Default for SpriteAnimator {
             playing: true,
             step: 0,
             time: 0.0,
-            bound: None,
+            cache: AnimatorCache::default(),
         }
     }
 }
@@ -118,7 +123,18 @@ impl SpriteSheets {
         self.sheets.get(self.ids.get(reference)?)
     }
 
-    fn load(&mut self, server: &mut AssetServer, reference: &AssetRef) -> Option<Arc<SpriteSheet>> {
+    /// 다시 읽을 때마다 바뀌는 번호.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// 시트를 찾고, 처음이면 읽는다 (실패하면 `None`, 오류는 [`SpriteSheets::get`]에 남음).
+    pub fn load(
+        &mut self,
+        server: &mut AssetServer,
+        reference: &AssetRef,
+    ) -> Option<Arc<SpriteSheet>> {
         let id = if let Some(id) = self.ids.get(reference) {
             *id
         } else {
@@ -209,7 +225,7 @@ fn animate(
             continue;
         }
         let SpriteAnimator {
-            bound: Some(bound),
+            cache: AnimatorCache(Some(bound)),
             step,
             time,
             playing,
@@ -242,7 +258,7 @@ fn bind(
     sheets: &mut SpriteSheets,
     server: &mut AssetServer,
 ) -> bool {
-    if let Some(b) = &animator.bound
+    if let Some(b) = &animator.cache.0
         && b.generation == sheets.generation
         && b.sheet == animator.sheet
         && b.clip == animator.clip
@@ -256,7 +272,8 @@ fn bind(
         return false;
     };
     let changed = animator
-        .bound
+        .cache
+        .0
         .as_ref()
         .is_some_and(|b| b.sheet != animator.sheet || b.clip != animator.clip);
     if changed {
@@ -264,7 +281,7 @@ fn bind(
         animator.time = 0.0;
         animator.playing = true;
     }
-    animator.bound = Some(Bound {
+    animator.cache.0 = Some(Bound {
         sheet: animator.sheet.clone(),
         clip: animator.clip.clone(),
         generation: sheets.generation,

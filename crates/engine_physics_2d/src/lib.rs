@@ -269,6 +269,7 @@ pub struct PhysicsState {
 pub struct PhysicsWorld {
     bodies: Vec<Body>,
     aabbs: Vec<Aabb>,
+    fixed: Vec<bool>,
     grid: Grid,
     pairs: Vec<(u32, u32)>,
     contacts: Vec<Collision>,
@@ -483,7 +484,14 @@ impl PhysicsWorld {
         self.aabbs.clear();
         self.aabbs
             .extend(self.bodies.iter().map(|b| b.shape.aabb()));
-        self.grid.pairs(&self.aabbs, cell_size, &mut self.pairs);
+        self.fixed.clear();
+        self.fixed.extend(self.bodies.iter().map(|b| {
+            world
+                .get::<RigidBody>(b.entity)
+                .is_some_and(|r| r.kind == BodyKind::Static)
+        }));
+        self.grid
+            .pairs(&self.aabbs, &self.fixed, cell_size, &mut self.pairs);
         std::mem::swap(&mut self.previous, &mut self.contacts);
         self.contacts.clear();
         self.manifolds.clear();

@@ -2,7 +2,7 @@
 
 use engine_ecs::World;
 use engine_reflect::Reflect;
-use engine_transform::Transform;
+use engine_transform::{GlobalTransform, Transform};
 use engine_ui::{UiContext, egui};
 use glam::DVec3;
 
@@ -348,6 +348,15 @@ fn toolbar(
             if i.key_pressed(egui::Key::E) {
                 state.gizmo = GizmoMode::Rotate;
             }
+            if i.key_pressed(egui::Key::T) {
+                state.tile_brush = match state.tile_brush {
+                    Some(_) => None,
+                    None => Some(crate::TileBrush {
+                        layer: 0,
+                        symbol: '#',
+                    }),
+                };
+            }
             if i.key_pressed(egui::Key::R) {
                 state.gizmo = GizmoMode::Scale;
             }
@@ -629,6 +638,9 @@ fn inspector_panel(
             });
         }
     }
+    if let Some(stored) = doc.component(&key, "Tilemap") {
+        tile_palette(ui, schema, stored, state);
+    }
     egui::ScrollArea::vertical().show(ui, |ui| {
         for (name, stored) in &entity.components {
             let id = format!("{key}/{name}");
@@ -821,7 +833,9 @@ fn viewport_panel(
     for (_, entity) in &extra_entities {
         viewport::paint_selection(&painter, world, proj, *entity);
     }
+    let tile_mode = tile_brush(world, state, camera, proj, &response, &painter, actions);
     let gizmo_target = preview_entity
+        .filter(|_| !tile_mode)
         .filter(|_| {
             state
                 .selected
@@ -913,6 +927,7 @@ fn viewport_panel(
 
     if response.clicked_by(egui::PointerButton::Primary)
         && hot.is_none()
+        && !tile_mode
         && let Some(m) = response.interact_pointer_pos()
     {
         let picked = viewport::pick(world, proj, m);
@@ -955,6 +970,117 @@ fn viewport_panel(
             egui::Color32::from_rgb(255, 120, 90),
         );
     }
+}
+
+/// 인스펙터의 타일 붓: 켜기·층·범례 글자·지우개 (T = 켜고 끄기).
+fn tile_palette(
+    ui: &mut egui::Ui,
+    schema: &EditorSchema,
+    stored: &engine_reflect::Value,
+    state: &mut EditorState,
+) {
+    let Ok(map) = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored)) else {
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        let mut on = state.tile_brush.is_some();
+        if ui.toggle_value(&mut on, "타일 붓 (T)").changed() {
+            state.tile_brush = on.then_some(crate::TileBrush {
+                layer: 0,
+                symbol: map
+                    .legend
+                    .first()
+                    .and_then(|l| l.symbol.chars().next())
+                    .unwrap_or('.'),
+            });
+        }
+        let Some(brush) = &mut state.tile_brush else {
+            return;
+        };
+        for (i, layer) in map.layers.iter().enumerate() {
+            ui.selectable_value(&mut brush.layer, i, format!("층 {}", layer.name));
+        }
+        ui.end_row();
+        for entry in &map.legend {
+            if let Some(c) = entry.symbol.chars().next() {
+                ui.selectable_value(&mut brush.symbol, c, format!("{c} ({})", entry.frame));
+            }
+        }
+        ui.selectable_value(&mut brush.symbol, '.', "지우개");
+    });
+    ui.separator();
+}
+
+/// 타일 붓이 켜져 있고 선택이 타일맵이면 왼쪽 끌기로 칠한다. 칠하는 중이면 `true` (기즈모·클릭 선택 끔).
+fn tile_brush(
+    world: &mut World,
+    state: &mut EditorState,
+    camera: &EditorCamera,
+    proj: &Projection,
+    response: &egui::Response,
+    painter: &egui::Painter,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let Some(brush) = state.tile_brush else {
+        return false;
+    };
+    let Some(key) = state.selected.clone() else {
+        return false;
+    };
+    let entity = world
+        .resource::<Preview>()
+        .and_then(|p| p.entities.get(&key).copied());
+    let found = entity.and_then(|e| {
+        Some((
+            world.get::<engine::tilemap::Tilemap>(e)?,
+            *world.get::<GlobalTransform>(e)?,
+        ))
+    });
+    let (Some((map, global)), ViewMode::TwoD) = (found, camera.mode) else {
+        return false;
+    };
+    let scale = glam::DVec2::new(f64::from(global.scale.x), f64::from(global.scale.y));
+    let cell = response
+        .hover_pos()
+        .or(response.interact_pointer_pos())
+        .and_then(|m| map.cell_at((proj.to_world_2d(m) - global.translation.truncate()) / scale));
+    if let Some((x, y)) = cell {
+        let center = map.cell_center(x, y) * scale + global.translation.truncate();
+        let half =
+            glam::DVec2::new(f64::from(map.tile_size.x), f64::from(map.tile_size.y)) * scale / 2.0;
+        let corners = [center - half, center + half].map(|p| proj.to_screen(p.extend(0.0)));
+        if let [Some(a), Some(b)] = corners {
+            painter.rect_stroke(
+                egui::Rect::from_two_pos(a, b),
+                0.0,
+                egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 220, 90)),
+                egui::StrokeKind::Middle,
+            );
+        }
+    }
+    let primary = response.dragged_by(egui::PointerButton::Primary)
+        || response.clicked_by(egui::PointerButton::Primary);
+    if response.drag_started_by(egui::PointerButton::Primary)
+        || response.clicked_by(egui::PointerButton::Primary)
+    {
+        state.tile_stroke += 1;
+    }
+    if primary
+        && let Some((x, y)) = cell
+        && map.tile(brush.layer, x, y) != brush.symbol
+    {
+        actions.push(Action::PaintTiles {
+            key,
+            layer: brush.layer,
+            cells: vec![(x, y)],
+            symbol: brush.symbol,
+            gesture: Some(format!("tile-{}", state.tile_stroke)),
+        });
+    }
+    if response.drag_stopped() || response.clicked_by(egui::PointerButton::Primary) {
+        actions.push(Action::EndGesture);
+    }
+    true
 }
 
 fn paint_grid(painter: &egui::Painter, proj: &Projection, camera: &EditorCamera) {

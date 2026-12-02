@@ -968,6 +968,7 @@ dependencies = [
  "engine_render",
  "engine_scene",
  "engine_script",
+ "engine_tilemap",
  "engine_time",
  "engine_transform",
  "engine_ui",
@@ -1404,6 +1405,27 @@ name = "engine_test"
 version = "0.1.0"
 dependencies = [
  "engine",
+]
+
+[[package]]
+name = "engine_tilemap"
+version = "0.1.0"
+dependencies = [
+ "engine_anim",
+ "engine_app",
+ "engine_asset",
+ "engine_command",
+ "engine_diag",
+ "engine_ecs",
+ "engine_graphics",
+ "engine_physics_2d",
+ "engine_reflect",
+ "engine_scene",
+ "engine_script",
+ "engine_transform",
+ "glam 0.34.3",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -4152,6 +4174,15 @@ dependencies = [
  "quick-error",
  "weezl",
  "zune-jpeg",
+]
+
+[[package]]
+name = "tiles"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine",
+ "engine_test",
 ]
 
 [[package]]

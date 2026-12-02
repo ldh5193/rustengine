@@ -42,6 +42,8 @@ pub use engine_render as render;
 pub use engine_scene as scene;
 #[cfg(feature = "script")]
 pub use engine_script as script;
+#[cfg(feature = "tilemap")]
+pub use engine_tilemap as tilemap;
 pub use engine_time as time;
 pub use engine_transform as transform;
 #[cfg(feature = "ui")]
@@ -97,6 +99,8 @@ pub mod prelude {
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     #[cfg(feature = "script")]
     pub use engine_script::Script;
+    #[cfg(feature = "tilemap")]
+    pub use engine_tilemap::{TileLayer, TileLegend, Tilemap};
     pub use engine_time::Time;
     pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
     #[cfg(feature = "ui")]
@@ -201,6 +205,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_ai::AiPlugin);
         #[cfg(feature = "anim")]
         app.add_plugins(engine_anim::AnimPlugin);
+        #[cfg(feature = "tilemap")]
+        app.add_plugins(engine_tilemap::TilemapPlugin);
         #[cfg(feature = "physics")]
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "physics3d")]

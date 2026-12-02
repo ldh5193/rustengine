@@ -70,6 +70,22 @@ fn docs(attrs: &[Attribute]) -> String {
     lines.join("\n").trim().to_owned()
 }
 
+/// 구조체 속성 `#[reflect(default)]`: 빠진 필드를 `Default` 값으로 채운다.
+fn fills_defaults(attrs: &[Attribute]) -> syn::Result<bool> {
+    let mut default = false;
+    for attr in attrs.iter().filter(|a| a.path().is_ident("reflect")) {
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("default") {
+                default = true;
+                Ok(())
+            } else {
+                Err(meta.error("알 수 없는 reflect 속성 (구조체: default)"))
+            }
+        })?;
+    }
+    Ok(default)
+}
+
 fn is_skipped(attrs: &[Attribute]) -> syn::Result<bool> {
     let mut skip = false;
     for attr in attrs.iter().filter(|a| a.path().is_ident("reflect")) {
@@ -104,6 +120,7 @@ fn field_set(
     type_name: &str,
     access: &dyn Fn(usize, Option<&syn::Ident>) -> Tokens,
     source: &Tokens,
+    defaults: bool,
 ) -> syn::Result<FieldSet> {
     let named = matches!(fields, Fields::Named(_));
     let mut set = FieldSet {
@@ -132,6 +149,9 @@ fn field_set(
         let doc = docs(&field.attrs);
         let build = if skip {
             quote!(::core::default::Default::default())
+        } else if named && defaults {
+            let ident = ident.cloned();
+            quote!(#r::__private::field_or::<#ty>(#source, #name_str, __default.#ident)?)
         } else if named {
             quote!(#r::__private::field::<#ty>(#source, #name_str, #type_name)?)
         } else {
@@ -179,6 +199,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
     let (kind, to_value, from_value) = match &input.data {
         Data::Struct(data) => {
             let src = quote!(__fields);
+            let defaults = fills_defaults(&input.attrs)?;
             let set = field_set(
                 &data.fields,
                 &r,
@@ -192,7 +213,13 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
                     }
                 },
                 &src,
+                defaults,
             )?;
+            let prelude = if defaults {
+                quote!(let __default = <Self as ::core::default::Default>::default();)
+            } else {
+                quote!()
+            };
             let FieldSet {
                 infos,
                 to_value,
@@ -206,6 +233,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
                     quote!(#r::Value::Struct(::std::vec![#(#to_value),*])),
                     quote! {
                         let __fields = #r::__private::struct_fields(value, #type_name)?;
+                        #prelude
                         ::core::result::Result::Ok(Self { #(#from_value),* })
                     },
                 ),
@@ -282,7 +310,7 @@ fn reflect_enum(
                 quote!(#b)
             }
         };
-        let set = field_set(&variant.fields, r, type_name, &bind, &src)?;
+        let set = field_set(&variant.fields, r, type_name, &bind, &src, false)?;
         let FieldSet {
             infos: field_infos,
             to_value,

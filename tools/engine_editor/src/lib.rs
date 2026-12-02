@@ -56,6 +56,19 @@ pub struct EditorState {
     pub recent: Vec<String>,
     /// 한글 글꼴을 넣었는지.
     pub fonts_installed: bool,
+    /// 타일 붓 (켜져 있으면 뷰포트 왼쪽 끌기가 선택한 타일맵을 칠한다).
+    pub tile_brush: Option<TileBrush>,
+    /// 붓질 번호 (붓질 하나 = Undo 한 칸).
+    pub tile_stroke: u64,
+}
+
+/// 타일 붓: 층과 글자 (`.` = 지우개).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileBrush {
+    /// 층 번호
+    pub layer: usize,
+    /// 범례 글자 (`.` = 지움)
+    pub symbol: char,
 }
 
 impl Default for EditorState {
@@ -76,6 +89,8 @@ impl Default for EditorState {
             scenes: Vec::new(),
             recent: Vec::new(),
             fonts_installed: false,
+            tile_brush: None,
+            tile_stroke: 0,
         }
     }
 }

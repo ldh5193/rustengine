@@ -5,7 +5,8 @@ pub const SPRITE: &str = r"
 struct Camera {
     // 월드 단위(카메라 기준) → 클립 좌표 배율: (2·zoom/너비, 2·zoom/높이)
     scale: vec2<f32>,
-    _pad: vec2<f32>,
+    // 묶음 원점 (카메라 기준). 낱개 스프라이트는 0
+    offset: vec2<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var image: texture_2d<f32>;
@@ -41,7 +42,7 @@ fn vs_main(@builtin(vertex_index) index: u32, inst: Instance) -> VsOut {
         local.x * inst.axis.y + local.y * inst.axis.x,
     );
     var out: VsOut;
-    out.position = vec4(( inst.center + rotated) * camera.scale, 0.0, 1.0);
+    out.position = vec4((inst.center + rotated + camera.offset) * camera.scale, 0.0, 1.0);
     // 텍스처 v는 아래로 증가하므로 뒤집는다.
     out.uv = mix(inst.uv_min, inst.uv_max, vec2(corner.x, 1.0 - corner.y));
     out.color = inst.color;

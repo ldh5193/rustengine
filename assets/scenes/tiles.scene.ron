@@ -1,0 +1,83 @@
+// M20 타일맵 예제: 벽돌 벽, 돌 발판, 풀 바닥 (충돌 층) + 흙 배경 (그림만), 공 둘.
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera2d": (zoom: 3.0),
+                "Name": ("Camera"),
+                "Transform": (),
+            },
+        ),
+        "level": (
+            components: {
+                "Name": ("Level"),
+                "Tilemap": (
+                    tileset: (uid: "sht_26fa818d", path: "images/tiles.sheet.ron"),
+                    legend: [
+                        (symbol: "g", frame: 0),
+                        (symbol: "d", frame: 1),
+                        (symbol: "=", frame: 2),
+                        (symbol: "#", frame: 3),
+                    ],
+                    layers: [
+                        (
+                            name: "back",
+                            z: -1.0,
+                            color: (r: 0.45, g: 0.45, b: 0.5, a: 1.0),
+                            rows: [
+                                "....................",
+                                "....................",
+                                "....................",
+                                "....................",
+                                "....................",
+                                "....................",
+                                "....................",
+                                "..dd............dd..",
+                                "..dddd........dddd..",
+                                "dddddddddddddddddddd",
+                            ],
+                        ),
+                        (
+                            name: "ground",
+                            collision: true,
+                            rows: [
+                                "....................",
+                                "....................",
+                                "....................",
+                                "....................",
+                                "....................",
+                                "....................",
+                                "#..................#",
+                                "#..................#",
+                                "#.......====.......#",
+                                "#..................#",
+                                "gggggggggggggggggggg",
+                            ],
+                        ),
+                    ],
+                ),
+                "Transform": (translation: (x: -160.0, y: 90.0)),
+            },
+        ),
+        "ball": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0)),
+                "Name": ("Ball"),
+                "RigidBody": (kind: Dynamic),
+                "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
+                "Transform": (translation: (y: 40.0, z: 1.0)),
+            },
+        ),
+        "roller": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0)),
+                "Name": ("Roller"),
+                "RigidBody": (kind: Dynamic),
+                "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
+                "Transform": (translation: (x: -120.0, y: -50.0, z: 1.0)),
+                "Velocity": (linear: (x: 80.0)),
+            },
+        ),
+    },
+)

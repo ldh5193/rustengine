@@ -191,6 +191,50 @@ impl Sprite {
     }
 }
 
+/// 미리 만든 스프라이트 묶음의 한 칸 (묶음 원점 기준).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BatchSprite {
+    /// 가운데 (월드 단위, 묶음 원점 기준)
+    pub center: Vec2,
+    /// 크기 (월드 단위)
+    pub size: Vec2,
+    /// 이미지 영역 (픽셀)
+    pub rect: ImageRect,
+    /// 곱할 색
+    pub color: Color,
+}
+
+/// 미리 만든 스프라이트 조각 하나 (타일맵 청크 등). 렌더러는 `revision`이 바뀔 때만 GPU에 다시 올린다.
+#[derive(Debug, Clone)]
+pub struct BatchChunk {
+    /// 프레임 사이에 바뀌지 않는 열쇠
+    pub key: u64,
+    /// 내용이 바뀔 때마다 올리는 번호
+    pub revision: u64,
+    /// 칸들
+    pub sprites: std::sync::Arc<[BatchSprite]>,
+    /// 원점 기준 경계 (최소, 최대) — 화면 밖 조각은 그리지 않는다
+    pub bounds: [Vec2; 2],
+}
+
+/// 같은 이미지·원점을 쓰는 조각 묶음 (타일맵 층 하나).
+#[derive(Debug, Clone)]
+pub struct SpriteBatch {
+    /// 원점 (월드). `z`는 스프라이트와 같은 그리기 순서
+    pub origin: glam::DVec3,
+    /// 이미지 (없으면 단색)
+    pub image: Option<AssetRef>,
+    /// 조각들
+    pub chunks: std::sync::Arc<[BatchChunk]>,
+}
+
+/// 이번 프레임에 그릴 스프라이트 묶음 (매 프레임 `First`에서 비운다).
+#[derive(Debug, Default)]
+pub struct SpriteBatches {
+    /// 묶음들
+    pub batches: Vec<SpriteBatch>,
+}
+
 /// 2D 카메라 (직교 투영). 여럿이면 `order`가 가장 큰 것을 쓴다.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct Camera2d {
@@ -217,6 +261,8 @@ impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ClearColor::default())
             .insert_resource(DebugDraw::default())
+            .insert_resource(SpriteBatches::default())
+            .add_systems(Stage::First, clear_batches)
             .register_component::<Sprite>()
             .register_component::<Camera2d>()
             .register_component::<Camera3d>()
@@ -234,6 +280,10 @@ impl Plugin for GraphicsPlugin {
             .register_command::<RenderPipelineCommand>()
             .add_systems(Stage::Last, age_debug_shapes);
     }
+}
+
+fn clear_batches(mut batches: ResMut<SpriteBatches>) {
+    batches.batches.clear();
 }
 
 fn age_debug_shapes(time: Res<Time>, mut draw: ResMut<DebugDraw>) {

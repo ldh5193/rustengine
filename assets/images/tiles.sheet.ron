@@ -1,0 +1,5 @@
+// 타일셋: 0 풀, 1 흙, 2 돌, 3 벽돌.
+(
+    image: (uid: "img_e65049d3", path: "images/tiles.png"),
+    grid: (cell: (x: 16.0, y: 16.0), columns: 4, rows: 1),
+)

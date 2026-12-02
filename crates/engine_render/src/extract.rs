@@ -1,10 +1,12 @@
 //! Extract: 게임 월드 → 렌더 데이터. 위치는 f64로 카메라를 뺀 뒤 f32로 줄인다.
 
+use std::sync::Arc;
+
 use engine_asset::{AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
-    AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight, GltfModel,
-    Material3d, Mesh3d, MeshData, MeshSource, PointLight, Sprite,
+    AmbientLight, BatchSprite, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
+    GltfModel, Material3d, Mesh3d, MeshData, MeshSource, PointLight, Sprite, SpriteBatches,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
@@ -29,6 +31,19 @@ pub(crate) struct SpriteData {
     pub image: u64,
     /// 이미지를 찾거나 읽지 못함 (자홍색으로 그린다).
     pub missing: bool,
+}
+
+/// 렌더 스레드로 넘길 스프라이트 묶음 하나 (원점은 카메라 기준).
+#[derive(Debug, Clone)]
+pub(crate) struct BatchData {
+    pub key: u64,
+    pub revision: u64,
+    pub origin: [f32; 2],
+    pub z: f32,
+    /// 이미지 번호 (`AssetId`). 0 = 단색.
+    pub image: u64,
+    pub sprites: Arc<[BatchSprite]>,
+    pub bounds: [f32; 4],
 }
 
 /// GPU 메시 캐시 열쇠.
@@ -114,6 +129,8 @@ pub(crate) struct ExtractedFrame {
     pub zoom: f32,
     pub clear: Color,
     pub sprites: Vec<SpriteData>,
+    /// z 순서로 정렬된 스프라이트 묶음.
+    pub batches: Vec<BatchData>,
     /// (시작, 끝, 색) — 카메라 기준.
     pub lines: Vec<([f32; 2], [f32; 2], [f32; 4])>,
 }
@@ -192,6 +209,55 @@ pub(crate) fn extract(
         let rel = |p: glam::DVec2| relative((p - camera_2d).extend(0.0), DVec3::ZERO);
         frame.lines.push((rel(from), rel(to), color.to_array()));
     });
+}
+
+fn camera_2d(cameras: &Query<(&Camera2d, &GlobalTransform)>) -> DVec3 {
+    cameras
+        .iter()
+        .max_by_key(|(c, _)| c.order)
+        .map_or(DVec3::ZERO, |(_, t)| t.translation)
+}
+
+pub(crate) fn extract_batches(
+    sprite_batches: Res<SpriteBatches>,
+    cameras: Query<(&Camera2d, &GlobalTransform)>,
+    mut server: ResMut<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+    mut frame: ResMut<ExtractedFrame>,
+) {
+    let camera = camera_2d(&cameras);
+    frame.batches.clear();
+    for batch in &sprite_batches.batches {
+        let image = match &batch.image {
+            None => 0,
+            Some(reference) => match server.resolve(reference) {
+                Some(id) => {
+                    server.request(id, &mut images);
+                    if images.get(id).is_none() {
+                        continue;
+                    }
+                    id.0
+                }
+                None => continue,
+            },
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "z는 그리기 순서용")]
+        let z = batch.origin.z as f32;
+        let origin = relative(batch.origin, camera);
+        for chunk in batch.chunks.iter() {
+            let [lo, hi] = chunk.bounds;
+            frame.batches.push(BatchData {
+                key: chunk.key,
+                revision: chunk.revision,
+                origin,
+                z,
+                image,
+                sprites: Arc::clone(&chunk.sprites),
+                bounds: [lo.x, lo.y, hi.x, hi.y],
+            });
+        }
+    }
+    frame.batches.sort_by(|a, b| a.z.total_cmp(&b.z));
 }
 
 fn image_id(

@@ -52,6 +52,19 @@ pub enum Action {
     },
     /// 패널 크기를 바꾸고 저장한다.
     SetLayout(crate::PanelLayout),
+    /// 타일맵 칸을 칠한다 (`.` = 지움).
+    PaintTiles {
+        /// 타일맵 엔티티 키.
+        key: String,
+        /// 층 번호.
+        layer: usize,
+        /// 칸 (x, y).
+        cells: Vec<(usize, usize)>,
+        /// 범례 글자.
+        symbol: char,
+        /// 같은 붓질은 Undo 한 칸.
+        gesture: Option<String>,
+    },
     /// 되돌리기.
     Undo,
     /// 다시 하기.
@@ -392,6 +405,13 @@ fn apply_action(world: &mut World, schema: &EditorSchema, action: Action) {
             value,
             gesture,
         } => edit_all(world, schema, label, &key, &name, &value, gesture),
+        Action::PaintTiles {
+            key,
+            layer,
+            cells,
+            symbol,
+            gesture,
+        } => paint_tiles(world, schema, &key, layer, &cells, symbol, gesture),
         Action::SetLayout(layout) => {
             if let Some(s) = world.resource_mut::<EditorState>() {
                 s.layout = layout;
@@ -1109,6 +1129,49 @@ fn place_asset(
         EditOp::InsertEntity { index, entity },
     );
     apply_one(world, Action::Select(Some(key)));
+}
+
+/// 문서의 타일맵 칸을 칠한다.
+fn paint_tiles(
+    world: &mut World,
+    schema: &EditorSchema,
+    key: &str,
+    layer: usize,
+    cells: &[(usize, usize)],
+    symbol: char,
+    gesture: Option<String>,
+) {
+    let result = (|| {
+        let doc = world.resource::<EditorDoc>().ok_or("문서가 없습니다")?;
+        let stored = doc
+            .component(key, "Tilemap")
+            .ok_or_else(|| format!("`{key}`에 Tilemap이 없습니다"))?;
+        let mut map = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored))
+            .map_err(|e| e.to_string())?;
+        for &(x, y) in cells {
+            map.set_tile(layer, x, y, symbol)?;
+        }
+        Ok::<Value, String>(schema.stored("Tilemap", &map.to_value()))
+    })();
+    match result {
+        Ok(value) => apply_one(
+            world,
+            Action::Edit {
+                label: format!("{key} 타일 칠하기"),
+                op: EditOp::SetComponent {
+                    key: key.to_owned(),
+                    name: "Tilemap".to_owned(),
+                    value: Some(value),
+                },
+                gesture,
+            },
+        ),
+        Err(error) => {
+            if let Some(s) = world.resource_mut::<EditorState>() {
+                s.log(format!("타일 칠하기 실패: {error}"));
+            }
+        }
+    }
 }
 
 /// 시트를 놓을 때의 컴포넌트: 첫 클립을 재생하는 `SpriteAnimator` + 첫 프레임 `Sprite`.

@@ -2,11 +2,12 @@
 
 use engine_asset::AssetRef;
 use engine_graphics::ImageRect;
-use engine_reflect::{Reflect, Value, ron};
+use engine_reflect::{Reflect, ron};
 use glam::Vec2;
 
 /// 격자 자르기. `columns`·`rows`가 0이면 격자 없음.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Default)]
+#[reflect(default)]
 pub struct SheetGrid {
     /// 칸 크기 (픽셀)
     pub cell: Vec2,
@@ -34,6 +35,7 @@ pub enum PlayMode {
 
 /// 클립의 특정 프레임에서 나가는 이벤트.
 #[derive(Reflect, Debug, Clone, PartialEq, Default)]
+#[reflect(default)]
 pub struct ClipEvent {
     /// 클립 안 프레임 순서 (0부터)
     pub frame: u32,
@@ -43,6 +45,7 @@ pub struct ClipEvent {
 
 /// 애니메이션 클립.
 #[derive(Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
 pub struct SheetClip {
     /// 이름
     pub name: String,
@@ -103,6 +106,7 @@ impl SheetClip {
 
 /// 스프라이트 시트.
 #[derive(Reflect, Debug, Clone, PartialEq, Default)]
+#[reflect(default)]
 pub struct SpriteSheet {
     /// 이미지
     pub image: AssetRef,
@@ -112,9 +116,14 @@ pub struct SpriteSheet {
     pub rects: Vec<ImageRect>,
     /// 클립
     pub clips: Vec<SheetClip>,
+    /// 프레임 영역 캐시 (저장하지 않음, `..Default::default()`로 채운다)
     #[reflect(skip)]
-    cached: Vec<ImageRect>,
+    pub cache: SheetCache,
 }
+
+/// `SpriteSheet`의 프레임 영역 캐시. [`SpriteSheet::rebuild`]가 채운다.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SheetCache(Vec<ImageRect>);
 
 impl SpriteSheet {
     /// `*.sheet.ron` 텍스트를 읽고 검사한다. 빠진 필드는 기본값.
@@ -122,21 +131,11 @@ impl SpriteSheet {
     /// # Errors
     /// 문법·타입 오류, 또는 [`SpriteSheet::check`]의 문제.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let given = ron::from_str(text).map_err(|e| e.to_string())?;
-        let mut value = merge(Self::default().to_value(), given);
-        if let Value::Struct(fields) = &mut value
-            && let Some((_, Value::List(clips))) = fields.iter_mut().find(|(k, _)| k == "clips")
-        {
-            let defaults = SheetClip::default().to_value();
-            for clip in clips.iter_mut() {
-                let given = std::mem::replace(clip, Value::Unit);
-                *clip = merge(defaults.clone(), given);
-            }
-        }
+        let value = ron::from_str(text).map_err(|e| e.to_string())?;
         let mut sheet = Self::from_value(&value).map_err(|e| e.to_string())?;
         let problems = sheet.check();
         if problems.is_empty() {
-            sheet.cached = sheet.compute_frames();
+            sheet.cache.0 = sheet.compute_frames();
             Ok(sheet)
         } else {
             Err(problems.join("; "))
@@ -146,12 +145,12 @@ impl SpriteSheet {
     /// 프레임 영역 목록 (격자, 그 뒤 `rects`). 코드로 만든 시트는 [`SpriteSheet::rebuild`] 뒤에 채워진다.
     #[must_use]
     pub fn frames(&self) -> &[ImageRect] {
-        &self.cached
+        &self.cache.0
     }
 
     /// 격자·`rects`를 바꾼 뒤 프레임 목록을 다시 만든다.
     pub fn rebuild(&mut self) {
-        self.cached = self.compute_frames();
+        self.cache.0 = self.compute_frames();
     }
 
     fn compute_frames(&self) -> Vec<ImageRect> {
@@ -226,26 +225,5 @@ impl SpriteSheet {
             }
         }
         problems
-    }
-}
-
-fn merge(defaults: Value, given: Value) -> Value {
-    let given = match (&defaults, given) {
-        (Value::Struct(_), Value::Enum { data, .. }) if matches!(*data, Value::Struct(_)) => *data,
-        (_, other) => other,
-    };
-    match (defaults, given) {
-        (Value::Struct(mut base), Value::Struct(fields)) => {
-            for (key, value) in fields {
-                if let Some(slot) = base.iter_mut().find(|(k, _)| *k == key) {
-                    let old = std::mem::replace(&mut slot.1, Value::Unit);
-                    slot.1 = merge(old, value);
-                } else {
-                    base.push((key, value));
-                }
-            }
-            Value::Struct(base)
-        }
-        (_, given) => given,
     }
 }

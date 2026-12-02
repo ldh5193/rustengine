@@ -36,7 +36,8 @@ pub fn register(app: &mut App) {
         .register_command::<EditorPrefabUnpack>()
         .register_command::<EditorRevert>()
         .register_command::<EditorPrefabApply>()
-        .register_command::<EditorLayout>();
+        .register_command::<EditorLayout>()
+        .register_command::<EditorTilePaint>();
 }
 
 /// 엔티티의 프리팹 정보 (프리팹에서 오지 않았으면 `null`).
@@ -108,6 +109,67 @@ fn state_json(world: &World) -> Json {
         "prefab_error": doc.and_then(|d| d.view_error.clone()),
         "log": state.map(|s| s.log.iter().rev().take(10).rev().cloned().collect::<Vec<_>>()),
     })
+}
+
+/// 문서의 타일맵 칸을 칠한다 (Undo 한 칸). `tile`을 빼면 지운다.
+#[derive(Reflect, Default)]
+pub struct EditorTilePaint {
+    /// 타일맵 엔티티 키
+    key: String,
+    /// 칸 목록 `[[x, y], ..]` (왼쪽 위부터)
+    cells: Vec<Vec<u32>>,
+    /// 범례 글자 하나
+    tile: Option<String>,
+    /// 층 이름 또는 번호 (기본 첫 층)
+    layer: Option<String>,
+}
+
+impl Command for EditorTilePaint {
+    const NAME: &'static str = "editor.tile_paint";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let schema = ctx
+            .world
+            .resource::<EditorSchema>()
+            .cloned()
+            .unwrap_or_default();
+        let doc = ctx
+            .world
+            .resource::<EditorDoc>()
+            .ok_or_else(|| missing("EditorDoc"))?;
+        let stored = doc.component(&self.key, "Tilemap").ok_or_else(|| {
+            CommandError::new(
+                codes::COMPONENT_MISSING,
+                format!("`{}`에 Tilemap이 없습니다", self.key),
+            )
+        })?;
+        let map = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored))
+            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
+        let layer = map
+            .layer_index(self.layer.as_deref().unwrap_or_default())
+            .ok_or_else(|| CommandError::new(codes::INVALID_VALUE, "층이 없습니다"))?;
+        let symbol = self
+            .tile
+            .as_deref()
+            .and_then(|t| t.chars().next())
+            .unwrap_or('.');
+        let cells = self
+            .cells
+            .iter()
+            .filter_map(|c| Some((*c.first()? as usize, *c.get(1)? as usize)))
+            .collect();
+        run_action(
+            ctx,
+            Action::PaintTiles {
+                key: self.key,
+                layer,
+                cells,
+                symbol,
+                gesture: None,
+            },
+        )
+    }
 }
 
 fn run_action(ctx: &mut CommandContext<'_>, action: Action) -> Result<Json, CommandError> {

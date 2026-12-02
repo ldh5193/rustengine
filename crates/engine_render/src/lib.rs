@@ -1,5 +1,6 @@
 //! 렌더러 (wgpu): 2D 스프라이트·디버그 선·3D를 그리고, 스크린숏과 GPU 시간을 제공한다. wgpu 타입은 밖으로 노출하지 않는다.
 
+mod batches;
 mod extract;
 mod graph;
 mod pipeline;
@@ -69,6 +70,7 @@ impl Plugin for RenderPlugin {
             .insert_resource(RendererAvailable)
             .insert_resource(self.target)
             .add_systems(Stage::Extract, extract::extract)
+            .add_systems(Stage::Extract, extract::extract_batches)
             .add_systems(Stage::Extract, extract::extract_3d)
             .add_systems(Stage::Render, render_frame);
     }
