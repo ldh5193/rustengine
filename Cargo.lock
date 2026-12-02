@@ -955,6 +955,7 @@ dependencies = [
  "engine_devtools",
  "engine_diag",
  "engine_ecs",
+ "engine_flow",
  "engine_graph",
  "engine_graphics",
  "engine_input",
@@ -1165,6 +1166,23 @@ dependencies = [
  "engine_transform",
  "engine_ui",
  "glam 0.34.3",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "engine_flow"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_asset",
+ "engine_command",
+ "engine_diag",
+ "engine_ecs",
+ "engine_platform",
+ "engine_reflect",
+ "engine_scene",
+ "engine_script",
  "serde_json",
  "tracing",
 ]

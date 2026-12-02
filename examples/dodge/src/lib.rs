@@ -40,6 +40,75 @@ struct HitCooldown(f32);
 
 const TOUCH: f64 = 12.0;
 
+/// 게임 오버가 되는 피격 수 (HUD 막대의 끝).
+pub const MAX_HITS: u32 = 10;
+/// 타이틀 씬.
+pub const TITLE_SCENE: &str = "scenes/dodge_title.scene.ron";
+/// 게임 씬.
+pub const GAME_SCENE: &str = "scenes/dodge.scene.ron";
+/// 게임 오버 때 덧붙이는 씬.
+pub const OVER_SCENE: &str = "scenes/dodge_over.scene.ron";
+
+/// `--title`이면 타이틀부터, 아니면 바로 게임.
+fn start(world: &mut World) {
+    let title = world
+        .resource::<AppArgs>()
+        .is_some_and(|a| a.rest.iter().any(|r| r == "--title"));
+    if title {
+        if let Some(flow) = world.resource_mut::<SceneFlow>() {
+            flow.load(TITLE_SCENE);
+        }
+        if let Some(state) = world.resource_mut::<GameState>() {
+            state.set("title");
+        }
+        return;
+    }
+    load(world);
+    if let Some(state) = world.resource_mut::<GameState>() {
+        state.set("play");
+    }
+}
+
+/// 상태 전환: 타이틀 → 게임, 피격 `MAX_HITS` → 게임 오버(결과 창 덧붙이기) → 다시.
+fn flow(world: &mut World) {
+    let Some(state) = world.resource::<GameState>().cloned() else {
+        return;
+    };
+    if state.just_entered("play") {
+        match state.previous() {
+            "title" => {
+                if let Some(flow) = world.resource_mut::<SceneFlow>() {
+                    flow.load(GAME_SCENE);
+                }
+            }
+            "over" => {
+                if let Some(flow) = world.resource_mut::<SceneFlow>() {
+                    flow.unload(OVER_SCENE);
+                }
+                reset(world);
+            }
+            _ => {}
+        }
+    }
+    if state.just_entered("over")
+        && let Some(flow) = world.resource_mut::<SceneFlow>()
+    {
+        flow.add(OVER_SCENE);
+    }
+    let dead = world.query::<&Player>().any(|p| p.hits >= MAX_HITS);
+    if state.is("play")
+        && dead
+        && let Some(state) = world.resource_mut::<GameState>()
+    {
+        state.set("over");
+    }
+}
+
+/// 게임이 진행 중인지 (흐름을 쓰지 않으면 늘 진행).
+fn playing(state: &GameState) -> bool {
+    state.get().is_empty() || state.is("play")
+}
+
 fn load(world: &mut World) {
     let path = world.resource::<AssetServer>().map_or_else(
         || std::path::PathBuf::from("assets/scenes/dodge.scene.ron"),
@@ -56,9 +125,13 @@ fn load(world: &mut World) {
 
 fn steer(
     time: Res<Time>,
+    state: Res<GameState>,
     actions: Res<Actions>,
     mut ships: Query<(&Player, &mut Transform, &mut SpriteAnimator)>,
 ) {
+    if !playing(&state) {
+        return;
+    }
     let dir =
         Vec2::new(actions.axis("left", "right"), actions.axis("down", "up")).normalize_or_zero();
     for (player, transform, animator) in &mut ships {
@@ -71,9 +144,13 @@ fn steer(
 
 fn chase(
     time: Res<Time>,
+    state: Res<GameState>,
     players: Query<&GlobalTransform, With<Player>>,
     mut chasers: Query<(&Chaser, &mut Transform)>,
 ) {
+    if !playing(&state) {
+        return;
+    }
     let Some(target) = players.single() else {
         return;
     };
@@ -88,12 +165,16 @@ fn chase(
 
 fn touch(
     time: Res<Time>,
+    state: Res<GameState>,
     commands: &mut Commands,
     mut cooldown: ResMut<HitCooldown>,
     mut players: Query<(&mut Player, &GlobalTransform)>,
     coins: Query<(Entity, &GlobalTransform, &Name), With<Coin>>,
     chasers: Query<(&GlobalTransform, &Name), With<Chaser>>,
 ) {
+    if !playing(&state) {
+        return;
+    }
     cooldown.0 = (cooldown.0 - time.delta_secs()).max(0.0);
     let Some((player, at)) = players.single_mut() else {
         return;
@@ -148,16 +229,20 @@ impl Command for DodgeReset {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let mut reset = 0;
-        for (player, transform) in ctx.world.query::<(&mut Player, &mut Transform)>() {
-            player.coins = 0;
-            player.hits = 0;
-            transform.translation = START;
-            reset += 1;
-        }
-        info!(players = reset, "처음부터");
-        Ok(json!({ "reset": reset }))
+        Ok(json!({ "reset": reset(ctx.world) }))
     }
+}
+
+fn reset(world: &mut World) -> usize {
+    let mut reset = 0;
+    for (player, transform) in world.query::<(&mut Player, &mut Transform)>() {
+        player.coins = 0;
+        player.hits = 0;
+        transform.translation = START;
+        reset += 1;
+    }
+    info!(players = reset, "처음부터");
+    reset
 }
 
 /// dodge 게임 플러그인. `DefaultPlugins` 뒤에 넣는다.
@@ -183,7 +268,8 @@ impl Plugin for DodgePlugin {
             .register_command::<DodgeReset>()
             .insert_resource(HitCooldown::default())
             .insert_resource(ShowRadius::default())
-            .add_startup_system(load)
+            .add_startup_system(start)
+            .add_systems(Stage::Update, flow)
             .add_systems(Stage::Update, steer)
             .add_systems(Stage::Update, chase)
             .add_systems(Stage::Update, show_touch_radius)

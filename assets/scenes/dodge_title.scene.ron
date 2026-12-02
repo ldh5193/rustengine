@@ -1,0 +1,35 @@
+// dodge 타이틀: 가운데 제목과 시작 버튼 (버튼 = state.set play).
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera2d": (zoom: 3.0),
+                "Name": ("Camera"),
+                "Transform": (),
+            },
+        ),
+        "title": (
+            components: {
+                "UiNode": (anchor: (x: 0.5, y: 0.4), pivot: (x: 0.5, y: 0.5), gap: 14.0, align: Center, padding: (left: 28.0, top: 20.0, right: 28.0, bottom: 20.0)),
+                "UiPanel": (border: 1.0, border_color: (r: 0.35, g: 0.45, b: 0.9, a: 0.8), color: (r: 0.02, g: 0.03, b: 0.08, a: 0.85), radius: 10.0),
+            },
+        ),
+        "title/name": (
+            parent: "title",
+            components: {
+                "UiNode": (order: 0),
+                "UiText": (color: (r: 1.0, g: 0.85, b: 0.2, a: 1.0), size: 40.0, text: "DODGE"),
+            },
+        ),
+        "title/start": (
+            parent: "title",
+            components: {
+                "UiButton": (command: "state.set", args: "{\"name\": \"play\"}"),
+                "UiNode": (order: 1, padding: (left: 18.0, top: 8.0, right: 18.0, bottom: 8.0)),
+                "UiPanel": (color: (r: 0.15, g: 0.25, b: 0.6, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 20.0, text: "시작"),
+            },
+        ),
+    },
+)

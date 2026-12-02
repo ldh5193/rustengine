@@ -15,6 +15,7 @@
             components: {
                 "Name": ("Player"),
                 "Player": (),
+                "Saved": (),
                 "Sprite": (image: (uid: "img_1246db78", path: "images/ship.png"), size: (x: 16.0, y: 16.0), rect: (w: 16.0, h: 16.0)),
                 "SpriteAnimator": (sheet: (uid: "sht_0b54baa0", path: "images/ship.sheet.ron"), clip: "idle"),
                 "Transform": (translation: (x: 0.0, y: -60.0, z: 2.0)),

@@ -24,6 +24,8 @@ pub use engine_command as command;
 pub use engine_devtools as devtools;
 pub use engine_diag as diag;
 pub use engine_ecs as ecs;
+#[cfg(feature = "flow")]
+pub use engine_flow as flow;
 pub use engine_graph as graph;
 pub use engine_graphics as graphics;
 pub use engine_input as input;
@@ -84,6 +86,8 @@ pub mod prelude {
         ChildOf, Children, Commands, Component, Entity, Name, Query, Res, ResMut, With, Without,
         World,
     };
+    #[cfg(feature = "flow")]
+    pub use engine_flow::{GameState, Persistent, Saved, SceneFlow};
     pub use engine_graph::{KeyAny, KeyBool, KeyEntity, KeyFloat, KeyInt, KeyVec2};
     pub use engine_graphics::{
         AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
@@ -213,6 +217,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_tilemap::TilemapPlugin);
         #[cfg(feature = "particles")]
         app.add_plugins(engine_particles::ParticlesPlugin);
+        #[cfg(feature = "flow")]
+        app.add_plugins(engine_flow::FlowPlugin);
         #[cfg(feature = "physics")]
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "physics3d")]

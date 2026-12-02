@@ -11,6 +11,7 @@ engine_ai = { workspace = true, optional = true }
 engine_anim = { workspace = true, optional = true }
 engine_tilemap = { workspace = true, optional = true }
 engine_particles = { workspace = true, optional = true }
+engine_flow = { workspace = true, optional = true }
 engine_app.workspace = true
 engine_asset.workspace = true
 engine_audio = { workspace = true, optional = true }
@@ -40,7 +41,7 @@ tracing.workspace = true
 
 [features]
 # 창·렌더를 빼면 wgpu·winit이 빌드에서 통째로 빠진다 (데디케이티드 서버, CI 도구).
-default = ["render", "remote", "devtools", "script", "physics", "ai", "audio", "anim", "tilemap", "particles"]
+default = ["render", "remote", "devtools", "script", "physics", "ai", "audio", "anim", "tilemap", "particles", "flow"]
 window = ["dep:engine_window", "engine_audio?/device"]
 render = ["window", "dep:engine_render"]
 profiling = ["engine_diag/profiling", "engine_platform/alloc-stats"]
@@ -52,7 +53,7 @@ ui = ["render", "dep:engine_ui", "engine_render/ui", "dep:engine_widgets"]
 # 사람용 개발 도구: 월드 트리·인스펙터·콘솔·통계 (F1/F2). AI의 MCP와 같은 명령을 쓴다.
 devtools = ["ui", "dep:engine_devtools"]
 # Luau 스크립팅: 엔티티에 `.luau`를 붙인다 (`Script` 컴포넌트, `script.*` 명령). Luau(C++)를 소스에서 빌드한다.
-script = ["dep:engine_script", "engine_physics_2d?/script", "engine_audio?/script", "engine_anim?/script", "engine_tilemap?/script", "engine_particles?/script"]
+script = ["dep:engine_script", "engine_physics_2d?/script", "engine_audio?/script", "engine_anim?/script", "engine_tilemap?/script", "engine_particles?/script", "engine_flow?/script"]
 # 2D 물리: 콜라이더, 겹침 이벤트, 광선·겹침 질의, `physics.*` 명령 (M7). 창 없이도 동작 (서버에서 판정)
 physics = ["dep:engine_physics_2d", "engine_tilemap?/physics"]
 # 오디오 (M11, kira): `AudioSource`·`AudioListener`·`Audio::play`, `audio.*` 명령. 창 모드는 장치, 헤드리스는 게임 시간 구동
@@ -65,6 +66,8 @@ anim = ["dep:engine_anim"]
 tilemap = ["anim", "dep:engine_tilemap"]
 # 파티클 (M21): `*.particle.ron` 효과, `ParticleEmitter`, 결정적 CPU 시뮬레이션, `particle.*` 명령
 particles = ["dep:engine_particles"]
+# 게임 흐름 (M22): 씬 바꾸기·덧붙이기 `SceneFlow`, 상태 `GameState`, 저장 슬롯 `Saved`, `scene`·`state`·`save.*` 명령
+flow = ["dep:engine_flow"]
 # AI (M10): 비헤이비어 트리 (`BehaviorTree` 컴포넌트, `*.bt.ron`, `bt.status`). 창 없이도 동작 (서버에서 판단)
 ai = ["dep:engine_ai"]
 # 멀티플레이 (M8): 복제·예측. 서버·클라이언트 리소스를 넣기 전에는 아무것도 하지 않는다.

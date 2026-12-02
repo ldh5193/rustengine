@@ -18,6 +18,7 @@ engine_ai = { path = "crates/engine_ai" }
 engine_anim = { path = "crates/engine_anim" }
 engine_tilemap = { path = "crates/engine_tilemap" }
 engine_particles = { path = "crates/engine_particles" }
+engine_flow = { path = "crates/engine_flow" }
 engine_app = { path = "crates/engine_app" }
 engine_asset = { path = "crates/engine_asset" }
 engine_command = { path = "crates/engine_command" }

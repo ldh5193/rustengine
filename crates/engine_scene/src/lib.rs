@@ -31,7 +31,7 @@ pub use rollback::{RestoreReport, WorldState, capture_state, restore_state};
 pub use schema::Schema;
 pub use world_io::{
     LoadReport, PrefabRefresh, SceneKey, Transient, clear_scene_entities, refresh_prefab_instances,
-    snapshot, spawn_expanded, spawn_scene,
+    snapshot, snapshot_where, spawn_expanded, spawn_scene,
 };
 
 /// 씬 기능: [`TypeRegistry`] 리소스를 넣고, `--export-schema <경로>`가 있으면 시작 시 스키마를 쓴다.

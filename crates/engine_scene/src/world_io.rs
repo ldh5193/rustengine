@@ -104,9 +104,19 @@ impl Keys<'_> {
 /// 월드를 씬 문서로 만든다.
 #[must_use]
 pub fn snapshot(world: &World, registry: &TypeRegistry) -> SceneDoc {
+    snapshot_where(world, registry, |_| true)
+}
+
+/// `keep`이 참인 씬 엔티티만 씬 문서로 만든다 (부모가 빠지면 최상위로).
+#[must_use]
+pub fn snapshot_where(
+    world: &World,
+    registry: &TypeRegistry,
+    keep: impl Fn(Entity) -> bool,
+) -> SceneDoc {
     let mut entities: Vec<Entity> = world
         .iter_entities()
-        .filter(|&e| is_scene_entity(world, registry, e))
+        .filter(|&e| is_scene_entity(world, registry, e) && keep(e))
         .collect();
     entities.sort_by_key(|&e| {
         let order = world.get::<SceneKey>(e).map_or(u32::MAX, |k| k.order);
