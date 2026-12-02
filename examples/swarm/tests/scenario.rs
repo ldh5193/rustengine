@@ -93,6 +93,52 @@ fn shooting_kills_and_enemies_hurt() {
 }
 
 #[test]
+fn kills_burst_into_particles_that_clean_up() {
+    let mut app = game();
+    let mut burst = None;
+    for frame in 1..=900 {
+        sweep(&mut app, frame);
+        app.step(1);
+        let stats = app.command("particle.stats", json!({})).unwrap_or_default();
+        if stats["alive"].as_u64().unwrap_or(0) > 0 {
+            burst = Some((frame, stats));
+            break;
+        }
+    }
+    let Some((frame, stats)) = burst else {
+        panic!("900프레임 안에 처치 효과가 없음");
+    };
+    assert_eq!(stats["alive"], 24, "프레임 {frame}: 한 번에 24개");
+    app.step(60);
+    let after = app.command("particle.stats", json!({})).unwrap_or_default();
+    assert_eq!(
+        after["emitters"].as_array().map(|e| e
+            .iter()
+            .filter(|e| e["entity"] == stats["emitters"][0]["entity"])
+            .count()),
+        Some(0),
+        "1초 뒤 다 사라지고 이미터도 지워짐: {after}"
+    );
+}
+
+#[test]
+fn particles_do_not_touch_gameplay_random() {
+    let run = |with_effect: bool| {
+        let mut app = game();
+        app.step(1);
+        if with_effect {
+            app.world().spawn((
+                Transform::default(),
+                ParticleEmitter::new(swarm::KILL_EFFECT),
+            ));
+        }
+        app.step(120);
+        app.world().resource::<Rng>().cloned()
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
 fn chaser_port_matches_luau() {
     let report = port_difftest(
         args(),

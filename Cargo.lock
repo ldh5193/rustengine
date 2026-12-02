@@ -960,6 +960,7 @@ dependencies = [
  "engine_input",
  "engine_live",
  "engine_net",
+ "engine_particles",
  "engine_physics_2d",
  "engine_physics_3d",
  "engine_platform",
@@ -1072,6 +1073,7 @@ dependencies = [
  "engine_anim",
  "engine_asset",
  "engine_graph",
+ "engine_particles",
  "engine_reflect",
  "engine_scene",
  "serde",
@@ -1269,6 +1271,26 @@ dependencies = [
  "renet",
  "renetcode",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "engine_particles"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_asset",
+ "engine_command",
+ "engine_diag",
+ "engine_ecs",
+ "engine_graphics",
+ "engine_reflect",
+ "engine_scene",
+ "engine_script",
+ "engine_time",
+ "engine_transform",
+ "glam 0.34.3",
+ "serde_json",
  "tracing",
 ]
 

@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-engine = { workspace = true, features = ["ui", "remote", "anim", "tilemap"] }
+engine = { workspace = true, features = ["ui", "remote", "anim", "tilemap", "particles"] }
 engine_app.workspace = true
 engine_asset.workspace = true
 engine_command.workspace = true

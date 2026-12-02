@@ -51,6 +51,7 @@ fn icon(importer: &str) -> &'static str {
         "scene" => "[씬]",
         "prefab" => "[프리팹]",
         "sheet" => "[시트]",
+        "particle" => "[파티클]",
         _ => "[파일]",
     }
 }

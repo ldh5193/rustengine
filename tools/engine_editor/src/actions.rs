@@ -1078,6 +1078,13 @@ fn place_asset(
             "GltfScene".to_owned(),
             Value::Struct(vec![("asset".to_owned(), asset)]),
         )],
+        "particle" => vec![(
+            "ParticleEmitter".to_owned(),
+            schema.stored(
+                "ParticleEmitter",
+                &Value::Struct(vec![("effect".to_owned(), asset)]),
+            ),
+        )],
         "sheet" => match sheet_components(world, schema, uid, asset, zero) {
             Ok(components) => components,
             Err(error) => {
@@ -1090,7 +1097,7 @@ fn place_asset(
         other => {
             if let Some(s) = world.resource_mut::<EditorState>() {
                 s.log(format!(
-                    "`{path}` ({other})는 장면에 놓을 수 없습니다 (이미지·시트·glTF만)"
+                    "`{path}` ({other})는 장면에 놓을 수 없습니다 (이미지·시트·파티클·glTF만)"
                 ));
             }
             return;

@@ -16,6 +16,9 @@ pub const PREFAB_SUFFIX: &str = ".prefab.ron";
 /// 스프라이트 시트 파일 이름 끝.
 pub const SHEET_SUFFIX: &str = ".sheet.ron";
 
+/// 파티클 효과 파일 이름 끝.
+pub const PARTICLE_SUFFIX: &str = ".particle.ron";
+
 /// 색인 항목 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexEntry {
@@ -67,6 +70,7 @@ fn is_source(path: &Path) -> bool {
     if GRAPH_SUFFIXES.iter().any(|s| name.ends_with(s))
         || name.ends_with(PREFAB_SUFFIX)
         || name.ends_with(SHEET_SUFFIX)
+        || name.ends_with(PARTICLE_SUFFIX)
     {
         return true;
     }

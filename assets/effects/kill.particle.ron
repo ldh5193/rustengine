@@ -1,0 +1,13 @@
+// 적 처치: 노란 불꽃이 사방으로 튀고 식으며 사라진다.
+(
+    image: (uid: "img_5a1f0c33", path: "images/spark.png"),
+    rate: 0.0,
+    burst: 24,
+    lifetime: (x: 0.35, y: 0.7),
+    speed: (x: 40.0, y: 120.0),
+    spread: 360.0,
+    drag: 3.0,
+    size: (x: 7.0, y: 2.0),
+    start_color: (r: 1.0, g: 0.85, b: 0.3, a: 1.0),
+    end_color: (r: 1.0, g: 0.25, b: 0.05, a: 0.0),
+)

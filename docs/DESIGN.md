@@ -727,7 +727,8 @@ rustengine/
 | M16 ✅ 게임 UI | (계획 `docs/plans/game-ui.md`) U0 `engine_widgets`(씬 위젯·배치·바인딩·입력·버튼 = 명령) → U1 그리기(epaint → 렌더 그래프 `ui_game`, 스크린숏에 찍힘) → U2 `ui.tree/hit/click` → U3 dodge HUD·AI 스모크 | AI가 MCP로 HUD를 읽고(`ui_tree`) 스크린숏 픽셀로 보고 버튼을 누름(`ui_click` → `dodge.reset`), 에디터 뷰포트 미리 보기 (`smoke-m16`) |
 | M19 ✅ 스프라이트 애니메이션 | (`docs/plans/sprite-animation.md`) `Sprite.rect`, `*.sheet.ron`(격자·클립·이벤트), `SpriteAnimator`(`engine_anim`), `anim.*`, 에디터 놓기·`rengine` 검사 | AI가 MCP로 클립·프레임을 읽고 스크린숏 픽셀로 프레임 변화 확인, 시트 핫 리로드 (`smoke-m19`), 1만 개 0.23 ms |
 | M20 ✅ 타일맵 | (`docs/plans/tilemap.md`) 글자 격자 `Tilemap`(`engine_tilemap`), 청크 스프라이트 묶음(렌더러 `batches`), 충돌 층 → 합친 고정 콜라이더, `tilemap.*`·Luau, 에디터 타일 붓, `examples/tiles` | AI가 칸을 칠하면 스크린숏·공 위치가 따라옴 (`smoke-m20`), 1000×1000 프레임 0.24 ms |
-| M21~M25 계획 2D 마무리 | (`docs/plans/roadmap.md`) 스프라이트 애니메이션·아틀라스 → 타일맵 → 파티클 → 씬 전환·게임 흐름 → 2D 길찾기 → 패키징·시작하기 문서 → 2D 검증 게임 | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
+| M21 ✅ 파티클 | (`docs/plans/particles.md`) `*.particle.ron`, `ParticleEmitter`(`engine_particles`), 결정적 CPU 시뮬레이션, 스프라이트 묶음 그리기(버퍼 재사용), `particle.*`·Luau, swarm 처치 효과 | AI가 놓은 효과를 스크린숏·집계로 확인, 효과 파일 핫 리로드 (`smoke-m21`), 입자 1만 개 0.31 ms |
+| M22~M25 계획 2D 마무리 | (`docs/plans/roadmap.md`) 스프라이트 애니메이션·아틀라스 → 타일맵 → 파티클 → 씬 전환·게임 흐름 → 2D 길찾기 → 패키징·시작하기 문서 → 2D 검증 게임 | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M26~M31 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 

@@ -67,6 +67,14 @@ impl MetaFile {
                 settings: ImageSettings::default(),
             };
         }
+        if path.ends_with(crate::index::PARTICLE_SUFFIX) {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("ptc", path),
+                importer: "particle".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
         if path.ends_with(crate::index::SHEET_SUFFIX) {
             return Self {
                 format: META_FORMAT,

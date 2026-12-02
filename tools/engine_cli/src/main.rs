@@ -127,7 +127,10 @@ fn read_doc(path: &str) -> Result<SceneDoc> {
 /// 씬·프리팹 파일. 파일을 직접 주면 시트가 아닌 한 씬으로 본다.
 fn scene_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     if root.is_file() {
-        if !root.to_string_lossy().ends_with(engine_asset::SHEET_SUFFIX) {
+        let name = root.to_string_lossy();
+        if !name.ends_with(engine_asset::SHEET_SUFFIX)
+            && !name.ends_with(engine_asset::PARTICLE_SUFFIX)
+        {
             out.push(root.to_path_buf());
         }
         return Ok(());
@@ -140,7 +143,11 @@ fn scene_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 fn sheet_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    files_ending(root, &[engine_asset::SHEET_SUFFIX], out)
+    files_ending(
+        root,
+        &[engine_asset::SHEET_SUFFIX, engine_asset::PARTICLE_SUFFIX],
+        out,
+    )
 }
 
 fn files_ending(root: &Path, suffixes: &[&str], out: &mut Vec<PathBuf>) -> Result<()> {
@@ -306,14 +313,20 @@ fn check_sheet(
 ) -> Result<()> {
     let name = file.display().to_string();
     let text = std::fs::read_to_string(file).with_context(|| format!("{name} 읽기 실패"))?;
-    match engine_anim::SpriteSheet::parse(&text) {
+    let image = if name.ends_with(engine_asset::PARTICLE_SUFFIX) {
+        engine_particles::ParticleEffect::parse(&text).map(|e| e.image)
+    } else {
+        engine_anim::SpriteSheet::parse(&text).map(|s| Some(s.image))
+    };
+    match image {
         Err(message) => issues.push(CheckIssue {
             file: name,
             path: String::new(),
             message,
         }),
-        Ok(sheet) => {
-            let image = &sheet.image;
+        Ok(None) => {}
+        Ok(Some(image)) => {
+            let image = &image;
             let found = index.is_none_or(|index| {
                 image.uid.as_ref().and_then(|u| index.by_uid(u)).is_some()
                     || index.by_path(&image.path).is_some()

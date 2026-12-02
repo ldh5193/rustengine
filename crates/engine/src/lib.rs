@@ -30,6 +30,8 @@ pub use engine_input as input;
 pub use engine_live as live;
 #[cfg(feature = "net")]
 pub use engine_net as net;
+#[cfg(feature = "particles")]
+pub use engine_particles as particles;
 #[cfg(feature = "physics")]
 pub use engine_physics_2d as physics;
 #[cfg(feature = "physics3d")]
@@ -88,6 +90,8 @@ pub mod prelude {
         ImageRect, Material3d, Mesh3d, PointLight, Sprite,
     };
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
+    #[cfg(feature = "particles")]
+    pub use engine_particles::{ParticleEffect, ParticleEmitter};
     #[cfg(feature = "physics")]
     pub use engine_physics_2d::{Collider, Collision, CollisionEvents, PhysicsWorld, Shape};
     #[cfg(feature = "physics3d")]
@@ -207,6 +211,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_anim::AnimPlugin);
         #[cfg(feature = "tilemap")]
         app.add_plugins(engine_tilemap::TilemapPlugin);
+        #[cfg(feature = "particles")]
+        app.add_plugins(engine_particles::ParticlesPlugin);
         #[cfg(feature = "physics")]
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "physics3d")]

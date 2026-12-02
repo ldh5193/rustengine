@@ -1,0 +1,31 @@
+[package]
+name = "engine_particles"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 파티클 (M21): `*.particle.ron` 효과, `ParticleEmitter`, 결정적 CPU 시뮬레이션, particle.* 명령.
+[dependencies]
+engine_app.workspace = true
+engine_asset.workspace = true
+engine_command.workspace = true
+engine_diag.workspace = true
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_script = { workspace = true, optional = true }
+engine_time.workspace = true
+engine_transform.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[features]
+# Luau particles.spawn
+script = ["dep:engine_script"]
+
+[lints]
+workspace = true

@@ -16,7 +16,7 @@ const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
 const ZOOM: f64 = 3.0;
 
-fn rgba(path: &Path) -> Result<(u32, Vec<u8>)> {
+pub(crate) fn rgba(path: &Path) -> Result<(u32, Vec<u8>)> {
     let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
     let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
     let mut buffer = vec![0; reader.output_buffer_size().context("크기")?];

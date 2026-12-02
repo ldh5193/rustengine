@@ -283,6 +283,8 @@ pub fn move_ship(world: &mut World, ship: Entity, input: &SwarmInput, dt: f32) {
 pub const SHOT_SOUND: &str = "audio/shot.wav";
 /// 처치음.
 pub const KILL_SOUND: &str = "audio/kill.wav";
+/// 처치 효과.
+pub const KILL_EFFECT: &str = "effects/kill.particle.ron";
 
 fn fire(
     time: Res<Time>,
@@ -342,7 +344,7 @@ fn hits(
     commands: &mut Commands,
     mut players: Query<&mut Player>,
     shots: Query<&Bullet>,
-    mut enemies: Query<&mut Enemy>,
+    mut enemies: Query<(&mut Enemy, &Transform)>,
     mut audio: ResMut<Audio>,
 ) {
     let mut spent: Vec<Entity> = Vec::new();
@@ -357,7 +359,7 @@ fn hits(
         if spent.contains(&shot) {
             continue;
         }
-        let Some(enemy) = enemies.get_mut(target) else {
+        let Some((enemy, at)) = enemies.get_mut(target) else {
             continue;
         };
         spent.push(shot);
@@ -375,6 +377,10 @@ fn hits(
                 volume_db: -4.0,
                 ..PlayRequest::new(KILL_SOUND)
             });
+            commands.spawn((
+                Transform::from_translation(at.translation + DVec3::Z),
+                ParticleEmitter::once(KILL_EFFECT),
+            ));
             commands.despawn(target);
         }
     }

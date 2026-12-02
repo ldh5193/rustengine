@@ -44,39 +44,51 @@ impl BatchCache {
         if outdated {
             let data = instances(batch, size, linear);
             let bytes: &[u8] = bytemuck::cast_slice(&data);
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("sprite batch"),
-                size: (bytes.len() as u64).max(16),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            queue.write_buffer(&buffer, 0, bytes);
-            let camera = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("sprite batch camera"),
-                size: 16,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sprite batch camera"),
-                layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: camera.as_entire_binding(),
-                }],
-            });
-            self.gpu.insert(
-                batch.key,
-                GpuBatch {
-                    revision: batch.revision,
-                    image: batch.image,
-                    image_version: version,
-                    buffer,
-                    count: u32::try_from(batch.sprites.len()).unwrap_or(u32::MAX),
-                    camera,
-                    group,
-                },
-            );
+            let count = u32::try_from(batch.sprites.len()).unwrap_or(u32::MAX);
+            match self.gpu.get_mut(&batch.key) {
+                Some(gpu) if gpu.buffer.size() >= bytes.len() as u64 => {
+                    queue.write_buffer(&gpu.buffer, 0, bytes);
+                    gpu.revision = batch.revision;
+                    gpu.image = batch.image;
+                    gpu.image_version = version;
+                    gpu.count = count;
+                }
+                _ => {
+                    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("sprite batch"),
+                        size: (bytes.len() as u64).next_power_of_two().max(256),
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    queue.write_buffer(&buffer, 0, bytes);
+                    let camera = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("sprite batch camera"),
+                        size: 16,
+                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    });
+                    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("sprite batch camera"),
+                        layout,
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: camera.as_entire_binding(),
+                        }],
+                    });
+                    self.gpu.insert(
+                        batch.key,
+                        GpuBatch {
+                            revision: batch.revision,
+                            image: batch.image,
+                            image_version: version,
+                            buffer,
+                            count,
+                            camera,
+                            group,
+                        },
+                    );
+                }
+            }
             self.uploads += 1;
         }
         if let Some(gpu) = self.gpu.get(&batch.key) {

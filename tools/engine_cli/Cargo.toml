@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 engine_anim.workspace = true
+engine_particles.workspace = true
 engine_asset.workspace = true
 engine_graph.workspace = true
 engine_reflect.workspace = true
