@@ -723,6 +723,8 @@ rustengine/
 | M18 ✅ 에디터 다듬기 | (`docs/plans/editor.md` §7) 다중 선택(Ctrl·Shift, 함께 이동, 다중 편집 = 바꾼 필드만, 한 번에 지우기·복제), 패널 배치 저장 | AI가 MCP로 여러 개 선택·편집·복제·지우기, 배치가 다시 띄워도 유지 (`smoke-m18`) |
 | M17 ✅ 프리팹 마무리 | (`docs/plans/prefabs.md` §7) 덮어쓰기를 프리팹에 적용(UE Apply Instance Changes), 실행 중 프리팹 핫 리로드(엔티티 유지, 덮어쓴 값·실행 중 값 유지) | AI가 에디터에서 적용 → 실행 중 게임에 바로 반영 (`smoke-m17`) |
 | M16 ✅ 게임 UI | (계획 `docs/plans/game-ui.md`) U0 `engine_widgets`(씬 위젯·배치·바인딩·입력·버튼 = 명령) → U1 그리기(epaint → 렌더 그래프 `ui_game`, 스크린숏에 찍힘) → U2 `ui.tree/hit/click` → U3 dodge HUD·AI 스모크 | AI가 MCP로 HUD를 읽고(`ui_tree`) 스크린숏 픽셀로 보고 버튼을 누름(`ui_click` → `dodge.reset`), 에디터 뷰포트 미리 보기 (`smoke-m16`) |
+| M19~M25 계획 2D 마무리 | (`docs/plans/roadmap.md`) 스프라이트 애니메이션·아틀라스 → 타일맵 → 파티클 → 씬 전환·게임 흐름 → 2D 길찾기 → 패키징·시작하기 문서 → 2D 검증 게임 | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
+| M26~M31 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 
 > 위험 완화: subsecond의 Win11 + MSVC 동작 여부는 M0 직후 1일 스파이크로 확인 — **완료 (2026-11-24, 동작 확인)**, `docs/spikes/subsecond.md`.
