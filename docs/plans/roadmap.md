@@ -18,7 +18,7 @@
 | M21 ✅ | 파티클 (2D) (`particles.md`) | Niagara (스프라이트 렌더러) | M19 (애니메이션 입자) |
 | M22 ✅ | 씬 전환 + 게임 흐름 (`game-flow.md`) | OpenLevel, GameMode, GameInstance | — |
 | M23 ✅ | 길찾기 (2D 격자) (`navigation.md`) | NavMesh + AI MoveTo | M20 (타일에서 격자) |
-| M24 | 패키징·배포 + 시작하기 문서 | Package Project | M22 (시작 씬) |
+| M24 ✅ | 패키징·배포 + 시작하기 문서 (`packaging.md`) | Package Project | M22 (시작 씬) |
 | M25 | 2D 검증 게임 | — | M19~M24 |
 | **3D** | | | |
 | M26 | 스켈레탈 애니메이션 | Skeletal Mesh, Anim Sequence, Anim Blueprint 상태 머신 | — |

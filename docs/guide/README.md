@@ -1,0 +1,168 @@
+# rustengine 시작하기
+
+처음 쓰는 사람을 위한 안내다. 게임 하나를 만들어 에디터로 꾸미고, 스크립트로 움직이고, 배포 묶음까지 만든다.
+자세한 명령 목록은 저장소 맨 위 `AGENTS.md`, 설계는 `docs/DESIGN.md`.
+
+## 1. 설치
+
+1. Rust 설치: <https://rustup.rs> (Windows는 Visual Studio Build Tools의 C++ 도구도 필요).
+2. 저장소를 받고 한 번 빌드·실행한다.
+
+```sh
+git clone <저장소 주소> rustengine
+cd rustengine
+cargo run -p dodge            # 예제 게임: WASD로 피하고 동전 먹기, F1 개발 도구
+cargo run -p dodge -- --title # 타이틀 → 게임 → 게임 오버 흐름
+```
+
+## 2. 새 게임 만들기
+
+`examples/` 아래에 크레이트를 하나 만든다 (워크스페이스가 `examples/*`를 자동으로 포함).
+
+`examples/mygame/Cargo.toml`
+```toml
+[package]
+name = "mygame"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# 필요한 기능만 켠다 (가벼움): render·devtools·script·physics·anim·tilemap·particles·flow·nav·audio·ai ..
+engine = { workspace = true, features = ["render", "devtools", "script", "physics", "anim"] }
+
+[lints]
+workspace = true
+```
+
+`examples/mygame/src/main.rs`
+```rust
+use engine::prelude::*;
+
+/// 속도로 움직이는 컴포넌트. `Reflect`라서 씬 파일·인스펙터·Luau·AI 명령에서 보인다.
+#[derive(Component, Reflect, Default, Clone)]
+struct Mover {
+    speed: f32,
+}
+
+fn movement(time: Res<Time>, actions: Res<Actions>, mut q: Query<(&Mover, &mut Transform)>) {
+    let dir = Vec2::new(actions.axis("left", "right"), actions.axis("down", "up"));
+    for (mover, transform) in &mut q {
+        let step = dir * mover.speed * time.delta_secs();
+        transform.translation += DVec3::new(f64::from(step.x), f64::from(step.y), 0.0);
+    }
+}
+
+fn load(world: &mut World) {
+    let path = world.resource::<AssetServer>().map(|a| a.path("scenes/mygame.scene.ron"));
+    if let Some(path) = path {
+        let _ = engine::scene::load_scene_file(world, &path);
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins::new(AppArgs::from_env()?).title("mygame"))
+        .register_component::<Mover>()
+        .insert_resource(
+            ActionMap::default()
+                .bind("left", KeyCode::A)
+                .bind("right", KeyCode::D)
+                .bind("up", KeyCode::W)
+                .bind("down", KeyCode::S),
+        )
+        .add_startup_system(load)
+        .add_systems(Stage::Update, movement);
+    std::process::exit(app.run().code());
+}
+```
+
+`assets/scenes/mygame.scene.ron` (텍스트라 손으로도, AI로도, 에디터로도 고친다)
+```ron
+(
+    format: 1,
+    entities: {
+        "camera": (components: {"Camera2d": (zoom: 3.0), "Transform": ()}),
+        "hero": (
+            components: {
+                "Name": ("Hero"),
+                "Mover": (speed: 90.0),
+                "Sprite": (image: (path: "images/ship.png"), size: (x: 16.0, y: 16.0), rect: (w: 16.0, h: 16.0)),
+                "Transform": (),
+            },
+        ),
+    },
+)
+```
+
+`cargo run -p mygame`으로 실행. 처음 실행하면 엔진이 이미지 옆에 `.meta`(바뀌지 않는 ID)를 만든다 — 함께 커밋한다.
+
+## 3. 에디터
+
+```sh
+cargo run -p engine_editor -- --game mygame --scene scenes/mygame.scene.ron
+```
+
+- 왼쪽 계층, 오른쪽 인스펙터(필드 편집, `+ 컴포넌트`), 아래 에셋 브라우저(뷰포트로 끌어 놓기).
+- 뷰포트: 클릭 선택, W/E/R 이동·회전·크기, Ctrl+클릭 여러 개, F = 선택으로 이동.
+- 시트(`*.sheet.ron`)를 끌어 놓으면 애니메이션 엔티티, 파티클(`*.particle.ron`)을 끌어 놓으면 이미터.
+- 타일맵을 고르고 T = 타일 붓 (왼쪽 끌기로 칠하기, 붓질 하나 = Undo 한 칸).
+- 엔티티를 오른쪽 클릭 → 프리팹으로 만들기. 프리팹 파일을 고치면 실행 중인 게임에도 바로 반영.
+- Play = 새 창에서 게임 실행, Ctrl+S = 저장 (바꾼 엔티티 블록만 다시 써서 주석이 남는다).
+
+## 4. 스크립트 (Luau)
+
+`assets/scripts/spin.luau`
+```lua
+--!strict
+local Spin = {}
+
+function Spin.on_start(self: Entity)
+    self.angle = 0 -- 컴포넌트가 아닌 이름 = 엔티티별 스크립트 상태
+end
+
+function Spin.on_update(self: Entity, dt: number)
+    self.angle += dt
+    local transform = self.Transform :: Transform
+    -- z축 회전 쿼터니언: (0, 0, sin(a/2), cos(a/2))
+    transform.rotation.z = math.sin(self.angle / 2)
+    transform.rotation.w = math.cos(self.angle / 2)
+end
+
+function Spin.on_animation_event(self: Entity, name: string, clip: string)
+    log.info("애니메이션 이벤트 " .. name)
+end
+
+return Spin
+```
+
+씬에서 `"Script": (source: (path: "scripts/spin.luau"))`. 저장하면 실행 중에 바로 다시 읽힌다.
+쓸 수 있는 함수·타입은 `.engine/engine.d.luau` (게임을 `--export-schema .engine/schema.json`으로 한 번 실행하면 생김, luau-lsp에 연결).
+
+## 5. 콘텐츠 빠른 참고
+
+| 하고 싶은 것 | 방법 |
+|---|---|
+| 플립북 애니메이션 | 시트 `images/x.sheet.ron` (격자·클립) + `"SpriteAnimator": (sheet: (path: ..), clip: "walk")` |
+| 타일 레벨 | `"Tilemap": (tileset: .., legend: [(symbol: "#", frame: 3)], layers: [(collision: true, rows: ["#..#"])])` |
+| 이펙트 | `effects/x.particle.ron` + Rust `ParticleEmitter::once(..)` / Luau `particles.spawn(..)` |
+| HUD·메뉴 | 씬 위젯 `UiNode`·`UiText`(`{Player:Player.coins}` 바인딩)·`UiButton`(명령 실행) |
+| 화면 흐름·저장 | `SceneFlow::load/add`, `GameState::set("play")`, `"Saved": ()` + `save.write` |
+| 길찾기 | `"NavAgent": (target: Some((x: .., y: ..)))` (타일맵 충돌 층을 돌아감) |
+| 물리 | `"Collider": (shape: Circle(radius: 6.0))`, `"RigidBody": (kind: Dynamic)` |
+
+## 6. AI와 함께 만들기
+
+게임을 `--remote 0`으로 띄우면 Claude Code 같은 AI가 MCP로 붙는다 (`.mcp.json`에 등록됨).
+AI는 사람과 같은 명령을 쓴다: 멈추고(`time_pause`), 값을 보고 바꾸고(`entity_get`·`component_set`), 한 프레임씩 진행(`time_step`), 스크린숏 픽셀로 확인(`render_screenshot`).
+
+## 7. 배포 묶음
+
+```sh
+cargo run -p engine_cli -- package mygame        # target/dist/mygame/ + mygame-windows.zip
+```
+
+- 릴리스 빌드 → 실행 파일 + `assets` + 안내문 → 묶은 게임을 헤드리스로 돌려 오류가 없는지 검사 → zip.
+- 받은 사람은 zip을 풀고 실행 파일을 더블클릭하면 된다 (에셋은 실행 파일 옆에서 찾는다).
+- 출시 빌드에서는 원격 제어(`remote`)·개발 도구(`devtools`) 기능을 빼는 것을 권한다.

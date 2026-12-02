@@ -7,6 +7,7 @@
 )]
 
 mod budget;
+mod dist;
 mod graph_smoke;
 mod m10_smoke;
 mod m11_smoke;
@@ -22,6 +23,7 @@ mod m20_smoke;
 mod m21_smoke;
 mod m22_smoke;
 mod m23_smoke;
+mod m24_smoke;
 mod m3_smoke;
 mod m4_smoke;
 mod m5_smoke;
@@ -94,6 +96,10 @@ fn main() -> Result<()> {
         "smoke-m23" => step("smoke-m23", || {
             m23_smoke::run(&root, &root.join("target").join("smoke"))
         }),
+        "smoke-m24" => step("smoke-m24", || {
+            m24_smoke::run(&root, &root.join("target").join("smoke"))
+        }),
+        "dist" => step("dist", || dist::run(&root)),
         "budget" => step("budget", || budget::check(&root)),
         "gen-sounds" => step("gen-sounds", || sounds::run(&root)),
         _ => {
@@ -245,7 +251,8 @@ fn smoke(root: &Path) -> Result<()> {
     m20_smoke::run(root, &out)?;
     m21_smoke::run(root, &out)?;
     m22_smoke::run(root, &out)?;
-    m23_smoke::run(root, &out)
+    m23_smoke::run(root, &out)?;
+    m24_smoke::run(root, &out)
 }
 
 fn scene_smoke(root: &Path, out: &Path) -> Result<()> {

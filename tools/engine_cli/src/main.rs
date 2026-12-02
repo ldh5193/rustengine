@@ -9,6 +9,7 @@
 mod assets;
 mod graphs;
 mod live;
+mod package;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -64,7 +65,8 @@ const USAGE_HEAD: &str = "사용법:
   rengine asset diff <a> <b> [--schema <파일>] [--json]
   rengine schema [타입] [--schema <파일>] [--json]
 {GRAPH}
-  rengine live <패키지> [--release] [-- <게임 인자>..]   라이브 코딩: 저장하면 빌드 → 월드 유지한 채 재시작";
+  rengine live <패키지> [--release] [-- <게임 인자>..]   라이브 코딩: 저장하면 빌드 → 월드 유지한 채 재시작
+  rengine package <게임> [--out <폴더>] [--debug] [--no-zip] [--frames N]   배포 묶음: 실행 파일 + assets + 안내문, 헤드리스 검사, zip";
 
 fn usage() -> String {
     USAGE_HEAD.replace("{GRAPH}", graphs::USAGE)
@@ -93,6 +95,9 @@ fn main() -> ExitCode {
         ["asset", "diff", ..] => parse_options(&args[2..]).and_then(|o| diff_files(&o)),
         ["schema", ..] => parse_options(&args[1..]).and_then(|o| schema_cmd(&o)),
         ["graph", ..] => graphs::run(&args[1..]),
+        ["package", ..] => {
+            package::PackageOptions::parse(&args[1..]).and_then(|o| package::run(&o))
+        }
         _ => {
             eprintln!("{}", usage());
             return ExitCode::from(2);

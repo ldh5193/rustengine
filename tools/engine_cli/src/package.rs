@@ -1,0 +1,194 @@
+//! `rengine package`: 게임을 실행 파일 + 에셋 + 안내문 폴더와 zip으로 묶고, 묶은 것을 헤드리스로 돌려 검사한다.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+
+/// 묶기 설정.
+pub struct PackageOptions {
+    game: String,
+    out: PathBuf,
+    assets: PathBuf,
+    debug: bool,
+    zip: bool,
+    frames: u64,
+}
+
+impl PackageOptions {
+    /// `<게임> [--out 폴더] [--assets 폴더] [--debug] [--no-zip] [--frames N]`.
+    ///
+    /// # Errors
+    /// 게임 이름이 없거나 옵션 값이 잘못됐으면.
+    pub fn parse(args: &[String]) -> Result<Self> {
+        let mut options = Self {
+            game: String::new(),
+            out: PathBuf::from("target/dist"),
+            assets: PathBuf::from("assets"),
+            debug: false,
+            zip: true,
+            frames: 120,
+        };
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            match arg.as_str() {
+                "--out" => options.out = PathBuf::from(iter.next().context("--out 뒤에 폴더")?),
+                "--assets" => {
+                    options.assets = PathBuf::from(iter.next().context("--assets 뒤에 폴더")?);
+                }
+                "--debug" => options.debug = true,
+                "--no-zip" => options.zip = false,
+                "--frames" => {
+                    options.frames = iter.next().context("--frames 뒤에 수")?.parse()?;
+                }
+                flag if flag.starts_with("--") => bail!("알 수 없는 옵션: {flag}"),
+                game => game.clone_into(&mut options.game),
+            }
+        }
+        if options.game.is_empty() {
+            bail!("묶을 게임 패키지 이름이 필요합니다 (예: rengine package dodge)");
+        }
+        Ok(options)
+    }
+}
+
+fn copy_tree(from: &Path, to: &Path, files: &mut u64, bytes: &mut u64) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    let mut entries: Vec<_> = std::fs::read_dir(from)
+        .with_context(|| format!("{} 읽기", from.display()))?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if name.starts_with('.') {
+            continue;
+        }
+        let target = to.join(name);
+        if path.is_dir() {
+            copy_tree(&path, &target, files, bytes)?;
+        } else {
+            *bytes += std::fs::copy(&path, &target)?;
+            *files += 1;
+        }
+    }
+    Ok(())
+}
+
+const README: &str = "{GAME}
+
+실행: {GAME}{EXE} 를 더블클릭하거나 이 폴더에서 실행합니다.
+에셋은 옆의 assets 폴더에서 읽습니다 (텍스트 씬·스크립트라 고쳐서 바로 볼 수 있습니다).
+로그·크래시 리포트·저장: saved 폴더.
+
+rustengine으로 만들었습니다.
+";
+
+/// 묶는다. 성공하면 `true`.
+///
+/// # Errors
+/// 빌드·복사·검사·압축에 실패하면.
+pub fn run(options: &PackageOptions) -> Result<bool> {
+    let game = &options.game;
+    let mut build = Command::new("cargo");
+    build.args(["build", "-p", game]);
+    if !options.debug {
+        build.arg("--release");
+    }
+    if !build.status().context("cargo 실행")?.success() {
+        bail!("{game} 빌드 실패");
+    }
+    let profile = if options.debug { "debug" } else { "release" };
+    let exe_name = format!("{game}{}", std::env::consts::EXE_SUFFIX);
+    let exe = PathBuf::from("target").join(profile).join(&exe_name);
+    let dir = options.out.join(game);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).with_context(|| format!("{} 지우기", dir.display()))?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    let mut bytes = std::fs::copy(&exe, dir.join(&exe_name))
+        .with_context(|| format!("{} 복사", exe.display()))?;
+    let mut files = 1;
+    copy_tree(&options.assets, &dir.join("assets"), &mut files, &mut bytes)?;
+    let readme = README
+        .replace("{GAME}", game)
+        .replace("{EXE}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(dir.join("README.txt"), readme)?;
+
+    let check = check(&dir, &exe_name, options.frames)?;
+    println!(
+        "{game}: 파일 {files}개, {} KB → {}",
+        bytes / 1024,
+        dir.display()
+    );
+    println!(
+        "  검사: 헤드리스 {}프레임, 종료 코드 {}, 오류 로그 {}줄",
+        options.frames, check.0, check.1
+    );
+    if check.0 != 0 || check.1 > 0 {
+        for line in &check.2 {
+            println!("    {line}");
+        }
+        return Ok(false);
+    }
+    if options.zip {
+        let zip = zip(&options.out, game)?;
+        println!("  zip: {}", zip.display());
+    }
+    Ok(true)
+}
+
+/// 묶음 폴더에서 헤드리스로 돌린다 → (종료 코드, 오류 줄 수, 오류 줄).
+fn check(dir: &Path, exe_name: &str, frames: u64) -> Result<(i32, usize, Vec<String>)> {
+    let logs = dir.join("saved").join("check-logs");
+    let status = Command::new(dir.join(exe_name))
+        .args(["--headless", "--frames", &frames.to_string()])
+        .arg("--log-dir")
+        .arg(&logs)
+        .arg("--crash-dir")
+        .arg(&logs)
+        .current_dir(dir)
+        .output()
+        .context("묶은 게임 실행")?;
+    let mut errors = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&logs) {
+        for entry in entries.filter_map(Result::ok) {
+            let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+            errors.extend(
+                text.lines()
+                    .filter(|l| l.contains("\"level\":\"ERROR\""))
+                    .map(str::to_owned),
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir.join("saved")).ok();
+    Ok((status.status.code().unwrap_or(-1), errors.len(), errors))
+}
+
+fn zip(out: &Path, game: &str) -> Result<PathBuf> {
+    let name = format!("{game}-{}.zip", std::env::consts::OS);
+    let path = out.join(&name);
+    if path.exists() {
+        std::fs::remove_file(&path)?;
+    }
+    let status = if std::env::consts::OS == "windows" {
+        Command::new("tar")
+            .args(["-a", "-c", "-f", &name, game])
+            .current_dir(out)
+            .status()
+    } else {
+        Command::new("zip")
+            .args(["-qr", &name, game])
+            .current_dir(out)
+            .status()
+    }
+    .context("압축 도구 실행 (Windows tar / zip)")?;
+    if !status.success() {
+        bail!("압축 실패");
+    }
+    Ok(path)
+}

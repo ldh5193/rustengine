@@ -730,7 +730,8 @@ rustengine/
 | M21 ✅ 파티클 | (`docs/plans/particles.md`) `*.particle.ron`, `ParticleEmitter`(`engine_particles`), 결정적 CPU 시뮬레이션, 스프라이트 묶음 그리기(버퍼 재사용), `particle.*`·Luau, swarm 처치 효과 | AI가 놓은 효과를 스크린숏·집계로 확인, 효과 파일 핫 리로드 (`smoke-m21`), 입자 1만 개 0.31 ms |
 | M22 ✅ 게임 흐름 | (`docs/plans/game-flow.md`) `SceneFlow`(바꾸기·덧붙이기, `Persistent`), `GameState`(문자열 상태), 저장 슬롯(`Saved`), `scene`·`state`·`save.*`·Luau, dodge `--title` 흐름 | AI가 버튼으로 타이틀 → 게임 → 게임 오버 → 다시, 슬롯 왕복 (`smoke-m22`) |
 | M23 ✅ 길찾기 | (`docs/plans/navigation.md`) 타일맵 충돌 층 → 격자 A*(가중·작업 배열 재사용·이분 다듬기), `NavAgent`, `nav.*`·Luau, BT `MoveToPath` | AI가 길·디버그 선·도착을 확인 (`smoke-m23`), 1000×1000 빈 곳 0.076 ms |
-| M24~M25 계획 2D 마무리 | (`docs/plans/roadmap.md`) 스프라이트 애니메이션·아틀라스 → 타일맵 → 파티클 → 씬 전환·게임 흐름 → 2D 길찾기 → 패키징·시작하기 문서 → 2D 검증 게임 | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
+| M24 ✅ 패키징·배포 | (`docs/plans/packaging.md`) `rengine package`(빌드·에셋·안내문·헤드리스 검사·zip), 실행 파일 옆 에셋 찾기, `cargo xtask dist`, 시작하기 문서 `docs/guide` | zip을 깨끗한 폴더에 풀어 다른 작업 폴더에서 실행, 오류 0 (`smoke-m24`) |
+| M25 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) 스프라이트 애니메이션·아틀라스 → 타일맵 → 파티클 → 씬 전환·게임 흐름 → 2D 길찾기 → 패키징·시작하기 문서 → 2D 검증 게임 | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M26~M31 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 

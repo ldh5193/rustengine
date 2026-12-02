@@ -49,6 +49,21 @@ pub mod fs {
         Some((meta.len(), meta.modified().ok()?))
     }
 
+    /// 폴더가 있는지.
+    #[must_use]
+    pub fn is_dir(path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    /// 실행 파일이 있는 폴더.
+    #[must_use]
+    pub fn exe_dir() -> Option<std::path::PathBuf> {
+        std::env::current_exe()
+            .ok()?
+            .parent()
+            .map(Path::to_path_buf)
+    }
+
     /// 파일이 있는지.
     #[must_use]
     pub fn exists(path: &Path) -> bool {

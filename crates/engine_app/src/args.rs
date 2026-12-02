@@ -1,6 +1,6 @@
 //! 엔진 공통 명령줄 인자. 엔진이 모르는 인자는 [`AppArgs::rest`]에 남는다.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 엔진 공통 인자. [`AppArgs::from_env`]로 만든다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +96,16 @@ impl AppArgs {
     /// # Errors
     /// 값이 빠졌거나 숫자가 아니면 [`ArgsError`].
     pub fn from_env() -> Result<Self, ArgsError> {
-        Self::parse(std::env::args().skip(1))
+        let mut args = Self::parse(std::env::args().skip(1))?;
+        // 탐색기에서 실행하면 작업 폴더가 실행 파일 폴더가 아닐 수 있다 (배포 묶음).
+        if args.assets == Path::new("assets")
+            && !engine_platform::fs::is_dir(&args.assets)
+            && let Some(beside) = engine_platform::fs::exe_dir().map(|d| d.join("assets"))
+            && engine_platform::fs::is_dir(&beside)
+        {
+            args.assets = beside;
+        }
+        Ok(args)
     }
 
     /// 주어진 인자 목록을 해석한다 (프로그램 이름 제외).
