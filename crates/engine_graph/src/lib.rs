@@ -1,25 +1,4 @@
-//! 도메인 그래프 공용 인프라 (설계 §4.10, M10).
-//!
-//! 비헤이비어 트리·상태 머신·셰이더 그래프처럼 **도메인 전용** 노드 그래프가 함께 쓰는 바닥.
-//! 범용 비주얼 스크립팅(블루프린트 이벤트 그래프)은 만들지 않는다.
-//!
-//! ```text
-//!  guard.bt.ron (텍스트, git diff)        guard.bt.layout.ron (노드 위치, 의미 없음)
-//!       │ GraphDoc::parse                          │ Layout::parse (없으면 auto_layout)
-//!       ▼                                          ▼
-//!   GraphDoc ──check(doc, catalog)──► [Issue]   에디터 뷰 (engine_devtools, F4)
-//!       │      diff(a, b, catalog) ──► [Change]
-//!       ▼
-//!   도메인 컴파일러 (engine_ai: 비헤이비어 트리) → 실행용 자료구조
-//! ```
-//!
-//! - [`Catalog`]: 도메인별 노드 종류(핀·매개변수·문서). 매개변수는 리플렉션에서 자동 생성
-//!   ([`NodeSpec::of`]). `--export-schema`가 `.engine/graphs.json`으로 내보낸다.
-//! - [`check()`]: 엔진 없이 카탈로그만으로 검사 — `rengine graph check`, `graph.check` 명령, 에디터가 같은 함수.
-//! - [`diff()`]: 의미 단위 비교 — `rengine graph diff`, `graph.diff`.
-//!
-//! UE 대응: `UEdGraph`/`UEdGraphNode`/`UEdGraphPin` + 에셋별 컴파일러(`UBehaviorTree`, 머티리얼 번역기).
-//! 차이: 저장이 텍스트(RON)이고, 검사·비교를 에디터 없이 한다.
+//! 도메인 그래프(비헤이비어 트리 등) 공용 인프라: 문서·카탈로그·검사·비교·레이아웃.
 
 mod catalog;
 mod check;
@@ -66,7 +45,6 @@ impl Plugin for GraphPlugin {
             .and_then(|a| a.export_schema.clone());
         if let Some(schema) = export {
             let path = schema.with_file_name("graphs.json");
-            // 시작 시스템: 게임이 build 단계에서 더한 노드가 모두 들어간 뒤
             app.add_startup_system(move |world: &mut World| write_catalog(world, &path));
         }
     }
@@ -101,7 +79,7 @@ fn write_catalog(world: &World, path: &Path) {
 pub trait GraphAppExt {
     /// 도메인을 더한다 (이미 있으면 노드는 유지하고 설정만 바꾼다).
     fn add_graph_domain(&mut self, spec: DomainSpec) -> &mut Self;
-    /// 도메인에 노드 종류를 더한다. 도메인이 없으면 경고하고 무시.
+    /// 도메인에 노드 종류를 더한다. 도메인이 없으면 무시한다.
     fn add_graph_node(&mut self, domain: &str, spec: NodeSpec) -> &mut Self;
 }
 

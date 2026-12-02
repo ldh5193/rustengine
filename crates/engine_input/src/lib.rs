@@ -1,14 +1,4 @@
-//! 입력: 키보드·마우스 상태와 이름 붙은 액션 (UE Enhanced Input의 작은 버전).
-//!
-//! ```text
-//!   창(winit) ─┐
-//!              ├─► InputQueue ──(First)──► Keys / MouseButtons / Mouse ──► Actions ──► 게임 시스템
-//!  input.key ──┘      (같은 큐)                 원시 입력                    "jump", "move_left"
-//!  (AI·저널 재생)
-//! ```
-//!
-//! 실제 입력과 합성 입력(`input.key` 명령)이 **같은 큐, 같은 처리 시점**을 거친다. 게임 코드는 둘을 구분하지 못한다.
-//! 둘 다 저널에 남아 `--replay`로 같은 프레임에 다시 들어간다 (합성 입력은 명령으로, 실제 입력은 `input` 줄로 — `record.rs`).
+//! 입력: 키보드·마우스 상태와 이름 붙은 액션. 실제 입력과 합성 입력이 같은 큐를 거친다.
 //!
 //! ```ignore
 //! app.insert_resource(ActionMap::default()
@@ -21,12 +11,6 @@
 //!     if actions.just_pressed("jump") { /* ... */ }
 //! }
 //! ```
-//!
-//! | rustengine | UE |
-//! |---|---|
-//! | [`ActionMap`] (액션 이름 → 키) | Input Mapping Context |
-//! | [`Actions`] (액션 상태) | Input Action 값 / Triggered |
-//! | [`Keys`]·[`MouseButtons`]·[`Mouse`] | `APlayerController::IsInputKeyDown`, `GetMousePosition` |
 
 mod commands;
 mod keys;
@@ -87,7 +71,7 @@ impl<T: Copy + Eq + Hash> ButtonInput<T> {
         self.pressed.iter().copied()
     }
 
-    /// 누름을 기록한다 (이미 눌려 있으면 `just_pressed`는 바뀌지 않음 — OS 키 반복 무시).
+    /// 누름을 기록한다 (이미 눌려 있으면 `just_pressed`는 바뀌지 않는다).
     pub fn press(&mut self, button: T) {
         if self.pressed.insert(button) {
             self.just_pressed.insert(button);
@@ -155,26 +139,24 @@ pub enum InputEvent {
     FocusLost,
 }
 
-/// 입력 이벤트 큐 리소스. 창과 명령이 넣고, `First`에서 상태에 반영된다. 다른 스레드에서도 넣을 수 있다.
+/// 입력 이벤트 큐 리소스. 창과 명령이 넣고 `First`에서 상태에 반영된다.
 #[derive(Debug, Clone, Default)]
 pub struct InputQueue(Arc<Mutex<Vec<(InputEvent, Origin)>>>);
 
-/// 이벤트가 어디서 왔는지 (녹화 여부를 가른다).
+/// 이벤트 출처 (녹화 여부를 가른다).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
-    /// 창 (실제 장치) — 저널에 `input` 줄로 녹화
     Device,
-    /// 명령 (`input.key` 등) — 명령이 이미 저널에 있다
     Command,
 }
 
 impl InputQueue {
-    /// 실제 장치(창)에서 온 이벤트를 넣는다. 저널에 녹화된다.
+    /// 실제 장치(창)에서 온 이벤트를 넣는다 (저널에 녹화).
     pub fn push(&self, event: InputEvent) {
         self.push_from(event, Origin::Device);
     }
 
-    /// 합성 입력(명령)을 넣는다. 명령 자체가 저널에 남으므로 녹화하지 않는다.
+    /// 합성 입력(명령)을 넣는다 (녹화하지 않음).
     pub(crate) fn push_synthetic(&self, event: InputEvent) {
         self.push_from(event, Origin::Command);
     }
@@ -191,12 +173,10 @@ impl InputQueue {
     }
 }
 
-/// `Tap` 입력의 뗌 예약: 누름이 정확히 한 프레임 보이도록 다음 프레임 시작에 뗀다.
+/// `Tap` 입력의 뗌 예약.
 #[derive(Debug, Default)]
 pub(crate) struct PendingRelease {
-    /// 이번 프레임 시작에 적용할 뗌 (지난 프레임에 예약된 것).
     pub next: Vec<InputEvent>,
-    /// 이번 프레임에 명령이 예약한 뗌 → 처리 후 `next`로 옮긴다.
     pub requested: Vec<InputEvent>,
 }
 
@@ -290,7 +270,7 @@ impl Actions {
     }
 }
 
-/// 입력 기능: 리소스를 넣고 `First`에서 큐를 상태에 반영한다. `input.key`·`input.mouse`·`input.state` 명령 등록.
+/// 입력 기능: 리소스와 `input.*` 명령을 등록하고 `First`에서 큐를 상태에 반영한다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InputPlugin;
 
@@ -315,7 +295,6 @@ impl Plugin for InputPlugin {
     }
 }
 
-/// 프레임 사이 재사용 버퍼 (매 프레임 할당 금지).
 #[derive(Debug, Default)]
 struct Scratch(Vec<(InputEvent, Origin)>);
 
@@ -348,8 +327,7 @@ fn apply(event: InputEvent, keys: &mut Keys, buttons: &mut MouseButtons, mouse: 
     }
 }
 
-/// `First` 맨 앞: 큐를 비워 이번 프레임 이벤트를 정한다.
-/// 녹화: 실제 장치 이벤트를 저널에 `input` 줄로. 재생: 실제 장치 이벤트는 버리고 녹화된 이벤트를 넣는다.
+/// 큐를 비워 이번 프레임 이벤트를 정한다 (녹화·재생 처리 포함).
 fn collect_input(world: &mut World) {
     let frame = world.resource::<Time>().map_or(0, Time::frame);
     let (Some(queue), Some(mut scratch)) = (
@@ -367,7 +345,6 @@ fn collect_input(world: &mut World) {
     {
         let recorded = replay.take_data(frame, "input");
         events.retain(|(_, origin)| *origin == Origin::Command);
-        // 원래 실행에서 창 이벤트는 프레임 사이에(명령보다 먼저) 들어왔다
         let replayed = recorded
             .as_ref()
             .and_then(Json::as_array)
@@ -402,7 +379,6 @@ fn update_input(
     buttons.clear_just();
     mouse.delta = Vec2::ZERO;
     mouse.wheel = 0.0;
-    // 지난 프레임에 tap으로 누른 것을 먼저 뗀다 → 누름이 정확히 한 프레임 보인다.
     for event in pending.next.drain(..) {
         apply(event, &mut keys, &mut buttons, &mut mouse);
     }
@@ -429,8 +405,7 @@ fn update_actions(
             Binding::Key(k) => keys.just_pressed(k),
             Binding::Mouse(m) => buttons.just_pressed(m),
         });
-        // 경계는 액션 자체의 상태 변화로 본다: 이미 눌린 액션에 묶인 다른 입력을 눌러도 다시 눌린 것이 아니다.
-        // 한 프레임 안에 눌렀다 뗀 입력(누름·뗌이 같은 프레임)은 눌림·뗌 둘 다로 보인다.
+        // 이미 눌린 액션에 묶인 다른 입력을 눌러도 다시 눌린 것이 아니다.
         let was_pressed = actions.get(name).0;
         let just_pressed = !was_pressed && (pressed || any_just_pressed);
         let just_released = !pressed && (was_pressed || just_pressed);

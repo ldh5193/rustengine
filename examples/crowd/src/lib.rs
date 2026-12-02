@@ -1,15 +1,4 @@
-//! M12 잡 시스템 시연: 2만 에이전트가 움직이는 끌개와 흐름장을 따라 흐르고, 지나간 자리에 열이 남는다.
-//!
-//! 시스템은 모두 매개변수 함수라 접근 범위를 엔진이 안다 → 겹치지 않는 것끼리 한 배치로 동시에 돈다.
-//!
-//! ```text
-//! Update 배치 (stats.schedule):
-//!   [move_attractors]                 Flow 쓰기
-//!   [steer, diffuse_heat]             steer: Motion 쓰기 (par_for_each_mut) ‖ diffuse_heat: HeatField 쓰기   ← 동시에
-//!   [integrate, tint]                 integrate: Transform 쓰기 (par) ‖ tint: Sprite 쓰기 + GlobalTransform·HeatField 읽기   ← 동시에
-//!   [deposit_heat]                    HeatField 쓰기 + Transform 읽기
-//! ```
-//! UE로 치면 Mass 프로세서 여섯 개가 프래그먼트 요구(읽기/쓰기)에 따라 병렬로 도는 장면이다.
+//! M12 잡 시스템 시연: 2만 에이전트가 끌개와 흐름장을 따라 흐르며 열을 남긴다.
 
 use engine::prelude::*;
 
@@ -163,10 +152,8 @@ fn spawn_crowd(world: &mut World) {
     }
 }
 
-/// T: 스레드 1 ↔ 코어 수 (같은 장면에서 차이를 눈으로 본다).
 fn toggle_threads(keys: Res<Keys>, mut jobs: ResMut<JobSettings>) {
     if keys.just_pressed(KeyCode::T) {
-        // 1 스레드 ↔ 0(코어 수)
         jobs.threads = usize::from(jobs.threads != 1);
     }
 }
@@ -185,7 +172,7 @@ pub fn move_attractors(time: Res<Time>, mut flow: ResMut<Flow>) {
     }
 }
 
-/// 조향: 끌개마다 끌림 + 흐름장(사인 소용돌이) → 속도. 에이전트마다 독립이라 조각으로 나눠 여러 워커가 처리한다.
+/// 조향: 끌개 끌림 + 흐름장으로 속도를 정한다 (병렬).
 pub fn steer(time: Res<Time>, flow: Res<Flow>, mut q: Query<(&Transform, &mut Motion, &Agent)>) {
     let dt = time.delta_secs();
     let flow = &*flow;
@@ -200,7 +187,6 @@ pub fn steer(time: Res<Time>, flow: Res<Flow>, mut q: Query<(&Transform, &mut Mo
             let r2 = d.length_squared() + 900.0;
             force += d * (agent.pull * 9000.0 / (r2 * r2.sqrt()).max(1.0)) * 60.0;
         }
-        // 흐름장: 세 겹의 사인 소용돌이 (무겁게: 진짜 군중 시뮬레이션의 이웃 탐색 대신)
         let t = flow.time + agent.phase;
         let mut swirl = Vec2::ZERO;
         for octave in 1..=3 {
@@ -222,14 +208,14 @@ pub fn steer(time: Res<Time>, flow: Res<Flow>, mut q: Query<(&Transform, &mut Mo
     });
 }
 
-/// 열 확산: 4번 이웃 평균 + 식힘. `steer`와 겹치지 않아 같은 배치에서 동시에 돈다.
+/// 열 확산: 이웃 평균 + 식힘.
 #[expect(
     clippy::many_single_char_names,
     reason = "격자 이웃: 가운데·왼·오른·위·아래"
 )]
 pub fn diffuse_heat(time: Res<Time>, mut heat: ResMut<HeatField>) {
     if time.delta_secs() == 0.0 {
-        return; // 일시정지
+        return;
     }
     let heat = &mut *heat;
     let (w, h) = (heat.width, heat.height);
@@ -270,8 +256,7 @@ pub fn integrate(time: Res<Time>, mut q: Query<(&mut Transform, &Motion)>) {
     });
 }
 
-/// 색: 빠르면 밝은 청록, 뜨거운 곳이면 주황. `integrate`와 같은 배치: Motion은 둘 다 읽기만, 위치는
-/// `Transform`(integrate가 씀) 대신 지난 프레임의 `GlobalTransform`을 읽어 겹치지 않는다.
+/// 색: 빠르면 청록, 뜨거우면 주황. `integrate`와 겹치지 않게 `GlobalTransform`을 읽는다.
 pub fn tint(heat: Res<HeatField>, mut q: Query<(&GlobalTransform, &Motion, &mut Sprite)>) {
     let heat = &*heat;
     q.par_for_each_mut(|(transform, motion, sprite)| {
@@ -297,7 +282,7 @@ pub fn deposit_heat(
     q: Query<&Transform, With<Agent>>,
 ) {
     if time.delta_secs() == 0.0 {
-        return; // 일시정지
+        return;
     }
     for transform in &q {
         let p = Vec2::new(

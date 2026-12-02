@@ -1,14 +1,4 @@
-//! M14 AI 쪽 확인: AI가 MCP로 독립 에디터를 조작한다 (사람의 UI와 같은 `Action` 경로).
-//!
-//! ```text
-//! rengine-editor --headless --offscreen --remote 0 --game dodge  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① 게임 스키마 갱신 (dodge를 한 번 돌려 받음) → 씬 사본 열기 → 엔티티 9개, 게임 컴포넌트(Player)가 스키마에 있음
-//!   ② player 고르기 → UI 스크린숏: 인스펙터·기즈모가 그려짐
-//!   ③ Transform 바꾸기 → 값 확인 → Undo → 원래대로, 바뀜 표시 꺼짐
-//!   ④ coin.png를 (50, 50)에 놓기 → 화면 그 자리에 동전 색 → 복제·지우기·부모 바꾸기
-//!   ⑤ 저장 → 바꾸지 않은 엔티티와 주석은 원본 줄 그대로
-//!   ⑥ Play → 게임이 편집한 문서로 뜸 (놓은 coin이 게임 월드에 있음) → Stop → 문서 그대로
-//! ```
+//! M14 AI 스모크: MCP로 독립 에디터를 조작한다 (열기·선택·편집·Undo·놓기·저장·Play).
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -107,7 +97,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     wait_for(&info, Duration::from_secs(30))?;
     let mut mcp = connect(root, &info, "xtask-m14")?;
 
-    // ① 스키마·열기
     wait_state(
         &mut mcp,
         "게임 스키마 갱신",
@@ -132,7 +121,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("게임 컴포넌트 Player의 필드를 스키마로 채우지 못함: {player}");
     }
 
-    // ② 선택 + UI
     mcp.tool(
         "editor_view",
         &json!({ "mode": "2d", "x": 0.0, "y": 0.0, "zoom": 2.0 }),
@@ -141,7 +129,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let selected_png = out.join("selected.png");
     shot(&mut mcp, &selected_png)?;
 
-    // ③ 편집 → Undo
     mcp.tool(
         "editor_set",
         &json!({ "key": "player", "component": "Transform", "value": "(translation: (x: 100.0))" }),
@@ -156,7 +143,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("Undo 뒤 상태가 이상함: {undone}");
     }
 
-    // ④ 에셋 놓기 → 화면
     let placed = mcp.tool(
         "editor_place",
         &json!({ "asset": "images/coin.png", "x": 50.0, "y": 50.0, "z": 5.0 }),
@@ -168,7 +154,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     mcp.tool("editor_select", &json!({}))?;
     let placed_png = out.join("placed.png");
     shot(&mut mcp, &placed_png)?;
-    // 화면 가운데(640, 360) = 월드 (0, 0), 배율 2 → (50, 50)은 (740, 260)
     let at = pixel(&placed_png, 740, 260)?;
     if !(at[0] > 200 && at[1] > 150 && at[2] < 140) {
         bail!("놓은 동전 자리에 동전 색이 아님: {at:?}");
@@ -181,7 +166,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let undo_count = state["undo"].as_array().map_or(0, Vec::len);
 
-    // ⑤ 저장: 바꾸지 않은 줄은 그대로
     mcp.tool("editor_save", &json!({}))?;
     let saved = std::fs::read_to_string(&scene)?;
     for line in original
@@ -200,7 +184,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("저장 결과가 기대와 다름:\n{saved}");
     }
 
-    // ⑥ Play → 게임에 편집이 들어갔는지 → Stop
     mcp.tool("editor_play", &json!({}))?;
     wait_state(&mut mcp, "Play 실행", Duration::from_secs(180), |s| {
         s["play"] == "Running"

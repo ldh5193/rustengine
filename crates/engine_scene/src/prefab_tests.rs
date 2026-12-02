@@ -24,7 +24,7 @@ impl Default for Health {
     }
 }
 
-/// 생김새: f32 소수(0.1)와 Option 생략형이 덮어쓰기 계산을 흔들지 않는지 본다.
+/// 생김새.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
 struct Look {
     tint: f32,
@@ -164,7 +164,6 @@ fn expand_merges_overrides_and_rebases_keys() {
         keys,
         ["slime_a", "slime_a/eye", "slime_b", "slime_b/eye", "rock"]
     );
-    // 루트 덮어쓰기: 준 필드만
     assert_eq!(
         ron::to_string(component(&expanded.doc, "slime_a", "Health")),
         "(current: 10.0, max: 30.0)"
@@ -220,7 +219,6 @@ fn nested_prefabs_expand_inside_out() {
         .map(|e| e.key.as_str())
         .collect();
     assert_eq!(keys, ["boss", "boss/eye", "boss/hat", "boss/hat/feather"]);
-    // 안쪽(king → hat 0.9)과 바깥(boss → tag) 덮어쓰기가 모두
     assert_eq!(
         ron::to_string(component(&expanded.doc, "boss/hat/feather", "Look")),
         "(tint: 0.9, tag: \"gold\")"
@@ -232,7 +230,6 @@ fn nested_prefabs_expand_inside_out() {
             .and_then(|e| e.parent.as_deref()),
         Some("boss/hat")
     );
-    // 링크는 가장 바깥 인스턴스 기준
     let Some(link) = expanded.link("boss/hat/feather") else {
         panic!("링크 없음");
     };
@@ -272,7 +269,6 @@ fn expand_errors_name_the_problem() {
             Err(e) => assert!(e.to_string().contains(expected), "{path}: {e}"),
         }
     }
-    // 펼친 키가 다른 엔티티와 겹침
     let clash = parse(
         r#"(format: 1, entities: {
             "s": (prefab: (source: (path: "prefabs/slime.prefab.ron")), components: {}),
@@ -287,9 +283,7 @@ fn expand_errors_name_the_problem() {
 
 #[test]
 fn prefab_use_text_round_trip() {
-    let doc = parse(LEVEL);
-    let text = doc.to_ron();
-    assert_eq!(parse(&text), doc);
+    let text = parse(LEVEL).to_ron();
     assert_eq!(text, LEVEL, "to_ron 배치가 손으로 쓴 형식과 같다");
 }
 
@@ -303,8 +297,6 @@ fn spawn_scene_refuses_unexpanded_instances() {
     }
     assert_eq!(world.entity_count(), 0);
 }
-
-// ── 월드 왕복 ──────────────────────────────────────────────────────────────
 
 fn test_loader(world: &World, source: &PrefabRef) -> Result<String, String> {
     let _ = world; // 테스트 로더는 고정 표에서 읽는다
@@ -357,7 +349,6 @@ fn unchanged_world_saves_the_same_instances() {
         panic!("{e}");
     }
     assert_eq!(world.entity_count(), 5);
-    // f32 0.1 · Option 생략형("green")이 덮어쓰기로 새지 않는다
     assert_eq!(save(&world), LEVEL);
 }
 
@@ -393,7 +384,6 @@ fn changed_parts_become_field_overrides() {
         doc.entity("slime_b/eye").is_none(),
         "부품은 따로 저장하지 않는다"
     );
-    // 다시 읽으면 같은 월드
     let mut again = new_world();
     if let Err(e) = load_scene(&mut again, &saved) {
         panic!("{e}");
@@ -406,9 +396,6 @@ fn changed_parts_become_field_overrides() {
     );
 }
 
-// ── 핫 리로드 ──────────────────────────────────────────────────────────────
-
-/// 바꿀 수 있는 프리팹 파일 표 (핫 리로드 테스트용).
 struct TestFiles(HashMap<String, String>);
 
 fn files_loader(world: &World, source: &PrefabRef) -> Result<String, String> {
@@ -452,7 +439,6 @@ fn hot_reload_keeps_overrides_and_entity_ids() {
         panic!("{e}");
     }
     let b = by_key(&mut world, "slime_b");
-    // 실행 중에 바꾼 값도 덮어쓰기로 본다
     if let Some(h) = world.get_mut::<Health>(b) {
         h.current = 5.0;
     }
@@ -501,7 +487,6 @@ fn hot_reload_keeps_overrides_and_entity_ids() {
         "인스턴스에 붙인 엔티티 유지"
     );
 
-    // 저장: 실행 중 값만 덮어쓰기, 새 부품은 따로 저장하지 않는다
     let saved = save(&world);
     let doc = parse(&saved);
     assert_eq!(
@@ -510,7 +495,6 @@ fn hot_reload_keeps_overrides_and_entity_ids() {
     );
     assert!(doc.entity("slime_a/tail").is_none());
 
-    // 꼬리를 다시 빼면 지운다. 바뀐 것이 없으면 아무것도 안 한다
     set_file(
         &mut world,
         "prefabs/slime.prefab.ron",

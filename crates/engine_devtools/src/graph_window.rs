@@ -75,7 +75,6 @@ impl GraphWindow {
         };
         let (doc, mut layout) = graph.to_doc(catalog.0.domain(&graph.base.domain));
         layout.fill(&doc);
-        // 노드를 옮기기만 했으면 그래프 파일은 건드리지 않는다 (레이아웃 사이드카만)
         let text = graph.dirty.then(|| doc.to_ron());
         let wrote = text
             .as_ref()
@@ -107,7 +106,7 @@ impl GraphWindow {
         }
     }
 
-    /// 실행 중 상태를 `bt.status`로 읽는다 (사람의 뷰도 AI와 같은 명령).
+    /// 실행 중 상태를 `bt.status`로 읽는다.
     fn poll_live(&mut self, world: &mut World) {
         let Some(path) = self.path().map(str::to_owned) else {
             return;
@@ -169,7 +168,6 @@ pub(crate) fn graph_window(ctx: &egui::Context, world: &mut World, window: &mut 
     {
         window.open_file(world, &first);
     }
-    // 밖에서(텍스트 에디터·AI) 파일이 바뀌었고 이쪽 편집이 없으면 다시 읽는다
     if window.frames.is_multiple_of(30)
         && let Some(graph) = &window.current
         && !graph.dirty

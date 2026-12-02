@@ -15,7 +15,6 @@ impl Component for Vel {}
 struct Frozen;
 impl Component for Frozen {}
 
-/// drop 횟수를 세는 컴포넌트: 아키타입 이동·삭제에서 값이 새거나 두 번 drop되지 않는지 확인.
 struct Tracked(Arc<AtomicUsize>);
 impl Component for Tracked {}
 impl Drop for Tracked {
@@ -57,7 +56,7 @@ fn despawn_fixes_location_of_swapped_entity() {
     let a = world.spawn(Pos(1.0));
     let b = world.spawn(Pos(2.0));
     let c = world.spawn(Pos(3.0));
-    world.despawn(a); // c가 a의 행으로 옮겨진다
+    world.despawn(a);
     assert_eq!(world.get::<Pos>(b), Some(&Pos(2.0)));
     assert_eq!(world.get::<Pos>(c), Some(&Pos(3.0)));
 }
@@ -101,7 +100,7 @@ fn query_iterates_matching_archetypes_and_mutates() {
     let mut world = World::new();
     world.spawn((Pos(0.0), Vel(1.0)));
     world.spawn((Pos(0.0), Vel(2.0), Frozen));
-    world.spawn(Pos(100.0)); // Vel 없음 → 제외
+    world.spawn(Pos(100.0));
 
     for (pos, vel) in world.query::<(&mut Pos, &Vel)>() {
         pos.0 += vel.0;
@@ -169,8 +168,8 @@ fn every_component_value_is_dropped_exactly_once() {
         let mut world = World::new();
         let a = world.spawn((Pos(0.0), Tracked(drops.clone())));
         let b = world.spawn(Tracked(drops.clone()));
-        world.insert(a, Vel(1.0)); // 이동: drop 없어야 함
-        world.remove::<Vel>(a); // 이동: drop 없어야 함
+        world.insert(a, Vel(1.0));
+        world.remove::<Vel>(a);
         assert_eq!(drops.load(Ordering::SeqCst), 0);
         world.despawn(b);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
@@ -183,7 +182,7 @@ fn every_component_value_is_dropped_exactly_once() {
         drop(removed);
         assert_eq!(drops.load(Ordering::SeqCst), 2);
         world.spawn(Tracked(drops.clone()));
-    } // 월드 drop → 남은 1개 drop
+    }
     assert_eq!(drops.load(Ordering::SeqCst), 3);
 }
 
@@ -220,11 +219,11 @@ fn hierarchy_keeps_both_sides_consistent() {
     );
     assert_eq!(world.set_parent(a, a), Err(HierarchyError::SelfParent(a)));
 
-    world.set_parent(b, root).unwrap(); // 옮기기
+    world.set_parent(b, root).unwrap();
     assert_eq!(world.children(a), []);
     assert_eq!(world.children(root), &[a, b]);
 
-    world.despawn(a); // 하나만 삭제 → 부모 목록에서 빠짐
+    world.despawn(a);
     assert_eq!(world.children(root), &[b]);
 
     let c = world.spawn(Name::new("C"));
@@ -234,7 +233,6 @@ fn hierarchy_keeps_both_sides_consistent() {
     assert_eq!(world.entity_count(), 0);
 }
 
-/// 일반 insert·remove·spawn으로 들어온 계층 컴포넌트도 불변식을 깨지 못한다.
 #[test]
 fn generic_insert_remove_cannot_break_hierarchy() {
     use crate::{ChildOf, Children};
@@ -244,22 +242,18 @@ fn generic_insert_remove_cannot_break_hierarchy() {
     let second = world.spawn(Pos(0.0));
     world.set_parent(first, root).unwrap();
 
-    // 소유한 ChildOf를 얻는 유일한 길: remove. 빼면 부모 목록에서도 빠진다 (이중 등록 없음).
     let taken = world.remove::<ChildOf>(first).unwrap();
     assert_eq!(taken.parent(), root);
     assert_eq!(world.parent(first), None);
     assert_eq!(world.children(root), []);
     assert!(!world.has::<Children>(root));
 
-    // ChildOf(root)를 root 자신에게 넣으면 자기 부모 → 거부.
     assert!(!world.insert(root, taken), "자기 자신을 부모로");
-    // 일반 insert(ChildOf) = set_parent: 상대편 Children도 갱신된다.
     world.set_parent(first, root).unwrap();
     let to_root = world.remove::<ChildOf>(first).unwrap();
     assert!(world.insert(second, to_root));
     assert_eq!(world.children(root), &[second]);
 
-    // 순환: first → root인 상태에서 root에 ChildOf(first)를 일반 insert → 거부.
     world.set_parent(first, root).unwrap();
     let helper = world.spawn(Pos(0.0));
     world.set_parent(helper, first).unwrap();
@@ -271,16 +265,13 @@ fn generic_insert_remove_cannot_break_hierarchy() {
     assert_eq!(world.parent(root), None);
     world.set_parent(helper, first).unwrap();
 
-    // Children을 빼면 자식들이 루트가 된다.
     let removed = world.remove::<Children>(root).unwrap();
     assert_eq!(removed.as_slice(), &[second, first]);
     assert_eq!(world.parent(first), None);
     assert_eq!(world.parent(second), None);
-    // 빼낸 Children을 다시 넣는 것은 무시된다.
     assert!(!world.insert(root, removed));
     assert_eq!(world.children(root), []);
 
-    // 스폰 번들에 든 ChildOf도 set_parent로 처리된다.
     let to_first = world.remove::<ChildOf>(helper).unwrap();
     let spawned = world.spawn((Pos(1.0), to_first));
     assert_eq!(world.parent(spawned), Some(first));
@@ -299,7 +290,7 @@ fn commands_set_and_remove_parent() {
     assert_eq!(world.parent(child), Some(p));
     assert_eq!(world.children(p), &[child]);
 
-    commands.set_parent(p, child); // 순환 → 경고만, 변화 없음
+    commands.set_parent(p, child);
     commands.remove_parent(child);
     commands.apply(&mut world);
     assert_eq!(world.parent(p), None);
@@ -342,7 +333,6 @@ mod system_params {
         );
     }
 
-    /// 서로 다른 컴포넌트를 쓰는 두 Query + 같은 컴포넌트를 읽는 두 Query를 한 시스템에서.
     fn two_queries(
         mut positions: Query<&mut Pos>,
         vels: Query<&Vel>,
@@ -353,8 +343,6 @@ mod system_params {
             pos.0 = total;
         }
         assert_eq!(vels2.iter().count(), vels.count());
-        // 같은 쿼리를 두 번 순회할 수 있다
-        assert_eq!(vels.iter().count(), vels.iter().count());
     }
 
     #[test]
@@ -373,10 +361,8 @@ mod system_params {
     struct Leader;
     impl crate::Component for Leader {}
 
-    /// `With`끼리는 배타적이지 않다: 둘 다 가진 엔티티가 있을 수 있다.
     fn overlapping(_a: Query<&Pos, With<Leader>>, _b: Query<&mut Pos, With<Vel>>) {}
 
-    /// 리더의 위치를 읽고, 리더가 아닌 엔티티의 위치를 쓴다.
     fn follow(lead: Query<&Pos, With<Leader>>, mut rest: Query<(&mut Pos, &Vel), Without<Leader>>) {
         let target = lead.iter().next().map_or(0.0, |p| p.0);
         for (pos, vel) in &mut rest {
@@ -445,7 +431,7 @@ mod system_params {
     fn missing_resource_skips_the_system() {
         let mut world = World::new();
         let e = world.spawn((Pos(0.0), Vel(1.0)));
-        run(&mut world, movement); // Dt 없음 → 건너뜀
+        run(&mut world, movement);
         assert_eq!(world.get::<Pos>(e), Some(&Pos(0.0)));
     }
 

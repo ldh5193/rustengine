@@ -1,16 +1,4 @@
-//! `rengine live <패키지>`: 라이브 코딩 2단 감독자 (설계 §4.8).
-//!
-//! ```text
-//! 빌드 → 실행 파일 복사본 실행 (원본은 다음 빌드가 덮어쓸 수 있게: Windows는 실행 중인 exe를 못 덮어씀)
-//!   │
-//!   └─ 소스 감시 (crates/, examples/, 0.3초 폴링)
-//!        저장 감지 → 게임이 도는 동안 빌드
-//!          실패 → 컴파일 에러 출력, 게임은 이전 코드로 계속
-//!          성공 → live.snapshot → engine.exit → 새 복사본을 --restore로 실행 → live.status로 결과 보고
-//! ```
-//!
-//! 게임이 스스로 끝나면(창 닫기, `engine.exit`) 감독자도 같은 종료 코드로 끝난다.
-//! 원격 주소 파일(`.engine/remote.json`)은 재시작할 때마다 갱신되므로 MCP 브리지는 그대로 다시 붙는다.
+//! `rengine live <패키지>`: 저장 → 빌드 → 스냅샷 → `--restore`로 재시작하는 라이브 코딩 감독자.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -35,7 +23,6 @@ pub struct LiveOptions {
 
 impl LiveOptions {
     /// 인자를 해석한다.
-    ///
     /// # Errors
     /// 패키지 이름이 없으면.
     pub fn parse(args: &[String]) -> Result<Self> {
@@ -63,7 +50,6 @@ impl LiveOptions {
     }
 }
 
-/// 한 줄 JSON-RPC 클라이언트 (엔진 원격 제어).
 struct Rpc {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
@@ -153,17 +139,14 @@ fn changed(before: &Stamps, after: &Stamps) -> Vec<PathBuf> {
         .collect()
 }
 
-/// 감독하는 게임 프로세스. 버려지면(에러로 빠져나가도) 죽이고 기다린다 — 감독자가 끝난 뒤 게임이 남지 않게
-/// (xtask의 `KillOnDrop`과 같은 장치).
+// 버려지면 프로세스를 죽이고 기다린다 (감독자가 끝난 뒤 게임이 남지 않게).
 struct Game(Child);
 
 impl Game {
-    /// 끝났으면 종료 상태.
     fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         self.0.try_wait()
     }
 
-    /// 죽이고 끝날 때까지 기다린다 (이미 끝났으면 기다리기만).
     fn kill_and_wait(&mut self) {
         if matches!(self.0.try_wait(), Ok(None)) {
             let _ = self.0.kill();
@@ -198,7 +181,6 @@ impl Supervisor {
         ))
     }
 
-    /// 빌드한다. 실패하면 컴파일러 출력.
     fn build(&self) -> Result<Duration, String> {
         let started = Instant::now();
         let mut command = Command::new("cargo");
@@ -229,7 +211,6 @@ impl Supervisor {
         }
     }
 
-    /// 빌드 결과를 복사해 실행한다.
     fn launch(&mut self, restore: bool) -> Result<Game> {
         self.generation += 1;
         let dir = PathBuf::from("target/live");
@@ -242,7 +223,6 @@ impl Supervisor {
         ));
         std::fs::copy(self.exe(), &copy)
             .with_context(|| format!("{} 복사", self.exe().display()))?;
-        // 지난 복사본 정리 (실행 중이면 실패해도 그만)
         if self.generation > 2 {
             let old = dir.join(format!(
                 "{}-{}{}",
@@ -264,7 +244,6 @@ impl Supervisor {
         if restore {
             command.args(["--restore", SNAPSHOT]);
         }
-        // 바로 감싼다: 아래에서 실패하면 `Game`이 버려지며 프로세스를 죽인다.
         let mut game = Game(
             command
                 .spawn()
@@ -292,7 +271,6 @@ impl Supervisor {
         bail!("게임이 원격 제어 서버를 열지 않았습니다 (60초)")
     }
 
-    /// 스냅샷 → 종료 → 새 실행 파일로 복원. (새 프로세스, 중단 시간)
     fn restart(&mut self, child: &mut Game) -> Result<(Game, Duration)> {
         let stop = Instant::now();
         let mut rpc = Rpc::connect(&self.info)?;
@@ -376,7 +354,6 @@ pub fn run(options: LiveOptions) -> Result<ExitCode> {
         if files.is_empty() {
             continue;
         }
-        // 저장이 몰려 올 수 있으니 잠깐 더 기다린다
         std::thread::sleep(POLL);
         stamps = sources();
         println!(
@@ -392,7 +369,6 @@ pub fn run(options: LiveOptions) -> Result<ExitCode> {
                 println!("[live] 빌드 실패 — 게임은 이전 코드로 계속 실행합니다:\n{errors}");
             }
             Ok(took) => {
-                // 빌드하는 동안 게임이 스스로 끝났으면 다시 띄우지 않고 그 종료 코드로 끝낸다.
                 if let Some(status) = child.try_wait()? {
                     println!("[live] 게임이 종료됐습니다 ({status}) — 감독을 끝냅니다");
                     return Ok(exit_code(status));
@@ -420,7 +396,6 @@ mod tests {
 
     #[test]
     fn game_is_killed_when_dropped() {
-        // 표준 입력을 기다리며 스스로는 끝나지 않는 프로세스
         let child = Command::new("rustc")
             .arg("-")
             .stdin(Stdio::piped())
@@ -432,7 +407,7 @@ mod tests {
         assert!(game.try_wait().unwrap().is_none(), "아직 도는 중");
         let started = Instant::now();
         let mut stdin = game.0.stdin.take();
-        drop(game); // 죽이고 기다린다 — 죽이지 않으면 여기서 멈춘다
+        drop(game);
         assert!(started.elapsed() < Duration::from_secs(10));
         stdin.take();
     }

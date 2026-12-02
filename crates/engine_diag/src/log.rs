@@ -1,10 +1,4 @@
-//! 구조화 로그: 콘솔(사람용) + JSON Lines 파일(도구·AI용) + 메모리 링버퍼(크래시 리포트·원격 조회용).
-//!
-//! ```text
-//! tracing::info!(...)  ──►  EnvFilter ──┬─► 콘솔   "f   120  INFO hello: 1초 경과 tick=60"
-//!                                       └─► EngineLayer ─┬─► logs/run-*.jsonl  {"frame":120,...}
-//!                                                        └─► 링버퍼 (최근 N개)
-//! ```
+//! 구조화 로그: 콘솔 + JSON Lines 파일 + 메모리 링버퍼.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -100,7 +94,6 @@ pub fn recent_logs(n: usize) -> Vec<LogRecord> {
     RING.get().map_or_else(Vec::new, |ring| ring.recent(n))
 }
 
-/// 콘솔 로그의 맨 앞에 시각 대신 프레임 번호를 찍는다.
 struct FrameTimer;
 
 impl FormatTime for FrameTimer {
@@ -152,11 +145,11 @@ impl Visit for FieldVisitor {
 
 static JSON: OnceLock<Mutex<BufWriter<OutputFile>>> = OnceLock::new();
 
-/// 버퍼에 남은 JSON 로그를 파일로 내보낸다. 정상 종료(`App::run`)와 크래시 훅이 호출한다.
+/// 버퍼에 남은 JSON 로그를 파일로 내보낸다.
 pub fn flush_logs() {
     if let Some(json) = JSON.get() {
         let mut file = json.lock().unwrap_or_else(PoisonError::into_inner);
-        // flush 실패를 알릴 곳이 없다 (로그 시스템 자체의 실패).
+        // flush 실패를 알릴 곳이 없다.
         let _ = file.flush();
     }
 }
@@ -183,10 +176,9 @@ impl<S: Subscriber> Layer<S> for EngineLayer {
             && let Ok(line) = serde_json::to_string(&record)
         {
             let mut file = json.lock().unwrap_or_else(PoisonError::into_inner);
-            // 로그 쓰기 실패를 다시 로그로 남길 수는 없다 (재귀).
+            // 로그 쓰기 실패는 다시 로그로 남길 수 없다.
             let _ = writeln!(file, "{line}");
-            // 매 줄 flush는 줄당 수 µs의 시스템 호출 비용이 든다. 경고 이상만 즉시 내보내고,
-            // 나머지는 버퍼에 모았다가 종료·크래시 때 flush_logs()로 내보낸다.
+            // 매 줄 flush는 비싸므로 경고 이상만 즉시 내보낸다.
             if *meta.level() <= tracing::Level::WARN {
                 let _ = file.flush();
             }
@@ -196,8 +188,6 @@ impl<S: Subscriber> Layer<S> for EngineLayer {
 }
 
 /// 전역 로깅을 초기화한다. 프로세스당 한 번만 호출할 수 있다.
-///
-/// `log` 크레이트를 쓰는 외부 라이브러리(wgpu, winit)의 로그도 함께 수집된다.
 ///
 /// # Errors
 /// 필터 문자열이 잘못됐거나, JSON 파일을 만들 수 없거나, 이미 초기화됐으면 에러.
@@ -222,16 +212,15 @@ pub fn init_logging(config: &LogConfig) -> Result<(), DiagError> {
     let console = config.console.then(|| {
         tracing_subscriber::fmt::layer()
             .with_timer(FrameTimer)
-            // 터미널일 때만 색상. AI 에이전트·CI가 읽는 출력에는 ANSI 코드를 넣지 않는다.
+            // 터미널일 때만 색상을 쓴다.
             .with_ansi(std::io::stderr().is_terminal())
             .with_writer(std::io::stderr)
-            // 계측 구간(profile_scope!)은 프로파일러용이다. 콘솔 줄 앞에 붙지 않게 이 층에서는 뺀다.
+            // 계측 구간(`profile_scope!`)은 콘솔에서 뺀다.
             .with_filter(tracing_subscriber::filter::filter_fn(|meta| {
                 meta.target() != "profile"
             }))
     });
 
-    // Tracy 뷰어 연결 (`tracy` 기능). 기능이 없으면 아무것도 하지 않는 층.
     #[cfg(feature = "tracy")]
     let tracy = Some(tracing_tracy::TracyLayer::default());
     #[cfg(not(feature = "tracy"))]

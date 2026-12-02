@@ -1,11 +1,4 @@
-//! 1단 핫패치: dx 개발 서버(`dx serve --hot-patch`)의 패치를 받아 **프레임 경계**에서 적용한다.
-//!
-//! ```text
-//! dx (파일 저장 감지 → 패치 빌드 ~0.5초) ──웹소켓──▶ 수신 스레드: 큐에 넣기만 함
-//!                                                      │
-//! 다음 프레임 Stage::Commands ◀────────────────────────┘ apply → 컴포넌트 모양 재확인 (dirty-schema)
-//! dx 전체 재빌드 시작 (FullReloadStart) → 월드 스냅샷 저장 + 일시정지 → dx가 새 프로세스 실행 → 자동 복원
-//! ```
+//! 1단 핫패치: dx 개발 서버의 패치를 받아 프레임 경계에서 적용한다.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -23,9 +16,9 @@ use crate::{
     LiveState, PendingRestore, SchemaFields, deep_signature, schema_changes, write_snapshot,
 };
 
-/// dx 전체 재빌드 때 쓰는 스냅샷 (새 프로세스가 시작하면 읽고 지운다).
+/// dx 전체 재빌드 때 쓰는 스냅샷.
 const DX_SNAPSHOT: &str = ".engine/live/dx-restart.scene.ron";
-/// 이보다 오래된 재시작 스냅샷은 무시한다 (dx를 끄고 나중에 다시 켠 경우).
+/// 이보다 오래된 재시작 스냅샷은 무시한다.
 const FRESH_MS: u64 = 10 * 60 * 1000;
 
 enum Msg {
@@ -36,7 +29,7 @@ enum Msg {
 
 struct Inbox(Mutex<Receiver<Msg>>);
 
-/// 우리가 재빌드 때문에 멈췄는지 (실패하면 다시 푼다).
+/// 재빌드 때문에 멈췄는지.
 struct PausedForRestart(bool);
 
 pub(crate) fn install(app: &mut App) {
@@ -141,9 +134,8 @@ fn check_schema(world: &mut World) {
     let Some(registry) = world.resource::<TypeRegistry>() else {
         return;
     };
-    // 등록 시점 모양: 중첩 타입 정보 함수를 그대로 부른다 (원래 코드)
     let old = |f: fn() -> TypeInfo| f();
-    // 함수 포인터를 HotFn으로 부르면 점프 테이블의 새 버전이 실행된다 (패치된 타입 정보). 중첩 타입도 같은 식으로.
+    // HotFn으로 부르면 점프 테이블의 패치된 버전이 실행된다.
     let new = |f: fn() -> TypeInfo| subsecond::HotFn::current(f).call(());
     let mut before = SchemaFields::new();
     let mut after = SchemaFields::new();

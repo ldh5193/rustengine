@@ -1,14 +1,4 @@
-//! 클라이언트 쪽 복제: 서버 메시지를 월드에 적용한다 (UE: 클라이언트의 복제된 액터 — 권한 없음, 받은 값만 반영).
-//!
-//! - Updates(신뢰·순서)는 받은 순서대로 바로 적용한다.
-//! - Mutations(비신뢰)는 머리말의 `updates`만큼 Updates를 적용한 뒤에 적용한다 (스폰보다 값이 먼저 온 경우 보류).
-//!   컴포넌트마다 마지막으로 적용한 틱보다 **새로운** 값만 쓴다 (늦게 도착한 옛 값 무시).
-//! - Mutations 조각은 **적용(또는 옛 값이라 버림)한 뒤에** 확인(ack)을 서버로 보낸다. 보류했다가 버린 조각은
-//!   확인하지 않는다 → 서버가 그 값을 다시 보낸다.
-//! - 게임이 [`NetClient::set_input`]으로 넣은 입력을 최근 [`INPUT_REDUNDANCY`]개씩 겹쳐 보낸다 (UE `ServerMove`).
-//! - 원격 엔티티의 `Transform`은 **보간**한다 (UE SimulatedProxy): 받은 값을 (서버 틱, 값)으로 쌓고,
-//!   `최근 서버 틱 - interpolation_delay` 시점의 값을 앞뒤 두 샘플 사이에서 계산해 쓴다.
-//!   지연·지터·손실로 도착이 들쭉날쭉해도 움직임이 일정하다 (대가: 100ms 과거를 본다).
+//! 클라이언트 쪽 복제: 서버 메시지 적용, 입력 전송, 원격 엔티티 보간.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -25,19 +15,16 @@ use crate::protocol::{
 use crate::server::dictionary;
 use crate::{ClientChannel, ClientEndpoint, NetId, Predicted, Replicated, ServerChannel};
 
-/// 보류할 수 있는 Mutations 조각 수 (넘으면 오래된 것부터 버린다).
 const MAX_BUFFERED: usize = 256;
 
 /// 입력을 몇 개씩 겹쳐 보내는지 (연속 손실 대비).
 pub const INPUT_REDUNDANCY: usize = 8;
 
-/// 서버 틱 속도 (헤드리스·고정 틱과 같은 60Hz).
 const TICK_RATE: f64 = 60.0;
 
-/// 엔티티당 보간 샘플 수 상한.
 const MAX_SAMPLES: usize = 64;
 
-/// 클라이언트 리소스: 끝점 + 서버 엔티티 대응표. 게임은 `insert_resource(NetClient::new(endpoint))`로 클라이언트가 된다.
+/// 클라이언트 리소스: 끝점 + 서버 엔티티 대응표.
 #[derive(Debug)]
 pub struct NetClient {
     /// 끝점
@@ -50,16 +37,15 @@ pub struct NetClient {
     buffered: Vec<(MutationHeader, MutationValues)>,
     server_tick: u64,
     client_id: Option<u64>,
-    /// 최근 입력 (최신부터): (번호, dt, 값) — 겹쳐 보내기용
+    /// 최근 입력 (최신부터): (번호, dt, 값)
     inputs: VecDeque<(u64, f32, Value)>,
     input_seq: u64,
-    /// 예측: 서버가 처리한 마지막 입력 번호, 아직 확인 안 된 입력, 예측 결과, 보정
     pub(crate) prediction: crate::predict::PredictionState,
     samples: BTreeMap<NetId, VecDeque<(u64, Transform)>>,
     render_tick: f64,
-    /// 보간 지연 (서버 틱). 기본 6 = 100ms. 0이면 보간하지 않고 받은 값을 그대로 쓴다
+    /// 보간 지연 (서버 틱, 기본 6). 0이면 보간하지 않는다
     pub interpolation_delay: f64,
-    /// 서버 사전이 다르다 (서로 다른 바이너리) → 복제를 멈춘다
+    /// 서버와 컴포넌트 사전이 달라 복제를 멈췄다
     pub mismatch: bool,
     /// 누적 통계
     pub stats: ClientStats,
@@ -104,15 +90,13 @@ impl NetClient {
         }
     }
 
-    /// 서버가 이 클라이언트를 부르는 번호 (환영 메시지를 받은 뒤). `Owner::client`와 같으면 내 것.
+    /// 서버가 이 클라이언트를 부르는 번호 (환영 메시지를 받은 뒤).
     #[must_use]
     pub fn client_id(&self) -> Option<u64> {
         self.client_id
     }
 
-    /// 이번 프레임 입력과 그 프레임 시간(초). 프레임 끝에 최근 입력들과 함께 서버로 간다.
-    /// 예측([`PredictionAppExt::predict`](crate::PredictionAppExt::predict))을 켰으면 내 캐릭터에 바로 적용된다.
-    /// 서버가 읽지 못할 만큼 깊게 중첩된 입력([`MAX_DEPTH`](crate::codec::MAX_DEPTH) 초과)은 버린다.
+    /// 이번 프레임 입력과 프레임 시간(초)을 넣는다. 프레임 끝에 서버로 간다.
     pub fn set_input(&mut self, input: &impl Reflect, dt: f32) {
         let value = input.to_value();
         if !fits_depth(&value) {
@@ -131,7 +115,7 @@ impl NetClient {
         self.prediction.input_ack
     }
 
-    /// 예측이 서버와 달라 고친 횟수 (UE `ClientAdjustPosition`).
+    /// 예측이 서버와 달라 고친 횟수.
     #[must_use]
     pub fn corrections(&self) -> u64 {
         self.prediction.corrections
@@ -161,7 +145,6 @@ impl NetClient {
     }
 }
 
-/// `Stage::First`: 받은 메시지를 월드에 적용하고 확인을 보낸다.
 pub(crate) fn client_receive(world: &mut World) {
     let dt = crate::frame_delta(world);
     let Some(mut client) = world.remove_resource::<NetClient>() else {
@@ -188,7 +171,7 @@ pub(crate) fn client_receive(world: &mut World) {
                 client.stats.updates += 1;
             }
             Err(error) => {
-                // 받은 메시지 수는 센다: Mutations 머리말의 `updates`가 이 수를 기준으로 한다 (안 세면 그 뒤 값이 영영 보류)
+                // 깨진 것도 센다: Mutations 머리말의 `updates`가 이 수를 기준으로 한다
                 client.updates_applied += 1;
                 client.stats.errors += 1;
                 tracing::warn!(%error, "깨진 Updates 메시지");
@@ -222,14 +205,12 @@ pub(crate) fn client_receive(world: &mut World) {
             }
         }
     }
-    // 보류했던 조각 중 이제 적용할 수 있는 것 (틱 순)
     let ready = client.updates_applied;
     let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut client.buffered)
         .into_iter()
         .partition(|(h, _)| h.updates <= ready);
     client.buffered = later;
     let excess = client.buffered.len().saturating_sub(MAX_BUFFERED);
-    // 버린 조각은 확인하지 않았으므로 서버가 그 값을 다시 보낸다
     client.buffered.drain(..excess);
     let mut now = now;
     now.sort_by_key(|(h, _)| (h.tick, h.chunk));
@@ -253,7 +234,6 @@ pub(crate) fn client_receive(world: &mut World) {
     world.insert_resource(client);
 }
 
-/// `Stage::Last`: 쌓인 메시지를 보낸다.
 pub(crate) fn client_send(world: &mut World) {
     let Some(client) = world.resource_mut::<NetClient>() else {
         return;
@@ -276,7 +256,6 @@ pub(crate) fn client_send(world: &mut World) {
     client.endpoint.flush();
 }
 
-/// 보간 시계를 진행하고 원격 엔티티의 `Transform`을 그 시점 값으로 쓴다.
 fn interpolate(world: &mut World, client: &mut NetClient, dt: f64) {
     if client.interpolation_delay <= 0.0 || client.server_tick == 0 {
         return;
@@ -286,13 +265,12 @@ fn interpolate(world: &mut World, client: &mut NetClient, dt: f64) {
     client.render_tick += dt * TICK_RATE;
     let error = target - client.render_tick;
     if client.render_tick <= 0.0 || error.abs() > 30.0 {
-        client.render_tick = target; // 처음이거나 크게 어긋나면 맞춘다
+        client.render_tick = target;
     } else {
-        client.render_tick += error * 0.05; // 작게 어긋나면 천천히 (끊김 없이)
+        client.render_tick += error * 0.05;
     }
     let t = client.render_tick;
     for (id, samples) in &mut client.samples {
-        // 보간에 필요한 앞 샘플 하나만 남기고 지난 것은 버린다
         #[expect(clippy::cast_precision_loss, reason = "틱 수")]
         while samples.len() > 2 && samples.get(1).is_some_and(|(tick, _)| (*tick as f64) <= t) {
             samples.pop_front();
@@ -312,7 +290,6 @@ fn interpolate(world: &mut World, client: &mut NetClient, dt: f64) {
     }
 }
 
-/// 샘플들 사이에서 시점 `t`의 값 (앞뒤 밖이면 가장 가까운 끝 값, 외삽하지 않는다).
 #[expect(clippy::cast_precision_loss, reason = "틱 수")]
 fn sample_at(samples: &VecDeque<(u64, Transform)>, t: f64) -> Option<Transform> {
     let (first_tick, first) = samples.front()?;
@@ -389,7 +366,7 @@ fn apply_op(
             {
                 registration.remove(world, *entity);
             }
-            // 떼기 전에 보낸 옛 값이 늦게 와서 다시 붙이지 않도록 뗀 틱을 기록한다
+            // 늦게 온 옛 값이 다시 붙이지 않게 뗀 틱을 기록한다
             client.applied.insert((id, component), tick);
         }
     }
@@ -440,7 +417,7 @@ fn write(
             if let Some(before) = before
                 && let Ok(server) = Transform::from_value(value)
             {
-                // 내 캐릭터: 서버 값은 "그 입력까지의 결과"로만 쓰고, 화면에는 예측 값을 유지한다 (보정은 predict가)
+                // 내 캐릭터: 서버 값은 예측 보정에만 쓰고 화면에는 예측 값을 유지한다
                 client.prediction.server_state(server, tick);
                 if let Some(transform) = world.get_mut::<Transform>(entity) {
                     *transform = before;

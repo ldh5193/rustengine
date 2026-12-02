@@ -1,23 +1,4 @@
-//! 에셋 시스템 (설계 §4.6, §4.7): **UID + 경로** 참조, `.meta` 사이드카, 로딩, 임포트 캐시, 핫 리로드.
-//!
-//! ```text
-//! 씬 파일:   "Sprite": (image: (uid: "img_91be04d2", path: "images/ship.png"))
-//!                                  │                     │
-//!                 1순위: UID로 찾음 ┘                     └ 2순위: UID가 없거나 모르면 경로로 (경고)
-//! assets/images/ship.png.meta:  (uid: "img_91be04d2", settings: (srgb: true, filter: Nearest))
-//! ```
-//!
-//! | 상황 | 결과 |
-//! |---|---|
-//! | 파일 이름을 바꿈 (`.meta`도 같이) | UID로 찾는다 — 씬은 그대로 동작, "경로가 바뀌었다" 경고 한 번. `rengine asset check --fix`로 경로 갱신 |
-//! | `rengine asset mv`로 옮김 | 파일·`.meta`를 옮기고 모든 씬의 경로를 고친다 |
-//! | 새 PNG를 넣음 | 엔진이 처음 볼 때 `.meta`(새 UID)를 만든다 |
-//! | PNG를 고침 | 핫 리로드: 실행 중인 화면이 바뀐다 |
-//!
-//! UE 대응: 소프트 오브젝트 경로 + 패키지 GUID + 리다이렉터. 리다이렉터 파일 대신 UID가 그 역할을 한다.
-//!
-//! 로딩: 헤드리스는 **동기**(결정성: 같은 프레임에 항상 같은 화면), 창 모드는 **백그라운드 스레드**
-//! (큰 이미지를 풀어도 프레임이 멈추지 않음). 로딩 중인 스프라이트는 그리지 않는다.
+//! 에셋 시스템: UID + 경로 참조, `.meta` 사이드카, 로딩, 임포트 캐시, 핫 리로드.
 
 mod commands;
 mod image;
@@ -45,17 +26,12 @@ pub use meta::{Filter, ImageSettings, META_FORMAT, MetaFile, new_uid};
 
 use crate::watch::Watcher;
 
-// ---------------------------------------------------------------- 참조
-
 /// 씬·컴포넌트에 저장하는 에셋 참조: UID(바뀌지 않음) + 경로(사람·AI가 읽음).
-///
-/// 씬 파일에서는 `(uid: "img_91be04d2", path: "images/ship.png")`. 손으로 쓸 때는 `uid`를 빼도 된다
-/// (`(path: "images/ship.png")`) — 다음 저장 때 채워진다.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct AssetRef {
-    /// 바뀌지 않는 ID (없으면 경로로 찾는다)
+    /// 바뀌지 않는 ID (없으면 경로로 찾는다).
     pub uid: Option<String>,
-    /// 에셋 폴더 기준 경로
+    /// 에셋 폴더 기준 경로.
     pub path: String,
 }
 
@@ -95,9 +71,7 @@ impl Reflect for AssetRef {
     }
 
     fn to_value(&self) -> Value {
-        // `uid` 칸은 없어도 항상 둔다 (`None`): 기본값 틀(`fill_defaults`)이 씬의 `uid`를
-        // "모르는 필드"로 버리지 않게. 저장할 때는 기본값(`None`)과 같으면 `strip_defaults`가 뺀다.
-        // UID가 있으면 `Some(..)` 없이 문자열로 쓴다 (손으로 쓰는 형식 `(uid: "img_..", path: ..)`과 같게).
+        // `uid` 칸은 `None`이어도 둔다: `fill_defaults`가 모르는 필드로 버리지 않게.
         let uid = self
             .uid
             .as_ref()
@@ -109,7 +83,6 @@ impl Reflect for AssetRef {
     }
 
     fn from_value(value: &Value) -> Result<Self, ReflectError> {
-        // 옛 형식(경로 문자열만)도 받아 준다: "images/ship.png"
         if let Value::String(path) = value {
             return Ok(Self::path(path.clone()));
         }
@@ -186,8 +159,6 @@ impl<T> Assets<T> {
     }
 }
 
-// ---------------------------------------------------------------- 서버
-
 /// 로딩 상태.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadState {
@@ -232,7 +203,7 @@ pub struct AssetServer {
     loader: Option<Loader>,
     watcher: Option<Watcher>,
     warned: HashSet<String>,
-    /// 이미지가 아닌 에셋(스크립트 등) 중 바뀐 것 — 그 에셋을 쓰는 기능이 [`AssetServer::take_changed`]로 가져간다.
+    /// 바뀐 비이미지 에셋 ([`AssetServer::take_changed`]로 가져간다).
     changed: Vec<AssetId>,
 }
 
@@ -301,10 +272,7 @@ impl AssetServer {
         }
     }
 
-    /// 참조를 에셋 번호로 바꾼다: UID 우선, 없으면 경로. 찾지 못하면 `None` (경고는 한 번만).
-    ///
-    /// 하위 에셋: `uid#이름` / `경로#이름` (예: glTF 안의 이미지 `mdl_1234abcd#image0`)은 바깥 에셋이 있으면
-    /// `AssetId::from_uid("<바깥 UID>#이름")`이 된다. 내용은 바깥 에셋을 읽는 쪽이 `Assets`에 넣는다 (UE: 패키지 안의 서브오브젝트).
+    /// 참조를 에셋 번호로 바꾼다 (UID 우선, 없으면 경로, 하위 에셋은 `uid#이름`).
     pub fn resolve(&mut self, reference: &AssetRef) -> Option<AssetId> {
         if let Some((outer_path, name)) = reference.path.split_once('#') {
             let outer = AssetRef {
@@ -393,8 +361,7 @@ impl AssetServer {
         Ok((bytes, path))
     }
 
-    /// 에셋 파일을 감시 대상에 넣는다 (직접 읽지 않는 에셋 — 예: 다른 기능이 경로로 읽는 프리팹).
-    /// 바뀌면 [`AssetServer::take_changed`]로 나온다. 감시가 꺼져 있으면(헤드리스, 원격 제어 없음) 아무것도 하지 않는다.
+    /// 에셋 파일을 감시 대상에 넣는다 (감시가 꺼져 있으면 아무것도 하지 않는다).
     pub fn watch(&mut self, id: AssetId) {
         let Some(path) = self.entry_for(id).map(|e| self.root.join(&e.path)) else {
             return;
@@ -426,8 +393,7 @@ impl AssetServer {
         }
     }
 
-    /// 다시 불러온다 (핫 리로드, `asset.reload`). 이미지는 바로 다시 임포트하고, 그 밖의 에셋(스크립트·glTF·소리 등)은
-    /// 바뀐 목록에 넣어 그 에셋을 쓰는 기능이 [`AssetServer::take_changed`]로 가져가게 한다.
+    /// 다시 불러온다. 이미지가 아닌 에셋은 바뀐 목록에 넣는다.
     pub fn reload(&mut self, id: AssetId, images: &mut Assets<Image>) {
         match self.entry_for(id).map(|e| e.importer.as_str()) {
             Some("image") | None => {
@@ -541,7 +507,7 @@ impl AssetServer {
         }
     }
 
-    /// 에셋 폴더를 다시 색인한다 (파일을 옮기거나 새로 넣었을 때). 불러온 에셋은 UID가 같으면 그대로 쓴다.
+    /// 에셋 폴더를 다시 색인한다.
     pub fn rescan(&mut self) {
         match AssetIndex::scan(&self.root, true) {
             Ok(index) => {
@@ -582,9 +548,7 @@ fn start_loader() -> Loader {
     Loader { jobs, done }
 }
 
-// ---------------------------------------------------------------- 플러그인
-
-/// 에셋 기능: 색인을 만들고, 프레임마다 로딩 결과·파일 변경을 반영한다. `asset.*` 명령 등록.
+/// 에셋 기능: 색인, 로딩·파일 변경 반영, `asset.*` 명령.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AssetPlugin;
 
@@ -600,7 +564,6 @@ impl Plugin for AssetPlugin {
         } else {
             LoadMode::Async
         };
-        // 핫 리로드: 창 모드이거나 원격 제어 중일 때 (CI의 --frames 실행에서는 끔).
         let watch = !args.headless || args.remote.is_some();
         app.insert_resource(AssetServer::new(args.assets.clone(), mode, watch))
             .insert_resource(Assets::<Image>::default())

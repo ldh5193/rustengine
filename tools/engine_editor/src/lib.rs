@@ -1,21 +1,4 @@
-//! 독립 에디터 (M14): 어느 게임이든 씬을 편집한다 — 게임 코드를 링크하지 않고, 게임이 내보낸 스키마와
-//! 텍스트 씬만으로.
-//!
-//! ```text
-//! 게임 --export-schema ──► .engine/editor/<게임>.schema.json ──► 인스펙터 (게임 컴포넌트 포함)
-//! assets/scenes/*.scene.ron ──► EditorDoc ──(EditOp, Undo)──► 저장
-//!                                   │
-//!                                   └─► 미리 보기 월드 (엔진 컴포넌트만) ──► 엔진 렌더러 ──► 뷰포트
-//! Play ──► 문서를 .engine/editor/play.scene.ron에 쓰고 게임을 --restore로 실행 (새 창), Stop = 종료
-//! ```
-//!
-//! | 에디터 | UE |
-//! |---|---|
-//! | 계층 패널 (끌어 놓아 부모 변경) | 월드 아웃라이너 |
-//! | 인스펙터 (스키마로 그림) | 디테일 패널 |
-//! | 에셋 브라우저 (끌어서 배치) | 콘텐츠 브라우저 |
-//! | `EditOp` + `History` | 트랜잭션 (`Ctrl+Z`) |
-//! | Play / Stop (게임 실행 파일을 새 창으로) | PIE "New Editor Window" |
+//! 독립 에디터: 게임 코드를 링크하지 않고, 게임이 내보낸 스키마와 텍스트 씬으로 씬·프리팹을 편집한다.
 
 pub mod actions;
 pub mod assets_panel;
@@ -45,7 +28,7 @@ pub use crate::viewport::{EditorCamera, GizmoMode, ViewMode};
 pub struct EditorState {
     /// 선택한 엔티티 키 (여럿이면 주 선택 — 인스펙터·기즈모가 보는 것).
     pub selected: Option<String>,
-    /// 함께 선택한 엔티티 키 (Ctrl·Shift 클릭, 주 선택 제외). UE 아웃라이너 다중 선택.
+    /// 함께 선택한 엔티티 키 (주 선택 제외).
     pub extra: Vec<String>,
     /// 패널 크기 (`.engine/editor/settings.json`에 저장).
     pub layout: PanelLayout,
@@ -129,7 +112,7 @@ impl EditorState {
     }
 }
 
-/// 에디터 패널 크기 (논리 포인트). UE의 에디터 레이아웃 저장에 해당 — 창을 다시 열어도 같은 배치.
+/// 에디터 패널 크기 (논리 포인트, 설정 파일에 저장).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PanelLayout {
     /// 왼쪽 계층 패널 너비.
@@ -192,7 +175,6 @@ impl Plugin for EditorPlugin {
         app.add_startup_system(move |world: &mut engine_ecs::World| {
             project::scan_scenes(world);
             project::load_settings(world);
-            // --scene이 없으면 지난번에 마지막으로 연 파일
             let last = world
                 .resource::<EditorState>()
                 .and_then(|s| s.recent.first().cloned())
@@ -211,8 +193,7 @@ mod tests;
 #[derive(Debug, Default)]
 struct SeenPrefabChanges(u64);
 
-/// 프리팹 파일이 밖에서 바뀌면(다른 에디터·AI·`editor.prefab_apply`) 열린 문서가 쓰는 프리팹을 다시 읽는다.
-/// 감시는 엔진(`engine::PrefabChanges`)이 하고, 여기서는 번호가 바뀌었는지만 본다.
+/// 프리팹 파일이 밖에서 바뀌면 열린 문서가 쓰는 프리팹을 다시 읽는다.
 fn watch_prefab_files(world: &mut engine_ecs::World) {
     let Some(changes) = world.resource::<engine::PrefabChanges>().cloned() else {
         return;

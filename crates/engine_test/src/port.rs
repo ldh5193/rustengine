@@ -1,5 +1,4 @@
-//! 승격 동등성 검사 (`port.difftest`, 설계 §4.9 P11): 같은 게임을 Luau 버전과 Rust 버전으로 나란히 돌려
-//! 매 프레임 모든 컴포넌트를 비교한다. 처음 어긋난 프레임·엔티티·필드를 알려 준다.
+//! 승격 동등성 검사: Luau 버전과 Rust 버전을 나란히 돌려 매 프레임 모든 컴포넌트를 비교한다.
 //!
 //! ```ignore
 //! #[test]
@@ -10,8 +9,6 @@
 //!     assert!(report.matches(), "{report}");
 //! }
 //! ```
-//!
-//! 두 앱 모두 헤드리스·고정 시간이라, Luau와 Rust가 같은 일을 하면 같은 프레임에 같은 값이 나온다.
 
 use std::fmt;
 
@@ -46,7 +43,7 @@ pub struct PortReport {
     pub compared: usize,
     /// 승격된 스크립트 (경로, Rust 컴포넌트).
     pub ports: Vec<(String, String)>,
-    /// Luau 버전에서 승격 대상 스크립트가 실제로 붙어 있던 엔티티 수 (0이면 검사가 의미 없음).
+    /// Luau 버전에서 승격 대상 스크립트가 붙어 있던 엔티티 수.
     pub covered: usize,
     /// 가장 큰 실수 차이.
     pub max_error: f64,
@@ -93,7 +90,6 @@ impl fmt::Display for PortReport {
     }
 }
 
-/// 두 값을 비교한다 (실수는 `tolerance` 이내면 같음). 다르면 경로.
 fn compare(a: &Value, b: &Value, tolerance: f64, path: &str, max: &mut f64) -> Option<String> {
     let close = |x: f64, y: f64, max: &mut f64| {
         let error = (x - y).abs() / x.abs().max(y.abs()).max(1.0);
@@ -139,7 +135,6 @@ fn label(world: &World, entity: Entity) -> String {
         .map_or_else(|| entity.to_string(), |n| n.as_str().to_owned())
 }
 
-/// 경로를 따라 값 하나를 찾아 글로 (`Transform.translation.x`의 `.translation.x` 부분).
 fn at(value: &Value, path: &str) -> String {
     let mut current = value;
     for part in path.split('.').filter(|p| !p.is_empty()) {
@@ -160,7 +155,6 @@ fn at(value: &Value, path: &str) -> String {
     format!("{current:?}")
 }
 
-/// 한 프레임의 두 월드를 비교한다.
 fn diff_worlds(
     luau: &World,
     rust: &World,
@@ -232,9 +226,7 @@ fn diff_worlds(
     None
 }
 
-/// Luau 버전(`ScriptPorts::use_rust = false`)과 Rust 버전을 같은 입력으로 `frames`프레임 돌려 비교한다.
-/// `drive(app, frame)`는 매 프레임 전에 두 앱에 똑같이 불린다 (입력 넣기).
-/// `Script`와 승격 컴포넌트(한쪽에만 있음)는 비교에서 뺀다.
+/// Luau 버전과 Rust 버전을 같은 입력으로 `frames`프레임 돌려 비교한다. `drive(app, frame)`는 매 프레임 전에 두 앱에 불린다.
 pub fn port_difftest(
     args: AppArgs,
     setup: impl Fn(&mut App),

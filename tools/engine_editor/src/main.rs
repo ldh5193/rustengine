@@ -1,15 +1,5 @@
-//! `rengine-editor`: 독립 에디터 (M14).
-//!
-//! ```text
-//! cargo run -p engine_editor -- --game dodge --scene scenes/dodge.scene.ron
-//! cargo run -p engine_editor -- --game viewer3d --scene scenes/viewer3d.scene.ron
-//! cargo run -p engine_editor -- --headless --offscreen --remote 0 --game dodge   # AI가 MCP로 (editor.* 명령)
-//! ```
-//!
-//! 에디터 전용 인자: `--game <패키지>`(스키마·Play), `--scene <경로>`(시작할 때 열 씬),
-//! `--schema <경로>`(스키마 파일 직접), `--no-schema-refresh`(게임을 돌려 스키마를 갱신하지 않음),
-//! `--schema-refresh`(게임·엔진 소스가 그대로여도 갱신 — 기본은 소스가 스키마보다 새로울 때만).
-//! 나머지는 엔진 공통 인자 (`--assets`, `--remote` ...).
+//! `rengine-editor`: 독립 에디터.
+//! 에디터 전용 인자: `--game`, `--scene`, `--schema`, `--schema-refresh`, `--no-schema-refresh`. 나머지는 엔진 공통 인자.
 
 use std::path::PathBuf;
 

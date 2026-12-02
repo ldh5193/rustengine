@@ -1,10 +1,5 @@
-//! 2D 도형 계산: 월드 도형, 경계 상자, 겹침 판정(접촉점·법선·깊이), 광선 판정.
-//!
-//! 모든 계산은 f64 사칙연산과 `sqrt`만 쓴다 (`sin`/`cos` 없음) — 플랫폼마다 결과가 같도록 (설계 §4.13, 계획 A3).
-//! 회전은 각도가 아니라 x축 방향 벡터 `(cos, sin)`으로 들고 다닌다.
-//!
-//! 참고: Christer Ericson, *Real-Time Collision Detection* 4·5장 (경계 볼륨, SAT),
-//! Erin Catto, `Box2D` Lite (상자-상자 접촉점 자르기).
+//! 2D 도형 계산: 경계 상자, 겹침 판정(접촉점·법선·깊이), 광선 판정.
+//! 결정성을 위해 f64 사칙연산과 `sqrt`만 쓴다. 회전은 x축 방향 벡터 `(cos, sin)`으로 든다.
 
 use glam::DVec2;
 
@@ -49,7 +44,6 @@ impl Aabb {
     }
 }
 
-/// `axis`(x축)에 수직인 y축.
 fn perp(v: DVec2) -> DVec2 {
     DVec2::new(-v.y, v.x)
 }
@@ -125,7 +119,7 @@ pub struct ContactPoint {
     pub depth: f64,
 }
 
-/// 두 도형의 접촉 정보. 법선은 **a → b** 방향 (b를 이 방향으로 밀면 떨어진다).
+/// 두 도형의 접촉 정보. 법선은 a → b 방향.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Manifold {
     /// 단위 법선 (a → b)
@@ -214,7 +208,6 @@ fn circle_circle(ca: DVec2, ra: f64, cb: DVec2, rb: f64) -> Option<Manifold> {
     ))
 }
 
-/// 상자(a) → 원(b) 방향 접촉.
 fn box_circle(shape: &WorldShape, center: DVec2, radius: f64) -> Option<Manifold> {
     let WorldShape::Box {
         center: bc,
@@ -254,7 +247,7 @@ fn box_circle(shape: &WorldShape, center: DVec2, radius: f64) -> Option<Manifold
     ))
 }
 
-/// 상자의 한 축으로 본 겹침 (반지름의 합 - 중심 거리).
+/// 상자의 한 축으로 본 겹침.
 fn overlap_on(n: DVec2, d: DVec2, a: (DVec2, DVec2), b: (DVec2, DVec2)) -> f64 {
     let radius = |(axis, half): (DVec2, DVec2)| {
         (axis.dot(n) * half.x).abs() + (perp(axis).dot(n) * half.y).abs()
@@ -262,7 +255,7 @@ fn overlap_on(n: DVec2, d: DVec2, a: (DVec2, DVec2), b: (DVec2, DVec2)) -> f64 {
     radius(a) + radius(b) - d.dot(n).abs()
 }
 
-/// 상자-상자: 분리축(SAT)으로 가장 얕은 축을 찾고, 그 면에 다른 상자의 면을 잘라 접촉점 1~2개를 만든다.
+/// 상자-상자: 분리축으로 가장 얕은 축을 찾고 면을 잘라 접촉점 1~2개를 만든다.
 #[expect(
     clippy::many_single_char_names,
     reason = "기하 공식의 관례 이름 (a, b, d = 중심 차, n = 법선, t = 접선)"
@@ -286,7 +279,6 @@ fn box_box(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
     let d = cb - ca;
     let shape_a = (ax, ha);
     let shape_b = (bx, hb);
-    // 후보 축: (축, 기준 상자가 a인지, 기준 상자 안에서 그 축의 반 길이, 수직 반 길이)
     let candidates = [
         (ax, true, ha.x, ha.y),
         (perp(ax), true, ha.y, ha.x),
@@ -299,7 +291,7 @@ fn box_box(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
         if overlap <= 0.0 {
             return None;
         }
-        // a의 면을 조금 더 선호한다 (축이 거의 같을 때 기준 면이 프레임마다 바뀌어 떨리는 것을 막음, Box2D와 같음)
+        // a의 면을 조금 더 선호한다 (기준 면이 프레임마다 바뀌어 떨리는 것을 막음).
         let score = if *from_a {
             overlap
         } else {
@@ -316,7 +308,6 @@ fn box_box(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
     } else {
         (cb, ca, ax, ha)
     };
-    // 기준 면 법선: 기준 상자 → 상대 상자
     let n = if (inc_center - ref_center).dot(axis) >= 0.0 {
         axis
     } else {
@@ -324,7 +315,6 @@ fn box_box(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
     };
     let t = perp(n);
 
-    // 상대 상자에서 n과 가장 반대를 보는 면 (선분 두 끝점)
     let faces = [
         (inc_axis, inc_half.x, perp(inc_axis), inc_half.y),
         (-inc_axis, inc_half.x, perp(inc_axis), inc_half.y),
@@ -344,13 +334,11 @@ fn box_box(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
         mid + face_tangent * tangent_half,
     ];
 
-    // 기준 면의 옆면 두 개로 자른다
     let side = t.dot(ref_center);
     if !clip(&mut segment, -t, -side + half_t) || !clip(&mut segment, t, side + half_t) {
         return None;
     }
 
-    // 기준 면 아래에 있는 점만 접촉점
     let face_offset = n.dot(ref_center) + half_n;
     let mut points = [ContactPoint {
         point: DVec2::ZERO,
@@ -361,7 +349,6 @@ fn box_box(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
         let separation = n.dot(p) - face_offset;
         if separation <= 0.0 {
             points[count] = ContactPoint {
-                // 두 표면의 가운데
                 point: p - n * (separation * 0.5),
                 depth: -separation,
             };
@@ -378,7 +365,6 @@ fn box_box(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
     })
 }
 
-/// 선분을 반평면 `dot(normal, p) <= offset`으로 자른다. 다 잘려 나가면 `false`.
 fn clip(segment: &mut [DVec2; 2], normal: DVec2, offset: f64) -> bool {
     let d0 = normal.dot(segment[0]) - offset;
     let d1 = normal.dot(segment[1]) - offset;
@@ -519,7 +505,6 @@ mod tests {
         assert!((m.depth() - 0.5).abs() < 1e-12);
         let flipped = collide(&circle(0.0, 1.5, 1.0), &square(0.0, 0.0, 1.0)).unwrap();
         assert!(close(flipped.normal, -DVec2::Y));
-        // 중심이 상자 안
         let inside = collide(&square(0.0, 0.0, 2.0), &circle(1.5, 0.0, 1.0)).unwrap();
         assert!(close(inside.normal, DVec2::X));
         assert!((inside.depth() - 1.5).abs() < 1e-12);
@@ -527,7 +512,6 @@ mod tests {
 
     #[test]
     fn boxes_resting_give_two_points() {
-        // 큰 바닥 위에 살짝 파묻힌 상자: 법선 위, 접촉점 2개, 깊이 0.1
         let floor = WorldShape::Box {
             center: DVec2::new(0.0, -1.0),
             axis: DVec2::X,
@@ -542,7 +526,6 @@ mod tests {
         }
         let xs = [m.points[0].point.x, m.points[1].point.x];
         assert!(xs.contains(&-1.0) && xs.contains(&1.0), "{xs:?}");
-        // 반대 순서면 법선이 반대
         let back = collide(&crate_, &floor).unwrap();
         assert!(close(back.normal, -DVec2::Y));
         assert!(collide(&floor, &square(0.0, 1.5, 0.4)).is_none());
@@ -550,7 +533,6 @@ mod tests {
 
     #[test]
     fn rotated_box_corner_contact() {
-        // 45도 돌린 상자의 꼭짓점이 바닥을 찌른다 → 접촉점 1개
         let s = std::f64::consts::FRAC_1_SQRT_2;
         let diamond = WorldShape::Box {
             center: DVec2::new(0.0, 1.3),

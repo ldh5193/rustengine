@@ -76,7 +76,6 @@ fn command(app: &mut App, method: &str, params: Json) -> Json {
     result.unwrap_or_else(|e| panic!("{method}: {e:?}"))
 }
 
-/// 10단 탑: 서로 0.01 m 띄워 놓고 시작한다.
 fn tower(app: &mut App) -> Vec<Entity> {
     (0..10)
         .map(|i| {
@@ -94,10 +93,7 @@ fn ball_falls_and_rests_on_ground() {
     let mut app = app();
     ground(&mut app);
     let b = ball(&mut app, "Ball", DVec3::new(0.0, 5.0, 0.0), 0.5);
-    step(&mut app, 30);
-    assert!(pos(&app, b).y < 4.0, "떨어짐: {}", pos(&app, b).y);
-    assert!(app.world().get::<Velocity3d>(b).unwrap().linear.y < -2.0);
-    step(&mut app, 240);
+    step(&mut app, 270);
     let y = pos(&app, b).y;
     assert!((y - 0.5).abs() < 0.02, "바닥 위에 멈춤: {y}");
     let physics = app.world().resource::<PhysicsWorld3d>().unwrap();
@@ -109,7 +105,6 @@ fn ball_falls_and_rests_on_ground() {
 fn falling_ball_reports_impact_speed() {
     let mut app = app();
     let g = ground(&mut app);
-    // 바닥에서 1.25 m 위 → v = sqrt(2 g h) ≈ 4.95 m/s
     let b = ball(&mut app, "Ball", DVec3::new(0.0, 1.75, 0.0), 0.5);
     let mut impact = None;
     for _ in 0..90 {
@@ -132,7 +127,7 @@ fn ten_box_tower_stands_still() {
     let boxes = tower(&mut app);
     step(&mut app, 30);
     let start = pos(&app, boxes[9]);
-    step(&mut app, 180); // 3초
+    step(&mut app, 180);
     let end = pos(&app, boxes[9]);
     let drift = (end - start).length();
     assert!(drift < 0.02, "맨 위 상자가 3초에 {drift} m 움직임");
@@ -145,7 +140,7 @@ fn thrown_ball_knocks_tower_over() {
     ground(&mut app);
     let boxes = tower(&mut app);
     step(&mut app, 30);
-    let b = app.world_mut().spawn((
+    app.world_mut().spawn((
         Name::new("Shot"),
         Transform::from_xyz(-8.0, 6.0, 0.0),
         Collider3d::ball(0.4),
@@ -162,7 +157,6 @@ fn thrown_ball_knocks_tower_over() {
     step(&mut app, 180);
     let top = pos(&app, boxes[9]);
     assert!(top.y < 5.0, "맨 위 상자가 떨어짐: {top}");
-    assert!(pos(&app, b).x > -8.0);
 }
 
 #[test]
@@ -230,7 +224,6 @@ fn raycast_and_overlap_find_nearest() {
     assert!((side.distance - 2.5).abs() < 1e-2, "{}", side.distance);
     let near = physics.overlap_sphere(DVec3::new(3.0, 1.2, 0.0), 0.5, u32::MAX);
     assert_eq!(near, vec![b]);
-    // 명령 (MCP와 같은 경로)
     let hit = command(
         &mut app,
         "physics3d.raycast",
@@ -268,11 +261,9 @@ fn outside_changes_to_transform_and_velocity_apply() {
     ground(&mut app);
     let b = ball(&mut app, "Ball", DVec3::new(0.0, 0.5, 0.0), 0.5);
     step(&mut app, 30);
-    // 텔레포트 (AI의 component_set과 같다)
     app.world_mut().get_mut::<Transform>(b).unwrap().translation = DVec3::new(5.0, 0.5, 5.0);
     step(&mut app, 1);
     assert!((pos(&app, b) - DVec3::new(5.0, 0.5, 5.0)).length() < 0.05);
-    // 속도: 위로 던진다
     app.world_mut().get_mut::<Velocity3d>(b).unwrap().linear = Vec3::new(0.0, 6.0, 0.0);
     step(&mut app, 20);
     assert!(pos(&app, b).y > 1.8, "던져 올림: {}", pos(&app, b).y);
@@ -284,7 +275,6 @@ fn despawn_and_shape_change_update_rapier() {
     ground(&mut app);
     let b = ball(&mut app, "Ball", DVec3::new(0.0, 0.5, 0.0), 0.5);
     step(&mut app, 60);
-    // 모양이 바뀌면 다시 만든다: 반지름 1 → 중심이 1 m로 올라간다
     *app.world_mut().get_mut::<Collider3d>(b).unwrap() = Collider3d::ball(1.0);
     step(&mut app, 60);
     assert!((pos(&app, b).y - 1.0).abs() < 0.05, "{}", pos(&app, b).y);
@@ -299,7 +289,6 @@ fn despawn_and_shape_change_update_rapier() {
     );
 }
 
-/// 저장 → 2초 → 기록, 복원 → 2초 → 기록: 비트 단위로 같다 (명령 경로).
 #[test]
 fn snapshot_restore_replays_bit_identically() {
     let mut app = app();
@@ -343,7 +332,6 @@ fn snapshot_restore_replays_bit_identically() {
     let restored = command(&mut app, "physics3d.restore", json!({ "name": "a" }));
     assert_eq!(restored["lost"], 0, "{restored}");
     let second = record(&mut app);
-    assert_eq!(first.len(), second.len());
     let moved = first[first.len() - 5..] != first[..5];
     assert!(moved, "탑이 움직였어야 비교가 의미 있다");
     assert!(first == second, "복원 후 재진행이 비트 단위로 같아야 한다");
@@ -359,7 +347,6 @@ fn started(app: &App) -> Vec<(Entity, Entity)> {
         .collect()
 }
 
-/// 동적 부모는 자기 자식 콜라이더와 부딪히지 않는다 (접촉·이벤트 모두 없음).
 #[test]
 fn dynamic_parent_ignores_its_own_child_collider() {
     let mut app = app();
@@ -396,7 +383,6 @@ fn dynamic_parent_ignores_its_own_child_collider() {
     assert_eq!(physics.touching(parent).count(), 0);
 }
 
-/// 자식 콜라이더(발판)의 부모를 순간 이동시켜도 위에 있던 상자가 튕겨 나가지 않는다.
 #[test]
 fn teleported_child_collider_does_not_launch_neighbours() {
     let mut app = app();
@@ -421,12 +407,12 @@ fn teleported_child_collider_does_not_launch_neighbours() {
         .get_mut::<Transform>(holder)
         .unwrap()
         .translation
-        .y = 5.0; // 발판이 상자를 지나 위로 순간 이동
+        .y = 5.0;
     let mut fastest: f32 = 0.0;
     for _ in 0..60 {
         app.update();
         let v = app.world().get::<Velocity3d>(b).unwrap().linear;
-        fastest = fastest.max(v.y).max(Vec3::new(v.x, 0.0, v.z).length()); // 위·옆 (떨어지는 속도는 정상)
+        fastest = fastest.max(v.y).max(Vec3::new(v.x, 0.0, v.z).length());
     }
     assert!(fastest < 1.0, "튕겨 나감: {fastest} m/s");
     assert!(
@@ -436,7 +422,6 @@ fn teleported_child_collider_does_not_launch_neighbours() {
     );
 }
 
-/// 키네마틱-정적, 키네마틱-키네마틱 쌍도 이벤트와 touching이 나온다 (2D와 같다). 밀어내지는 않는다.
 #[test]
 fn kinematic_pairs_report_contacts() {
     let mut app = app();

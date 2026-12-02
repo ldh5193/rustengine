@@ -1,12 +1,4 @@
-//! M7 완료 기준의 AI 쪽 확인: AI가 MCP로 물리 샌드박스를 조사한다.
-//!
-//! ```text
-//! physics_sandbox --headless --offscreen --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① 5초 진행 → physics_contacts로 10단 쌓기 맨 위(Stack9)가 무엇에 닿아 있는지, 깨어 있는 강체 수
-//!   ② physics_raycast로 위에서 아래로 쏴서 맨 위 상자를 맞힘
-//!   ③ physics_debug + render_screenshot → PNG에서 콜라이더 선(초록)이 상자 가장자리에 있는지
-//!   ④ physics_snapshot → Space(상자 떨어뜨리기) → 1초 → physics_restore → 떨어뜨린 상자가 사라짐 (되감기)
-//! ```
+//! M7 AI 스모크: MCP로 물리 샌드박스의 접촉·광선·콜라이더 표시·되감기를 확인한다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -64,7 +56,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     mcp.notify("notifications/initialized")?;
     mcp.request("tools/list", &json!({}))?;
 
-    // ① 5초 뒤 쌓기 맨 위
     mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 300 }))?;
     let top = mcp.tool("physics_contacts", &json!({ "entity": "Stack9" }))?;
@@ -83,7 +74,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     }
     let awake = top["awake_bodies"].as_u64().unwrap_or(u64::MAX);
 
-    // ② 위에서 아래로 광선
     let ray = mcp.tool(
         "physics_raycast",
         &json!({ "x": -350.0, "y": 300.0, "dx": 0.0, "dy": -1.0 }),
@@ -106,15 +96,12 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// ③ 콜라이더 표시 + 스크린숏: Stack9의 왼쪽 가장자리(월드 x = -360, 화면 x = 280) 근처에 초록 선이 있는지. 확인한 화면 행.
 fn check_colliders(mcp: &mut Mcp, shot: &Path, ray: &serde_json::Value) -> Result<u32> {
     mcp.tool("physics_debug", &json!({ "colliders": true }))?;
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
     mcp.tool("render_screenshot", &json!({ "path": path_str(shot)? }))?;
-    // 스크린숏은 다음 렌더에서 파일로 써진다
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
     wait_for(shot, Duration::from_secs(10))?;
-    // 맞은 점(윗면) 10단위 아래 = 상자 가운데 높이. 카메라 zoom 1, 원점 → 화면 y = 360 - 월드 y
     let center_y = ray["hit"]["point"][1].as_f64().unwrap_or(0.0) - 10.0;
     #[expect(
         clippy::cast_possible_truncation,
@@ -135,7 +122,7 @@ fn check_colliders(mcp: &mut Mcp, shot: &Path, ray: &serde_json::Value) -> Resul
     Ok(row)
 }
 
-/// ④ 되감기: 저장 → Space로 상자 투하 → 1초 → 복원하면 떨어뜨린 상자만 사라진다. (투하 뒤, 복원 뒤) 물체 수.
+/// 되감기 확인. (투하 뒤, 복원 뒤) 물체 수.
 fn rollback(mcp: &mut Mcp) -> Result<(u64, u64)> {
     mcp.tool("physics_snapshot", &json!({ "name": "before-drop" }))?;
     mcp.tool("input_key", &json!({ "key": "Space" }))?;

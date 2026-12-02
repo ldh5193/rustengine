@@ -1,13 +1,4 @@
-//! M10 AI 쪽 확인: AI가 MCP로 비헤이비어 트리를 조사·수정한다.
-//!
-//! ```text
-//! guard --headless --offscreen --assets <사본> --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① graph_check: 저장소 그래프 문제 없음, 망가진 사본은 오류 3개
-//!   ② graph_diff: 두 파일의 의미 단위 차이
-//!   ③ 핫 리로드: 그래프 파일의 순찰 속도 70 → 140 저장 → 같은 0.5초에 두 배 이동
-//!   ④ 전이: 플레이어를 경비병 앞에 두면 bt_status 잎이 walk → follow, walk는 aborted
-//!   ⑤ 그래프 뷰: devtools_graph로 열고 render_screenshot {ui: true} → 실행 중 노드의 노란 테두리 픽셀
-//! ```
+//! M10 AI 스모크: MCP로 비헤이비어 트리를 검사·비교·핫 리로드하고 전이와 그래프 뷰를 확인한다.
 
 use std::io::BufReader;
 use std::path::Path;
@@ -51,7 +42,6 @@ fn guard_pos(mcp: &mut Mcp) -> Result<(f64, f64)> {
     ))
 }
 
-/// 0.5초(30틱) 동안 움직인 거리.
 fn walked(mcp: &mut Mcp) -> Result<f64> {
     let (x0, y0) = guard_pos(mcp)?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
@@ -101,11 +91,10 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let original = std::fs::read_to_string(&tree)?;
     let (faster, diff_line) = check_and_diff(&mut mcp, &out, &original)?;
 
-    // ③ 핫 리로드: 0.5초(30틱) 이동 거리가 두 배
     let slow = walked(&mut mcp)?;
     std::fs::write(&tree, &faster)?;
-    std::thread::sleep(Duration::from_millis(1200)); // 감시 주기 + 여유
-    mcp.tool("time_step", &json!({ "frames": 2 }))?; // 다시 컴파일 → 처음부터 (다음 지점을 다시 잡음)
+    std::thread::sleep(Duration::from_millis(1200));
+    mcp.tool("time_step", &json!({ "frames": 2 }))?;
     let fast = walked(&mut mcp)?;
     if (slow - 35.0).abs() > 1.0 || (fast - 70.0).abs() > 1.0 {
         bail!("핫 리로드 전후 0.5초 이동: {slow:.1} → {fast:.1} (35 → 70 기대)");
@@ -125,9 +114,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// ① 검사 + ② 비교. 고친 사본(순찰 속도 140)의 텍스트와 diff 줄을 돌려준다.
 fn check_and_diff(mcp: &mut Mcp, out: &Path, original: &str) -> Result<(String, String)> {
-    // ① 검사
     let clean = mcp.tool("graph_check", &json!({}))?;
     if clean["errors"] != 0 || clean["checked"].as_u64().unwrap_or(0) < 1 {
         bail!("저장소 그래프 검사: {clean}");
@@ -159,7 +146,6 @@ fn check_and_diff(mcp: &mut Mcp, out: &Path, original: &str) -> Result<(String, 
         bail!("망가진 그래프 검사 결과: {report}");
     }
 
-    // ② 비교
     let faster = original.replace(
         "(target: \"patrol_point\", speed: 70.0)",
         "(target: \"patrol_point\", speed: 140.0)",
@@ -179,14 +165,11 @@ fn check_and_diff(mcp: &mut Mcp, out: &Path, original: &str) -> Result<(String, 
     Ok((faster, line))
 }
 
-/// ④ 전이: 걷는 경비병 앞 150에 플레이어 → 추격.
 fn chase(mcp: &mut Mcp) -> Result<()> {
-    // ④ 전이: 걷는 경비병 앞 150에 플레이어
     let status = mcp.tool("bt_status", &json!({ "entity": "Guard" }))?;
     if leaf(&status) != "walk" {
         bail!("순찰 중이어야 함: {status}");
     }
-    // 경비병이 바라보는 방향 = 다음 지점 쪽
     let (gx, gy) = guard_pos(mcp)?;
     let goal = &status["blackboard"]["patrol_point"];
     let (tx, ty) = (
@@ -210,9 +193,7 @@ fn chase(mcp: &mut Mcp) -> Result<()> {
     Ok(())
 }
 
-/// ⑤ 그래프 뷰 (UI 스크린숏): 실행 중 노드 테두리 픽셀 수.
 fn view_highlight(mcp: &mut Mcp, out: &Path) -> Result<usize> {
-    // ⑤ 그래프 뷰 (UI 스크린숏)
     mcp.tool(
         "devtools_graph",
         &json!({ "path": "ai/guard.bt.ron", "entity": "Guard" }),
@@ -226,7 +207,6 @@ fn view_highlight(mcp: &mut Mcp, out: &Path) -> Result<usize> {
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
     wait_for(&shot, Duration::from_secs(10))?;
     let pixels = rgba(&shot)?;
-    // 실행 중 노드 테두리 (255, 210, 60)
     let highlight = pixels
         .chunks(4)
         .filter(|p| p[0] > 235 && (190..=230).contains(&p[1]) && p[2] < 100)

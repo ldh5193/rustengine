@@ -1,11 +1,5 @@
-//! derive 매크로: `#[derive(Component)]`, `#[derive(Reflect)]`.
-//!
-//! UE 대응: UHT(Unreal Header Tool). UE는 별도 도구가 헤더를 읽어 `.generated.h`를 만들지만,
-//! Rust는 컴파일러가 이 매크로를 실행해 그 자리에 코드를 생성한다. 빌드 단계가 따로 없다.
-//!
-//! 지원 범위 (M1): 이름 있는 필드 구조체, 튜플 구조체, 유닛 구조체, enum(유닛·튜플·구조체 변형).
-//! 제네릭 타입은 아직 지원하지 않는다 (컴파일 에러로 알림).
-//! 필드 속성: `#[reflect(skip)]` — 값 트리·스키마에서 제외, 읽을 때 `Default::default()`.
+//! derive 매크로: `#[derive(Component)]`, `#[derive(Reflect)]` (필드 속성 `#[reflect(skip)]`).
+//! 제네릭 타입은 지원하지 않는다.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
@@ -35,9 +29,7 @@ pub fn derive_reflect(input: TokenStream) -> TokenStream {
     }
 }
 
-/// 생성 코드가 참조할 크레이트 경로.
-/// 그 크레이트 자신이면 `crate`, 직접 의존하면 `::engine_xxx`, 아니면 파사드 `::engine::xxx`.
-/// (bevy의 `BevyManifest`와 같은 방식: 호출한 쪽 Cargo.toml을 읽는다.)
+/// 생성 코드가 참조할 크레이트 경로 (자기 자신 `crate`, 직접 의존 `::engine_xxx`, 아니면 `::engine::xxx`).
 fn crate_path(name: &str, facade_module: &str) -> Tokens {
     if std::env::var("CARGO_PKG_NAME").is_ok_and(|pkg| pkg == name) {
         return quote!(crate);

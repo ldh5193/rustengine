@@ -1,16 +1,4 @@
-//! 라이브 코딩 (설계 §4.8): 게임을 끄지 않고 코드 수정을 반영한다.
-//!
-//! | 단계 | 언제 | 어떻게 | UE 대응 |
-//! |---|---|---|---|
-//! | **2단: 스냅샷 재시작** | 컴포넌트 모양·시스템 시그니처·엔진 크레이트가 바뀜 | 월드를 RON으로 저장 → 새 실행 파일 시작 → **필드 이름으로** 복원 (새 필드는 기본값, 없어진 필드는 버리고 보고) | Live Coding의 Object Reinstancing을 메모리 수술 대신 데이터 변환으로 |
-//! | **1단: 핫패치** (`hotpatch` feature + `dx serve --hot-patch`) | 게임 크레이트의 함수 본문만 바뀜 | subsecond 점프 테이블로 시스템 함수 교체 (프로세스 유지) | Live Coding (Live++) |
-//!
-//! 2단은 `rengine live <패키지>`가 몰아 준다: 소스 저장 → 게임이 도는 동안 빌드 → `live.snapshot` →
-//! 종료 → 새 실행 파일을 `--restore`로 시작. 1단은 dx가 패치를 보내면 **프레임 경계**에서 적용하고,
-//! 패치가 컴포넌트 모양을 바꿨으면(dirty-schema) 씬 저장을 막고 재시작을 안내한다.
-//!
-//! 규칙: 게임 상태는 **등록된 컴포넌트**에 둔다. 리소스·`static`·클로저 캡처에 둔 상태는 재시작 때 사라진다
-//! (`live.doctor`가 등록된 컴포넌트가 없는 엔티티를 알려 준다).
+//! 라이브 코딩: 스냅샷 재시작(2단)과 핫패치(1단)로 게임을 끄지 않고 코드 수정을 반영한다.
 
 mod commands;
 #[cfg(feature = "hotpatch")]
@@ -32,7 +20,7 @@ pub use commands::{LiveDoctor, LiveSnapshot, LiveStatus as LiveStatusCommand};
 /// 스냅샷 기본 경로.
 pub const DEFAULT_SNAPSHOT: &str = ".engine/live/snapshot.scene.ron";
 
-/// 컴포넌트 이름 → 필드 이름 목록 (스냅샷에 함께 저장해 재시작 뒤 무엇이 바뀌었는지 보고한다).
+/// 컴포넌트 이름 → 필드 이름 목록.
 pub type SchemaFields = BTreeMap<String, Vec<String>>;
 
 /// 타입의 필드(enum은 변형) 이름.
@@ -57,10 +45,7 @@ pub fn fields_of(info: &TypeInfo) -> Vec<String> {
     }
 }
 
-/// 타입 모양 전체를 따라간 서명 (핫패치 dirty-schema 비교용): 중첩 구조체 필드, enum 변형 필드, 리스트·옵션의
-/// 안쪽까지 한 줄에 경로 하나 (`stats.max: f32`, `state.Attack.power: u32`). 필드 이름만 같고 안쪽 타입이 바뀐 것도 잡는다.
-///
-/// `resolve`는 중첩 타입 정보 함수를 부르는 방법이다 — 핫패치 뒤에는 점프 테이블의 새 버전을 부르도록 바꿔 끼운다.
+/// 타입 모양 전체를 따라간 서명 (dirty-schema 비교용). `resolve`는 중첩 타입 정보 함수를 부르는 방법이다.
 #[must_use]
 pub fn deep_signature(
     info: &TypeInfo,
@@ -72,7 +57,6 @@ pub fn deep_signature(
     out
 }
 
-/// 재귀 타입(`Option<Box<Self>>` 등)에서 끝나도록 지금 따라가는 타입 경로를 `stack`에 둔다.
 fn signature_into(
     info: &TypeInfo,
     path: &str,
@@ -143,7 +127,7 @@ pub fn schema_fields(registry: &TypeRegistry) -> SchemaFields {
         .collect()
 }
 
-/// 두 모양의 차이를 사람이 읽는 문장으로 ("Player: 필드 추가 shield (기본값)").
+/// 두 모양의 차이를 사람이 읽는 문장으로.
 #[must_use]
 pub fn schema_changes(before: &SchemaFields, after: &SchemaFields) -> Vec<String> {
     let mut changes = Vec::new();
@@ -179,7 +163,7 @@ pub fn schema_changes(before: &SchemaFields, after: &SchemaFields) -> Vec<String
     changes
 }
 
-/// Luau `Script` 컴포넌트가 붙은 엔티티 수 (스크립트 기능이 없으면 0).
+/// Luau `Script` 컴포넌트가 붙은 엔티티 수.
 #[must_use]
 pub fn scripted_entities(world: &World, registry: &TypeRegistry) -> usize {
     registry.get("Script").map_or(0, |script| {
@@ -190,7 +174,6 @@ pub fn scripted_entities(world: &World, registry: &TypeRegistry) -> usize {
     })
 }
 
-/// 스크립트 엔티티가 재시작에서 잃는 것 (복원 경고·`live.doctor`).
 fn script_state_warning(count: usize) -> String {
     format!(
         "스크립트가 붙은 엔티티 {count}개: 컴포넌트는 복원되지만 Luau 엔티티별 상태(self.x)·대기 중인 wait/task.spawn은 \
@@ -209,13 +192,13 @@ fn meta_path(path: &Path) -> PathBuf {
 pub struct SnapshotSummary {
     /// 저장한 엔티티 수.
     pub entities: usize,
-    /// 월드 전체 엔티티 수 (차이 = 등록된 컴포넌트가 없어 저장되지 않은 엔티티).
+    /// 월드 전체 엔티티 수.
     pub total: usize,
     /// 프레임.
     pub frame: u64,
 }
 
-/// 월드를 스냅샷 파일로 쓴다 (씬 RON + 옆의 `.meta.json`: 프레임·일시정지·컴포넌트 모양).
+/// 월드를 스냅샷 파일로 쓴다 (씬 RON + `.meta.json`).
 ///
 /// # Errors
 /// 레지스트리가 없거나 파일을 쓸 수 없으면.
@@ -247,14 +230,14 @@ pub fn write_snapshot(world: &World, path: &Path) -> Result<SnapshotSummary, Str
     Ok(summary)
 }
 
-/// 복원 결과 (`live.status`가 보여 준다).
+/// 복원 결과.
 #[derive(Debug, Clone, Default)]
 pub struct RestoreReport {
     /// 스냅샷 경로.
     pub from: String,
     /// 되살린 엔티티 수.
     pub entities: usize,
-    /// 복원 전에 지운 엔티티 수 (시작 시스템이 새로 만든 씬).
+    /// 복원 전에 지운 엔티티 수.
     pub cleared: usize,
     /// 스냅샷을 찍은 프레임.
     pub snapshot_frame: u64,
@@ -279,7 +262,7 @@ impl RestoreReport {
     }
 }
 
-/// 스냅샷으로 월드를 되살린다: 씬 대상 엔티티를 지우고 스냅샷의 엔티티를 만든다 (필드 이름 매칭).
+/// 스냅샷으로 월드를 되살린다 (필드 이름 매칭).
 ///
 /// # Errors
 /// 파일을 읽을 수 없거나 씬이 잘못됐으면.
@@ -287,7 +270,6 @@ pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport,
     let text =
         engine_platform::fs::read_text(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc = SceneDoc::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    // 프리팹 인스턴스는 지금의 프리팹 파일로 펼친다 (프리팹을 고치고 재시작하면 모든 인스턴스에 반영).
     let expanded = engine_scene::prefab::expand_in_world(world, &doc)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let meta: Json = engine_platform::fs::read_text(&meta_path(path))
@@ -344,7 +326,7 @@ pub struct LiveState {
     pub restored: Option<RestoreReport>,
     /// 적용한 핫패치 수.
     pub patches: u32,
-    /// 핫패치가 컴포넌트 모양을 바꿔 재시작이 필요하면 그 내용 (씬 저장도 막힘).
+    /// 핫패치가 컴포넌트 모양을 바꿨으면 그 내용 (씬 저장도 막힘).
     pub dirty_schema: Option<Vec<String>>,
     /// dx 개발 서버에 연결됐는지.
     pub connected: bool,
@@ -377,7 +359,6 @@ impl Plugin for LivePlugin {
     }
 }
 
-/// 첫 프레임(시작 시스템이 씬을 만든 뒤)에 스냅샷으로 바꾼다.
 fn restore_pending(world: &mut World) {
     let Some(PendingRestore(path, delete)) = world.remove_resource::<PendingRestore>() else {
         return;

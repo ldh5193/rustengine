@@ -1,19 +1,13 @@
-//! 플랫폼 계층: OS에 의존하는 코드는 이 크레이트에만 둔다.
-//!
-//! UE 대응: HAL (`FPlatformMisc`, `FPlatformFileManager`). 다른 엔진 크레이트는
-//! `std::fs`, `#[cfg(target_os = ...)]`, `std::thread::spawn`을 직접 쓰지 않고 이 크레이트를
-//! 거친다 (코딩 표준 §10, `cargo xtask check`의 정책 검사가 강제).
+//! 플랫폼 계층: OS에 의존하는 코드(파일·스레드·시계·소켓·할당 집계)는 이 크레이트에만 둔다.
 
 pub mod fs {
-    //! 개발용 출력 파일(로그, 크래시 리포트) 쓰기.
-    //!
-    //! 에셋 읽기는 여기가 아니라 M4의 `AssetReader`가 담당한다 (웹·모바일은 동기 파일 I/O가 없음).
+    //! 개발용 출력 파일 쓰기와 파일 읽기.
 
     use std::fs::{self, File};
     use std::io;
     use std::path::Path;
 
-    /// 쓰기용 출력 파일 핸들. 다른 크레이트는 `std::fs::File` 대신 이 이름을 쓴다.
+    /// 쓰기용 출력 파일 핸들.
     pub type OutputFile = File;
 
     fn ensure_parent(path: &Path) -> io::Result<()> {
@@ -33,7 +27,6 @@ pub mod fs {
     }
 
     /// 텍스트 파일을 통째로 읽는다.
-    /// (임시: M4부터 에셋은 비동기 `AssetReader`로 읽는다. 웹·Android에는 동기 파일 읽기가 없다.)
     ///
     /// # Errors
     /// 파일을 읽을 수 없거나 UTF-8이 아니면 I/O 에러.
@@ -41,7 +34,7 @@ pub mod fs {
         fs::read_to_string(path)
     }
 
-    /// 바이너리 파일을 통째로 읽는다 (임시: M4부터 에셋은 `AssetReader`).
+    /// 바이너리 파일을 통째로 읽는다.
     ///
     /// # Errors
     /// 파일을 읽을 수 없으면 I/O 에러.
@@ -49,7 +42,7 @@ pub mod fs {
         fs::read(path)
     }
 
-    /// 파일 크기와 수정 시각 (핫 리로드·임포트 캐시가 "바뀌었는지" 판단). 없으면 `None`.
+    /// 파일 크기와 수정 시각. 없으면 `None`.
     #[must_use]
     pub fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
         let meta = fs::metadata(path).ok()?;
@@ -123,12 +116,11 @@ pub mod fs {
 pub mod jobs;
 
 pub mod thread {
-    //! 스레드 생성. 다른 크레이트는 `std::thread::spawn` 대신 이것을 쓴다
-    //! (웹 등 스레드가 없는 플랫폼의 처리를 한곳에 모으기 위해).
+    //! 이름 붙은 스레드 생성.
 
     use std::io;
 
-    /// 이름 붙은 백그라운드 스레드를 띄운다 (디버거·프로파일러에 이름이 보인다).
+    /// 이름 붙은 백그라운드 스레드를 띄운다.
     ///
     /// # Errors
     /// OS가 스레드를 만들지 못하면 I/O 에러.
@@ -144,10 +136,7 @@ pub mod thread {
 }
 
 pub mod alloc {
-    //! 힙 할당 집계 (UE `stat memory`, Memory Insights의 가장 작은 버전).
-    //!
-    //! `alloc-stats` 기능(엔진의 `profiling` 기능이 켬)이 있을 때만 전역 할당자를 감싸 횟수·바이트를 센다.
-    //! 없으면 [`stats`]가 `None`이고 비용도 0이다. 할당마다 원자 연산 3~4개가 더해진다.
+    //! 힙 할당 집계 (`alloc-stats` 기능이 있을 때만).
 
     /// 시작 후 누적 힙 할당 통계.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -162,8 +151,7 @@ pub mod alloc {
         pub deallocations: u64,
     }
 
-    /// 이 스레드가 지금까지 한 힙 할당 횟수. 다른 스레드(원격 서버, 테스트 하네스)의 할당이 섞이지 않는다.
-    /// 이 빌드에 집계 기능이 없으면 `None`.
+    /// 이 스레드의 누적 힙 할당 횟수. 집계 기능이 없으면 `None`.
     #[must_use]
     pub fn thread_allocations() -> Option<u64> {
         #[cfg(feature = "alloc-stats")]
@@ -207,7 +195,7 @@ pub mod alloc {
         static FREES: AtomicU64 = AtomicU64::new(0);
 
         thread_local! {
-            // const 초기화라 첫 접근에도 할당하지 않는다 (할당자 안에서 써도 안전).
+            // const 초기화라 할당자 안에서 써도 할당하지 않는다.
             static THREAD_ALLOCS: Cell<u64> = const { Cell::new(0) };
         }
 
@@ -221,7 +209,7 @@ pub mod alloc {
             let live = LIVE.fetch_add(size, Ordering::Relaxed) + size;
             PEAK.fetch_max(live, Ordering::Relaxed);
             ALLOCS.fetch_add(1, Ordering::Relaxed);
-            // 스레드 종료 중이면 셀이 이미 없을 수 있다 — 그때는 세지 않는다.
+            // 스레드 종료 중이면 셀이 이미 없을 수 있다.
             let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
         }
 
@@ -234,11 +222,10 @@ pub mod alloc {
             FREES.fetch_add(1, Ordering::Relaxed);
         }
 
-        // SAFETY: 모든 메서드는 같은 인자로 `System`을 호출할 뿐이고, 계수는 원자 연산이라
-        // 할당자의 계약(정렬·크기·스레드 안전성)을 바꾸지 않는다.
+        // SAFETY: `System`에 그대로 전달하고 계수는 원자 연산이라 할당자 계약이 바뀌지 않는다.
         unsafe impl GlobalAlloc for Counting {
             unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-                // SAFETY: 호출자가 GlobalAlloc::alloc의 계약을 지켰고, 그대로 전달한다.
+                // SAFETY: 호출자의 계약을 그대로 전달한다.
                 let ptr = unsafe { System.alloc(layout) };
                 if !ptr.is_null() {
                     added(layout.size());
@@ -247,7 +234,7 @@ pub mod alloc {
             }
 
             unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-                // SAFETY: ptr은 이 할당자(=System)가 같은 layout으로 준 것이다.
+                // SAFETY: ptr은 System이 같은 layout으로 준 것이다.
                 unsafe { System.dealloc(ptr, layout) };
                 removed(layout.size());
             }
@@ -262,7 +249,7 @@ pub mod alloc {
             }
 
             unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-                // SAFETY: ptr·layout은 이 할당자가 준 것이고 new_size 계약은 호출자가 지켰다.
+                // SAFETY: ptr·layout은 이 할당자가 준 것이다.
                 let new = unsafe { System.realloc(ptr, layout, new_size) };
                 if !new.is_null() {
                     removed(layout.size());
@@ -284,20 +271,20 @@ pub mod alloc {
 }
 
 pub mod fonts {
-    //! OS에 설치된 글꼴 찾기. 개발 도구 UI(egui)의 기본 글꼴에는 한글이 없어서 OS 글꼴을 보조로 쓴다.
+    //! OS 글꼴 찾기 (egui 기본 글꼴에 한글이 없다).
 
     use std::path::Path;
 
-    /// 한중일 문자가 들어 있는 시스템 글꼴 파일 후보 (먼저 있는 것을 쓴다).
+    /// 한중일 글꼴 파일 후보 (먼저 있는 것을 쓴다).
     #[cfg(target_os = "windows")]
     const CJK_FONTS: &[&str] = &["C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/gulim.ttc"];
-    /// 한중일 문자가 들어 있는 시스템 글꼴 파일 후보 (먼저 있는 것을 쓴다).
+    /// 한중일 글꼴 파일 후보 (먼저 있는 것을 쓴다).
     #[cfg(target_os = "macos")]
     const CJK_FONTS: &[&str] = &[
         "/System/Library/Fonts/AppleSDGothicNeo.ttc",
         "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
     ];
-    /// 한중일 문자가 들어 있는 시스템 글꼴 파일 후보 (먼저 있는 것을 쓴다).
+    /// 한중일 글꼴 파일 후보 (먼저 있는 것을 쓴다).
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     const CJK_FONTS: &[&str] = &[
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
@@ -316,13 +303,9 @@ pub mod fonts {
     }
 }
 
-/// 핫패치(라이브 코딩 1단) 저수준 도구. 이 엔진에서 실행 중인 코드를 바꾸는 unsafe는 여기에만 있다.
+/// 핫패치(라이브 코딩 1단) 저수준 도구.
 pub mod hotpatch {
-    /// 크기 0이고 drop이 없는 값(함수 아이템, 캡처 없는 클로저)의 복사본. 그 밖의 타입은 `None`.
-    ///
-    /// 시스템 함수를 `subsecond::HotFn`에 값으로 넘기기 위해 쓴다 (`&mut F`를 넘기면 크기가 8바이트라
-    /// subsecond가 함수 포인터로 오인한다 — `docs/spikes/subsecond.md` 실험 A). 시스템 함수 외에는 쓰지 않는다
-    /// (크기 0 타입에 "하나뿐" 같은 불변식이 있으면 복사가 그것을 깬다).
+    /// 크기 0이고 drop이 없는 값(함수 아이템 등)의 복사본. 그 밖의 타입은 `None`.
     #[must_use]
     #[expect(
         unsafe_code,
@@ -330,8 +313,7 @@ pub mod hotpatch {
     )]
     pub fn zst_copy<T>(value: &T) -> Option<T> {
         if size_of::<T>() == 0 && !std::mem::needs_drop::<T>() {
-            // SAFETY: T는 크기 0이라 읽을 바이트가 없고, `value`는 정렬된 유효한 참조다. drop이 없으므로
-            // 복사본과 원본이 함께 있어도 해제가 두 번 일어나지 않는다.
+            // SAFETY: T는 크기 0이고 drop이 없어 복사해도 이중 해제가 없다.
             Some(unsafe { std::ptr::read(value) })
         } else {
             None
@@ -348,15 +330,13 @@ pub mod hotpatch {
         reason = "실행 중인 프로세스의 함수 표를 바꾼다 — subsecond의 unsafe API"
     )]
     pub fn apply(table: subsecond::JumpTable) -> Result<(), String> {
-        // SAFETY: 테이블은 dx가 이 프로세스(pid·ASLR 기준 주소 확인됨)를 위해 링크한 것이고,
-        // 프레임 경계에서 호출되므로 패치 대상 시스템 함수가 실행 중이 아니다.
+        // SAFETY: dx가 이 프로세스용으로 링크한 테이블이고, 프레임 경계라 대상 함수가 실행 중이 아니다.
         unsafe { subsecond::apply_patch(table) }.map_err(|e| format!("{e:?}"))
     }
 }
 
 pub mod clock {
-    //! 벽시계 시각. 파일 이름·로그 같은 진단 용도 전용이다.
-    //! 게임 시뮬레이션은 반드시 `Time` 리소스를 쓴다 (결정성, 코딩 표준 §9).
+    //! 진단용 벽시계 시각 (시뮬레이션은 `Time` 리소스를 쓴다).
 
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -368,7 +348,7 @@ pub mod clock {
             .map_or(0, |d| d.as_millis())
     }
 
-    /// 유닉스 시각 (네트워크 연결 토큰의 만료 시각 계산용).
+    /// 유닉스 시각.
     #[must_use]
     pub fn unix_time() -> std::time::Duration {
         SystemTime::now()
@@ -378,7 +358,7 @@ pub mod clock {
 }
 
 pub mod net {
-    //! UDP 소켓 (게임 네트워크, M8). 논블로킹: 받을 것이 없으면 바로 돌아온다 (게임 루프를 멈추지 않는다).
+    //! 논블로킹 UDP 소켓.
 
     use std::io;
     use std::net::{SocketAddr, UdpSocket};
@@ -411,7 +391,7 @@ pub mod net {
             self.socket.local_addr()
         }
 
-        /// 보낸다. 실패(버퍼 가득 등)는 UDP답게 잃은 패킷으로 본다 → 에러만 돌려준다.
+        /// 보낸다 (실패는 잃은 패킷으로 본다).
         ///
         /// # Errors
         /// OS가 보내기를 거부하면.
@@ -419,7 +399,7 @@ pub mod net {
             self.socket.send_to(bytes, to).map(|_| ())
         }
 
-        /// 도착한 패킷 하나 (없으면 `None`). Windows는 상대가 닫힌 포트로 보낸 뒤 `ConnectionReset`을 주는데, 이것도 건너뛴다.
+        /// 도착한 패킷 하나 (없으면 `None`). Windows의 `ConnectionReset`은 건너뛴다.
         pub fn recv_from(&self, buffer: &mut [u8]) -> Option<(usize, SocketAddr)> {
             loop {
                 match self.socket.recv_from(buffer) {

@@ -7,7 +7,6 @@ use engine_test::{TestApp, port_difftest};
 use swarm::{Bullet, ChaserBrain, Enemy, Player, SwarmPlugin, Wave};
 
 fn args() -> AppArgs {
-    // 테스트는 패키지 폴더에서 돌므로 저장소의 assets를 가리킨다.
     AppArgs {
         assets: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
         seed: 7,
@@ -25,7 +24,6 @@ fn count<T: Component>(app: &mut TestApp) -> usize {
     app.world().query::<&T>().count()
 }
 
-/// 방향키를 돌려 가며 쏜다 (90프레임마다 방향을 바꿈) — 테스트·동등성 검사가 함께 쓰는 입력.
 fn sweep(app: &mut TestApp, frame: u64) {
     const AIMS: [KeyCode; 4] = [
         KeyCode::ArrowRight,
@@ -94,7 +92,6 @@ fn shooting_kills_and_enemies_hurt() {
     assert_eq!(player.score % 5, 0);
 }
 
-/// M6 승격 확인: chaser.luau(기준)와 Rust `chaser_brain`을 같은 입력으로 15초 돌려 모든 컴포넌트가 같은지.
 #[test]
 fn chaser_port_matches_luau() {
     let report = port_difftest(
@@ -109,7 +106,6 @@ fn chaser_port_matches_luau() {
     assert!(report.matches(), "{report}");
 }
 
-/// 동등성 검사가 실제로 차이를 잡는지: Rust 쪽만 속도를 바꾼 가짜 승격은 어긋나야 한다.
 #[test]
 fn difftest_catches_a_wrong_port() {
     fn too_fast(world: &mut World) {
@@ -131,7 +127,6 @@ fn difftest_catches_a_wrong_port() {
     assert!(mismatch.path.starts_with("Enemy.speed"), "{report}");
 }
 
-/// `port.skeleton`이 `chaser.luau`에서 승격 골격을 만든다 (`ChaserBrain`·`chaser_brain`의 출발점).
 #[test]
 fn skeleton_for_chaser() {
     let mut app = game();
@@ -150,8 +145,6 @@ fn skeleton_for_chaser() {
     );
 }
 
-/// 엔진 충돌 이벤트 → Luau 콜백: 공전자(`orbiter.luau`)가 총알에 맞으면 `on_collision_start`에서 하얗게 번쩍이고,
-/// Rust `hits`가 체력을 깎는다 (체력 2라 살아 있음).
 #[test]
 fn orbiter_flashes_on_collision_callback() {
     let mut app = game();
@@ -165,7 +158,7 @@ fn orbiter_flashes_on_collision_callback() {
             Script = { source = { path = 'scripts/orbiter.luau' } } })" }),
     )
     .expect("spawn");
-    app.step(2); // on_start
+    app.step(2);
     let at = app.get::<Transform>("Target").translation;
     app.world().spawn((
         Name::new("Shot"),
@@ -197,12 +190,11 @@ fn orbiter_flashes_on_collision_callback() {
         )
         .expect("eval");
     assert_eq!(flashes["result"], 1);
-    app.step(12); // wait(0.1) 뒤 원래 색
+    app.step(12);
     let color = app.get::<Sprite>("Target").color;
     assert!((color.g - 0.75).abs() < 1e-6, "{color:?}");
 }
 
-/// 일부러 남긴 버그를 바로 재현: 체력 1짜리 적에 총알 두 발이 같은 틱에 닿으면 처치가 두 번 집계된다.
 #[test]
 fn planted_bug_two_shots_same_tick_double_kill() {
     let mut app = game();
@@ -239,7 +231,6 @@ fn planted_bug_two_shots_same_tick_double_kill() {
     );
 }
 
-/// M11: 쏘면 사격음이 난다 (M6 부족한 점 #11). 소리는 녹음 탭으로 듣는다.
 #[test]
 fn firing_makes_a_shot_sound() {
     let mut app = game();

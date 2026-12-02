@@ -1,7 +1,4 @@
-//! 프로젝트: 에셋 폴더, 편집할 게임, 게임 스키마 가져오기.
-//!
-//! 스키마는 게임을 `--headless --frames 1 --export-schema`로 한 번 돌려 받는다 (백그라운드, 처음 한 번 빌드 포함).
-//! 그동안은 지난번에 받아 둔 파일과 엔진 컴포넌트만으로 편집한다.
+//! 프로젝트: 에셋 폴더, 편집할 게임, 게임 스키마 받기.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -31,7 +28,7 @@ pub struct Project {
 /// 게임 스키마 갱신 규칙.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaRefresh {
-    /// 받아 둔 스키마보다 게임·엔진 소스(`.rs`·`.toml`, `Cargo.lock`)가 새로울 때만 (기본).
+    /// 받아 둔 스키마보다 게임·엔진 소스가 새로울 때만 (기본).
     Auto,
     /// 시작할 때마다.
     Always,
@@ -133,7 +130,6 @@ pub fn load_schema(world: &mut World) {
     }
 }
 
-/// 게임 패키지 폴더 (`examples/<게임>`, `tools/<게임>`, `crates/<게임>` 중 이름이 맞는 것).
 fn package_dir(root: &Path, game: &str) -> Option<PathBuf> {
     ["examples", "tools", "crates"].iter().find_map(|group| {
         let dir = root.join(group).join(game);
@@ -145,8 +141,7 @@ fn package_dir(root: &Path, game: &str) -> Option<PathBuf> {
     })
 }
 
-/// 받아 둔 스키마가 게임·엔진 소스보다 새로운지 (그러면 게임을 다시 돌려도 같은 스키마가 나온다).
-/// 컴포넌트는 게임 크레이트와 엔진 크레이트(`crates/`)에서만 등록되므로 그 둘과 `Cargo.lock`만 본다.
+/// 받아 둔 스키마가 게임·엔진 소스와 `Cargo.lock`보다 새로운지.
 fn schema_is_fresh(project: &Project, schema: &Path) -> bool {
     let Some((_, written)) = engine_platform::fs::stamp(schema) else {
         return false;
@@ -252,7 +247,6 @@ pub fn load_settings(world: &mut World) {
     let Some(path) = settings_path(world) else {
         return;
     };
-    // 에디터 설정 파일 `{"recent": [..], "layout": {"left": .., "right": .., "bottom": ..}}` (최근 것이 앞)
     let settings = engine_platform::fs::read_text(&path)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -278,7 +272,7 @@ pub fn load_settings(world: &mut World) {
     }
 }
 
-/// 설정 파일을 쓴다 (최근 파일·패널 크기). 실패는 편집을 막지 않는다 (다음 실행 때 기본값).
+/// 설정 파일을 쓴다 (최근 파일·패널 크기). 실패는 무시한다.
 pub fn write_settings(world: &mut World) {
     let Some(file) = settings_path(world) else {
         return;
@@ -300,7 +294,7 @@ pub fn write_settings(world: &mut World) {
     }
 }
 
-/// 최근 파일 맨 앞에 넣고 설정을 쓴다 (에셋 폴더 안이면 에셋 폴더 기준 경로로).
+/// 최근 파일 맨 앞에 넣고 설정을 쓴다.
 pub fn remember(world: &mut World, path: &Path) {
     let Some(assets) = world.resource::<Project>().map(|p| p.assets.clone()) else {
         return;

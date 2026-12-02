@@ -1,15 +1,4 @@
-//! M15 AI 쪽 확인: 프리팹을 MCP로 다룬다 — 놓기·덮어쓰기·되돌리기·만들기, 프리팹 수정이 모든 인스턴스에, Play까지.
-//!
-//! ```text
-//! rengine-editor --assets <에셋 사본> --game dodge  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① dodge 열기 → slime_a = 프리팹 인스턴스 (Sprite는 프리팹에서, Chaser·Name·Transform은 덮어쓰기)
-//!   ② slime 프리팹 놓기 (60, -30) → 위치 x·y만 덮어씀 (프리팹의 z 1.0 유지)
-//!   ③ slime_b 속도 99 → 되돌리기 → 프리팹 값 16
-//!   ④ player를 프리팹으로 만들기 → player/flame은 프리팹 안 엔티티 (지우기 거부)
-//!   ⑤ 저장 → 안 바꾼 인스턴스 줄은 그대로, rengine asset check 통과 (프리팹을 펼쳐 스키마 검사)
-//!   ⑥ 프리팹 파일 수정(속도 40) → 다시 열기 → 덮어쓰지 않은 인스턴스만 40, 덮어쓴 slime_a는 18
-//!   ⑦ Play → 게임도 사본 에셋의 프리팹으로 펼침 (slime_b 속도 40, player/flame 있음) → Stop
-//! ```
+//! M15 AI 스모크: MCP로 프리팹 놓기·덮어쓰기·되돌리기·만들기와 프리팹 수정 반영을 확인한다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -65,7 +54,6 @@ pub(crate) fn wait_state(
     }
 }
 
-/// `editor_state {"entity": key}`의 컴포넌트 RON 한 줄.
 fn component(mcp: &mut Mcp, key: &str, name: &str) -> Result<(String, Json)> {
     let state = mcp.tool("editor_state", &json!({ "entity": key }))?;
     let ron = state["components"][name]
@@ -120,7 +108,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     wait_for(&info, Duration::from_secs(30))?;
     let mut mcp = connect(root, &info, "xtask-m15")?;
 
-    // ① 열기 + 스키마 (받아 둔 것이 최신이면 갱신 생략)
     wait_state(
         &mut mcp,
         "게임 스키마",
@@ -145,7 +132,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("slime_a가 프리팹 인스턴스로 보이지 않음: {state}");
     }
 
-    // ② 프리팹 놓기
     let placed = mcp.tool(
         "editor_place",
         &json!({ "asset": "prefabs/slime.prefab.ron", "x": 60.0, "y": -30.0 }),
@@ -163,7 +149,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("놓은 프리팹: 위치 x·y만 덮어써야 함 — Transform {transform}, Chaser {chaser}");
     }
 
-    // ③ 덮어쓰기 → 되돌리기
     mcp.tool(
         "editor_set",
         &json!({ "key": "slime_b", "component": "Chaser", "value": "(speed: 99.0)" }),
@@ -181,7 +166,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("덮어쓰기·되돌리기: {chaser_set} → {chaser_reverted}, {state}");
     }
 
-    // ④ 프리팹으로 만들기 → 안쪽 엔티티는 지울 수 없음
     let made = mcp.tool(
         "editor_prefab_create",
         &json!({ "key": "player", "path": "prefabs/ship.prefab.ron" }),
@@ -199,7 +183,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("프리팹 안 엔티티 지우기가 거부되지 않음: {refused}");
     }
 
-    // ⑤ 저장 → 안 바꾼 줄 그대로 → rengine asset check
     let original = std::fs::read_to_string(root.join("assets/scenes/dodge.scene.ron"))?;
     mcp.tool("editor_save", &json!({}))?;
     let scene_file = assets.join("scenes/dodge.scene.ron");
@@ -230,7 +213,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         );
     }
 
-    // ⑥ 프리팹 수정 → 다시 열기 → 덮어쓰지 않은 인스턴스만 바뀜
     let prefab_file = assets.join("prefabs/slime.prefab.ron");
     let prefab = std::fs::read_to_string(&prefab_file)?;
     std::fs::write(
@@ -246,7 +228,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("프리팹 수정 반영: slime_a·slime_b·{new_key} 속도 {speeds:?} (기대 18, 40, 40)");
     }
 
-    // ⑦ Play: 게임도 같은 에셋 사본의 프리팹으로
     mcp.tool("editor_play", &json!({}))?;
     wait_state(&mut mcp, "Play 실행", Duration::from_secs(180), |s| {
         s["play"] == "Running"

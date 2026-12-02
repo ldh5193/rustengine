@@ -1,33 +1,21 @@
-//! 복제 메시지 형식 (서버 ↔ 클라이언트). 모든 정수는 varint, 이름은 사전 번호, 값은 [`codec`](crate::codec).
-//!
-//! ```text
-//! Updates  (신뢰·순서)  tick, n, [op]           op = Welcome(사전 해시, 클라이언트 ID) | Spawn(id, 이름?) | Despawn(id)
-//!                                                     | Insert(id, 컴포넌트, 값) | Remove(id, 컴포넌트)
-//! Mutations (비신뢰)    tick, updates, input_ack, chunk, n, [(id, 컴포넌트, 값)]
-//!                       input_ack = 서버가 이 클라이언트의 입력을 몇 번까지 처리했는지 (예측 보정의 기준)
-//!                       updates = 이 조각의 값을 적용하기 전에 받아야 하는 Updates 메시지 수 = 조각 안 컴포넌트들을 **넣은**
-//!                       Updates 중 가장 늦은 것 (스폰보다 값이 먼저 오면 보류). 다른 엔티티의 스폰이 재전송을 기다려도 막히지 않는다
-//!                       바뀐 값이 없어도 프레임마다 빈 조각 하나를 보낸다 (클라이언트가 서버 틱을 알게 = 보간 시계)
-//! Input    (비신뢰)     Ack: n, [(tick, chunk)]   받은 Mutations 조각 확인 → 서버가 "클라이언트가 가진 값"을 갱신
-//!                       Input: 최신 번호, n, [(dt, 값)] (최신부터, 최근 몇 개를 겹쳐 보내 손실에 대비)
-//! ```
+//! 복제 메시지 형식 (Updates·Mutations·Input). 정수는 varint, 값은 [`codec`](crate::codec).
 
 use engine_reflect::Value;
 
 use crate::NetId;
 use crate::codec::{DecodeError, Dictionary, Reader, encode, write_name, write_str, write_varint};
 
-/// 비신뢰 메시지 한 조각의 최대 크기 (UDP 한 패킷에 들어가게, MTU 1200 여유).
+/// 비신뢰 메시지 한 조각의 최대 바이트 (UDP 한 패킷).
 pub const MAX_CHUNK: usize = 1100;
 
 /// 구조 변경.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
-    /// 연결 직후 첫 메시지: 사전 해시 (다르면 서로 다른 바이너리)
+    /// 연결 직후 첫 메시지
     Welcome {
         /// [`Dictionary::hash`]
         dict_hash: u64,
-        /// 서버가 이 클라이언트를 부르는 번호 (`Owner::client`와 비교)
+        /// 서버가 이 클라이언트를 부르는 번호
         client_id: u64,
     },
     /// 엔티티 생성
@@ -68,7 +56,7 @@ mod op {
     pub const REMOVE: u8 = 4;
 }
 
-/// Updates 메시지를 만든다 (값은 이미 인코딩한 바이트로 받는다 — 서버는 비교용으로 바이트를 갖고 있다).
+/// Updates 메시지를 만든다 (값은 인코딩된 바이트로 받는다).
 #[derive(Debug, Default)]
 pub struct UpdateWriter {
     ops: Vec<u8>,
@@ -214,7 +202,6 @@ pub struct MutationHeader {
 pub struct MutationWriter {
     tick: u64,
     input_ack: u64,
-    /// (본문, 값 수, 필요한 Updates 수)
     chunks: Vec<(Vec<u8>, u64, u64)>,
 }
 
@@ -309,7 +296,6 @@ pub fn read_mutations(
     Ok((header, values))
 }
 
-/// 클라이언트 → 서버 Input 채널 메시지 종류.
 mod input {
     pub const ACK: u8 = 0;
     pub const INPUT: u8 = 1;
@@ -324,7 +310,7 @@ pub enum ClientMessage {
     Inputs(u64, Vec<(f32, Value)>),
 }
 
-/// 입력 메시지 (`inputs`는 (그 입력의 프레임 시간, 인코딩된 값), 최신부터).
+/// 입력 메시지 (`inputs`는 최신부터 (프레임 시간, 인코딩된 값)).
 #[must_use]
 pub fn write_inputs(latest: u64, inputs: &[(f32, &[u8])]) -> Vec<u8> {
     let mut out = vec![input::INPUT];

@@ -1,25 +1,4 @@
-//! 그래프 문서: 그래프 파일(`*.bt.ron` ..)의 내용을 엔진과 무관하게 다루는 모양.
-//! 엔진 없이 도는 CLI(`rengine graph`)도 이 모양으로 읽고 검사·비교한다.
-//!
-//! ```ron
-//! (
-//!     version: 1,
-//!     domain: "behavior_tree",
-//!     variables: {
-//!         "target": Entity,
-//!     },
-//!     nodes: {
-//!         "chase": (kind: "MoveTo", params: (target: "target", speed: 140.0)),
-//!         "root": (kind: "Root"),
-//!     },
-//!     edges: [
-//!         (from: "root.child", to: "chase.in"),
-//!     ],
-//! )
-//! ```
-//!
-//! 쓰기는 **정규형**: 변수·노드는 ID순, 엣지는 (출발 노드, 핀 번호)순. 읽고 다시 쓰면 같은 텍스트라
-//! 에디터에서 저장해도 바뀐 노드의 줄만 diff에 나온다. 노드 위치는 이 파일에 없다 (사이드카 `*.layout.ron`).
+//! 그래프 문서: 그래프 파일(`*.bt.ron` ..)의 엔진 무관 모양. 쓰기는 정규형(ID순)이다.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -36,9 +15,9 @@ pub const FORMAT: u32 = 1;
 pub struct GraphDoc {
     /// 형식 버전 ([`FORMAT`]).
     pub version: u32,
-    /// 도메인 이름 (`behavior_tree`). 카탈로그에서 노드 종류를 찾는 곳.
+    /// 도메인 이름 (`behavior_tree`).
     pub domain: String,
-    /// 그래프 변수 (이름 → 타입 이름). 비헤이비어 트리에서는 블랙보드 키.
+    /// 그래프 변수 (이름 → 타입 이름).
     pub variables: BTreeMap<String, String>,
     /// 노드 (안정 문자열 ID → 노드).
     pub nodes: BTreeMap<String, NodeDoc>,
@@ -51,7 +30,7 @@ pub struct GraphDoc {
 pub struct NodeDoc {
     /// 노드 종류 (카탈로그 이름, `MoveTo`).
     pub kind: String,
-    /// 매개변수 (이름 → 값). 적지 않은 매개변수는 카탈로그 기본값.
+    /// 매개변수 (이름 → 값). 적지 않은 것은 카탈로그 기본값.
     pub params: Vec<(String, Value)>,
     /// 사람용 메모 (의미 없음).
     pub comment: String,
@@ -302,7 +281,7 @@ impl GraphDoc {
     /// 정규형 RON 텍스트.
     #[must_use]
     pub fn to_ron(&self) -> String {
-        // String에 쓰는 write!는 실패하지 않으므로 결과를 버린다.
+        // String에 쓰는 write!는 실패하지 않는다.
         let mut out = String::new();
         let _ = writeln!(out, "(\n    version: {},", self.version);
         let _ = writeln!(out, "    domain: {},", quoted(&self.domain));

@@ -1,8 +1,4 @@
-//! 진단(관찰 가능성) 계층: 구조화 로그, 프레임 번호, 크래시 리포트, `check`/`ensure` 단언.
-//!
-//! UE 대응: `UE_LOG` + Output Log, `check()`/`ensure()`, `CrashReportClient`.
-//! 차이점: 모든 로그가 프레임 번호와 함께 **JSON Lines**로도 남아, 사람은 콘솔로 보고
-//! AI 에이전트·도구는 파일이나 링버퍼를 데이터로 읽는다 (설계 원칙 P8).
+//! 진단 계층: 구조화 로그, 프레임 번호, 크래시 리포트, 단언 매크로.
 
 pub mod check;
 pub mod crash;

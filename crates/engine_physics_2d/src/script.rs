@@ -1,12 +1,4 @@
-//! Luau 연결 (`script` 기능): 엔티티 스크립트의 충돌 콜백과 `physics.*` 함수.
-//!
-//! ```lua
-//! function Orbiter.on_collision_start(self: Entity, other: Entity)
-//!     if other:has("Bullet") then self.Sprite.color.r = 1 end
-//! end
-//! local hit = physics.raycast(x, y, 1, 0)          -- { entity, x, y, nx, ny, distance }?
-//! for _, e in physics.overlap_circle(x, y, 40) do ... end
-//! ```
+//! Luau 연결: 엔티티 스크립트의 충돌 콜백과 `physics.*` 함수.
 
 use engine_app::App;
 use engine_ecs::{Entity, World};
@@ -15,7 +7,6 @@ use glam::DVec2;
 
 use crate::{Collision, PhysicsWorld};
 
-/// 이번 틱의 이벤트를 양쪽 엔티티 스크립트의 콜백으로 보낸다.
 pub(crate) fn queue_callbacks(
     world: &mut World,
     started: &[Collision],

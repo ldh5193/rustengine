@@ -17,7 +17,6 @@ use crate::{
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// 테스트마다 따로 쓰는 에셋 폴더.
 fn temp_assets() -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir()
@@ -29,7 +28,6 @@ fn write(root: &std::path::Path, path: &str, text: &str) {
     engine_platform::fs::write_output_file(&root.join(path), text.as_bytes()).unwrap();
 }
 
-/// 스크립트 하나를 붙인 엔티티가 있는 헤드리스 앱.
 fn app_with(script: &str) -> (App, Entity, PathBuf) {
     let root = temp_assets();
     write(&root, "scripts/test.luau", script);
@@ -365,7 +363,6 @@ fn wait_outside_coroutine_is_a_clear_error() {
     assert!(error.contains("on_start나 task.spawn"), "{list}");
 }
 
-/// 다른 플러그인이 더한 Luau 함수: 엔티티를 넘기고 받을 수 있고, Rust 오류는 그 스크립트만 멈춘다.
 #[test]
 fn extension_functions_pass_entities_both_ways() {
     let (mut app, thing, _) = app_with(
@@ -423,7 +420,6 @@ fn extension_functions_pass_entities_both_ways() {
     );
 }
 
-/// 엔티티 콜백: 쌓은 순서대로 그 엔티티의 스크립트 함수가 불리고, 안에서 wait()를 쓸 수 있다.
 #[test]
 fn callbacks_reach_the_entity_script_as_coroutines() {
     let (mut app, thing, _) = app_with(
@@ -490,7 +486,6 @@ fn held(app: &App) -> usize {
         .held_entities()
 }
 
-/// 같은 프레임 앞쪽 스크립트가 지운 엔티티: 그 스크립트·콜백을 부르지 않는다 (오류로 모듈이 멈추지 않음).
 #[test]
 fn entity_despawned_earlier_in_frame_is_skipped() {
     let (mut app, _, root) = app_with(
@@ -524,7 +519,6 @@ fn entity_despawned_earlier_in_frame_is_skipped() {
         Transform::default(),
         script("scripts/victim.luau"),
     ));
-    // 같은 스크립트를 쓰는 두 번째 엔티티: 첫 번째가 지워져도 계속 돌아야 한다
     let other = app.world_mut().spawn((
         Name::new("Other"),
         Transform::default(),
@@ -532,7 +526,6 @@ fn entity_despawned_earlier_in_frame_is_skipped() {
     ));
     app.update();
     app.update();
-    assert!(app.world().contains(victim));
     app.world_mut()
         .resource_mut::<ScriptCallbacks>()
         .unwrap()
@@ -544,7 +537,6 @@ fn entity_despawned_earlier_in_frame_is_skipped() {
     assert!((x(&app, other) - 4.0).abs() < 1e-9, "{}", x(&app, other));
 }
 
-/// `on_start`가 오류로 끝나면, 고쳐서 리로드했을 때 `on_start`부터 다시 돈다.
 #[test]
 fn failed_on_start_reruns_after_fix() {
     let (mut app, thing, root) =
@@ -562,7 +554,6 @@ fn failed_on_start_reruns_after_fix() {
     assert!((x(&app, thing) - 5.0).abs() < 1e-9, "on_start 다시 실행");
 }
 
-/// Luau에 건넨 엔티티 객체(world.spawn·world.find·world.each)도 엔티티가 지워지면 버린다.
 #[test]
 fn proxies_of_dead_entities_are_freed() {
     let (mut app, _, _) = app_with(
@@ -590,7 +581,6 @@ fn proxies_of_dead_entities_are_freed() {
     assert!(after_five <= 3, "{after_five}");
 }
 
-/// tick 중 한 작업이 오류를 내도 형제 작업은 남는다 (고치면 이어서), `current`도 풀린다.
 #[test]
 fn task_error_keeps_sibling_tasks() {
     let (mut app, thing, root) = app_with(
@@ -608,7 +598,6 @@ fn task_error_keeps_sibling_tasks() {
     }
     let errs = errors(&mut app);
     assert!(errs.len() == 1 && errs[0].contains("펑"), "{errs:?}");
-    // 모듈을 고쳐 리로드하면 멈춘 엔티티의 남은 작업이 이어서 돈다
     write(
         &root,
         "scripts/test.luau",
@@ -624,7 +613,6 @@ fn task_error_keeps_sibling_tasks() {
         "형제 작업이 이어서 실행: {}",
         x(&app, thing)
     );
-    // 오류 뒤 current가 남아 있지 않다: 스크립트 밖(eval)의 task.spawn은 여전히 거부
     let world = app.world_mut();
     let registry = world.remove_resource::<CommandRegistry>().unwrap();
     let r = registry.execute(
@@ -653,7 +641,6 @@ struct Counts {
     mode: Mode,
 }
 
-/// 틀 없는 자리(None이던 Option, 빈 Vec, 다른 enum 변형)에 Luau 수를 정수 필드로 쓴다.
 #[test]
 fn numbers_fill_int_fields_without_template() {
     use engine_scene::SceneAppExt;

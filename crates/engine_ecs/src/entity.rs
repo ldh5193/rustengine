@@ -1,22 +1,10 @@
-//! 엔티티 ID와 할당기.
-//!
-//! UE 대응: `AActor*` 포인터 대신 쓰는 "번호". 포인터가 아니라서 댕글링이 없고,
-//! **세대(generation)** 로 이미 삭제된 엔티티를 가리키는 오래된 ID를 감지한다 (UE의 `TWeakObjectPtr`과 비슷한 효과).
-//!
-//! ```text
-//! Entity { index: 3, generation: 0 }  ← 스폰
-//! despawn → 슬롯 3의 세대가 1로 증가, 슬롯은 재사용 대기
-//! Entity { index: 3, generation: 1 }  ← 새 엔티티가 슬롯 3 재사용
-//! 옛 ID(3v0)로 조회 → 세대 불일치 → None (엉뚱한 엔티티를 건드리지 않음)
-//! ```
+//! 엔티티 ID(인덱스 + 세대)와 할당기.
 
 use std::fmt;
 
 use crate::archetype::ArchetypeId;
 
-/// 엔티티 식별자: 32비트 인덱스 + 32비트 세대.
-///
-/// 실행마다 값이 달라지므로 파일·네트워크에 저장하지 않는다 (설계 §4.7.5, §4.12).
+/// 엔티티 식별자: 32비트 인덱스 + 32비트 세대. 실행마다 달라지므로 저장하지 않는다.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Entity {
     index: u32,
@@ -42,8 +30,7 @@ impl Entity {
         (u64::from(self.generation) << 32) | u64::from(self.index)
     }
 
-    /// 인덱스와 세대로 ID를 만든다. 도구가 `3v0` 같은 문자열을 되돌릴 때 쓴다.
-    /// 살아 있는 엔티티인지는 [`World::contains`](crate::World::contains)로 확인해야 한다.
+    /// 인덱스와 세대로 ID를 만든다. 살아 있는지는 검사하지 않는다.
     #[must_use]
     pub fn from_raw(index: u32, generation: u32) -> Self {
         Self { index, generation }
@@ -85,7 +72,7 @@ struct Slot {
     location: Option<EntityLocation>,
 }
 
-/// 엔티티 슬롯 할당기. 빈 슬롯은 free 목록에서 재사용한다.
+/// 엔티티 슬롯 할당기.
 #[derive(Debug, Default)]
 pub(crate) struct Entities {
     slots: Vec<Slot>,
@@ -113,7 +100,6 @@ impl Entities {
         }
     }
 
-    /// 엔티티를 해제한다. 이미 죽은 ID면 `false`.
     pub fn free(&mut self, entity: Entity) -> bool {
         let Some(slot) = self.slot_mut(entity) else {
             return false;

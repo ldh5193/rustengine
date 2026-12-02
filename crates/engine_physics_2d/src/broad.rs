@@ -1,16 +1,13 @@
-//! 넓은 단계: 균일 격자로 "겹칠 수도 있는 쌍"만 추린다 (모든 쌍 O(n²) 대신).
-//!
-//! 2D 게임의 물체 크기는 대개 비슷해서 균일 격자가 단순하고 빠르다. 칸보다 훨씬 큰 물체(바닥·벽)는
-//! 격자에 넣지 않고 모든 물체와 따로 짝짓는다. UE Chaos의 넓은 단계(AABB 트리)에 해당.
+//! 넓은 단계: 균일 격자로 겹칠 수도 있는 쌍만 추린다. 칸보다 훨씬 큰 물체는 따로 짝짓는다.
 
 use std::collections::HashMap;
 
 use crate::geometry::Aabb;
 
-/// 한 물체가 차지할 수 있는 최대 칸 수. 넘으면 "큰 물체"로 따로 다룬다.
+/// 한 물체가 차지할 수 있는 최대 칸 수 (넘으면 큰 물체).
 const MAX_CELLS: i64 = 16;
 
-/// 균일 격자. 프레임 사이에 버퍼를 재사용한다.
+/// 균일 격자 (프레임 사이에 버퍼 재사용).
 #[derive(Debug, Default)]
 pub(crate) struct Grid {
     cells: HashMap<(i64, i64), Vec<u32>>,
@@ -37,7 +34,6 @@ impl Grid {
         }
         self.used.clear();
         self.big.clear();
-        // 지나간 칸이 너무 많이 쌓이면 비운다 (메모리)
         if self.cells.len() > 4096 + aabbs.len() * 8 {
             self.cells.clear();
         }
@@ -109,15 +105,14 @@ mod tests {
     fn finds_exactly_the_overlapping_pairs() {
         let boxes = [
             aabb(0.0, 0.0, 5.0),
-            aabb(8.0, 0.0, 5.0),    // 0과 겹침, 칸 경계를 넘음
-            aabb(100.0, 0.0, 5.0),  // 혼자
-            aabb(0.0, 0.0, 1000.0), // 큰 물체: 모두와 겹침
+            aabb(8.0, 0.0, 5.0),
+            aabb(100.0, 0.0, 5.0),
+            aabb(0.0, 0.0, 1000.0),
         ];
         let mut grid = Grid::default();
         let mut pairs = Vec::new();
         grid.pairs(&boxes, 16.0, &mut pairs);
         assert_eq!(pairs, [(0, 1), (0, 3), (1, 3), (2, 3)]);
-        // 재사용해도 같은 결과
         grid.pairs(&boxes, 16.0, &mut pairs);
         assert_eq!(pairs, [(0, 1), (0, 3), (1, 3), (2, 3)]);
     }

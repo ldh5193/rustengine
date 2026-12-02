@@ -1,7 +1,4 @@
-//! 명령 큐와 처리 시점.
-//!
-//! 명령은 어디서 오든(원격 서버 스레드, 저널 재생, 콘솔) 이 큐에 들어가고, **프레임 맨 앞
-//! (`Stage::Commands`, 게임 시간 갱신 전)** 에서 순서대로 실행된다. 그래서 `time.pause`는 그 프레임부터 적용된다. 그래서 같은 명령 기록을 같은 프레임에 넣으면 같은 결과가 나온다 (설계 §4.3, P9).
+//! 명령 큐: 어디서 온 명령이든 프레임 맨 앞(`Stage::Commands`)에서 순서대로 실행한다.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -64,7 +61,6 @@ pub struct CommandRequest {
 #[derive(Default)]
 struct Inbox {
     requests: Mutex<VecDeque<CommandRequest>>,
-    /// 잠금 없이 "할 일이 있는지"만 보기 위한 개수 (명령 없는 프레임의 비용을 줄인다).
     pending: AtomicUsize,
 }
 
@@ -116,17 +112,13 @@ impl CommandQueue {
 }
 
 /// 이 프레임 번호까지는 다음 명령을 실행하지 않는다 (`time.step`, `profile.capture`가 건다).
-///
-/// AI가 "1프레임 진행 → 로그 확인"을 연달아 보내도, 로그 확인은 진행이 끝난 뒤에 실행된다.
 #[derive(Debug, Clone, Copy)]
 pub struct CommandBarrier {
     /// 마지막으로 기다릴 프레임.
     pub until_frame: u64,
 }
 
-/// 대기 중인 명령을 모두 실행한다 (장벽이 걸리면 멈춤).
 pub(crate) fn process_commands(world: &mut World) {
-    // 빠른 길: 할 일이 없는 프레임(대부분)은 레지스트리를 꺼내지 않는다.
     let frame = world.resource::<Time>().map_or(0, Time::frame);
     let waiting = world
         .resource::<CommandBarrier>()
@@ -172,7 +164,7 @@ fn run_one(world: &mut World, registry: &CommandRegistry, request: CommandReques
         && method == <crate::builtin::EngineExit as crate::Command>::NAME
         && remote_active(world)
     {
-        // 원격 제어 중 재생은 끝에서 멈춰 조사하는 것이 목적이다: 녹화된 종료를 따르면 멈추기 전에 끝나 버린다.
+        // 원격 제어 중 재생은 끝에서 멈춰 조사하므로 녹화된 종료를 따르지 않는다
         tracing::info!(target: "command", frame, "재생: 녹화된 engine.exit 건너뜀 (원격 제어 중 — 재생 끝에서 일시정지)");
         return;
     }
@@ -210,7 +202,6 @@ fn run_one(world: &mut World, registry: &CommandRegistry, request: CommandReques
     }
 }
 
-/// `--remote`로 띄웠는지 (원격 제어 중 재생은 끝에서 멈춘다).
 fn remote_active(world: &World) -> bool {
     world
         .resource::<engine_app::AppArgs>()

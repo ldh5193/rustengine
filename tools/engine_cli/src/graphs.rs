@@ -1,7 +1,4 @@
-//! `rengine graph …` — 엔진 없이 도메인 그래프 파일(`*.bt.ron` ..)을 검사·비교·조회한다 (M10).
-//!
-//! 노드 종류는 카탈로그 파일(기본 `.engine/graphs.json`, 게임을 `--export-schema`로 실행하면 생김)에서 읽는다.
-//! 카탈로그가 없으면 문법·모양만 검사한다.
+//! `rengine graph …`: 엔진 없이 그래프 파일을 검사·비교·조회한다 (카탈로그가 없으면 문법만).
 
 use std::path::{Path, PathBuf};
 

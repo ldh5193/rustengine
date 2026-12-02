@@ -1,18 +1,10 @@
-//! `engine_reflect::Value` ↔ 컴팩트 바이너리 (네트워크용).
-//!
-//! 형식: 태그 1바이트 + 내용. 정수·길이는 varint(LEB128, 부호는 지그재그), 실수는 비트 그대로(리틀 엔디언) —
-//! **값이 비트 단위로 보존**된다 (`NaN` 비트, `-0.0`까지). 같은 값이면 같은 바이트가 나오므로 바이트 비교로 변경을 감지할 수 있다.
-//!
-//! 자기 기술형이라 스키마 없이 읽을 수 있다. 필드·변형 이름은 [`Dictionary`]에 있으면 번호(대개 1바이트)로 줄인다
-//! (양쪽이 같은 바이너리 = 같은 등록 타입 → 같은 사전). 사전에 없는 이름은 문자열 그대로.
-//!
-//! 받은 바이트는 믿지 않는다: 깊이 제한, 남은 바이트보다 큰 길이 거부 (거대 할당 방지).
+//! `engine_reflect::Value` ↔ 컴팩트 바이너리 (네트워크용, 비트 단위 보존).
 
 use std::collections::{BTreeSet, HashMap};
 
 use engine_reflect::{FieldInfo, TypeInfo, TypeKind, Value, VariantKind};
 
-/// 필드·변형 이름 사전. 서버와 클라이언트가 **같은 이름 집합**으로 만들어야 한다 (내부에서 정렬).
+/// 필드·변형 이름 사전. 서버와 클라이언트가 같은 이름 집합으로 만들어야 한다.
 #[derive(Debug, Clone, Default)]
 pub struct Dictionary {
     names: Vec<String>,
@@ -223,10 +215,9 @@ pub fn encode(value: &Value, dict: &Dictionary, out: &mut Vec<u8>) {
     }
 }
 
-/// 중첩 깊이 (단순 값 = 0, 그 안에 든 값마다 +1). 받는 쪽은 이것이 [`MAX_DEPTH`]를 넘으면 거부한다.
+/// 중첩 깊이 (단순 값 = 0).
 #[must_use]
 pub fn nesting(value: &Value) -> usize {
-    // 재귀 대신 명시적 스택 (깊은 값에서도 스택이 넘치지 않게)
     let mut deepest = 0;
     let mut stack = vec![(value, 0usize)];
     while let Some((value, depth)) = stack.pop() {
@@ -278,7 +269,7 @@ pub fn from_bytes(bytes: &[u8], dict: &Dictionary) -> Result<Value, DecodeError>
     }
 }
 
-/// 바이트 앞부분에서 값 하나를 읽고, 읽은 바이트 수를 함께 돌려준다 (여러 값을 이어 붙인 메시지용).
+/// 바이트 앞부분에서 값 하나와 읽은 바이트 수를 돌려준다.
 ///
 /// # Errors
 /// 깨졌거나 너무 깊으면 [`DecodeError`].
@@ -311,7 +302,7 @@ pub fn write_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
 }
 
-/// 바이트 읽기 커서. 메시지 형식(`message.rs`)도 쓴다.
+/// 바이트 읽기 커서.
 #[derive(Debug)]
 pub struct Reader<'a> {
     bytes: &'a [u8],
@@ -385,7 +376,6 @@ impl<'a> Reader<'a> {
         u64::try_from(self.varint()?).map_err(|_| DecodeError::Overflow)
     }
 
-    /// 길이: 항목마다 최소 `min_item`바이트라고 보고 남은 바이트로 상한을 건다.
     fn len(&mut self, min_item: usize) -> Result<usize, DecodeError> {
         let len = self.varint_u64()?;
         let max = self.remaining() / min_item.max(1);

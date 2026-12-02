@@ -1,7 +1,4 @@
-//! 크래시 리포트: 패닉이 나면 원인·위치·백트레이스·직전 로그를 JSON 파일로 남긴다.
-//!
-//! UE 대응: `CrashReportClient` + `Saved/Crashes/`. 사람은 파일을 열어 보고,
-//! AI 에이전트는 JSON을 그대로 읽어 원인을 분석한다.
+//! 크래시 리포트: 패닉 시 원인·위치·백트레이스·직전 로그를 JSON 파일로 남긴다.
 
 use std::backtrace::Backtrace;
 use std::panic::PanicHookInfo;

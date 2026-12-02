@@ -1,8 +1,4 @@
 //! 이미지 임포트: PNG → RGBA8, 그리고 임포트 캐시.
-//!
-//! 임포트 캐시 (설계 §4.7.1): `.cache/imported/<uid>.rgba`에 디코딩 결과를 저장하고, 원본 크기·수정 시각·설정이
-//! 같으면 다음에는 PNG를 다시 풀지 않는다. UE의 DDC(Derived Data Cache), 유니티 `Library/`, 고도 `.godot/imported/`와
-//! 같은 역할. git에서 제외되고 지워도 다시 만들어진다.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -28,7 +24,7 @@ pub struct Image {
 
 const CACHE_MAGIC: &[u8; 6] = b"RIMG01";
 
-/// PNG를 RGBA8로 푼다 (팔레트·회색조·16비트도 8비트 RGBA로).
+/// PNG를 RGBA8로 푼다.
 ///
 /// # Errors
 /// PNG가 아니거나 손상됐으면 원인.
@@ -60,7 +56,6 @@ pub fn decode_png(bytes: Vec<u8>) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((info.width, info.height, rgba))
 }
 
-/// 캐시가 유효한지 가르는 값: 원본 크기, 수정 시각(ns), 설정.
 fn stamp(source: &Path, settings: ImageSettings) -> Option<[u8; 18]> {
     let (len, modified) = engine_platform::fs::stamp(source)?;
     let nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
@@ -73,7 +68,6 @@ fn stamp(source: &Path, settings: ImageSettings) -> Option<[u8; 18]> {
     Some(out)
 }
 
-/// 결과: 이미지와 캐시를 썼는지.
 pub(crate) struct Imported {
     pub width: u32,
     pub height: u32,
@@ -81,7 +75,7 @@ pub(crate) struct Imported {
     pub from_cache: bool,
 }
 
-/// 원본을 임포트한다. 캐시가 유효하면 캐시를, 아니면 PNG를 풀고 캐시를 갱신한다.
+/// 원본을 임포트한다 (캐시가 유효하면 캐시 사용).
 pub(crate) fn import(
     source: &Path,
     cache: &Path,

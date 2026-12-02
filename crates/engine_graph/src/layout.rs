@@ -1,17 +1,4 @@
-//! 레이아웃 사이드카 `*.layout.ron`: 에디터의 노드 위치. **의미 없음** — 지워도 자동 배치로 다시 만든다.
-//!
-//! 그래프 파일과 나눈 이유: 노드를 끌어 옮기는 일이 그래프 diff에 섞이지 않게 (설계 §4.10).
-//! UE는 노드 위치가 같은 `.uasset` 안에 있고, 비헤이비어 트리는 자식 순서까지 x 좌표로 정한다.
-//!
-//! ```ron
-//! (
-//!     version: 1,
-//!     nodes: {
-//!         "root": (0.0, 0.0),
-//!         "sel": (220.0, 0.0),
-//!     },
-//! )
-//! ```
+//! 레이아웃 사이드카 `*.layout.ron`: 에디터의 노드 위치 (지워도 자동 배치로 다시 만든다).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -64,7 +51,6 @@ fn number(value: &Value) -> Option<f32> {
 
 impl Layout {
     /// 텍스트를 읽는다.
-    ///
     /// # Errors
     /// 문법·모양 오류.
     pub fn parse(text: &str) -> Result<Self, GraphError> {
@@ -89,7 +75,7 @@ impl Layout {
         Ok(layout)
     }
 
-    /// 텍스트 (노드 ID순, 소수점 아래 버림 — 좌표 흔들림이 diff를 만들지 않게).
+    /// 텍스트 (노드 ID순, 소수점 아래 버림).
     #[must_use]
     pub fn to_ron(&self) -> String {
         let mut out = String::from("(\n    version: 1,\n    nodes: {\n");
@@ -116,8 +102,7 @@ impl Layout {
     }
 }
 
-/// 자동 배치: 들어오는 연결이 없는 노드(루트)에서 시작해 깊이 = 열, 잎 순서 = 행. 부모는 자식들 가운데.
-/// 순서는 출력 핀 순서(자식 순서)를 따른다. 순환이 있어도 끝난다 (방문한 노드는 다시 보지 않음).
+/// 자동 배치: 깊이 = 열, 잎 순서 = 행.
 #[must_use]
 pub fn auto_layout(doc: &GraphDoc) -> Layout {
     let has_parent: BTreeSet<&str> = doc.edges.iter().map(|e| e.to.node.as_str()).collect();
@@ -133,7 +118,6 @@ pub fn auto_layout(doc: &GraphDoc) -> Layout {
     for root in roots {
         place(doc, root, 0, &mut next_row, &mut placed, &mut layout);
     }
-    // 순환 안에만 있는 노드들
     let rest: Vec<String> = doc
         .nodes
         .keys()

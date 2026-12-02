@@ -1,11 +1,4 @@
-//! M4 완료 기준을 그대로 자동화한 스모크 테스트: "텍스처 이름을 바꿔도 씬 참조가 유지된다" + 핫 리로드.
-//!
-//! ```text
-//! ① 에셋 폴더 사본에서 images/ship.png(+.meta)를 도구 없이 images/hero/ship_v2.png로 옮긴다 (탐색기에서 이름 바꾸기)
-//! ② dodge를 그 사본으로 띄운다 → 스크린숏의 우주선 자리가 우주선 파란색 (UID로 찾음), 로그에 "경로가 바뀌었습니다"
-//! ③ 실행 중에 slime.png를 동전 그림으로 덮어쓴다 → 슬라임 자리가 노란색 (핫 리로드)
-//! ④ 종료 후 rengine asset check → 낡은 경로 보고(실패) → --fix → 다시 검사 통과, 씬에 새 경로
-//! ```
+//! M4 AI 스모크: 텍스처를 옮겨도 씬 참조가 유지되고, 핫 리로드와 `rengine asset check --fix`가 동작한다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -35,7 +28,6 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 월드 좌표 → 화면 픽셀 (카메라 원점, 확대 3).
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -65,7 +57,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let out = out.join("m4");
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
-    // ① 도구 없이 옮기기 (.meta도 같이 — 탐색기에서 두 파일을 함께 옮긴 상황)
     std::fs::create_dir_all(assets.join("images/hero"))?;
     std::fs::rename(
         assets.join("images/ship.png"),
@@ -76,7 +67,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         assets.join("images/hero/ship_v2.png.meta"),
     )?;
 
-    // ② 그 사본으로 실행
     let info = out.join("remote.json");
     let game = Command::new(exe(root, "dodge"))
         .args(["--headless", "--offscreen", "--remote", "0"])
@@ -114,12 +104,11 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let ship_px = screen(pos(&player, "x"), pos(&player, "y"));
     let slime_px = screen(pos(&slime, "x"), pos(&slime, "y"));
 
-    // ③ 핫 리로드: 실행 중에 슬라임 그림을 동전 그림으로 덮어쓴다
     std::fs::copy(
         assets.join("images/coin.png"),
         assets.join("images/slime.png"),
     )?;
-    std::thread::sleep(Duration::from_millis(1200)); // 감시 주기 0.3초 + 여유
+    std::thread::sleep(Duration::from_millis(1200));
     let shot2 = out.join("reloaded.png");
     mcp.tool("render_screenshot", &json!({ "path": path_str(&shot2)? }))?;
     let reloaded = mcp.tool("log_tail", &json!({ "contains": "핫 리로드" }))?;
@@ -147,11 +136,9 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     );
     println!("    M4 핫 리로드: 실행 중 slime.png 덮어쓰기 → 슬라임 자리 {before:?} → {after:?}");
 
-    // ④ rengine: 낡은 경로를 찾고 고친다 (스키마는 ②보다 먼저 스모크가 만든 dodge 것)
     rengine_fix(root, &assets, &out.with_file_name("dodge.schema.json"))
 }
 
-/// `rengine asset check`가 낡은 경로를 보고하고, `--fix`로 고치고, 다시 통과하는지.
 fn rengine_fix(root: &Path, assets: &Path, schema: &Path) -> Result<()> {
     let rengine = |extra: &[&str]| -> Result<std::process::Output> {
         Command::new(exe(root, "rengine"))

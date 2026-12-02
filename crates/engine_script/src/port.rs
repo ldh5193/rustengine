@@ -1,14 +1,4 @@
-//! 스크립트 → Rust 승격 (설계 §4.9 P11).
-//!
-//! ```text
-//! ① port.skeleton {"script": "scripts/chaser.luau"}   Luau를 읽어 Rust 골격 생성 (상태 컴포넌트 + 시스템 + 등록 줄)
-//! ② (사람·AI) 본문 이식
-//! ③ app.port_script::<ChaserBrain>("scripts/chaser.luau")   씬은 그대로 두고, 그 스크립트가 붙은 엔티티를 Rust로 돌린다
-//! ④ engine_test::port_difftest(...)                  Luau 버전과 Rust 버전을 같은 입력으로 N프레임 돌려 컴포넌트 비교
-//! ```
-//!
-//! UE 대응: 블루프린트 함수를 C++로 옮기는 작업. Nativization(자동 변환, UE5에서 제거)과 달리
-//! **변환은 사람·AI가 하고, 엔진은 골격과 동등성 검사만** 제공한다 (설계 §4.9 "자동 변환기 보류").
+//! 스크립트 → Rust 승격: 골격 생성과 승격된 스크립트 교체.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -31,7 +21,7 @@ struct Port {
 
 /// 승격된 스크립트 목록 리소스.
 pub struct ScriptPorts {
-    /// `true`(기본)면 승격된 스크립트 대신 Rust 컴포넌트를 붙인다. `false`면 Luau 그대로 (동등성 검사의 기준 쪽).
+    /// `true`(기본)면 승격된 스크립트 대신 Rust 컴포넌트를 붙인다.
     pub use_rust: bool,
     ports: Vec<Port>,
 }
@@ -54,8 +44,7 @@ impl ScriptPorts {
 
 /// `App`에 승격을 등록하는 확장.
 pub trait ScriptAppExt {
-    /// `path` 스크립트가 붙은 엔티티를 Rust로 돌린다: `Script`를 떼고 `C::default()`를 붙인다
-    /// (`C`를 도는 시스템은 게임이 등록한다). `C`는 씬 컴포넌트로도 등록된다.
+    /// `path` 스크립트가 붙은 엔티티를 Rust로 돌린다: `Script`를 떼고 `C::default()`를 붙인다.
     fn port_script<C: Component + Reflect + Default>(&mut self, path: &str) -> &mut Self;
 }
 
@@ -110,8 +99,6 @@ pub(crate) fn swap_ported(world: &mut World, targets: &mut Vec<(Entity, AssetId)
     world.insert_resource(ports);
 }
 
-// ---------------------------------------------------------------- 골격 생성
-
 /// `port.skeleton` 결과.
 #[derive(Debug, Clone, Default)]
 pub struct Skeleton {
@@ -131,7 +118,7 @@ fn is_ident(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// `text`에서 `prefix` 바로 뒤에 오는 식별자들 (`self.` → `Transform`, `phase` ...) 과 그 뒤 문자열.
+/// `text`에서 `prefix` 바로 뒤에 오는 식별자들과 그 뒤 문자열.
 fn after<'a>(text: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -147,7 +134,6 @@ fn after<'a>(text: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)> {
     out
 }
 
-/// 줄의 `lhs = ...` 대입에서 왼쪽 (비교 `==`·`~=`·`<=`·`>=` 제외).
 fn assignment_target(line: &str) -> Option<&str> {
     let bytes = line.as_bytes();
     for (i, &b) in bytes.iter().enumerate() {
@@ -193,7 +179,7 @@ fn snake(name: &str) -> String {
     out
 }
 
-/// Luau 비헤이비어 스크립트를 읽어 Rust 골격을 만든다 (정적 분석 — 흔한 모양만 알아본다).
+/// Luau 비헤이비어 스크립트를 읽어 Rust 골격을 만든다 (흔한 모양만 알아보는 정적 분석).
 #[must_use]
 #[expect(
     clippy::too_many_lines,
@@ -207,7 +193,6 @@ pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
     let mut reads = BTreeSet::new();
     let mut writes = BTreeSet::new();
     let mut state = BTreeSet::new();
-    // local t = self.Transform  →  t는 Transform의 별명
     let mut aliases: BTreeMap<String, String> = BTreeMap::new();
     for line in &code {
         let trimmed = line.trim();

@@ -1,20 +1,4 @@
-//! AI: 비헤이비어 트리 (M10, 첫 도메인 그래프). UE 대응: `AIModule`의 `BehaviorTree` + `Blackboard`.
-//!
-//! ```text
-//! assets/ai/guard.bt.ron ──(engine_graph: parse·check)──► compile ──► Arc<CompiledTree>  (에셋당 하나)
-//!                                                                       │
-//!  엔티티: BehaviorTree { asset } + Blackboard + BtRunner(자동) ──FixedUpdate──► 액션.tick(ctx)
-//! ```
-//!
-//! ```ignore
-//! app.add_plugins(AiPlugin)                    // DefaultPlugins에 들어 있음 (ai 기능)
-//!    .register_bt_action::<LookAround>();      // 게임 태스크: Reflect + Clone + Default + BtAction
-//! commands.spawn((Transform::default(), BehaviorTree::new("ai/guard.bt.ron")));
-//! ```
-//!
-//! - 그래프 파일을 저장하면 다시 컴파일해 그 트리를 쓰는 엔티티가 처음부터 다시 돈다 (블랙보드는 유지).
-//!   컴파일 오류면 이전 트리를 계속 쓰고 오류를 로그와 `bt.status`에 남긴다.
-//! - 조사: `bt.status {entity}` — 실행 경로, 노드별 마지막 결과, 블랙보드, 최근 전이 (UE BT 디버거).
+//! AI: 비헤이비어 트리(`AiPlugin`, `BehaviorTree`, `Blackboard`, `register_bt_action`).
 
 mod blackboard;
 mod commands;
@@ -42,7 +26,7 @@ pub use nodes::{
 pub use runner::{BtRunner, NodeResult, Transition};
 pub use tree::{BtActions, CompiledTree, build, compile};
 
-/// 엔티티에 비헤이비어 트리를 붙인다 (UE `RunBehaviorTree`). 씬에 저장된다.
+/// 엔티티에 비헤이비어 트리를 붙인다. 씬에 저장된다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Default)]
 pub struct BehaviorTree {
     /// 트리 에셋 (`ai/guard.bt.ron`)
@@ -105,7 +89,7 @@ impl Plugin for AiPlugin {
 
 /// App에 비헤이비어 트리 액션을 더한다.
 pub trait BtAppExt {
-    /// 태스크 노드 종류를 등록한다: 카탈로그(이름 = 타입 이름, 매개변수 = 필드)와 컴파일러 양쪽.
+    /// 태스크 노드 종류를 카탈로그와 컴파일러에 등록한다.
     fn register_bt_action<T: BtAction + Reflect + Clone + Default>(&mut self) -> &mut Self;
 }
 
@@ -121,7 +105,6 @@ impl BtAppExt for App {
     }
 }
 
-/// 에셋의 트리 (필요하면 읽어서 컴파일). 바뀐 에셋은 다시 컴파일.
 fn tree_for(world: &mut World, id: AssetId, reload: bool) -> Option<Arc<CompiledTree>> {
     if !reload && let Some(entry) = world.resource::<BtTrees>().and_then(|t| t.entries.get(&id)) {
         return entry.tree.clone();
@@ -159,7 +142,6 @@ fn tree_for(world: &mut World, id: AssetId, reload: bool) -> Option<Arc<Compiled
     entry.tree.clone()
 }
 
-/// `FixedUpdate`: 트리가 붙은 엔티티마다 한 틱.
 fn run_trees(world: &mut World) {
     let mut targets: Vec<(Entity, AssetRef)> = world
         .query::<(Entity, &BehaviorTree)>()
@@ -168,7 +150,6 @@ fn run_trees(world: &mut World) {
     let changed = world
         .resource_mut::<AssetServer>()
         .map_or_else(Vec::new, |s| s.take_changed("graph"));
-    // 가져간 변경 알림은 엔티티가 없어도 처리한다: 캐시에 있는 트리만 다시 컴파일 (없는 것은 쓸 때 읽음)
     for id in changed {
         let cached = world
             .resource::<BtTrees>()
@@ -181,7 +162,7 @@ fn run_trees(world: &mut World) {
         return;
     }
     engine_diag::profile_scope!("behavior_trees");
-    // 실행 순서 고정 (결정성): 엔티티 번호순
+    // 결정성을 위해 엔티티 번호순으로 돌린다.
     targets.sort_by_key(|(e, _)| e.to_bits());
     let dt = world
         .resource::<engine_time::Time>()
@@ -212,7 +193,6 @@ fn run_trees(world: &mut World) {
             runner.set_tree(tree, world, entity, &mut blackboard, dt);
         }
         runner.tick(world, entity, &mut blackboard, dt);
-        // 액션이 자기 엔티티를 지웠으면 돌려놓을 곳이 없다
         if let Some(slot) = world.get_mut::<BtRunner>(entity) {
             *slot = runner;
         }

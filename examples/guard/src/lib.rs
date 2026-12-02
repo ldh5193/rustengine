@@ -1,20 +1,4 @@
-//! M10 경비병 예제: 비헤이비어 트리 `assets/ai/guard.bt.ron`이 움직이는 경비병.
-//!
-//! 순찰 지점을 돌다가(순찰) 시야(부채꼴)에 플레이어가 들어오면 쫓고(추격), 놓치면 마지막으로 본 곳에 가서
-//! 두리번거린 뒤(조사) 순찰로 돌아간다. 잡히면 플레이어가 시작 위치로 돌아간다.
-//!
-//! | 키 | 동작 |
-//! |---|---|
-//! | WASD | 플레이어 이동 |
-//! | R | 플레이어를 시작 위치로 |
-//! | F4 | 그래프 뷰 (`devtools` 기능) |
-//!
-//! 경비병 색 = 실행 중인 가지: 초록 순찰, 노랑 조사, 빨강 추격 (UE BT 디버거의 실행 경로 강조를 게임 화면에).
-//!
-//! 나눈 역할 (UE와 같음):
-//! - **감지**(Rust 시스템 `perceive`, UE `AIPerception`): 블랙보드 `target`(엔티티)·`last_seen`(위치)을 쓴다.
-//! - **판단**(그래프): 무엇을 할지. 텍스트 파일이라 저장하면 바로 바뀐다.
-//! - **행동**(Rust 태스크 `NextWaypoint`·`LookAround`·`Catch` + 기본 `MoveTo`·`Follow`·`Wait`·`ClearKey`).
+//! M10 경비병 예제: 비헤이비어 트리 `assets/ai/guard.bt.ron`으로 순찰 → 추격 → 조사.
 
 use std::f64::consts::PI;
 
@@ -25,7 +9,7 @@ use engine::prelude::*;
 pub const TREE: &str = "ai/guard.bt.ron";
 /// 플레이어 시작 위치.
 pub const PLAYER_START: DVec2 = DVec2::new(-560.0, 300.0);
-/// 플레이어 속도 (초당).
+/// 플레이어 속도 (초당 월드 단위).
 pub const PLAYER_SPEED: f64 = 200.0;
 /// 경비병 시작 위치 (첫 순찰 지점).
 pub const GUARD_START: DVec2 = DVec2::new(-350.0, -180.0);
@@ -41,9 +25,9 @@ pub struct Guard {
     pub sight: f64,
     /// 시야각 (도)
     pub fov_degrees: f64,
-    /// 이 거리 안이면 등 뒤라도 알아챈다 (소리)
+    /// 이 거리 안이면 등 뒤라도 알아챈다
     pub hearing: f64,
-    /// 지난 틱 위치 (바라보는 방향 계산용)
+    /// 지난 틱 위치
     #[reflect(skip)]
     pub prev: DVec2,
 }
@@ -186,7 +170,6 @@ pub fn can_see(guard: &Guard, transform: &Transform, at: DVec2) -> bool {
     diff.abs() <= guard.fov_degrees.to_radians() * 0.5
 }
 
-/// 감지 (UE `AIPerception`): 보이면 `target`·`last_seen`, 안 보이면 `target`만 지운다.
 fn perceive(world: &mut World) {
     let player: Option<(Entity, DVec2)> = world
         .query_filtered::<(Entity, &Transform), With<Player>>()
@@ -210,7 +193,6 @@ fn perceive(world: &mut World) {
     }
 }
 
-/// 움직였으면 움직인 쪽을 바라본다.
 fn face_movement(mut q: Query<(&mut Guard, &mut Transform)>) {
     for (guard, transform) in &mut q {
         let here = transform.translation.truncate();
@@ -245,7 +227,6 @@ fn state_color(state: &str) -> Color {
     }
 }
 
-/// 경비병 색과 시야 부채꼴, 순찰 지점, 마지막으로 본 곳을 그린다.
 fn show_state(world: &mut World) {
     let found: Vec<(Entity, Guard, Transform)> = world
         .query::<(Entity, &Guard, &Transform)>()
@@ -314,7 +295,7 @@ fn restart(keys: Res<Keys>, mut q: Query<&mut Transform, With<Player>>) {
     }
 }
 
-/// 다음 순찰 지점을 블랙보드에 넣고 성공 (지점 목록 = 엔티티의 `Patrol`). 지점이 없으면 실패.
+/// 다음 순찰 지점을 블랙보드에 넣고 성공한다. 지점이 없으면 실패.
 #[derive(Reflect, Debug, Clone, Default)]
 pub struct NextWaypoint {
     /// 지점을 넣을 키
@@ -368,7 +349,6 @@ impl BtAction for LookAround {
             return Status::Failure;
         };
         let start = *self.start.get_or_insert_with(|| facing(transform));
-        // 한 번 왼쪽 → 오른쪽 → 가운데로 (사인 곡선)
         let phase = (self.elapsed / self.seconds.max(1e-6)).min(1.0);
         let angle = start + self.sweep_degrees.to_radians() * (phase * 2.0 * PI).sin();
         #[expect(clippy::cast_possible_truncation, reason = "회전은 f32 쿼터니언")]
@@ -382,7 +362,7 @@ impl BtAction for LookAround {
     }
 }
 
-/// 대상(플레이어)을 잡는다: 시작 위치로 돌려보내고 잡은 횟수를 센다. 대상이 플레이어가 아니면 실패.
+/// 대상 플레이어를 시작 위치로 돌려보내고 잡은 횟수를 센다.
 #[derive(Reflect, Debug, Clone, Default)]
 pub struct Catch {
     /// 잡을 엔티티 키

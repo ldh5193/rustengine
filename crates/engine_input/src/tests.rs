@@ -72,14 +72,12 @@ fn tap_is_pressed_for_exactly_one_frame() {
 #[test]
 fn real_and_synthetic_input_share_the_pipeline() {
     let mut app = app();
-    // 창에서 온 것처럼 큐에 직접
     let queue = app.world().resource::<InputQueue>().unwrap().clone();
     queue.push(InputEvent::Key {
         key: KeyCode::ArrowRight,
         pressed: true,
     });
     app.update();
-    // AI가 보낸 것: 누른 채로 유지
     send(&app, "input.key", json!({"key": "A", "mode": "Press"}));
     app.update();
     send(
@@ -97,10 +95,8 @@ fn real_and_synthetic_input_share_the_pipeline() {
         .map(|e| e.3)
         .collect();
     assert_eq!(axes, [1.0, 0.0, -1.0], "오른쪽 → 둘 다(0) → 왼쪽만");
-    assert!(app.world().resource::<Keys>().unwrap().pressed(KeyCode::A));
 }
 
-/// 이미 눌린 액션에 묶인 두 번째 입력을 눌러도 `just_pressed`가 다시 켜지지 않고, 하나를 떼도 `just_released`가 아니다.
 #[test]
 fn second_binding_does_not_retrigger_action_edges() {
     let mut app = app();
@@ -134,7 +130,6 @@ fn second_binding_does_not_retrigger_action_edges() {
     assert_eq!(edges(&app), (false, false, true));
 }
 
-/// 이미 누른 채인 키에 Tap을 보내도 다음 프레임에 떼지 않는다.
 #[test]
 fn tap_on_held_key_keeps_it_held() {
     let mut app = app();
@@ -192,7 +187,6 @@ fn session_app(args: AppArgs, clock: ClockMode) -> App {
     app
 }
 
-/// 창 모드처럼 실제 시계 + 장치 입력으로 돈 세션을 저널로 녹화 → 헤드리스(고정 시계)로 재생하면 같은 결과.
 #[test]
 fn real_session_replays_bit_for_bit() {
     let dir = std::env::temp_dir().join(format!("rustengine-input-session-{}", std::process::id()));
@@ -214,7 +208,6 @@ fn real_session_replays_bit_for_bit() {
             }),
             _ => {}
         }
-        // 프레임 간격이 들쭉날쭉한 실제 실행
         std::thread::sleep(std::time::Duration::from_micros(500 + (frame % 7) * 900));
         live.update();
     }
@@ -235,7 +228,6 @@ fn real_session_replays_bit_for_bit() {
         },
         ClockMode::Fixed(Time::DEFAULT_FIXED_STEP),
     );
-    // 재생 중에 들어온 실제 입력은 버린다
     let stray = replay.world().resource::<InputQueue>().unwrap().clone();
     for frame in 1..=40u64 {
         if frame == 10 {

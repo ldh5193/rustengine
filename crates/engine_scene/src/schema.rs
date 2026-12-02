@@ -1,7 +1,4 @@
 //! 스키마: 게임의 컴포넌트 타입 정보를 JSON 파일(`.engine/schema.json`)로 내보낸다.
-//! 엔진을 켜지 않는 도구(`rengine asset check`)가 이 파일만으로 씬을 검증한다 (설계 §4.7.6).
-//!
-//! UE와 비교: UE 에셋은 엔진(또는 커맨드렛)이 떠야 타입을 알 수 있다. 여기서는 타입 정보가 텍스트 파일로 있다.
 
 use std::collections::BTreeMap;
 

@@ -78,7 +78,6 @@ const LEVEL: &str = r#"(
 
 #[test]
 fn save_edit_load_round_trip() {
-    // 1) 씬 로드
     let mut a = world();
     let report = load_scene(&mut a, LEVEL).unwrap();
     assert_eq!(report.entities.len(), 2);
@@ -95,11 +94,9 @@ fn save_edit_load_round_trip() {
     let weapon = find(&mut a, "Weapon");
     assert_eq!(a.parent(weapon), Some(player));
 
-    // 2) 저장 → 원본과 같은 텍스트 (키·순서·기본값 생략 유지)
     let saved = save_scene(&a).unwrap();
     assert_eq!(saved, LEVEL, "저장 결과:\n{saved}");
 
-    // 3) 텍스트 수정 → 다시 로드 → 수정이 반영된 월드
     let edited = saved.replace("current: 50.0", "current: 75.0, max: 120.0");
     let mut b = world();
     load_scene(&mut b, &edited).unwrap();
@@ -111,7 +108,6 @@ fn save_edit_load_round_trip() {
             max: 120.0
         })
     );
-    // 4) 다시 저장하면 수정한 텍스트와 같다 (왕복 안정)
     assert_eq!(save_scene(&b).unwrap(), edited);
 }
 
@@ -131,7 +127,6 @@ fn new_entities_get_keys_from_name_path() {
     );
     let health = &doc.entity("big_boss").unwrap().components[0];
     assert_eq!(health.0, "Health");
-    // 전부 기본값이면 `"Health": ()`로 저장되고, 다시 읽으면 Unit(= 필드 없음)이 된다.
     assert_eq!(health.1, engine_reflect::Value::Unit);
 }
 
@@ -181,7 +176,6 @@ fn unknown_things_warn_and_bad_values_roll_back() {
 fn schema_validates_without_the_engine_types() {
     let world = world();
     let schema = schema::export(world.resource::<TypeRegistry>().unwrap());
-    // JSON으로 내보냈다가 다시 읽어도 같다 (CLI는 이 파일만 본다)
     let json = serde_json::to_string_pretty(&schema).unwrap();
     let schema: schema::Schema = serde_json::from_str(&json).unwrap();
     assert_eq!(

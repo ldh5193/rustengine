@@ -1,9 +1,4 @@
-//! 노드 카탈로그: 도메인마다 "어떤 노드가 있고, 핀과 매개변수가 무엇인가".
-//!
-//! Rust 타입의 리플렉션 정보([`TypeInfo`])에서 매개변수 목록을 자동으로 만든다 (설계 §4.10).
-//! `--export-schema`가 `.engine/graphs.json`으로 내보내, 엔진 없이 `rengine graph check`가 읽는다.
-//!
-//! UE 대응: 그래프 에디터의 노드 팔레트 + `UPROPERTY` 세부 정보 패널. 차이: 이 목록이 파일이라 CI·AI도 읽는다.
+//! 노드 카탈로그: 도메인별 노드 종류·핀·매개변수 (리플렉션에서 생성).
 
 use std::collections::BTreeMap;
 
@@ -56,7 +51,7 @@ pub struct DomainSpec {
     pub extension: String,
     /// 순환 금지.
     pub acyclic: bool,
-    /// 이 종류의 노드가 정확히 하나 있어야 한다 (`Root`). 닿지 않는 노드 경고의 출발점.
+    /// 정확히 하나 있어야 하는 노드 종류 (`Root`).
     pub root_kind: Option<String>,
     /// 쓸 수 있는 변수 타입.
     pub variable_types: Vec<String>,
@@ -117,7 +112,7 @@ impl NodeSpec {
         }
     }
 
-    /// Rust 타입 `T`(리플렉션)로 노드를 만든다: 이름 = 타입 이름, 문서 = 타입 문서 주석, 매개변수 = 필드.
+    /// Rust 타입 `T`(리플렉션)로 노드를 만든다 (매개변수 = 필드).
     #[must_use]
     pub fn of<T: Reflect + Default>(category: &str) -> Self {
         let info = T::type_info();
@@ -180,15 +175,15 @@ fn find_pin<'a>(pins: &'a [PinSpec], name: &str) -> Option<&'a PinSpec> {
 /// 핀 하나.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct PinSpec {
-    /// 이름 (`in`, `child`). 가변 핀은 이름 대신 번호(`0`, `1` ..)로 쓴다.
+    /// 이름 (`in`, `child`). 가변 핀은 번호(`0`, `1` ..).
     pub name: String,
-    /// 타입 (`flow`, `float` ..). 양쪽이 같거나 한쪽이 `any`여야 연결된다.
+    /// 타입 (`flow`, `float` ..). 같거나 한쪽이 `any`여야 연결된다.
     pub ty: String,
     /// 한 핀에 연결 여럿 허용.
     pub multi: bool,
     /// 반드시 연결 (가변 핀이면 0번이 있어야 함).
     pub required: bool,
-    /// 번호 핀 `0, 1, 2 ..` (순서가 의미를 가짐: 비헤이비어 트리의 자식 순서).
+    /// 번호 핀 `0, 1, 2 ..` (순서가 의미를 가진다).
     pub variadic: bool,
 }
 
@@ -272,7 +267,7 @@ pub mod var_types {
     pub const ENTITY: &str = "Entity";
 }
 
-/// 변수 이름을 담는 매개변수 타입들. 필드를 이 타입으로 선언하면 카탈로그가 "이 타입의 변수 이름"으로 검사한다.
+/// 변수 이름을 담는 매개변수 타입들 (카탈로그가 변수 타입으로 검사한다).
 ///
 /// ```ignore
 /// #[derive(Reflect, Default)]

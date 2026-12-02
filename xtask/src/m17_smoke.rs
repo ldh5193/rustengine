@@ -1,15 +1,4 @@
-//! M17 AI 쪽 확인: 에디터의 "프리팹에 적용"이 실행 중인 게임에 바로 반영된다 (프리팹 핫 리로드).
-//!
-//! ```text
-//! dodge --headless --remote 0 --assets <사본>          ◄── engine_mcp (game) ◄── 이 테스트 (= AI 에이전트)
-//! rengine-editor --headless --offscreen --remote 0 ..   ◄── engine_mcp (editor)
-//!   ① 게임: 멈춤, 슬라임 Sprite 크기 16(프리팹), 속도 A 18·B 14(씬에서 덮어씀), 실행 중에 Slime B Sprite.flip_x = true
-//!   ② 에디터: slime_b Sprite 크기 24 (덮어쓰기) → editor_prefab_apply → 덮어쓰기 사라짐, 프리팹 파일 24,
-//!      같은 프리팹의 새 인스턴스도 24 (에디터 문서 안)
-//!   ③ 게임: 파일 감시 → 핫 리로드 → 두 슬라임 크기 24, Slime B는 ID 그대로·flip_x 유지 (같은 컴포넌트 안 필드 단위),
-//!      덮어쓴 속도 18·14 유지
-//!   ④ prefab_reload: 이미 맞춰져 바뀐 것 없음, rengine asset check 통과
-//! ```
+//! M17 AI 스모크: 에디터의 "프리팹에 적용"이 실행 중인 게임에 핫 리로드로 반영된다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -91,7 +80,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let mut game = connect(root, &game_info, "xtask-m17-game")?;
     let mut editor = connect(root, &editor_info, "xtask-m17-editor")?;
 
-    // ① 게임 상태
     game.tool("time_pause", &json!({}))?;
     let (a_speed, a_size, _) = slime(&mut game, "Slime A")?;
     let (b_speed, b_size, b_entity) = slime(&mut game, "Slime B")?;
@@ -103,7 +91,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         &json!({ "entity": "Slime B", "component": "Sprite", "path": "flip_x", "value": true }),
     )?;
 
-    // ② 에디터: 덮어쓰기 → 프리팹에 적용
     wait_state(
         &mut editor,
         "dodge 열기·스키마",
@@ -159,7 +146,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("새 인스턴스 {new_key}가 적용한 값을 따르지 않음: {new_state}");
     }
 
-    // ③ 게임: 파일 감시 → 핫 리로드
     let started = Instant::now();
     let b_after = loop {
         let (_, size, got) = slime(&mut game, "Slime B")?;
@@ -187,7 +173,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         );
     }
 
-    // ④ 다시 맞춰도 바뀐 것 없음, 검사 통과
     let again = game.tool("prefab_reload", &json!({}))?;
     if again["changed"] != json!([]) || again["errors"] != json!([]) {
         bail!("이미 맞춘 뒤 prefab_reload가 또 바꿈: {again}");

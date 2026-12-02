@@ -1,4 +1,4 @@
-//! `editor.*` 명령: AI가 MCP로 사람과 같은 편집을 한다 (같은 [`Action`] 경로).
+//! `editor.*` 명령: UI와 같은 [`Action`] 경로로 편집한다.
 
 use engine_app::App;
 use engine_command::{
@@ -120,7 +120,6 @@ fn run_action(ctx: &mut CommandContext<'_>, action: Action) -> Result<Json, Comm
         .map_or(0, |s| s.log.len());
     apply_now(ctx.world, action);
     let mut out = state_json(ctx.world);
-    // 이번 동작이 남긴 로그 (실패 이유 등)
     let new_log: Vec<String> = ctx
         .world
         .resource::<EditorState>()
@@ -129,7 +128,7 @@ fn run_action(ctx: &mut CommandContext<'_>, action: Action) -> Result<Json, Comm
     Ok(out)
 }
 
-/// 에디터 상태: 연 파일, 바뀜 여부, 선택, 엔티티 목록(키·이름·부모·컴포넌트·프리팹 링크 — 프리팹은 펼친 모양), Undo/Redo 목록, Play 상태, 최근 로그.
+/// 에디터 상태: 연 파일, 바뀜 여부, 선택, 엔티티 목록(프리팹은 펼친 모양), Undo/Redo 목록, Play 상태, 최근 로그.
 #[derive(Reflect, Default)]
 pub struct EditorStateCommand {
     /// 이 엔티티의 컴포넌트 값(채운 값, RON)도 돌려준다
@@ -244,8 +243,7 @@ pub struct EditorSet {
     value: Option<String>,
     /// 컴포넌트를 뺀다
     remove: Option<bool>,
-    /// `true`면 지금 선택한 엔티티 모두에 (바꾼 필드만 같은 값으로, 그 컴포넌트가 있는 것만 — 디테일 패널 다중 편집).
-    /// `key`가 값의 기준이다
+    /// `true`면 선택 모두에 (바꾼 필드만, 그 컴포넌트가 있는 것만). `key`가 값의 기준이다
     selection: Option<bool>,
 }
 
@@ -435,7 +433,7 @@ impl Command for EditorDuplicate {
     }
 }
 
-/// 에디터 패널 크기를 바꾸고 저장한다 (다음 실행에도 같은 배치). 준 것만 바꾼다. 지금 크기는 `editor_state`의 `layout`.
+/// 에디터 패널 크기를 바꾸고 저장한다 (준 것만). 지금 크기는 `editor_state`의 `layout`.
 #[derive(Reflect, Default)]
 pub struct EditorLayout {
     /// 왼쪽 계층 패널 너비 (포인트)
@@ -498,7 +496,7 @@ impl Command for EditorReparent {
     }
 }
 
-/// 에셋을 장면에 놓는다 (에셋 브라우저에서 끌어 놓기와 같음): 이미지 → Sprite, glTF → `GltfScene`, `.prefab.ron` → 프리팹 인스턴스(위치만 덮어씀).
+/// 에셋을 장면에 놓는다: 이미지 → Sprite, glTF → `GltfScene`, `.prefab.ron` → 프리팹 인스턴스(위치만 덮어씀).
 #[derive(Reflect, Default)]
 pub struct EditorPlace {
     /// 에셋 폴더 기준 경로 (예: images/ship.png)
@@ -723,7 +721,7 @@ impl Command for EditorPrefabUnpack {
     }
 }
 
-/// 프리팹에서 온 엔티티의 덮어쓰기를 지워 프리팹 값으로 되돌린다 (인스펙터의 "프리팹 값으로"와 같음).
+/// 프리팹에서 온 엔티티의 덮어쓰기를 지워 프리팹 값으로 되돌린다.
 #[derive(Reflect, Default)]
 pub struct EditorRevert {
     /// 엔티티 키 (펼친 키, 예: `slime_a` 또는 `slime_a/eye`)
@@ -732,9 +730,8 @@ pub struct EditorRevert {
     component: Option<String>,
 }
 
-/// 프리팹 안 엔티티(인스턴스 루트 포함)의 덮어쓰기를 프리팹 파일에 써 넣는다 (UE "Apply Instance Changes to Blueprint").
-/// 덮어쓰기는 지워지고, 같은 프리팹의 다른 인스턴스는 덮어쓰지 않은 값이면 새 값을 따른다.
-/// 실행 중인 게임은 파일 감시로 바로 반영된다 (`prefab.reload`). Undo는 이 문서의 덮어쓰기만 되살린다.
+/// 프리팹 안 엔티티의 덮어쓰기를 프리팹 파일에 써 넣는다. 다른 인스턴스·실행 중 게임도 따라온다.
+/// Undo는 이 문서의 덮어쓰기만 되살린다.
 #[derive(Reflect, Default)]
 pub struct EditorPrefabApply {
     /// 엔티티 키 (펼친 키, 예: `slime_b` 또는 `slime_b/eye`)

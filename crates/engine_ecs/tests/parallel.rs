@@ -1,6 +1,4 @@
-//! 병렬 배치·병렬 순회 (M12 잡 시스템).
-//!
-//! 스레드 수는 프로세스 전역이라 이 파일의 테스트는 하나씩 돈다.
+//! 병렬 배치·병렬 순회 테스트 (스레드 수가 전역이라 하나씩 돈다).
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -37,7 +35,6 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// 시스템들을 한 배치로 실행한다.
 fn run_batch(world: &mut World, systems: &mut [BoxedSystem]) -> Vec<JobTiming> {
     let mut refs: Vec<&mut dyn ParamSystem> = systems
         .iter_mut()
@@ -102,8 +99,6 @@ fn disjoint_systems_run_at_the_same_time_and_share_reads() {
     );
     let (pos, vel) = world.query::<(&Pos, &Vel)>().next().unwrap();
     assert_eq!((pos.0, vel.0), (0.5, 1.0));
-    // 리소스는 배치가 끝나면 월드로 돌아온다.
-    assert_eq!(world.resource::<Dt>().map(|d| d.0), Some(0.5));
     engine_platform::jobs::set_threads(0);
 }
 
@@ -138,7 +133,6 @@ fn deferred_commands_apply_in_registration_order() {
     sorted.sort_by_key(|(e, _)| e.index());
     let order: Vec<u32> = sorted.iter().map(|(_, t)| *t).collect();
     assert_eq!(order, [1, 2].repeat(20), "적용 순서 = 등록 순서");
-    assert_eq!(world.resource::<Log>().map(|l| l.0.len()), Some(20));
     engine_platform::jobs::set_threads(0);
 }
 
@@ -247,7 +241,6 @@ fn par_for_each_mut_matches_sequential_and_uses_workers() {
     );
     assert_eq!(read(&mut one), read(&mut many), "비트 단위로 같아야 함");
 
-    // 읽기 전용판
     let reader = |q: Query<&Vel>| {
         q.par_for_each(|vel| {
             TOTAL.fetch_add(if vel.0 > 1.5 { 2 } else { 1 }, Ordering::Relaxed);

@@ -1,7 +1,4 @@
-//! 월드: 엔티티·컴포넌트·리소스를 모두 소유하는 컨테이너 (설계 원칙 P1).
-//!
-//! UE 대응: `UWorld`. 차이점: UE는 액터 객체가 각자 데이터를 들고 있고 월드는 목록만 가진다.
-//! 여기서는 **월드가 모든 데이터를 직접 소유**하고, 바깥 코드는 `Entity` 번호로 가리키며 필요할 때 빌린다.
+//! 월드: 엔티티·컴포넌트·리소스를 모두 소유하는 컨테이너.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -14,10 +11,9 @@ use crate::hierarchy::{ChildOf, Children};
 use crate::query::{QueryData, QueryFilter, QueryIter};
 use crate::type_map::TypeIdMap;
 
-/// 리소스로 저장할 수 있는 타입: 월드에 하나만 존재하는 전역 데이터 (`Time`, 설정 등).
+/// 월드에 하나만 존재하는 전역 데이터.
 pub trait Resource: Any + Send + Sync {}
 
-/// 타입이 지워진 리소스 상자.
 pub(crate) type ResourceBox = Box<dyn Any + Send + Sync>;
 
 impl<T: Any + Send + Sync> Resource for T {}
@@ -38,7 +34,7 @@ impl Default for World {
 }
 
 impl World {
-    /// 빈 월드. 컴포넌트 없는 엔티티용 빈 아키타입 하나로 시작한다.
+    /// 빈 월드.
     #[must_use]
     pub fn new() -> Self {
         let components = Components::default();
@@ -53,8 +49,6 @@ impl World {
             archetype_by_components,
         }
     }
-
-    // ------------------------------------------------------------------ 엔티티
 
     /// 컴포넌트 묶음을 가진 엔티티를 만든다.
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Entity {
@@ -108,8 +102,7 @@ impl World {
         entity
     }
 
-    /// 엔티티 하나만 삭제한다. 이미 없으면 `false`.
-    /// 부모의 자식 목록에서 빠지고, 자식들은 루트가 된다. 자손까지 지우려면 [`World::despawn_recursive`].
+    /// 엔티티 하나만 삭제한다 (자식들은 루트가 됨). 이미 없으면 `false`.
     pub fn despawn(&mut self, entity: Entity) -> bool {
         if !self.contains(entity) {
             return false;
@@ -146,12 +139,7 @@ impl World {
             .flat_map(|a| a.entities().iter().copied())
     }
 
-    // ------------------------------------------------------------------ 컴포넌트
-
-    /// 컴포넌트를 넣는다. 이미 있으면 값을 교체한다. 엔티티가 없으면 `false`.
-    ///
-    /// 계층 컴포넌트는 불변식을 지키도록 돌린다: `ChildOf`는 [`World::set_parent`]와 같고
-    /// (실패하면 `false`), `Children`은 파생 데이터라 넣지 않는다 (`false`).
+    /// 컴포넌트를 넣는다 (있으면 교체). `ChildOf`는 `set_parent`로 돌리고 `Children`은 거부한다.
     pub fn insert<T: Component>(&mut self, entity: Entity, component: T) -> bool {
         let any: &dyn Any = &component;
         if let Some(child_of) = any.downcast_ref::<ChildOf>() {
@@ -192,10 +180,7 @@ impl World {
         true
     }
 
-    /// 컴포넌트를 빼서 돌려준다. 없으면 `None`.
-    ///
-    /// 계층 컴포넌트는 불변식을 지키도록 돌린다: `ChildOf`를 빼면 [`World::remove_parent`]와 같고,
-    /// `Children`을 빼면 자식들이 모두 루트가 된다.
+    /// 컴포넌트를 빼서 돌려준다. `ChildOf`·`Children`은 계층 메서드로 돌린다.
     pub fn remove<T: Component>(&mut self, entity: Entity) -> Option<T> {
         let type_id = TypeId::of::<T>();
         if type_id == TypeId::of::<ChildOf>() {
@@ -256,7 +241,7 @@ impl World {
         self.get::<T>(entity).is_some()
     }
 
-    /// 쿼리: 조건에 맞는 모든 엔티티를 순회한다. `&mut T`가 있으면 그 컴포넌트를 수정할 수 있다.
+    /// 조건에 맞는 모든 엔티티를 순회하는 쿼리.
     pub fn query<Q: QueryData>(&mut self) -> QueryIter<'_, Q, ()> {
         QueryIter::new(&mut self.archetypes, &self.components)
     }
@@ -329,8 +314,6 @@ impl World {
         }
     }
 
-    // ------------------------------------------------------------------ 리소스
-
     /// 리소스를 넣는다. 같은 타입이 이미 있으면 교체하고 이전 값을 돌려준다.
     pub fn insert_resource<R: Resource>(&mut self, value: R) -> Option<R> {
         self.resources
@@ -361,8 +344,7 @@ impl World {
         self.resources.contains_key(&TypeId::of::<R>())
     }
 
-    /// 시스템 실행용으로 월드를 쪼갠다: 아키타입마다 열 대여 상태 + 엔티티 위치 + 컴포넌트 목록.
-    /// 버퍼는 호출자가 넘겨 재사용한다 (매 실행 할당하지 않도록).
+    /// 시스템 실행용으로 월드를 쪼갠다. 버퍼는 호출자가 넘겨 재사용한다.
     pub(crate) fn split<'w>(
         &'w mut self,
         mut views: Vec<crate::archetype::ArchetypeView<'w>>,
@@ -387,17 +369,15 @@ impl World {
         &mut self.components
     }
 
-    /// 시스템 실행 동안 리소스를 상자째 꺼낸다 (배치가 소유하고 시스템들에 빌려준다).
+    /// 시스템 실행 동안 리소스를 상자째 꺼낸다.
     pub(crate) fn take_resource_raw(&mut self, id: TypeId) -> Option<ResourceBox> {
         self.resources.remove(&id)
     }
 
-    /// 꺼낸 상자를 되돌린다.
     pub(crate) fn put_resource_raw(&mut self, id: TypeId, value: ResourceBox) {
         self.resources.insert(id, value);
     }
 
-    /// 타입 번호로 리소스가 있는지.
     pub(crate) fn has_resource_id(&self, id: TypeId) -> bool {
         self.resources.contains_key(&id)
     }

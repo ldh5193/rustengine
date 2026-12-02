@@ -1,8 +1,4 @@
-//! 명령 레지스트리: 사람(콘솔·인스펙터)과 AI(MCP)가 **같은 함수**로 엔진을 조작한다 (설계 §5).
-//!
-//! UE 대응: 콘솔 명령(`IConsoleManager`, `Exec`)과 Remote Control API를 하나로 합친 것.
-//! 차이점: 인자 스키마가 리플렉션에서 자동으로 나오고(AI가 `cmd.describe`로 스스로 발견),
-//! 명령은 프레임의 정해진 지점(`Stage::Commands`, 시간 갱신 전)에서만 실행되며, 바꾼 명령은 저널에 기록돼 재생된다.
+//! 명령 레지스트리: 사람(콘솔)과 AI(MCP)가 같은 명령으로 엔진을 조작한다.
 //!
 //! ```ignore
 //! /// 지정한 엔티티의 체력을 최대로 채운다.
@@ -23,12 +19,6 @@
 //! }
 //!
 //! app.register_command::<Heal>();
-//! ```
-//!
-//! ```text
-//! 원격 서버·콘솔·저널 재생 ──► CommandQueue ──► (Stage::Commands) process_commands ──► CommandRegistry
-//!                                                    │  time.step 뒤에는 단계가 끝날 때까지 다음 명령 대기
-//!                                                    └► 바꾼 명령은 Journal(JSONL)에 프레임 번호와 기록
 //! ```
 
 pub mod builtin;
@@ -56,7 +46,7 @@ pub use queue::{
     CommandBarrier, CommandQueue, CommandRequest, CommandResponse, CommandSender, Reply, Source,
 };
 
-/// 명령의 위험 등급. MCP 클라이언트는 `Destructive` 명령 전에 사람에게 확인을 받을 수 있다 (설계 §5.6).
+/// 명령의 위험 등급.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// 조회만 한다. 저널에 기록하지 않는다.
@@ -107,11 +97,7 @@ impl CommandContext<'_> {
     }
 }
 
-/// 명령 하나. 인자 구조체에 `#[derive(Reflect)]`를 붙이고 이 트레이트를 구현한다.
-///
-/// - 구조체의 `///` 문서 주석 → 명령 설명 (첫 줄이 `cmd.list`의 요약)
-/// - 필드의 `///` 문서 주석 → 인자 설명
-/// - `Option<T>` 필드 → 선택 인자
+/// 명령 하나. 구조체 문서 주석 = 명령 설명, 필드 문서 주석 = 인자 설명, `Option<T>` = 선택 인자.
 pub trait Command: Reflect + Sized + 'static {
     /// `분류.동사` 형식 이름 (`time.step`).
     const NAME: &'static str;
@@ -170,7 +156,6 @@ impl CommandEntry {
     #[must_use]
     pub fn params_schema(&self) -> Json {
         let mut schema = engine_reflect::json::schema(&self.info());
-        // 인자 없는 명령도 MCP 도구 스키마가 "object"여야 한다.
         if let Json::Object(map) = &mut schema {
             map.remove("description");
         }
@@ -237,7 +222,7 @@ impl CommandRegistry {
         self.entries.is_empty()
     }
 
-    /// 명령을 바로 실행한다 (큐를 거치지 않음 — 테스트, 콘솔, 큐 처리기가 쓴다).
+    /// 명령을 큐를 거치지 않고 바로 실행한다.
     ///
     /// # Errors
     /// 없는 명령이면 `UNKNOWN_COMMAND`, 인자가 틀리면 `INVALID_ARGS`, 그 밖에는 명령이 돌려준 에러.
@@ -280,8 +265,7 @@ impl CommandAppExt for App {
     }
 }
 
-/// 명령 기능: 레지스트리·큐·저널을 넣고, 매 프레임 `Stage::Commands`에서 대기 중인 명령을 실행한다.
-/// `--replay <저널>`이 있으면 기록된 프레임에 같은 명령을 다시 넣는다.
+/// 명령 기능: 레지스트리·큐·저널을 넣고 `Stage::Commands`에서 명령을 실행한다 (`--replay` 재생 포함).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CommandPlugin;
 
@@ -330,7 +314,6 @@ impl Plugin for CommandPlugin {
     }
 }
 
-/// `First`: 실제 시계로 도는 실행(창 모드)은 매 프레임 경과 시간을 저널에 남긴다 (재생이 같은 시간 흐름을 쓰도록).
 fn record_frame_clock(
     time: engine_ecs::Res<Time>,
     clock: engine_ecs::Res<FrameClock>,
@@ -342,8 +325,6 @@ fn record_frame_clock(
     }
 }
 
-/// `Commands`: 재생 중이면 녹화된 경과 시간으로 이번 프레임을 진행한다. 마지막 프레임을 지나면 알린다
-/// (원격 제어 중이면 일시정지 → 버그가 난 그 순간의 월드를 조사할 수 있다).
 fn replay_frame_clock(world: &mut World) {
     let frame = world.resource::<Time>().map_or(0, Time::frame);
     let Some(replay) = world.resource_mut::<Replay>() else {

@@ -1,8 +1,4 @@
-//! 바인딩: `"동전 {Player:Player.coins}"`의 `{..}`를 월드 값으로 채운다 (UMG 속성 바인딩).
-//!
-//! 형식 `{엔티티:컴포넌트.필드.필드|자릿수}` — 엔티티는 이름·씬 키·ID (`entity.get`과 같은 규칙),
-//! 컴포넌트는 등록 이름, 필드는 리플렉션 값 트리 경로 (튜플은 `0`, `1`). `|1`은 실수 소수 자릿수.
-//! `{{`·`}}`는 중괄호 글자. 값은 매 프레임 리플렉션으로 읽는다 (HUD 몇 줄이면 무시할 비용).
+//! 바인딩: 글자 안 `{엔티티:컴포넌트.필드|자릿수}`를 월드 값으로 채운다.
 
 use engine_ecs::World;
 use engine_reflect::Value;
@@ -150,7 +146,7 @@ fn field_of(value: Value, field: &str) -> Option<Value> {
     }
 }
 
-/// 값을 화면 글자로 (정수는 그대로, 실수는 자릿수 또는 짧은 표기, 단위 변형은 이름).
+/// 값을 화면 글자로 바꾼다.
 #[must_use]
 pub fn format(value: &Value, digits: Option<usize>) -> String {
     match (value, digits) {

@@ -1,15 +1,4 @@
-//! 코딩 표준 정책 검사 — clippy가 모르는 저장소 규칙.
-//!
-//! | 규칙 | 근거 |
-//! |---|---|
-//! | `unsafe` 허용(`allow`·`expect`)은 `xtask/unsafe_allowlist.txt`의 크레이트만 | 코딩 표준 §5 |
-//! | `std::fs`, 스레드 직접 생성, 플랫폼 `cfg`는 `engine_platform`만 (proc-macro 크레이트 제외) | §10, 설계 §4.11 |
-//! | `wgpu` 의존성은 `engine_render`만 | 설계 §4.11 (RHI 경계) |
-//! | git이 추적하는 텍스트 파일은 모두 UTF-8 (BOM 없음) | 저장소 규칙 (한글 주석·문서가 깨지지 않게) |
-//! | 에이전트 도구별 안내 파일은 `AGENTS.md`만 가리키고, MCP 설정은 모두 `engine_mcp`를 띄운다 | AGENTS.md "AI 에이전트 공통 규칙" (규칙 원본은 하나) |
-//!
-//! 문자열 하나를 찾는 대신 속성(`#[..]`, 여러 줄이어도)·`cfg!(..)`·`use std::{..}` 묶음을 통째로 꺼내 토큰으로 본다:
-//! `cfg(not(windows))`, `cfg_attr(unix, ..)`, `use std::{fs, ..}`, 여러 줄 `#![expect(\n unsafe_code, ..)]`도 잡는다.
+//! 코딩 표준 정책 검사: clippy가 모르는 저장소 규칙 (unsafe 허용 목록, 플랫폼·wgpu 경계, UTF-8, 에이전트 설정).
 
 use std::path::{Path, PathBuf};
 
@@ -24,7 +13,6 @@ const UDP_MESSAGE: &str =
     "UDP 소켓은 engine_platform을 거쳐야 합니다 (engine_net은 Socket 트레이트로 받는다)";
 const CFG_MESSAGE: &str = "플랫폼 분기는 engine_platform에만 둡니다";
 
-/// `cfg` 안에서 플랫폼을 가리키는 이름.
 const PLATFORM_CFG: &[&str] = &[
     "windows",
     "unix",
@@ -46,7 +34,6 @@ pub fn check(root: &Path) -> Result<()> {
             .to_owned();
 
         let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml"))?;
-        // proc-macro 크레이트는 컴파일 시점 도구라 런타임 플랫폼 규칙(파일·스레드·cfg) 대상이 아니다.
         let compile_time_only = manifest
             .lines()
             .any(|l| l.replace(' ', "") == "proc-macro=true");
@@ -81,10 +68,8 @@ pub fn check(root: &Path) -> Result<()> {
     }
 }
 
-/// 에이전트 도구별 안내 파일: 규칙을 따로 적지 않고 `AGENTS.md`를 가리키기만 한다.
 const AGENT_POINTERS: &[&str] = &["CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"];
 
-/// 에이전트 도구별 MCP 설정: 모두 같은 브리지(`engine_mcp`)를 띄운다.
 const MCP_CONFIGS: &[&str] = &[
     ".mcp.json",
     ".cursor/mcp.json",
@@ -92,7 +77,6 @@ const MCP_CONFIGS: &[&str] = &[
     ".gemini/settings.json",
 ];
 
-/// 안내 파일 한 개의 문제 (없으면 `None`). 길게 쓰면 규칙이 두 곳으로 갈라진다.
 fn pointer_problem(text: &str) -> Option<&'static str> {
     if !text.contains("AGENTS.md") {
         return Some("AGENTS.md를 가리키지 않습니다");
@@ -103,7 +87,6 @@ fn pointer_problem(text: &str) -> Option<&'static str> {
     None
 }
 
-/// 도구별 안내·MCP 설정이 빠졌거나 `AGENTS.md`·`engine_mcp`와 어긋난 것.
 fn agent_config_violations(root: &Path) -> Vec<String> {
     let mut violations = Vec::new();
     for name in AGENT_POINTERS {
@@ -126,12 +109,10 @@ fn agent_config_violations(root: &Path) -> Vec<String> {
     violations
 }
 
-/// 바이너리로 보는 확장자 (`.gitattributes`의 binary와 같게).
 const BINARY_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "ogg", "wav", "glb", "bin", "ico", "ttf", "otf",
 ];
 
-/// git이 추적하는 텍스트 파일 중 UTF-8이 아니거나 BOM이 있는 것.
 fn encoding_violations(root: &Path) -> Result<Vec<String>> {
     let output = std::process::Command::new("git")
         .args(["ls-files", "-z"])
@@ -155,7 +136,7 @@ fn encoding_violations(root: &Path) -> Result<Vec<String>> {
             continue;
         }
         let Ok(bytes) = std::fs::read(root.join(&name)) else {
-            continue; // 지운 뒤 아직 커밋하지 않은 파일
+            continue;
         };
         if let Some(message) = encoding_problem(&bytes) {
             violations.push(format!("{name}: {message}"));
@@ -164,7 +145,6 @@ fn encoding_violations(root: &Path) -> Result<Vec<String>> {
     Ok(violations)
 }
 
-/// 인코딩 문제 (없으면 `None`).
 fn encoding_problem(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Some("UTF-8 BOM이 있습니다 (BOM 없는 UTF-8로 저장)");
@@ -175,19 +155,13 @@ fn encoding_problem(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-/// 파일 하나에 어떤 규칙을 적용할지.
 #[derive(Clone, Copy)]
 struct Rules {
-    /// `unsafe` 허용 목록에 있는 크레이트
     unsafe_allowed: bool,
-    /// 플랫폼 규칙(파일·스레드·소켓·cfg) 대상
     platform: bool,
 }
 
-/// `Cargo.toml`이 wgpu에 의존하는지: `wgpu = ..`, `wgpu.workspace = true`, `[dependencies.wgpu]`,
-/// `[target.'cfg(..)'.dependencies.wgpu]`, 이름을 바꾼 `gpu = { package = "wgpu" }`.
 fn manifest_uses_wgpu(manifest: &str) -> bool {
-    // 지금 표 이름 (`dependencies`, `target.'cfg(..)'.dependencies`, `dependencies.wgpu` ..)
     let mut table = String::new();
     for line in manifest.lines() {
         let line = compact(line.split('#').next().unwrap_or_default());
@@ -210,9 +184,7 @@ fn manifest_uses_wgpu(manifest: &str) -> bool {
     false
 }
 
-/// 파일 내용을 검사해 (줄 번호, 메시지) 목록을 돌려준다.
 fn scan(text: &str, rules: Rules) -> Vec<(usize, String)> {
-    // 줄 주석을 지운다 (줄 바꿈은 남겨 위치를 유지한다).
     let code: String = text
         .lines()
         .map(|l| l.split("//").next().unwrap_or_default())
@@ -221,7 +193,6 @@ fn scan(text: &str, rules: Rules) -> Vec<(usize, String)> {
     let line_of = |offset: usize| code[..offset].matches('\n').count() + 1;
     let mut out = Vec::new();
 
-    // 속성: `#[..]`, `#![..]` (여러 줄이어도 한 덩어리)
     for (start, _) in code.match_indices('#') {
         let rest = &code[start + 1..];
         let rest = rest.strip_prefix('!').unwrap_or(rest);
@@ -249,7 +220,6 @@ fn scan(text: &str, rules: Rules) -> Vec<(usize, String)> {
         return out;
     }
 
-    // `cfg!(..)` 매크로
     for (start, _) in code.match_indices("cfg!") {
         let rest = code[start + 4..].trim_start();
         if let Some(inner) = balanced(rest, '(', ')')
@@ -262,7 +232,6 @@ fn scan(text: &str, rules: Rules) -> Vec<(usize, String)> {
         }
     }
 
-    // `use std::{fs, thread, ..}` / `use std::thread::{spawn, Builder}` 묶음
     for (start, _) in code.match_indices("std::{") {
         let Some(inner) = balanced(&code[start + 5..], '{', '}') else {
             continue;
@@ -296,13 +265,12 @@ fn scan(text: &str, rules: Rules) -> Vec<(usize, String)> {
         }
     }
 
-    // 한 줄 규칙 (공백은 무시)
     for (index, line) in code.lines().enumerate() {
         let line = compact(line);
         if line.contains("std::fs") {
             out.push((index + 1, format!("`std::fs` — {FS_MESSAGE}")));
         }
-        // `engine_platform::thread::spawn_named`는 허용 — 직접 생성(`thread::spawn`, `Builder`)만 막는다.
+        // `spawn_named`는 허용하고 직접 생성만 막는다.
         let spawn = line.match_indices("thread::spawn").any(|(at, m)| {
             !line[at + m.len()..]
                 .chars()
@@ -312,7 +280,6 @@ fn scan(text: &str, rules: Rules) -> Vec<(usize, String)> {
         if spawn || line.contains("thread::Builder") {
             out.push((index + 1, format!("스레드 직접 생성 — {THREAD_MESSAGE}")));
         }
-        // 게임 네트워크 소켓 (M8). 개발 도구용 TCP(원격 제어)는 대상이 아니다.
         if line.contains("UdpSocket") {
             out.push((index + 1, format!("`UdpSocket` — {UDP_MESSAGE}")));
         }
@@ -322,7 +289,7 @@ fn scan(text: &str, rules: Rules) -> Vec<(usize, String)> {
     out
 }
 
-/// `text`가 `open`으로 시작하면 짝이 맞는 `close`까지의 안쪽 (문자열 안의 괄호는 센다지 않는다).
+/// 짝이 맞는 괄호의 안쪽 (문자열 안의 괄호는 세지 않는다).
 fn balanced(text: &str, open: char, close: char) -> Option<&str> {
     let mut chars = text.char_indices();
     if chars.next()?.1 != open {
@@ -353,7 +320,6 @@ fn balanced(text: &str, open: char, close: char) -> Option<&str> {
     None
 }
 
-/// 문자열 리터럴의 내용을 지운다 (`reason = "windows에서.."`가 플랫폼 이름으로 보이지 않게).
 fn strip_strings(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_string = false;
@@ -379,7 +345,6 @@ fn strip_strings(text: &str) -> String {
     out
 }
 
-/// 공백을 모두 지운다.
 fn compact(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -388,7 +353,6 @@ fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// 식별자 토큰들.
 fn idents(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !is_ident_char(c))
         .filter(|t| !t.is_empty())
@@ -398,7 +362,6 @@ fn has_platform_cfg(text: &str) -> bool {
     idents(text).any(|t| PLATFORM_CFG.contains(&t))
 }
 
-/// 깊이 0의 쉼표로 나눈다 (`a, b::{c, d}` → `a`, `b::{c, d}`).
 fn split_top_level(text: &str) -> Vec<&str> {
     let mut items = Vec::new();
     let mut depth = 0i32;
@@ -597,7 +560,6 @@ mod tests {
     fn encoding_rejects_bom_and_cp949() {
         assert_eq!(super::encoding_problem("한글 주석".as_bytes()), None);
         assert!(super::encoding_problem(b"\xEF\xBB\xBFfn main() {}").is_some());
-        // "한글"을 CP949로 저장한 바이트
         assert!(super::encoding_problem(&[0xC7, 0xD1, 0xB1, 0xDB]).is_some());
     }
 }

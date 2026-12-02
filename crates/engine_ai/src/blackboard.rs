@@ -1,7 +1,4 @@
 //! 블랙보드: 엔티티마다 비헤이비어 트리가 읽고 쓰는 이름 붙은 값들.
-//!
-//! UE 대응: `UBlackboardComponent`. 키 목록(UE의 Blackboard 에셋)은 그래프 파일의 `variables`.
-//! 게임 시스템(감지 등)이 쓰고, 트리의 조건 데코레이터와 액션이 읽는다.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -76,7 +73,7 @@ impl Blackboard {
         self.values.get(key)
     }
 
-    /// 값이 있는지 (UE `Is Set`).
+    /// 값이 있는지.
     #[must_use]
     pub fn is_set(&self, key: &str) -> bool {
         self.values.contains_key(key)
@@ -91,7 +88,7 @@ impl Blackboard {
         }
     }
 
-    /// 값을 지운다 (UE `Clear Value`).
+    /// 값을 지운다.
     pub fn clear(&mut self, key: &str) {
         self.values.remove(key);
     }

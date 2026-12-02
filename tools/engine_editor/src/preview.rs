@@ -1,7 +1,4 @@
-//! 문서 → 미리 보기 월드. 문서가 진실이고 ECS 월드는 화면에 그리기 위한 사본이다.
-//!
-//! 에디터가 아는(엔진이 등록한) 컴포넌트만 실제로 만든다 — `Transform`, `Sprite`, `Mesh3d`, 광원, `GltfScene`...
-//! 게임 전용 컴포넌트는 문서에만 있다. 씬의 카메라는 만들지 않는다(에디터 카메라로 본다).
+//! 문서 → 미리 보기 월드. 문서가 원본이고, 엔진이 등록한 컴포넌트만 만든다.
 
 use std::collections::HashMap;
 
@@ -77,7 +74,7 @@ pub fn rebuild(world: &mut World) {
         return;
     };
     for (_, entity) in preview.entities.drain() {
-        world.despawn_recursive(entity); // glTF가 펼친 Transient 자식까지
+        world.despawn_recursive(entity);
     }
     let (doc, revision) = match world.resource::<EditorDoc>() {
         Some(d) => (d.shown().clone(), d.revision),

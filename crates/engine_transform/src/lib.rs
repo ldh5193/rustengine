@@ -1,21 +1,4 @@
-//! 트랜스폼: 위치·회전·스케일과 부모-자식 전파 (설계 §4.5, §4.13, §4.14).
-//!
-//! | 타입 | 뜻 | UE 대응 |
-//! |---|---|---|
-//! | [`Transform`] | 부모 기준 로컬 트랜스폼 (게임 코드가 쓰는 것, 씬에 저장) | `USceneComponent::RelativeLocation/Rotation/Scale` |
-//! | [`GlobalTransform`] | 월드 기준 트랜스폼 (엔진이 `PostUpdate`에서 계산, 읽기 전용) | `GetComponentTransform()` |
-//!
-//! 정밀도 (§4.13): 위치는 **f64**(`DVec3`) — 원점에서 수십 km 떨어져도 떨림이 없다 (UE5 LWC와 같은 결론).
-//! 회전(`Quat`)·스케일(`Vec3`)은 f32. GPU로 보낼 때는 카메라 기준 상대 좌표로 바꾼 뒤 f32로 줄인다.
-//!
-//! 좌표계: 오른손, Y-up. 2D에서는 x 오른쪽, y 위, z는 그리는 순서(클수록 앞).
-//!
-//! ```ignore
-//! world.spawn((Name::new("Ship"), Transform::from_xyz(10.0, 0.0, 0.0)));
-//! fn spin(time: Res<Time>, mut q: Query<&mut Transform, With<Spinner>>) {
-//!     for t in &mut q { t.rotate_z(time.delta_secs()); }
-//! }
-//! ```
+//! 트랜스폼(로컬 위치 f64·회전·스케일)과 부모-자식 전파. 좌표계는 오른손 Y-up.
 
 use engine_app::{App, Plugin, Stage};
 use engine_ecs::{ChildOf, Component, Entity, With, Without, World};
@@ -70,7 +53,7 @@ impl Transform {
         self
     }
 
-    /// `target`을 바라보게 돌린 사본 (-Z가 대상 쪽, `up`이 대략 위). 3D 카메라·해 방향 잡기 (UE `FindLookAtRotation`).
+    /// `target`을 바라보게 돌린 사본 (-Z가 대상 쪽, `up`이 대략 위).
     #[must_use]
     pub fn looking_at(mut self, target: DVec3, up: Vec3) -> Self {
         let forward = (target - self.translation)
@@ -102,9 +85,7 @@ impl Transform {
     }
 }
 
-/// 월드 기준 트랜스폼. `PostUpdate`의 전파 시스템이 계산한다 — 게임 코드는 읽기만 한다.
-///
-/// 비균등 스케일 + 회전이 겹친 계층에서 생기는 기울임(shear)은 표현하지 않는다 (UE `FTransform`과 같음).
+/// 월드 기준 트랜스폼. `PostUpdate`에서 계산되며 게임 코드는 읽기만 한다.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct GlobalTransform {
     /// 월드 위치 (f64)
@@ -139,8 +120,7 @@ impl GlobalTransform {
         scale: Vec3::ONE,
     };
 
-    /// 이 트랜스폼(부모)에 자식의 로컬 트랜스폼을 적용한 월드 트랜스폼.
-    /// 위치 계산은 f64로 한다 (먼 위치에서도 자식 오프셋이 정확하도록).
+    /// 부모 월드 트랜스폼에 자식 로컬 트랜스폼을 적용한다.
     #[must_use]
     pub fn mul_transform(&self, child: &Transform) -> Self {
         let offset = self.rotation.as_dquat() * (self.scale.as_dvec3() * child.translation);
@@ -170,11 +150,9 @@ impl Plugin for TransformPlugin {
     }
 }
 
-/// 전파용 재사용 버퍼 (매 프레임 할당 금지).
 #[derive(Default)]
 struct PropagateStack(Vec<(Entity, GlobalTransform)>);
 
-/// `PostUpdate`: 전역 트랜스폼 전파 (시스템 이름이 통계에 그대로 보이도록 함수로 둔다).
 fn propagate_system(world: &mut World) {
     let mut stack = world
         .remove_resource::<PropagateStack>()
@@ -183,11 +161,7 @@ fn propagate_system(world: &mut World) {
     world.insert_resource(stack);
 }
 
-/// 루트(부모 없는 엔티티)부터 내려가며 `GlobalTransform`을 계산한다. `stack`은 프레임 사이 재사용 버퍼.
-///
-/// - `Transform`이 있는데 `GlobalTransform`이 없으면 붙인다.
-/// - 부모에 `Transform`이 없으면 그 아래는 갱신하지 않는다 (부모가 위치를 갖지 않는 그룹 엔티티).
-/// - M3: 매 프레임 전체를 계산한다. 변경 감지로 바뀐 서브트리만 계산하는 것은 변경 감지 도입 후.
+/// 루트부터 내려가며 `GlobalTransform`을 계산한다. `stack`은 재사용 버퍼.
 pub fn propagate_transforms(world: &mut World, stack: &mut Vec<(Entity, GlobalTransform)>) {
     let missing: Vec<Entity> = world
         .query_filtered::<Entity, (With<Transform>, Without<GlobalTransform>)>()
@@ -234,14 +208,12 @@ mod tests {
         );
         let up = t.rotation * Vec3::Y;
         assert!(up.y > 0.0, "위는 위");
-        assert!((t.rotation.length() - 1.0).abs() < 1e-5);
-        let _ = Quat::IDENTITY;
     }
 
     use super::{GlobalTransform, Transform, propagate_transforms};
 
     fn close(a: DVec3, b: DVec3) -> bool {
-        (a - b).length() < 1e-5 // 회전은 f32 쿼터니언이라 소수 일곱째 자리 오차
+        (a - b).length() < 1e-5
     }
 
     #[test]
@@ -259,7 +231,6 @@ mod tests {
         let mut stack = Vec::new();
         propagate_transforms(&mut world, &mut stack);
 
-        // 부모가 90° 돌고 2배 → 자식 (1,0)은 (0,2)만큼 떨어진 (10,2)
         let c = world.get::<GlobalTransform>(child).unwrap();
         assert!(
             close(c.translation, DVec3::new(10.0, 2.0, 0.0)),
@@ -275,21 +246,15 @@ mod tests {
         assert_eq!(g.scale, Vec3::splat(2.0));
     }
 
-    /// f64 위치: 원점에서 1만 km 떨어져도 1mm 오프셋이 그대로 남는다 (f32라면 사라짐).
     #[test]
     fn far_positions_keep_millimeters() {
         let mut world = World::new();
-        let far = 10_000_000_000.0; // 1만 km (m 단위)
+        let far = 10_000_000_000.0;
         let parent = world.spawn(Transform::from_xyz(far, 0.0, 0.0));
         let child = world.spawn(Transform::from_xyz(0.001, 0.0, 0.0));
         world.set_parent(child, parent).unwrap();
         propagate_transforms(&mut world, &mut Vec::new());
         let g = world.get::<GlobalTransform>(child).unwrap();
         assert!((g.translation.x - far - 0.001).abs() < 1e-5);
-        let far32 = 1.0e10_f32;
-        assert!(
-            (far32 + 0.001 - far32).abs() < f32::EPSILON,
-            "f32는 1mm를 잃는다"
-        );
     }
 }

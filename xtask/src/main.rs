@@ -1,13 +1,4 @@
-//! `cargo xtask <명령>` — 사람·AI 에이전트·CI가 똑같이 쓰는 저장소 도구.
-//!
-//! ```text
-//! cargo xtask check    포맷 → clippy → 테스트 → 의존성(cargo-deny) → 정책 → 헤드리스 스모크
-//! cargo xtask policy   정책 검사만
-//! cargo xtask smoke    헤드리스 스모크 테스트만
-//! cargo xtask budget   경량성 예산 (릴리스 크기·의존성 수) + 프레임 비용 측정
-//! cargo xtask gen-sounds  예제 효과음(assets/audio/*.wav)을 합성 (M11)
-//! ```
-//! 코딩 표준(`docs/CODING_STANDARD.md`)의 규칙 중 rustfmt·clippy가 못 잡는 것을 여기서 강제한다.
+//! `cargo xtask <명령>`: 검사(check·policy·smoke·budget)와 효과음 생성을 하는 저장소 도구.
 
 #![expect(
     clippy::print_stdout,
@@ -50,7 +41,6 @@ fn main() -> Result<()> {
         "check" => check(&root),
         "policy" => step("policy", || policy::check(&root)),
         "smoke" => step("smoke", || smoke(&root)),
-        // 멀티플레이 스모크만 (반복 실행용)
         "smoke-m8" => step("smoke-m8", || {
             m8_smoke::run(&root, &root.join("target").join("smoke"))
         }),
@@ -164,7 +154,6 @@ pub(crate) fn cargo(root: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// 헤드리스 스모크 테스트: 정상 실행과 크래시 리포트 경로를 실제 바이너리로 확인한다.
 fn smoke(root: &Path) -> Result<()> {
     let out = root.join("target").join("smoke");
     if out.exists() {
@@ -185,7 +174,6 @@ fn smoke(root: &Path) -> Result<()> {
             .context("hello 실행 실패")
     };
 
-    // 1) 정상 실행: 120프레임 후 종료 코드 0, JSON 로그에 frame 120 종료 기록
     let status = hello(&["--frames", "120"])?;
     if !status.success() {
         bail!("정상 실행이 실패함: {status}");
@@ -203,7 +191,6 @@ fn smoke(root: &Path) -> Result<()> {
         value.frame
     );
 
-    // 2) 의도된 크래시: 0이 아닌 종료 코드 + 크래시 리포트 생성
     let status = hello(&["--crash-at-frame", "30"])?;
     if status.success() {
         bail!("크래시 데모가 성공 코드로 끝남");
@@ -236,7 +223,6 @@ fn smoke(root: &Path) -> Result<()> {
     m18_smoke::run(root, &out)
 }
 
-/// 씬 왕복: 텍스트 씬 로드 → 120프레임 → 저장, 스키마 내보내기 → rengine으로 검사·비교.
 fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
     let schema = out.join("schema.json");
     let saved = out.join("demo.scene.ron");
@@ -279,7 +265,6 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
             .output()
             .context("rengine 실행 실패")
     };
-    // 스키마는 게임마다 다르다 (등록한 컴포넌트가 다름): 각 씬을 그 게임의 스키마로 검사한다.
     check_with_game_schema(root, out, "dodge", "assets/scenes/dodge.scene.ron")?;
     check_with_game_schema(root, out, "swarm", "assets/scenes/swarm.scene.ron")?;
     check_with_game_schema(root, out, "viewer3d", "assets/scenes/viewer3d.scene.ron")?;
@@ -307,7 +292,6 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
-/// 게임을 1프레임 돌려 스키마를 내보낸 뒤 그 스키마로 씬을 검사한다.
 fn check_with_game_schema(root: &Path, out: &Path, game: &str, scene: &str) -> Result<()> {
     let schema = out.join(format!("{game}.schema.json"));
     let status = Command::new(env!("CARGO"))
@@ -366,7 +350,6 @@ fn single_file(dir: &Path) -> Result<PathBuf> {
     files.pop().context("파일 없음")
 }
 
-/// 의존성을 늘리지 않으려고 로그 한 줄에서 필요한 두 필드만 뽑는 최소 파서.
 mod serde_like {
     use anyhow::{Context, Result};
 

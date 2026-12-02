@@ -1,14 +1,4 @@
-//! 트리 실행기: 엔티티마다 실행 상태를 두고 고정 틱마다 한 번 돌린다.
-//!
-//! 실행 의미 (UE `BehaviorTree`와 같은 **메모리형**):
-//! - Sequence/Selector는 실행 중인 자식을 기억했다가 다음 틱에 거기서 이어 간다 (끝난 자식을 다시 돌리지 않음).
-//! - 데코레이터 abort가 반응성을 준다:
-//!   - `Itself`: 이 가지가 실행 중인데 조건이 거짓이 되면 가지를 중단하고 실패.
-//!   - `LowerPriority`: Selector의 더 오른쪽(낮은 우선순위) 자식이 실행 중인데 이 조건이 참이 되면 그것을 중단하고 이 가지로.
-//! - 루트의 자식이 끝나면(성공·실패) 다음 틱에 처음부터 다시 (UE와 같이 반복).
-//!
-//! UE와 다른 점: 데코레이터가 노드에 "붙는" 대신 자식 하나짜리 노드다. 조건 검사는 매 틱 (UE는 블랙보드 변경 알림)이지만,
-//! `LowerPriority`는 UE 옵저버처럼 마지막으로 본 값이 거짓 → 참으로 바뀔 때만 중단한다.
+//! 트리 실행기: 엔티티마다 실행 상태를 두고 고정 틱마다 돌린다 (메모리형 Sequence/Selector, 데코레이터 abort).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -19,7 +9,7 @@ use crate::Blackboard;
 use crate::nodes::{BtAction, BtContext, Status};
 use crate::tree::{CNode, CompiledTree, Condition};
 
-/// 노드의 마지막 결과 (디버거 색).
+/// 노드의 마지막 결과.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeResult {
     /// 성공.
@@ -69,30 +59,24 @@ pub struct Transition {
 #[derive(Debug, Clone, Copy, Default)]
 struct NodeState {
     running: bool,
-    /// 복합 노드: 실행 중인 자식 위치.
     cursor: usize,
-    /// 쿨다운이 풀리는 트리 시각.
     until: f64,
-    /// 데코레이터: 마지막으로 본 조건 값 (`LowerPriority` abort는 거짓 → 참으로 바뀔 때만).
+    /// 마지막으로 본 조건 값 (`LowerPriority`는 거짓 → 참으로 바뀔 때만 중단).
     observed: Option<bool>,
 }
 
-/// 남겨 둘 전이 기록 수.
 const HISTORY: usize = 32;
 
-/// 엔티티의 트리 실행 상태 (`BehaviorTree`가 붙으면 자동으로 붙는다). 저장되지 않는다.
+/// 엔티티의 트리 실행 상태 (자동으로 붙고 저장되지 않는다).
 #[derive(Component, Default)]
 pub struct BtRunner {
     pub(crate) tree: Option<Arc<CompiledTree>>,
     state: Vec<NodeState>,
     actions: Vec<Option<Box<dyn BtAction>>>,
     pub(crate) last: Vec<Option<NodeResult>>,
-    /// 이번 틱 끝에 실행 중인 경로 (루트 → 잎).
     pub(crate) active: Vec<usize>,
     pub(crate) history: VecDeque<Transition>,
-    /// 트리 틱 수 (이 엔티티 기준).
     pub(crate) ticks: u64,
-    /// 트리 시각 (초).
     time: f64,
 }
 
@@ -136,7 +120,6 @@ impl BtRunner {
         self.ticks
     }
 
-    /// 새 트리로 바꾼다 (실행 중인 액션은 중단). 블랙보드는 그대로.
     pub(crate) fn set_tree(
         &mut self,
         tree: Arc<CompiledTree>,
@@ -175,7 +158,6 @@ impl BtRunner {
         exec.abort(0);
     }
 
-    /// 한 틱 돌린다.
     pub(crate) fn tick(
         &mut self,
         world: &mut World,
@@ -200,7 +182,6 @@ impl BtRunner {
             };
             exec.tick(0);
         }
-        // 실행 중 경로
         self.active.clear();
         let mut at = 0;
         while self.state.get(at).is_some_and(|s| s.running) {
@@ -310,7 +291,6 @@ impl Exec<'_> {
         status
     }
 
-    /// Sequence(`go_on` = Success) / Selector(`go_on` = Failure).
     fn composite(&mut self, i: usize, children: &[usize], go_on: Status) -> Status {
         let start = if self.run.state[i].running {
             self.run.state[i].cursor
@@ -332,9 +312,7 @@ impl Exec<'_> {
         go_on
     }
 
-    /// Selector가 오른쪽 자식을 실행 중일 때, 왼쪽(우선순위 높은) 자식 데코레이터 중 `LowerPriority` 조건이
-    /// 참이 **된**(지난번에 본 값이 거짓) 것이 있으면 전환. UE 옵저버처럼 값이 바뀔 때만 반응한다:
-    /// 조건이 참인 채로 그 가지가 실패했다면 낮은 가지를 매 틱 다시 시작하지 않는다.
+    /// 왼쪽 가지의 `LowerPriority` 조건이 거짓 → 참으로 바뀌었으면 그 가지로 전환한다.
     fn lower_priority_aborts(&mut self, i: usize, children: &[usize]) {
         if !self.run.state[i].running {
             return;
@@ -360,7 +338,6 @@ impl Exec<'_> {
         }
     }
 
-    /// 실행 중인 가지를 중단한다 (잎 액션의 `abort` 호출).
     fn abort(&mut self, i: usize) {
         if !self.run.state[i].running {
             return;

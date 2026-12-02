@@ -1,4 +1,4 @@
-//! 오디오 (M11, 계획 `docs/plans/physics3d-audio.md`): `kira` 믹서, 효과음·반복음, 3D 공간 음향, 녹음 탭.
+//! 오디오: `kira` 믹서, 효과음·반복음, 3D 공간 음향, 녹음 탭.
 //!
 //! ```ignore
 //! // 한 번 재생 (UE PlaySound2D / PlaySoundAtLocation)
@@ -9,17 +9,6 @@
 //! world.spawn((Transform::from_xyz(3.0, 1.0, 0.0), AudioSource::looping("audio/hum.wav")));
 //! world.spawn((Camera3d::default(), AudioListener, Transform::default()));   // 귀 = 카메라
 //! ```
-//!
-//! | 이 엔진 | UE 대응 |
-//! |---|---|
-//! | [`AudioSource`] (`looping`, `spatial`, 최소·최대 거리) | Audio 컴포넌트 + Attenuation |
-//! | [`AudioListener`] | 플레이어 컨트롤러의 오디오 리스너 |
-//! | [`Audio::play`] / [`Audio::play_at`] | `PlaySound2D` / `PlaySoundAtLocation` |
-//! | [`AudioSettings`] `master_db`·`muted` | Sound Class 마스터 볼륨 |
-//! | `audio.status` / `audio.capture` | `au.Debug.Sounds` / Audio Insights |
-//!
-//! 출력: 창 모드는 오디오 장치, 헤드리스는 **게임 시간 구동**(프레임마다 경과 시간만큼 직접 믹싱 — 결정적).
-//! 어느 쪽이든 메인 트랙 끝의 탭이 최근 10초를 남겨 `audio.capture`가 WAV와 채널별 크기로 돌려준다.
 
 mod commands;
 mod mixer;
@@ -40,8 +29,7 @@ use glam::DVec3;
 pub use commands::{AudioCapture, AudioPlay, AudioStatus, AudioVolume};
 pub use mixer::{AudioEngine, CAPTURE_SECONDS, CLOCK_SAMPLE_RATE, audio_update};
 
-/// 엔티티에 붙은 소리. 생기면 재생하고(`autoplay`), 컴포넌트가 바뀌면 다시 시작하고, 엔티티가 사라지면 멈춘다.
-/// `spatial`이면 `GlobalTransform` 위치에서 들리고, 리스너와의 거리·방향으로 크기·좌우가 정해진다.
+/// 엔티티에 붙은 소리. 생기면 재생, 바뀌면 다시 시작, 엔티티가 사라지면 멈춘다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct AudioSource {
     /// 소리 파일 (`.wav`, `.ogg`)
@@ -113,7 +101,7 @@ impl AudioSource {
     }
 }
 
-/// 듣는 위치 (보통 카메라). 여럿이면 첫 엔티티. 없으면 원점에서 듣는다.
+/// 듣는 위치 (보통 카메라). 없으면 원점.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
 pub struct AudioListener;
 
@@ -153,7 +141,7 @@ impl PlayRequest {
     }
 }
 
-/// 한 번 재생 리소스 (UE `UGameplayStatics::PlaySound*`). 요청은 프레임 끝(`Last`)에 처리된다.
+/// 한 번 재생 리소스. 요청은 프레임 끝(`Last`)에 처리된다.
 #[derive(Debug, Default)]
 pub struct Audio {
     queue: Vec<PlayRequest>,
@@ -195,9 +183,7 @@ pub struct AudioSettings {
     pub muted: bool,
 }
 
-/// 오디오 기능: 컴포넌트 등록, 믹서, `audio.*` 명령, (스크립트가 있으면) Luau `audio.play`.
-///
-/// 창 모드(`device` 기능)면 오디오 장치, 헤드리스면 게임 시간 구동.
+/// 오디오 기능: 컴포넌트·믹서·`audio.*` 명령 등록. 창 모드면 장치, 헤드리스면 게임 시간 구동.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AudioPlugin;
 

@@ -40,7 +40,6 @@ macro_rules! reflect_int {
             fn from_value(value: &Value) -> Result<Self, ReflectError> {
                 let int = match value {
                     Value::Int(i) => *i,
-                    // 정수 값의 실수(`3.0`)도 받는다: Luau 수·타입 없는 JSON처럼 틀 없이 만든 값은 모두 실수다
                     Value::F64(v) => integral(*v).ok_or_else(|| ReflectError::mismatch("정수", value))?,
                     Value::F32(v) => integral(f64::from(*v))
                         .ok_or_else(|| ReflectError::mismatch("정수", value))?,
@@ -55,13 +54,12 @@ macro_rules! reflect_int {
     )+};
 }
 
-/// 소수부가 없는 유한한 실수면 그 정수 (i64·u64 범위 밖은 `None` — 그 크기의 실수는 이미 정확하지 않다).
+/// 소수부가 없는 유한한 실수면 그 정수.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "소수부가 없고 범위 안임을 확인한 뒤 변환"
 )]
 fn integral(v: f64) -> Option<i128> {
-    // 2^64 = 18446744073709551616, -2^63
     const MAX: f64 = 18_446_744_073_709_551_616.0;
     const MIN: f64 = -9_223_372_036_854_775_808.0;
     (v.is_finite() && v.fract() == 0.0 && (MIN..MAX).contains(&v)).then_some(v as i128)
@@ -188,7 +186,6 @@ impl<T: Reflect> Reflect for Option<T> {
         match value {
             Value::Option(None) => Ok(None),
             Value::Option(Some(inner)) => T::from_value(inner).map(Some),
-            // `Some(` 없이 값만 적어도 받아 준다.
             other => T::from_value(other).map(Some),
         }
     }

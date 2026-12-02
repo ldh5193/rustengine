@@ -1,13 +1,4 @@
-//! kira 믹서와 출력 두 가지, 목소리(재생 중인 소리) 관리, 프레임마다 도는 시스템.
-//!
-//! | 출력 | 언제 | 시간 |
-//! |---|---|---|
-//! | 장치 (`device` 기능, cpal) | 창 모드 | 실제 시간 (오디오 스레드) |
-//! | 게임 시간 | 헤드리스, 장치를 못 열었을 때 | 프레임마다 `elapsed × 48000`까지 직접 뽑는다 → 결정적, 멈추면 소리도 멈춤 |
-//!
-//! 공간 음향은 렌더러와 같은 정밀도 규칙(설계 §4.13)을 따른다: 리스너를 원점에 두고 소스 위치를 f64로 뺀 뒤 f32로 넘긴다.
-//! 거리 감쇠는 UE 기본(Linear)과 같이 **진폭이 직선으로** 줄어든다: 최소 거리 안 1, 최대 거리 밖 0, 가운데면 0.5.
-//! (kira 기본은 dB가 직선이라 절반 거리에서 -30 dB — 너무 빨리 작아진다.)
+//! kira 믹서와 출력(장치·게임 시간 구동), 재생 중인 소리 관리, 프레임 시스템.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -36,7 +27,7 @@ pub const CAPTURE_SECONDS: usize = 10;
 
 type SharedRenderer = Arc<Mutex<Option<Renderer>>>;
 
-/// 게임 시간 구동 백엔드: 렌더러를 받아 두기만 한다 (게임 쪽이 프레임마다 뽑는다).
+/// 게임 시간 구동 백엔드 (게임 쪽이 프레임마다 뽑는다).
 pub struct ClockBackend {
     renderer: SharedRenderer,
 }
@@ -78,12 +69,10 @@ macro_rules! manager {
 /// 재생 중인 소리 하나.
 pub(crate) struct Voice {
     pub id: u64,
-    /// `AudioSource` 엔티티 (한 번 재생이면 `None`)
     pub entity: Option<Entity>,
     pub clip: String,
     pub handle: StaticSoundHandle,
     pub track: Option<SpatialTrackHandle>,
-    /// 월드 위치 (공간 음향)
     pub position: Option<DVec3>,
     pub volume_db: f32,
     pub min_distance: f32,
@@ -102,11 +91,9 @@ pub struct AudioEngine {
     listener: Option<Mutex<ListenerHandle>>,
     clips: HashMap<AssetId, Result<Clip, String>>,
     pub(crate) voices: Vec<Voice>,
-    /// `AudioSource` 엔티티 → 설정 (바뀌면 다시 재생)
     sources: HashMap<u64, AudioSource>,
     pub(crate) ring: SharedRing,
     gain: SharedGain,
-    /// 게임 시간 구동에서 지금까지 뽑은 프레임 수
     rendered: u64,
     next_id: u64,
     pub(crate) listener_at: Option<(Entity, DVec3)>,
@@ -214,8 +201,7 @@ impl AudioEngine {
         }
     }
 
-    /// 녹음 탭에 들어오는 소리의 샘플레이트. 게임 시간 구동은 항상 [`CLOCK_SAMPLE_RATE`] (결정적),
-    /// 장치 출력은 오디오 스레드가 알려 준 실제 레이트 (첫 블록 전에는 [`CLOCK_SAMPLE_RATE`]).
+    /// 녹음 탭에 들어오는 소리의 샘플레이트 (게임 시간 구동은 항상 [`CLOCK_SAMPLE_RATE`]).
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         if self.mode() == "clock" {
@@ -278,7 +264,7 @@ impl AudioEngine {
         (position - origin).as_vec3()
     }
 
-    /// 소리 하나를 시작한다. 목소리 번호.
+    /// 소리 하나를 시작하고 목소리 번호를 돌려준다.
     pub(crate) fn start(
         &mut self,
         server: &mut AssetServer,
@@ -375,7 +361,7 @@ impl AudioEngine {
     }
 }
 
-/// 거리 감쇠 (진폭): 최소 거리 안 1, 최대 거리 밖 0, 사이는 직선 (UE Attenuation `Linear`).
+/// 거리 감쇠 (진폭): 최소 거리 안 1, 최대 거리 밖 0, 사이는 직선.
 #[must_use]
 pub fn falloff(distance: f32, min: f32, max: f32) -> f32 {
     let max = max.max(min + 0.01);
@@ -402,7 +388,7 @@ fn source_request(source: &AudioSource, position: Option<DVec3>) -> PlayRequest 
     }
 }
 
-/// `Last`: 리스너·소스 위치 갱신, 새·바뀐·사라진 `AudioSource`, `Audio` 한 번 재생 요청, 끝난 소리 정리, 게임 시간 구동.
+/// `Last`: 리스너·소스 갱신, 한 번 재생 요청, 끝난 소리 정리, 게임 시간 구동.
 #[expect(
     clippy::too_many_lines,
     reason = "한 프레임의 오디오 갱신을 순서대로 한곳에"
@@ -425,7 +411,6 @@ pub fn audio_update(world: &mut World) {
                     t.is_paused() && t.pending_steps() == 0,
                 )
             });
-    // 핫 리로드: 바뀐 클립은 캐시에서 빼고, 그 클립을 쓰는 소스는 다시 시작한다
     let changed = server.take_changed("audio");
     if !changed.is_empty() {
         for id in &changed {
@@ -442,7 +427,6 @@ pub fn audio_update(world: &mut World) {
             }
         }
     }
-    // 리스너: 첫 `AudioListener` (없으면 원점)
     let listener = world
         .query::<(engine_ecs::Entity, &AudioListener, &GlobalTransform)>()
         .next()
@@ -454,7 +438,6 @@ pub fn audio_update(world: &mut World) {
         handle.set_position(Vec3::ZERO, Tween::default());
         handle.set_orientation(rotation, Tween::default());
     }
-    // 소스: 엔티티 번호순
     let mut sources: Vec<(Entity, AudioSource, Option<DVec3>)> = world
         .query::<(Entity, &AudioSource)>()
         .map(|(e, s)| (e, s.clone()))
@@ -467,7 +450,6 @@ pub fn audio_update(world: &mut World) {
         .collect();
     sources.sort_by_key(|(e, ..)| e.to_bits());
     let live: std::collections::HashSet<u64> = sources.iter().map(|(e, ..)| e.to_bits()).collect();
-    // 사라진 소스 → 멈춤
     engine.sources.retain(|key, _| live.contains(key));
     for voice in &mut engine.voices {
         if let Some(entity) = voice.entity
@@ -482,7 +464,6 @@ pub fn audio_update(world: &mut World) {
         if known == Some(source) {
             continue;
         }
-        // 새로 생겼거나 설정이 바뀜 → (있으면 멈추고) 다시 시작
         for voice in &mut engine.voices {
             if voice.entity == Some(*entity) {
                 voice.handle.stop(Tween::default());
@@ -497,7 +478,6 @@ pub fn audio_update(world: &mut World) {
             }
         }
     }
-    // 한 번 재생 요청
     let requests = world
         .resource_mut::<Audio>()
         .map_or_else(Vec::new, |a| std::mem::take(&mut a.queue));
@@ -506,7 +486,6 @@ pub fn audio_update(world: &mut World) {
             tracing::warn!(%error, "소리를 재생할 수 없습니다");
         }
     }
-    // 위치 갱신 (리스너 기준 상대 좌표)
     let positions: HashMap<u64, DVec3> = sources
         .iter()
         .filter_map(|(e, s, at)| s.spatial.then_some((e.to_bits(), (*at)?)))
@@ -525,7 +504,7 @@ pub fn audio_update(world: &mut World) {
             track.set_volume(amplitude_db(gain), Tween::default());
         }
     }
-    // 일시정지: 소리도 멈춘다 (장치 출력. 게임 시간 구동은 시간이 멈추면 저절로 멈춤)
+    // 게임 시간 구동은 시간이 멈추면 저절로 멈추므로 장치 출력만.
     if engine.mode() == "device" && paused != engine.paused {
         engine.paused = paused;
         for voice in &mut engine.voices {

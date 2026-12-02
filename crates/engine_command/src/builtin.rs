@@ -1,6 +1,4 @@
-//! 기본 명령 (설계 §5.3): 메타, 시간, 월드, 엔티티, 로그.
-//!
-//! 구조체의 `///` 첫 줄이 `cmd.list`의 요약, 필드의 `///`가 인자 설명이 된다 — AI는 이 글을 읽고 명령을 고른다.
+//! 기본 명령: 메타, 시간, 월드, 엔티티, 씬, 로그. 문서 주석이 MCP 도구 설명이다.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -100,8 +98,6 @@ fn component_names(world: &World, types: &TypeRegistry, entity: Entity) -> Vec<&
         .collect()
 }
 
-// ---------------------------------------------------------------- 메타
-
 /// 엔진 상태 요약: 버전, 프레임, 시간, 엔티티 수, 이 빌드의 기능.
 #[derive(Reflect, Default)]
 pub struct EngineInfo;
@@ -194,8 +190,6 @@ impl Command for CmdDescribe {
     }
 }
 
-// ---------------------------------------------------------------- 시간
-
 /// 게임 시간을 멈춘다. 프레임 번호·렌더·명령 처리는 계속된다.
 #[derive(Reflect, Default)]
 pub struct TimePause;
@@ -226,9 +220,7 @@ impl Command for TimeResume {
     }
 }
 
-/// 멈춘 상태에서 N프레임만 진행한다 (프레임마다 고정 틱 1회). 진행이 끝날 때까지 다음 명령은 기다린다.
-///
-/// 멈춰 있지 않았다면 먼저 멈춘다. UE 대응: 에디터의 "Advance Single Frame".
+/// 멈춘 상태에서 N프레임만 진행한다 (프레임마다 고정 틱 1회, 안 멈췄으면 먼저 멈춤). 끝날 때까지 다음 명령 대기.
 #[derive(Reflect, Default)]
 pub struct TimeStep {
     /// 진행할 프레임 수 (기본 1, 최대 10000)
@@ -244,7 +236,6 @@ impl Command for TimeStep {
         let time = time_mut(ctx.world)?;
         let frame = time.frame();
         time.request_steps(frames);
-        // 명령은 시간 갱신 전에 실행되므로 이번 프레임부터 진행된다: frame .. frame+n-1
         let until = frame + u64::from(time.pending_steps()) - 1;
         ctx.world
             .insert_resource(CommandBarrier { until_frame: until });
@@ -275,8 +266,6 @@ impl Command for TimeScale {
         Ok(time_state(time))
     }
 }
-
-// ---------------------------------------------------------------- 월드
 
 /// 조건에 맞는 엔티티 목록 (ID, 이름, 씬 키, 붙은 컴포넌트).
 #[derive(Reflect, Default)]
@@ -339,11 +328,10 @@ impl Command for WorldQuery {
     }
 }
 
-/// 이름 붙인 월드 스냅숏 (world.snapshot의 `save_as` → world.diff의 `from`).
 #[derive(Default)]
 struct Snapshots(BTreeMap<String, SceneDoc>);
 
-/// 월드 전체를 씬 텍스트(RON)로 덤프한다. 이름을 주면 나중에 world.diff로 비교할 수 있게 보관한다.
+/// 월드 전체를 씬 텍스트(RON)로 덤프한다. `save_as`로 보관하면 world.diff로 비교할 수 있다.
 #[derive(Reflect, Default)]
 pub struct WorldSnapshot {
     /// 이 이름으로 메모리에 보관 (world.diff의 `from`/`to`)
@@ -430,8 +418,6 @@ impl Command for WorldDiff {
         Ok(json!({ "count": changes.len(), "changes": changes }))
     }
 }
-
-// ---------------------------------------------------------------- 엔티티
 
 /// 엔티티 하나의 모든 컴포넌트 값 (등록된 컴포넌트만), 부모, 자식.
 #[derive(Reflect, Default)]
@@ -561,8 +547,7 @@ impl Command for EntityDespawn {
     }
 }
 
-/// 컴포넌트 값을 바꾼다. `path`로 필드 하나만(`max`, `items.0`), 없으면 `value` 객체의 필드만 덮어쓴다.
-/// 엔티티에 그 컴포넌트가 없으면 기본값에서 시작해 새로 붙인다.
+/// 컴포넌트 값을 바꾼다. `path`로 필드 하나만(`max`, `items.0`), 없으면 `value` 객체의 필드만 덮어쓴다 (없으면 기본값에서 새로 붙임).
 #[derive(Reflect, Default)]
 pub struct ComponentSet {
     /// 이름, 씬 키, 또는 ID
@@ -659,8 +644,6 @@ impl Command for ComponentRemove {
     }
 }
 
-// ---------------------------------------------------------------- 계층
-
 /// 부모를 바꾼다 (`parent`가 없으면 루트로). 순환이 생기면 거부한다.
 #[derive(Reflect, Default)]
 pub struct EntitySetParent {
@@ -692,7 +675,7 @@ impl Command for EntitySetParent {
     }
 }
 
-/// 엔티티 계층 트리 (루트부터). 사람이 읽는 `text`와 구조화된 `roots`를 함께 돌려준다.
+/// 엔티티 계층 트리 (루트부터, `text`와 `roots`).
 #[derive(Reflect, Default)]
 pub struct WorldTree {
     /// 이 엔티티 아래만 (없으면 전체)
@@ -743,8 +726,6 @@ impl Command for WorldTree {
         Ok(json!({ "text": text, "roots": nodes }))
     }
 }
-
-// ---------------------------------------------------------------- 씬
 
 /// 지금 월드를 씬 파일(RON)로 저장한다 (등록된 컴포넌트만, 기본값은 생략).
 #[derive(Reflect, Default)]
@@ -806,8 +787,6 @@ impl Command for SceneLoad {
         }))
     }
 }
-
-// ---------------------------------------------------------------- 로그
 
 /// 최근 로그 (메모리 링버퍼, 최대 1024줄). 레벨·대상·프레임·글자로 거른다.
 #[derive(Reflect, Default)]

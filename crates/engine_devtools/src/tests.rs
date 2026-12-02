@@ -30,7 +30,6 @@ fn inspector_edits_go_through_the_same_command_as_ai() {
         ),
     ));
 
-    // 사람이 인스펙터에서 a 칸을 1로 바꾼 것과 같은 결과 (editor가 만드는 (경로, 값))
     let mut outbox = Outbox::default();
     queue_edits(
         &mut outbox,
@@ -39,7 +38,7 @@ fn inspector_edits_go_through_the_same_command_as_ai() {
         vec![("color.a".to_owned(), json!(1.0))],
     );
     flush(app.world(), &DevtoolsState::default(), outbox);
-    app.update(); // 다음 프레임 맨 앞에서 실행
+    app.update();
 
     let sprite = app.world().get::<Sprite>(ghost).unwrap();
     assert!((sprite.color.a - 1.0).abs() < f32::EPSILON);

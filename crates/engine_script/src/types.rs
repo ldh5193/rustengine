@@ -1,19 +1,4 @@
-//! Luau 타입 정의(`.d.luau`) 생성: 씬에 등록된 컴포넌트(리플렉션) → luau-lsp 정의 파일.
-//!
-//! ```lua
-//! -- 생성 결과 (일부)
-//! type Transform = {
-//!     --- 위치 (f64, 월드 단위)
-//!     translation: DVec3,
-//!     rotation: Quat,
-//!     scale: Vec3,
-//! }
-//! type Entity = { id: string, Transform: Transform?, Player: Player?, ..., [string]: any }
-//! declare world: { find: (name: string) -> Entity?, ... }
-//! ```
-//!
-//! 에디터(VS Code + luau-lsp)에 이 파일을 정의 파일로 지정하면 `self.Transform.` 뒤에 필드가 뜨고
-//! `--!strict` 스크립트의 타입 오류가 표시된다. UE의 블루프린트 핀 타입이 하는 역할.
+//! Luau 타입 정의(`.d.luau`) 생성: 등록된 컴포넌트 → luau-lsp 정의 파일.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -31,7 +16,6 @@ const NUMBERS: &[&str] = &[
 ];
 
 struct Gen {
-    /// 이름 → 정의 본문 (이름순 출력 = 결정적).
     named: BTreeMap<&'static str, String>,
 }
 
@@ -56,7 +40,6 @@ impl Gen {
         body
     }
 
-    /// 타입 표기. 이름 있는 구조체·enum은 정의를 모으고 이름을 돌려준다.
     fn ty(&mut self, info: &TypeInfo) -> String {
         match info.kind {
             TypeKind::Primitive => match info.name {
@@ -74,13 +57,12 @@ impl Gen {
                     format!("{inner}?")
                 }
             }
-            // 요소 하나인 튜플 구조체(`Name("Player")`)는 Luau에서 안쪽 값 그대로
             TypeKind::TupleStruct([only]) => self.ty(&(only.type_info)()),
             TypeKind::TupleStruct(_) => "{ any }".to_owned(),
             TypeKind::Unit => self.define(info, "{}".to_owned()),
             TypeKind::Struct(fields) => {
                 if !self.named.contains_key(info.name) {
-                    // 재귀 타입 대비: 먼저 자리를 잡는다
+                    // 재귀 타입 대비: 먼저 자리를 잡는다.
                     self.named.insert(info.name, String::new());
                     let body = self.fields(fields);
                     self.named.insert(info.name, body);

@@ -1,7 +1,4 @@
-//! 3D 패스 (M9): 그림자 맵 → 불투명 PBR(HDR + 깊이) → 톤매핑(메인 텍스처에 합성).
-//!
-//! 깊이는 **reverse-Z 무한 원평면** (가까이 1, 멀리 0): f32 깊이의 정밀도가 먼 곳에서도 고르다.
-//! 물체마다 유니폼 256바이트 한 칸 (동적 오프셋) — 1000개면 그리기 호출 1000번. 인스턴싱은 측정 후.
+//! 3D 패스: 그림자 맵 → 불투명 PBR(HDR + reverse-Z 깊이) → 톤매핑(메인 텍스처에 합성).
 
 use std::collections::HashMap;
 
@@ -16,11 +13,8 @@ pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Fl
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// 그림자 맵 한 변 (텍셀).
 pub(crate) const SHADOW_SIZE: u32 = 2048;
-/// 물체 유니폼 한 칸 (동적 오프셋 정렬 256).
 const OBJECT_STRIDE: u64 = 256;
-/// 정점: 위치 3 + 법선 3 + UV 2.
 const VERTEX_FLOATS: usize = 8;
-/// 3D 디버그 선 꼭짓점: 위치 3 + 색 4.
 const LINE3_FLOATS: usize = 7;
 
 #[repr(C)]
@@ -54,7 +48,6 @@ struct GpuMesh {
     count: u32,
 }
 
-/// 한 물체의 그리기 (물체 번호 = 유니폼 칸 번호).
 pub(crate) struct Draw {
     pub mesh: MeshKey,
     pub base_texture: u64,
@@ -80,7 +73,6 @@ pub(crate) struct Renderer3d {
     meshes: HashMap<MeshKey, GpuMesh>,
     pub draws: Vec<Draw>,
     pub shadows: bool,
-    /// 3D 디버그 선 (톤매핑 뒤 메인 텍스처에, 깊이 테스트)
     line_pipeline: wgpu::RenderPipeline,
     line_camera: wgpu::Buffer,
     line_group: wgpu::BindGroup,
@@ -134,7 +126,6 @@ fn object_group(
     })
 }
 
-/// 3D 바인드 그룹 레이아웃들: (프레임, 물체, 그림자, 톤매핑).
 fn layouts(device: &wgpu::Device) -> [wgpu::BindGroupLayout; 4] {
     let all = wgpu::ShaderStages::VERTEX_FRAGMENT;
     let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -282,7 +273,6 @@ impl Renderer3d {
         }
     }
 
-    /// HDR·깊이 대상을 화면 크기에 맞춘다.
     fn ensure_targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         if self
             .hdr
@@ -389,7 +379,6 @@ impl Renderer3d {
         true
     }
 
-    /// 이번 프레임 데이터를 올린다. 그릴 물체 수.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -442,7 +431,6 @@ impl Renderer3d {
         u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
     }
 
-    /// 3D 디버그 선을 올린다 (카메라 기준 좌표).
     fn prepare_lines(
         &mut self,
         device: &wgpu::Device,
@@ -475,7 +463,6 @@ impl Renderer3d {
         queue.write_buffer(&self.line_camera, 0, bytemuck::bytes_of(&uniform.view_proj));
     }
 
-    /// 3D 디버그 선 → 메인 텍스처 (톤매핑 결과 위, 불투명 패스의 깊이로 가려짐).
     pub(crate) fn draw_lines(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -520,7 +507,6 @@ impl Renderer3d {
         u32::try_from(index as u64 * OBJECT_STRIDE).unwrap_or(0)
     }
 
-    /// 해 그림자 맵 (깊이만).
     pub(crate) fn draw_shadow(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -553,7 +539,6 @@ impl Renderer3d {
         }
     }
 
-    /// 불투명 물체 → HDR. `texture`는 이미지 번호의 (텍스처 + 샘플러) 바인드 그룹.
     pub(crate) fn draw_opaque<'a>(
         &'a self,
         encoder: &mut wgpu::CommandEncoder,
@@ -577,8 +562,7 @@ impl Renderer3d {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0), // reverse-Z: 0 = 무한히 먼 곳
-                    // 3D 디버그 선이 있으면 깊이를 남겨 가림에 쓴다
+                    load: wgpu::LoadOp::Clear(0.0), // reverse-Z: 0 = 먼 곳
                     store: if self.line_vertices > 0 {
                         wgpu::StoreOp::Store
                     } else {
@@ -605,7 +589,6 @@ impl Renderer3d {
         }
     }
 
-    /// HDR → 톤매핑 → 메인 텍스처 (지우고 시작하면 `clear` 색으로).
     pub(crate) fn draw_tonemap(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -635,7 +618,6 @@ impl Renderer3d {
         pass.draw(0..3, 0..1);
     }
 
-    /// 자원 설명 (`render.graph`).
     pub(crate) fn describe(&self) -> Vec<(String, String)> {
         let mut out = vec![(
             "shadow_map".to_owned(),
@@ -656,11 +638,9 @@ impl Renderer3d {
     }
 }
 
-/// 그림자가 덮는 범위 (카메라 주변 반경, m)와 해 쪽으로 물러선 거리.
 const SHADOW_RADIUS: f32 = 12.0;
 const SHADOW_DEPTH: f32 = 100.0;
 
-/// 프레임 유니폼: 카메라(회전만 — 카메라가 원점), 광원, 해 그림자 행렬.
 pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
     use glam::Vec3;
     use glam::camera::rh::proj::directx::{orthographic, perspective_infinite_reverse};
@@ -684,7 +664,6 @@ pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
         uniform.point_pos[i] = pos.extend(*range).to_array();
         uniform.point_colors[i] = color.extend(0.0).to_array();
     }
-    // 해 그림자: 첫 해가 그림자를 켰으면, 카메라 앞 영역을 해 쪽에서 직교 투영
     if let Some((toward, _, true)) = frame.suns.first() {
         let forward = frame.view.inverse().transform_vector3(Vec3::NEG_Z);
         let focus = forward * (SHADOW_RADIUS * 0.5);
@@ -705,7 +684,6 @@ pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
     uniform
 }
 
-/// glTF 메시를 새 버전으로 올릴 때, 같은 모델의 다른(옛) 버전 메시를 캐시에서 지운다 (핫 리로드마다 GPU 버퍼가 쌓이지 않게).
 fn evict_older_gltf<V>(meshes: &mut HashMap<MeshKey, V>, key: &MeshKey) {
     let MeshKey::Gltf(asset, version, ..) = *key else {
         return;
@@ -773,7 +751,6 @@ fn pbr_pipeline(device: &wgpu::Device, layouts: &[&wgpu::BindGroupLayout]) -> wg
     })
 }
 
-/// 3D 디버그 선 자원: (파이프라인, 카메라 버퍼, 바인드 그룹, 꼭짓점 버퍼).
 fn line_resources(
     device: &wgpu::Device,
     camera_layout: &wgpu::BindGroupLayout,
@@ -806,7 +783,6 @@ fn line_resources(
     )
 }
 
-/// 3D 디버그 선: 메인 텍스처(sRGB, 알파 섞기)에, 깊이는 읽기만 (reverse-Z라 `GreaterEqual`).
 fn line3_pipeline(device: &wgpu::Device, camera: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let shader = module(device, "debug3d", shaders::LINES3D);
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -877,7 +853,7 @@ fn shadow_pipeline(
                 attributes: &attributes,
             })],
         },
-        // 앞면을 버리고 뒷면으로 그림자를 만든다: 빛을 받는 면의 여드름(acne)이 줄어든다
+        // 그림자는 뒷면으로 그려 여드름(acne)을 줄인다.
         primitive: wgpu::PrimitiveState {
             cull_mode: Some(wgpu::Face::Front),
             ..Default::default()
@@ -954,7 +930,6 @@ mod tests {
         let mut keys: Vec<String> = meshes.keys().map(|k| format!("{k:?}")).collect();
         keys.sort();
         assert_eq!(keys, ["Cube(1)", "Gltf(7, 2, 0, 0)", "Gltf(8, 1, 0, 0)"]);
-        // 같은 버전의 다른 프리미티브는 지우지 않는다
         evict_older_gltf(&mut meshes, &MeshKey::Gltf(7, 2, 1, 0));
         assert_eq!(meshes.len(), 3);
     }

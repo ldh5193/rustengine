@@ -1,12 +1,4 @@
-//! 다른 플러그인이 Luau에 기능을 더하는 곳 (스크립트 크레이트는 그 플러그인을 모른다).
-//!
-//! | 무엇 | Rust 쪽 | Luau 쪽 | UE 대응 |
-//! |---|---|---|---|
-//! | 함수 | `app.add_script_function("physics", "raycast", 시그니처, |world, args| ..)` | `physics.raycast(0, 0, 1, 0)` | `UFUNCTION(BlueprintCallable)` |
-//! | 엔티티 콜백 | `app.add_script_callback("on_collision_start", 시그니처)` + 실행 중 [`ScriptCallbacks::push`] | `function M.on_collision_start(self, other)` | 블루프린트 이벤트 (`OnComponentBeginOverlap`) |
-//!
-//! 값은 [`ScriptValue`]로 오간다 (엔티티는 Luau에서 `self`와 같은 엔티티 객체).
-//! 콜백은 `on_start`처럼 코루틴으로 실행되므로 안에서 `wait()`를 쓸 수 있다.
+//! 다른 플러그인이 Luau에 함수·엔티티 콜백·타입을 더하는 확장 지점.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -91,7 +83,7 @@ impl<T: Into<ScriptValue>> From<Option<T>> for ScriptValue {
     }
 }
 
-/// Luau에서 부르는 Rust 함수. 인자를 읽어 결과를 돌려준다. `Err`는 Luau 오류가 된다 (그 스크립트가 멈춤).
+/// Luau에서 부르는 Rust 함수. `Err`는 Luau 오류가 된다 (그 스크립트가 멈춤).
 pub type ScriptFn =
     Arc<dyn Fn(&mut World, &[ScriptValue]) -> Result<ScriptValue, String> + Send + Sync>;
 
@@ -112,12 +104,12 @@ impl fmt::Debug for Function {
     }
 }
 
-/// Luau 확장 목록 리소스 (이름공간 → 함수, 콜백 이름 → 시그니처). 플러그인이 [`ScriptExtendExt`]로 채운다.
+/// Luau 확장 목록 리소스 (이름공간 → 함수, 콜백 이름 → 시그니처).
 #[derive(Debug, Default, Clone)]
 pub struct ScriptFunctions {
     pub(crate) namespaces: BTreeMap<&'static str, Vec<Function>>,
     pub(crate) callbacks: BTreeMap<&'static str, &'static str>,
-    /// 추가 타입 정의 (`type RayHit = {..}`), `.d.luau`에 그대로 들어간다.
+    /// 추가 타입 정의 (`.d.luau`에 그대로 들어간다).
     pub(crate) types: Vec<&'static str>,
 }
 
@@ -131,20 +123,19 @@ impl ScriptFunctions {
             .find(|f| f.name == name)
     }
 
-    /// 등록된 함수 수 (설치 여부 확인용).
+    /// 등록된 함수 수.
     pub(crate) fn len(&self) -> usize {
         self.namespaces.values().map(Vec::len).sum()
     }
 }
 
-/// 다음 스크립트 실행 때 엔티티 스크립트의 콜백을 부르도록 쌓아 두는 큐.
+/// 다음 스크립트 실행 때 엔티티 스크립트의 콜백을 부르도록 쌓아 두는 큐 (쌓인 순서대로).
 ///
 /// ```ignore
 /// if let Some(queue) = world.resource_mut::<ScriptCallbacks>() {
 ///     queue.push(entity, "on_collision_start", vec![other.into()]);
 /// }
 /// ```
-/// 스크립트가 없는 엔티티, 그 콜백 함수가 없는 스크립트에 보낸 것은 버린다. 쌓인 순서대로 부른다.
 #[derive(Debug, Default)]
 pub struct ScriptCallbacks {
     pub(crate) pending: Vec<(Entity, &'static str, Vec<ScriptValue>)>,
@@ -169,10 +160,9 @@ impl ScriptCallbacks {
     }
 }
 
-/// `App`에 Luau 확장을 등록한다. 스크립트 플러그인보다 먼저든 나중이든 상관없다.
+/// `App`에 Luau 확장을 등록한다.
 pub trait ScriptExtendExt {
-    /// Luau 함수 `namespace.name(...)`을 더한다. `signature`는 `.d.luau`에 들어갈 타입
-    /// (예: `"(x: number, y: number) -> RayHit?"`).
+    /// Luau 함수 `namespace.name(...)`을 더한다. `signature`는 `.d.luau` 타입.
     fn add_script_function(
         &mut self,
         namespace: &'static str,
@@ -181,11 +171,10 @@ pub trait ScriptExtendExt {
         call: impl Fn(&mut World, &[ScriptValue]) -> Result<ScriptValue, String> + Send + Sync + 'static,
     ) -> &mut Self;
 
-    /// 스크립트 모듈이 가질 수 있는 콜백을 알린다 (`.d.luau`의 `Behavior` 타입에 들어감).
-    /// 예: `("on_collision_start", "(self: Entity, other: Entity) -> ()")`.
+    /// 스크립트 모듈이 가질 수 있는 콜백을 알린다 (`.d.luau`의 `Behavior` 타입).
     fn add_script_callback(&mut self, name: &'static str, signature: &'static str) -> &mut Self;
 
-    /// `.d.luau`에 타입 정의를 더한다 (예: `"type RayHit = { entity: Entity, distance: number }"`).
+    /// `.d.luau`에 타입 정의를 더한다.
     fn add_script_type(&mut self, definition: &'static str) -> &mut Self;
 }
 
@@ -233,12 +222,10 @@ impl ScriptExtendExt for App {
     }
 }
 
-// ---------------------------------------------------------------- Luau 변환
-
 /// 표 중첩 한도 (순환 참조 방지).
 const MAX_DEPTH: usize = 16;
 
-/// Luau 값 → [`ScriptValue`]. 엔티티 객체는 프렐류드가 `{ __entity = id }`로 바꿔 넘긴다.
+/// Luau 값 → [`ScriptValue`].
 pub(crate) fn from_lua(value: &mlua::Value, depth: usize) -> Result<ScriptValue, String> {
     use mlua::Value;
     if depth > MAX_DEPTH {
@@ -275,7 +262,6 @@ pub(crate) fn from_lua(value: &mlua::Value, depth: usize) -> Result<ScriptValue,
                     };
                     fields.push((key.to_string_lossy(), from_lua(&item, depth + 1)?));
                 }
-                // 결정성: 키 순서 고정
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
                 ScriptValue::Table(fields)
             }
@@ -284,7 +270,7 @@ pub(crate) fn from_lua(value: &mlua::Value, depth: usize) -> Result<ScriptValue,
     })
 }
 
-/// [`ScriptValue`] → Luau 값. 엔티티는 `proxy`(프렐류드의 엔티티 객체 생성기)로 만든다.
+/// [`ScriptValue`] → Luau 값. 엔티티는 `proxy`로 만든다.
 pub(crate) fn to_lua(
     lua: &mlua::Lua,
     proxy: &mlua::Function,

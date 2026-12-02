@@ -27,7 +27,6 @@ fn malformed_lines_get_jsonrpc_errors() {
     );
 }
 
-/// 실제 TCP로 접속해 명령을 보내고, 앱 프레임을 돌려 응답을 받는다.
 #[test]
 fn tcp_round_trip_through_frames() {
     let info = std::env::temp_dir().join(format!("rustengine-remote-{}.json", std::process::id()));
@@ -97,7 +96,6 @@ fn tcp_round_trip_through_frames() {
     );
 }
 
-/// 요청 줄 길이 제한: 짧은 줄은 그대로, 긴 줄은 끝까지 읽지 않고 멈춘다.
 #[test]
 fn line_length_is_capped() {
     use crate::server::{LineRead, read_line_limited};
@@ -121,7 +119,6 @@ fn line_length_is_capped() {
     assert_eq!(read_line_limited(&mut tail, 10).unwrap(), LineRead::Eof);
 }
 
-/// 너무 긴 줄을 보내면 서버가 JSON-RPC 에러로 답하고 연결을 끊는다 (메모리를 끝없이 쓰지 않는다).
 #[test]
 fn oversized_request_line_drops_the_connection() {
     let info = std::env::temp_dir().join(format!(
@@ -145,7 +142,6 @@ fn oversized_request_line_drops_the_connection() {
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     let mut writer = stream.try_clone().unwrap();
-    // 줄바꿈 없이 제한을 넘게 보낸다. 서버가 끊으면 쓰기가 실패할 수 있다 (그래도 된다)
     engine_platform::thread::spawn_named("test-long-writer", move || {
         let chunk = vec![b'x'; 1024 * 1024];
         for _ in 0..=crate::MAX_LINE / chunk.len() {
@@ -158,7 +154,6 @@ fn oversized_request_line_drops_the_connection() {
     .unwrap();
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    // 서버가 먼저 끊어 RST가 오면 응답을 못 읽을 수도 있다 → 읽었으면 에러 응답이어야 하고, 어쨌든 연결은 끝난다
     let ended = |result: std::io::Result<usize>| match result {
         Ok(n) => n == 0,
         Err(error) => !matches!(

@@ -1,4 +1,4 @@
-//! 진단 명령: 프레임·시스템 통계, 메모리, 프로파일 캡처 (설계 §4.16).
+//! 진단 명령: 프레임·시스템 통계, 메모리, 프로파일 캡처.
 
 use std::path::PathBuf;
 
@@ -17,17 +17,14 @@ fn to_f64(value: u64) -> f64 {
     value as f64
 }
 
-/// ns → ms (소수 셋째 자리 = μs 단위).
 fn ms(ns: u64) -> f64 {
     to_f64(ns / 1_000) / 1_000.0
 }
 
-/// ns → μs.
 fn us(ns: u64) -> f64 {
     to_f64(ns) / 1_000.0
 }
 
-/// 바이트 → MiB (소수 둘째 자리).
 fn mib(bytes: u64) -> f64 {
     (to_f64(bytes) / 1_048_576.0 * 100.0).round() / 100.0
 }
@@ -45,9 +42,7 @@ fn stage_label(stage: Stage) -> &'static str {
     }
 }
 
-/// 프레임 시간 통계 (UE `stat unit`): 마지막 프레임과 최근 120프레임의 평균·최대 CPU 시간, FPS, 스테이지별 시간.
-///
-/// CPU 시간은 엔진이 일한 시간이다 — 수직 동기화로 기다린 시간(`vsync_wait_ms`)은 빠져 있다.
+/// 프레임 시간 통계: 마지막·최근 120프레임 평균·최대 CPU 시간(vsync 대기 제외), FPS, 스테이지별 시간.
 #[derive(Reflect, Default)]
 pub struct StatsFrame;
 
@@ -90,7 +85,7 @@ impl Command for StatsFrame {
     }
 }
 
-/// 시스템별 실행 시간, 평균이 큰 순서 (UE `stat game`의 틱 함수별 시간).
+/// 시스템별 실행 시간 (평균이 큰 순서).
 #[derive(Reflect, Default)]
 pub struct StatsSystems {
     /// 상위 몇 개 (기본 20)
@@ -136,11 +131,7 @@ fn thread_label(thread: u32) -> String {
     }
 }
 
-/// 병렬 스케줄 (M12 잡 시스템): 스테이지마다 함께 실행되는 시스템 묶음(배치)과, 앞 배치와 나뉜 이유.
-///
-/// 같은 배치의 시스템은 워커 스레드에서 동시에 돈다. 나뉜 이유는 접근이 겹치는 컴포넌트·리소스
-/// (예: "`Velocity` (이쪽이 읽고 저쪽이 씀) — `steer`와 겹침"), 독점 시스템, 지연 명령(`Commands`) 중 하나다.
-/// 병렬로 돌게 하려면 겹치는 접근을 없애거나 쿼리에 `Without<..>`를 붙여 배타적으로 만든다.
+/// 병렬 스케줄: 스테이지별 동시 실행 묶음(배치)과 앞 배치와 나뉜 이유(`split_reason`).
 #[derive(Reflect, Default)]
 pub struct StatsSchedule {
     /// 이 스테이지만 (예: "Update"). 없으면 전부
@@ -212,10 +203,7 @@ impl Command for StatsSchedule {
     }
 }
 
-/// 잡 시스템 스레드 수를 바꾼다 (UE `-onethread`를 실행 중에). 다음 프레임부터 적용.
-///
-/// 1이면 모든 시스템이 메인 스레드에서 차례로 (병렬 버그를 의심할 때), 0이면 코어 수.
-/// 인자 없이 부르면 지금 값만 돌려준다. 결과는 스레드 수와 상관없이 같다.
+/// 잡 시스템 스레드 수를 바꾼다 (다음 프레임부터). 인자 없으면 지금 값만 돌려준다.
 #[derive(Reflect, Default)]
 pub struct JobsThreads {
     /// 새 스레드 수 (0 = 코어 수, 1 = 순차)
@@ -248,7 +236,7 @@ impl Command for JobsThreads {
     }
 }
 
-/// 힙 메모리 통계 (UE `stat memory`). `--features profiling` 빌드에서만 집계된다.
+/// 힙 메모리 통계. `--features profiling` 빌드에서만 집계된다.
 #[derive(Reflect, Default)]
 pub struct StatsMemory;
 
@@ -278,10 +266,7 @@ impl Command for StatsMemory {
     }
 }
 
-/// N프레임 동안 프레임·스테이지·시스템 구간을 기록해 Chrome Trace JSON으로 저장한다 (UE Insights 캡처).
-///
-/// 결과 파일은 <https://ui.perfetto.dev> 나 `chrome://tracing`에 끌어다 놓으면 타임라인으로 보인다.
-/// 캡처가 끝날 때까지 다음 명령은 기다린다.
+/// N프레임 동안 프레임·스테이지·시스템 구간을 Chrome Trace JSON으로 저장한다 (끝날 때까지 다음 명령 대기).
 #[derive(Reflect, Default)]
 pub struct ProfileCaptureCommand {
     /// 기록할 프레임 수 (기본 60, 최대 3600)
@@ -328,7 +313,6 @@ impl Command for ProfileCaptureCommand {
     }
 }
 
-/// 다 모인 캡처를 파일로 쓴다. `Stage::Commands`에서 명령 처리보다 먼저 돈다.
 pub(crate) fn finish_profile_capture(world: &mut World) {
     if !world
         .resource::<ProfileCapture>()

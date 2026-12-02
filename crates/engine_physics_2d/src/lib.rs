@@ -1,4 +1,4 @@
-//! 2D 물리 (M7, 계획 `docs/plans/physics.md`): 콜라이더, 겹침 이벤트, 광선·겹침 질의, 강체([`dynamics`]).
+//! 2D 물리: 콜라이더, 겹침 이벤트, 광선·겹침 질의, 강체([`dynamics`]). 고정 틱마다 돈다.
 //!
 //! 강체: `(Collider::rect(20.0, 20.0), RigidBody::dynamic())`를 붙이면 중력으로 떨어지고 쌓인다.
 //!
@@ -11,21 +11,6 @@
 //!     }
 //! }
 //! ```
-//!
-//! | 이 엔진 | UE 대응 |
-//! |---|---|
-//! | [`Collider`] (`Circle`·`Box`, 오프셋) | Sphere/Box Collision 컴포넌트 |
-//! | `layers`·`mask` 비트 | Collision 채널·프리셋 (Object Type + Response) |
-//! | `sensor` | Generate Overlap Events, 응답 Overlap |
-//! | [`CollisionEvents`] `started`/`ended` | `OnComponentBeginOverlap` / `EndOverlap` |
-//! | [`PhysicsWorld::touching`] | `GetOverlappingActors` |
-//! | [`PhysicsWorld::raycast`] | `LineTraceByChannel` |
-//! | Luau `on_collision_start(self, other)` | 블루프린트 `OnBeginOverlap` 이벤트 |
-//! | `physics.debug {"colliders": true}` | `show collision` |
-//!
-//! 실행 위치: 고정 틱(`FixedUpdate`)마다 한 번. 이벤트는 프레임 시작(`First`)에 비우므로, 같은 프레임의
-//! `Update`·`PostUpdate`에서 읽는다. 위치는 그 틱 시점의 `Transform`(자식은 직전 `GlobalTransform`)이다.
-//! 결정성: 물체는 엔티티 번호순, 쌍은 정렬, 계산은 사칙연산·`sqrt`만 (`geometry` 참고).
 
 mod broad;
 mod commands;
@@ -78,10 +63,7 @@ impl Default for Shape {
     }
 }
 
-/// 충돌 모양. 같은 엔티티의 `Transform`을 따라간다.
-///
-/// 두 콜라이더는 `a.layers & b.mask != 0` **이고** `b.layers & a.mask != 0`일 때만 서로 본다
-/// (UE의 Object Type과 채널 응답을 비트로 쓴 것).
+/// 충돌 모양. 두 콜라이더는 `a.layers & b.mask != 0`이고 `b.layers & a.mask != 0`일 때만 서로 본다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct Collider {
     /// 모양
@@ -92,7 +74,7 @@ pub struct Collider {
     pub layers: u32,
     /// 부딪힐 상대 레이어 (비트)
     pub mask: u32,
-    /// 센서: 겹침만 알리고 밀어내지 않는다 (강체 단계부터 의미가 있다)
+    /// 센서: 겹침만 알리고 밀어내지 않는다
     pub sensor: bool,
 }
 
@@ -153,7 +135,7 @@ impl Collider {
     /// 월드 위치·회전·스케일을 적용한 도형.
     #[must_use]
     pub fn world_shape(&self, translation: DVec3, rotation: Quat, scale: Vec3) -> WorldShape {
-        // 회전은 x축이 어디를 보는지(cos, sin)로만 쓴다 — 삼각함수 없이 사원수에서 바로 (결정성)
+        // 결정성을 위해 삼각함수 없이 사원수에서 바로 (cos, sin)을 얻는다.
         let q = rotation.as_dquat();
         let axis = DVec2::new(
             1.0 - 2.0 * (q.y * q.y + q.z * q.z),
@@ -218,12 +200,12 @@ impl Collision {
     }
 }
 
-/// 이번 프레임의 충돌 이벤트 (프레임 시작에 비운다). 고정 틱이 여러 번 돌았으면 모두 쌓인다.
+/// 이번 프레임의 충돌 이벤트 (프레임 시작에 비운다).
 #[derive(Debug, Default)]
 pub struct CollisionEvents {
-    /// 닿기 시작한 쌍 (`OnBeginOverlap`)
+    /// 닿기 시작한 쌍
     pub started: Vec<Collision>,
-    /// 떨어진 쌍 (`OnEndOverlap`). 한쪽이 지워져도 온다
+    /// 떨어진 쌍 (한쪽이 지워져도 온다)
     pub ended: Vec<(Entity, Entity)>,
 }
 
@@ -239,11 +221,11 @@ impl CollisionEvents {
 /// 물리 설정 리소스.
 #[derive(Debug, Clone)]
 pub struct PhysicsSettings {
-    /// 넓은 단계 격자 칸 크기 (월드 단위). 흔한 물체 크기의 2~4배가 적당
+    /// 넓은 단계 격자 칸 크기 (월드 단위)
     pub cell_size: f64,
     /// 콜라이더·접촉점을 디버그 선으로 그린다 (`physics.debug`)
     pub debug_colliders: bool,
-    /// 강체 계산 (중력, 반복 횟수, 잠자기 등)
+    /// 강체 계산 설정
     pub solver: SolverSettings,
 }
 
@@ -272,10 +254,7 @@ pub struct Body {
     pub sensor: bool,
 }
 
-/// 되감기용 물리 내부 상태: 마지막 틱의 물체·접촉 목록, 웜 스타트 충격량 (컴포넌트 밖에 있는 것 전부).
-///
-/// 월드의 컴포넌트(`Transform`, `Velocity`, `SleepState` ...)는 `engine_scene::capture_state`가 따로 저장한다.
-/// 둘을 함께 되돌리면 같은 입력에서 비트 단위로 같은 결과가 나온다 (계획 A3, M8 예측의 기반).
+/// 되감기용 물리 내부 상태 (월드 컴포넌트는 `engine_scene::capture_state`가 따로 저장).
 #[derive(Debug, Clone, Default)]
 pub struct PhysicsState {
     bodies: Vec<Body>,
@@ -285,7 +264,7 @@ pub struct PhysicsState {
     steps: u64,
 }
 
-/// 물리 상태 리소스: 마지막 틱의 물체·접촉 목록과 질의 함수. 틱 사이 버퍼를 재사용한다.
+/// 물리 상태 리소스: 마지막 틱의 물체·접촉 목록과 질의 함수.
 #[derive(Debug, Default)]
 pub struct PhysicsWorld {
     bodies: Vec<Body>,
@@ -294,15 +273,11 @@ pub struct PhysicsWorld {
     pairs: Vec<(u32, u32)>,
     contacts: Vec<Collision>,
     previous: Vec<Collision>,
-    /// 센서가 아닌 접촉 (강체 계산 입력)
     manifolds: Vec<(usize, usize, Manifold, (u64, u64))>,
-    /// 물체마다 부모가 있는지 (물체 목록과 같은 순서)
     nested: Vec<bool>,
-    /// 물체마다 "이번 틱에 잠든 이웃을 깨워야 하는지" (물체 목록과 같은 순서)
     disturbed: Vec<bool>,
-    /// 자식 콜라이더가 따라가는 강체가 움직이는 중인지 (`None`이면 강체 조상 없음)
     carried: Vec<Option<bool>>,
-    /// 지난 틱이 끝났을 때의 도형 (엔티티 번호순). 이번 틱 도형과 다르면 밖에서 옮긴 것
+    /// 지난 틱이 끝났을 때의 도형 (다르면 밖에서 옮긴 것)
     settled: Vec<(u64, WorldShape)>,
     solver: Solver,
     steps: u64,
@@ -321,7 +296,7 @@ impl PhysicsWorld {
         }
     }
 
-    /// 저장한 내부 상태로 되돌린다 (월드 컴포넌트는 `engine_scene::restore_state`로 함께 되돌린다).
+    /// 저장한 내부 상태로 되돌린다.
     pub fn restore_state(&mut self, state: &PhysicsState) {
         self.bodies.clone_from(&state.bodies);
         self.contacts.clone_from(&state.contacts);
@@ -336,7 +311,7 @@ impl PhysicsWorld {
         &self.contacts
     }
 
-    /// `entity`와 지금 닿아 있는 상대들 (`GetOverlappingActors`).
+    /// `entity`와 지금 닿아 있는 상대들.
     pub fn touching(&self, entity: Entity) -> impl Iterator<Item = (Entity, &Collision)> + '_ {
         self.contacts
             .iter()
@@ -355,26 +330,25 @@ impl PhysicsWorld {
         self.steps
     }
 
-    /// 마지막 틱의 넓은 단계 후보 쌍 수 (통계).
+    /// 마지막 틱의 넓은 단계 후보 쌍 수.
     #[must_use]
     pub fn candidate_pairs(&self) -> usize {
         self.pairs.len()
     }
 
-    /// 깨어 있는 동적 강체 수 (통계).
+    /// 깨어 있는 동적 강체 수.
     #[must_use]
     pub fn awake_bodies(&self) -> usize {
         self.solver.awake_count()
     }
 
-    /// 마지막 틱에 강체 계산이 푼 접촉 수 (통계).
+    /// 마지막 틱에 강체 계산이 푼 접촉 수.
     #[must_use]
     pub fn solved_contacts(&self) -> usize {
         self.solver.contact_count()
     }
 
-    /// 광선을 쏴서 가장 가까운 물체 (`LineTraceByChannel`). `dir`은 길이가 0이 아니면 된다.
-    /// `mask`와 겹치는 레이어의 물체만 본다. 센서도 맞는다.
+    /// 광선을 쏴서 가장 가까운 물체 (`mask`와 겹치는 레이어만, 센서도 맞는다).
     #[must_use]
     pub fn raycast(
         &self,
@@ -414,7 +388,6 @@ impl PhysicsWorld {
             .collect()
     }
 
-    /// 월드에서 콜라이더를 모은다 (엔티티 번호순).
     fn gather(&mut self, world: &mut World) {
         self.bodies.clear();
         for (entity, collider, transform) in world.query::<(Entity, &Collider, &Transform)>() {
@@ -430,7 +403,6 @@ impl PhysicsWorld {
                 sensor: collider.sensor,
             });
         }
-        // 자식은 부모를 따라가므로 전역 트랜스폼으로 다시 계산한다 (직전 프레임 값)
         for body in &mut self.bodies {
             if world.get::<ChildOf>(body.entity).is_none() {
                 continue;
@@ -455,8 +427,7 @@ impl PhysicsWorld {
         self.find_disturbed(world);
     }
 
-    /// 잠든 이웃을 깨울 물체를 고른다: 밖에서 옮긴 것(지난 틱 끝 도형과 다름·새로 생김),
-    /// 속도가 있는 키네마틱, 움직이는 강체를 따라가는 자식 콜라이더.
+    /// 잠든 이웃을 깨울 물체를 고른다.
     fn find_disturbed(&mut self, world: &World) {
         self.disturbed.clear();
         let mut previous = self.settled.iter().peekable();
@@ -472,8 +443,7 @@ impl PhysicsWorld {
                 && world
                     .get::<Velocity>(body.entity)
                     .is_some_and(|v| v.linear != DVec2::ZERO || v.angular != 0.0);
-            // 강체를 따라가는 자식은 그 강체가 움직일 때만 (부모가 잠들 때 한 프레임 늦은 전역 트랜스폼이
-            // 바뀌는 것으로 깨우면 잠들자마자 다시 깨는 일이 반복된다)
+            // 강체를 따라가는 자식은 그 강체가 움직일 때만 깨운다 (아니면 잠들자마자 다시 깬다).
             let disturbed = match carried {
                 Some(moving) => *moving,
                 None => moved || kinematic_moving,
@@ -482,7 +452,7 @@ impl PhysicsWorld {
         }
     }
 
-    /// 틱이 끝난 뒤의 도형을 기억한다 (강체가 쓴 `Transform` 기준). 다음 틱에 이것과 다르면 밖에서 옮긴 것.
+    /// 틱이 끝난 뒤의 도형을 기억한다.
     fn settle(&mut self, world: &World) {
         self.settled.clear();
         for (body, m) in self.bodies.iter().zip(&self.solver.motions) {
@@ -499,7 +469,7 @@ impl PhysicsWorld {
         }
     }
 
-    /// 물체 `i`·`j` 중 하나가 다른 하나의 조상인지 (자기 자식 콜라이더와는 부딪히지 않는다).
+    /// 물체 `i`·`j` 중 하나가 다른 하나의 조상인지.
     fn related(&self, world: &World, i: usize, j: usize) -> bool {
         let (Some(a), Some(b)) = (self.bodies.get(i), self.bodies.get(j)) else {
             return false;
@@ -508,7 +478,7 @@ impl PhysicsWorld {
             || (self.nested.get(j) == Some(&true) && is_ancestor(world, a.entity, b.entity))
     }
 
-    /// 겹침 판정 → 이번 접촉 목록. 이벤트는 직전 목록과 비교해 만든다.
+    /// 겹침 판정 → 이번 접촉 목록과 이벤트.
     fn detect(&mut self, world: &World, cell_size: f64, events: &mut CollisionEvents) {
         self.aabbs.clear();
         self.aabbs
@@ -548,7 +518,6 @@ impl PhysicsWorld {
                 });
             }
         }
-        // 두 목록 모두 (a, b) 엔티티 번호순 → 한 번 훑어 차이를 낸다
         let (mut n, mut o) = (0, 0);
         while n < self.contacts.len() || o < self.previous.len() {
             let new = self.contacts.get(n);
@@ -580,8 +549,7 @@ impl PhysicsWorld {
         self.steps += 1;
     }
 
-    /// 끊긴 접촉 쌍: 상대가 사라졌거나(지운 바닥·뺀 콜라이더) 밖에서 옮겨져 떨어졌으면 남은 쪽을 깨운다.
-    /// 그냥 떨어진 쌍은 깨우지 않는다 (잠드는 틱의 마지막 적분으로 살짝 떨어지는 쌍이 섬을 다시 깨우지 않게).
+    /// 상대가 사라졌거나 밖에서 옮겨져 끊긴 접촉 쌍의 남은 쪽을 깨운다 (그냥 떨어진 쌍은 깨우지 않는다).
     fn wake_lost(&mut self, lost: &[(Entity, Entity)]) {
         let index = |bodies: &[Body], e: Entity| {
             bodies
@@ -609,7 +577,6 @@ impl PhysicsWorld {
     }
 }
 
-/// `ancestor`가 `entity`의 조상인지 (걸음 수를 엔티티 수로 제한).
 fn is_ancestor(world: &World, ancestor: Entity, entity: Entity) -> bool {
     let mut cursor = world.parent(entity);
     for _ in 0..=world.entity_count() {
@@ -622,7 +589,7 @@ fn is_ancestor(world: &World, ancestor: Entity, entity: Entity) -> bool {
     false
 }
 
-/// 자식 콜라이더가 따라가는 가장 가까운 강체 조상이 움직이는 중인지. 강체 조상이 없거나 정적이면 `None`.
+/// 자식 콜라이더가 따라가는 가장 가까운 강체 조상이 움직이는 중인지.
 fn carrier_moving(world: &World, entity: Entity) -> Option<bool> {
     let mut cursor = world.parent(entity);
     for _ in 0..=world.entity_count() {
@@ -642,7 +609,7 @@ fn carrier_moving(world: &World, entity: Entity) -> Option<bool> {
     None
 }
 
-/// `FixedUpdate`: 콜라이더를 모아 겹침을 판정하고 이벤트를 쌓은 뒤, 강체를 한 틱 움직인다.
+/// `FixedUpdate`: 겹침을 판정해 이벤트를 쌓고 강체를 한 틱 움직인다.
 pub fn physics_step(world: &mut World) {
     let Some(mut physics) = world.remove_resource::<PhysicsWorld>() else {
         return;
@@ -684,13 +651,11 @@ pub fn physics_step(world: &mut World) {
     world.insert_resource(physics);
 }
 
-/// `First`: 지난 프레임의 이벤트를 비운다.
 fn clear_events(mut events: ResMut<CollisionEvents>) {
     events.started.clear();
     events.ended.clear();
 }
 
-/// `PostUpdate`: 켜져 있으면 콜라이더(초록, 센서는 하늘색)와 접촉점·법선(빨강)을 그린다.
 fn draw_colliders(
     settings: Res<PhysicsSettings>,
     physics: Res<PhysicsWorld>,
@@ -723,7 +688,7 @@ fn draw_colliders(
     }
 }
 
-/// 2D 물리 기능: `Collider` 등록, 고정 틱 겹침 판정, 이벤트, `physics.*` 명령, (스크립트가 있으면) Luau 콜백·함수.
+/// 2D 물리 기능: `Collider` 등록, 고정 틱 판정, 이벤트, `physics.*` 명령, Luau 콜백.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PhysicsPlugin;
 

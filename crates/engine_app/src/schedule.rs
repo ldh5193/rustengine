@@ -1,18 +1,4 @@
-//! 스테이지 스케줄: 시스템을 접근이 겹치지 않는 배치로 묶어 워커 풀에서 함께 실행한다 (M12 잡 시스템).
-//!
-//! ```text
-//! 등록 순서:  input  steer  heat  integrate  tint  cleanup(Commands)  save(&mut World)
-//! 배치:      [input steer heat] [integrate] [tint cleanup] [save]
-//!                    └ 겹침 없음  └ Velocity 읽기가 steer 쓰기와 겹침     └ 독점 = 혼자
-//! ```
-//! - **순서를 바꾸지 않는다**: 앞에서부터 차례로 묶고, 지금 배치의 누구와 겹치면 새 배치를 연다.
-//!   그래서 겹치는 시스템끼리는 등록 순서가 그대로고, 결과는 `--threads 1`과 같다.
-//! - `Commands`를 쓰는 시스템을 넣으면 배치를 닫는다: 지연 명령은 배치가 끝날 때 적용되고,
-//!   다음 시스템은 그 효과를 본다 (순차 실행과 같은 의미).
-//! - 독점 시스템(`fn(&mut World)`)은 월드 전체를 가지므로 언제나 혼자.
-//!
-//! UE 대응: Mass 프로세서가 프래그먼트 읽기·쓰기 요구로 병렬 실행되는 것과 같다. 틱 그룹(스테이지)
-//! 경계는 그대로 동기화 지점이다.
+//! 스테이지 스케줄: 등록 순서를 지키며 접근이 겹치지 않는 시스템을 배치로 묶어 함께 실행한다.
 
 use std::ops::Range;
 use std::time::Instant;
@@ -86,8 +72,7 @@ impl StageSchedule {
         true
     }
 
-    /// 배치 순서대로 실행한다. 스테이지 전체 시간(ns)을 돌려준다.
-    /// `start`는 스테이지 시작 시각, 돌려주는 값은 끝 시각 (`Instant::now()`를 시스템당 한 번만 부르도록).
+    /// 배치 순서대로 실행한다. `start`는 스테이지 시작 시각, 반환은 끝 시각.
     pub fn run(
         &mut self,
         world: &mut World,
@@ -145,12 +130,11 @@ impl StageSchedule {
     }
 }
 
-/// 시스템 목록을 배치로 나눈다 (순서 유지, 앞에서부터 탐욕적으로).
+/// 시스템 목록을 순서대로 탐욕적으로 배치로 나눈다.
 fn plan(systems: &[SystemEntry]) -> Vec<Batch> {
     let mut batches = Vec::new();
     let mut start = 0;
     let mut start_reason = None;
-    // 지금 배치가 닫혔는지와 그 이유 (독점 시스템, 지연 명령).
     let mut closed: Option<String> = None;
     for (i, entry) in systems.iter().enumerate() {
         let reason = if i == start {

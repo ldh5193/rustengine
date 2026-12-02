@@ -1,4 +1,4 @@
-//! `net.*` 명령 (MCP 도구 `net_stats` 등). UE의 `stat net`, `Net PktLag`/`PktLoss`.
+//! `net.*` 명령.
 
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
 use engine_ecs::{Name, World};
@@ -6,7 +6,7 @@ use engine_reflect::Reflect;
 
 use crate::{LinkConditioner, MemoryNetwork, NetClient, NetServer};
 
-/// 프로세스 안 가상 네트워크 핸들 (테스트·한 프로세스 실행). 있으면 `net.conditioner`가 쓴다.
+/// 프로세스 안 가상 네트워크 핸들. 있으면 `net.conditioner`가 쓴다.
 #[derive(Debug, Clone)]
 pub struct NetLink(pub MemoryNetwork);
 
@@ -94,7 +94,7 @@ impl Command for NetEntities {
     }
 }
 
-/// 가상 네트워크의 지연·지터·손실을 바꾼다 (모든 링크). 인자를 모두 빼면 완벽한 링크.
+/// 네트워크 지연·지터·손실을 흉내 낸다. 인자를 모두 빼면 완벽한 링크.
 #[derive(Reflect, Default)]
 pub struct NetConditioner {
     /// 한 방향 지연 (ms)
@@ -118,7 +118,6 @@ impl Command for NetConditioner {
         )
         .with_jitter(u64::from(self.jitter_ms.unwrap_or(0)))
         .with_burst(self.burst.unwrap_or(1.0));
-        // 가상 네트워크면 모든 링크에, 실제 UDP면 이 프로세스가 **보내는** 패킷에 (양쪽에 걸면 왕복)
         let applied = if let Some(NetLink(net)) = ctx.world.resource::<NetLink>() {
             net.set_conditioner(conditioner);
             "memory"

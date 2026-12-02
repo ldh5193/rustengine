@@ -1,15 +1,4 @@
-//! 그래프 뷰 (F4): 도메인 그래프 파일을 egui-snarl 노드 에디터로 보고 고친다. UE의 비헤이비어 트리 에디터 + BT 디버거.
-//!
-//! ```text
-//! guard.bt.ron + guard.bt.layout.ron ──to_snarl──► Snarl<ViewNode> ──(사람이 편집)──► from_snarl ──► 정규형 RON 저장
-//!                                                     ▲                                               │
-//!                     bt.status (선택 엔티티) ─ 실행 중 노드 강조                     에셋 감시 → 다시 컴파일 (핫 리로드)
-//! ```
-//!
-//! - 문서(그래프 파일)와 레이아웃(노드 위치 사이드카)을 따로 저장한다: 노드를 옮기기만 하면 그래프 파일은 그대로.
-//! - 번호 핀(복합 노드의 자식)은 위에서부터 0, 1, 2 .. = 실행 순서. 비어 있는 마지막 칸에 끌어 놓으면 자식이 늘어난다.
-//! - 검사(`engine_graph::check`)를 편집할 때마다 다시 돌려 문제를 창 아래에 보여 준다.
-//! - 파일 쓰기는 텍스트 에디터와 같은 "파일 편집"이라 명령을 거치지 않는다. 실행 중 상태 조회는 `bt.status` 명령.
+//! 그래프 뷰 (F4): 도메인 그래프 파일을 egui-snarl 노드 에디터로 보고 고친다. 노드 위치는 레이아웃 사이드카에 따로 저장한다.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -31,8 +20,7 @@ pub(crate) struct ViewNode {
     pub comment: String,
     /// 번호 핀 칸 수 (연결된 칸 + 빈 칸 하나).
     pub slots: usize,
-    /// 카탈로그에 없는 종류일 때의 입력·출력 핀 (문서의 엣지에서 모은 이름).
-    /// 이 게임이 등록하지 않은 노드(다른 게임의 태스크 등)의 연결도 보여 주고 저장할 때 그대로 지킨다.
+    /// 카탈로그에 없는 종류의 입력·출력 핀 (문서 엣지에서 모은 이름, 저장 때 그대로 지킨다).
     pub unknown_pins: (Vec<String>, Vec<String>),
 }
 
@@ -77,17 +65,13 @@ fn has_variadic(spec: Option<&NodeSpec>) -> bool {
     spec.is_some_and(|s| s.outputs.iter().any(|p| p.variadic))
 }
 
-/// 이름을 처음 나온 순서대로 한 번씩.
 fn push_unique(names: &mut Vec<String>, name: &str) {
     if !names.iter().any(|n| n == name) {
         names.push(name.to_owned());
     }
 }
 
-/// 문서 + 레이아웃 → snarl. 레이아웃에 없는 노드는 자동 배치.
-///
-/// 두 번째 값은 snarl에 그릴 수 없는 엣지 (아는 종류인데 없는 핀, 문서에 없는 노드) — 버리지 않고
-/// [`from_snarl`]에 다시 넘겨 저장 때 그대로 쓴다.
+/// 문서 + 레이아웃 → snarl. 두 번째 값은 그릴 수 없는 엣지 ([`from_snarl`]이 다시 넣는다).
 pub(crate) fn to_snarl(
     doc: &GraphDoc,
     layout: &Layout,
@@ -110,7 +94,6 @@ pub(crate) fn to_snarl(
         } else {
             0
         };
-        // 모르는 종류: 문서의 엣지가 쓰는 핀 이름을 그대로 핀으로 (정규형 엣지 순서 = 번호 핀 순서)
         let mut unknown_pins = (Vec::new(), Vec::new());
         if spec.is_none() {
             for edge in &doc.edges {
@@ -159,10 +142,7 @@ pub(crate) fn to_snarl(
     (snarl, unmapped)
 }
 
-/// snarl → 문서 (변수·도메인은 `base`에서) + 레이아웃. 번호 핀은 위에서부터 빈칸 없이 0, 1 ..로 다시 매긴다
-/// (카탈로그에 있는 가변 핀만 — 모르는 노드의 핀 이름은 그대로).
-///
-/// `unmapped`([`to_snarl`]이 그리지 못한 엣지)는 그대로 다시 넣는다. 단 `base`에 있던 끝 노드를 사람이 지웠으면 뺀다.
+/// snarl → 문서 + 레이아웃. 번호 핀은 0부터 다시 매기고, `unmapped` 엣지는 끝 노드가 지워지지 않았으면 다시 넣는다.
 pub(crate) fn from_snarl(
     base: &GraphDoc,
     snarl: &Snarl<ViewNode>,
@@ -188,7 +168,6 @@ pub(crate) fn from_snarl(
     }
     let mut wires: Vec<(OutPinId, InPinId)> = snarl.wires().collect();
     wires.sort_by_key(|(o, i)| (o.node.0, o.output, i.node.0, i.input));
-    // 노드마다 번호 핀 번호를 다시 매긴다
     let mut renumber: HashMap<(usize, usize), usize> = HashMap::new();
     for (out, _) in &wires {
         let node = &snarl[out.node];
@@ -225,7 +204,6 @@ pub(crate) fn from_snarl(
             PinRef::new(&to.id, input),
         ));
     }
-    // 그리지 못한 엣지: 끝 노드가 지워지지 않았으면 그대로
     let removed = |node: &str| base.nodes.contains_key(node) && !doc.nodes.contains_key(node);
     let kept: Vec<Edge> = unmapped
         .iter()
@@ -303,7 +281,6 @@ impl Viewer<'_> {
             })
             .collect();
         let taken: HashSet<&str> = snarl.nodes().map(|n| n.id.as_str()).collect();
-        // 노드 수 + 1개 후보 안에 반드시 빈 이름이 있다
         (1..=taken.len() + 1)
             .map(|n| format!("{base}{n}"))
             .find(|id| !taken.contains(id.as_str()))
@@ -634,7 +611,7 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
             && a.ty != "any"
             && b.ty != "any"
         {
-            return; // 핀 타입이 다르면 연결하지 않는다
+            return;
         }
         if !b.as_ref().is_some_and(|p| p.multi) {
             snarl.drop_inputs(to.id);
@@ -643,7 +620,6 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
             snarl.drop_outputs(from.id);
         }
         snarl.connect(from.id, to.id);
-        // 마지막 빈 번호 칸을 쓰면 칸을 하나 늘린다
         if out_name.parse::<u32>().is_ok() && from.id.output + 1 == out_names.len() {
             snarl[from.id.node].slots += 1;
         }
@@ -676,7 +652,7 @@ impl SnarlViewer<ViewNode> for Viewer<'_> {
     }
 }
 
-/// 노드 위치 전체가 `rect`에 들어오게 하는 변환 (노드 크기는 대략 230×95로 잡는다).
+/// 노드 전체가 `rect`에 들어오게 하는 변환.
 pub(crate) fn fit_transform(snarl: &Snarl<ViewNode>, rect: egui::Rect) -> egui::emath::TSTransform {
     let mut bounds = egui::Rect::NOTHING;
     for (_, pos, _) in snarl.nodes_pos_ids() {
@@ -841,8 +817,6 @@ mod tests {
         assert_eq!(engine_graph::check(&back, &catalog), Vec::new());
     }
 
-    /// 이 게임이 등록하지 않은 노드(`Catch`)·없는 핀이 있어도 열고 저장하면 엣지가 그대로다
-    /// (dodge에서 guard.bt.ron을 열고 노드를 옮긴 뒤 저장해도 엣지 3개가 사라지지 않음).
     const FOREIGN: &str = r#"(
     version: 1,
     domain: "bt",
@@ -894,7 +868,6 @@ mod tests {
             "노드를 옮기기만 하고 저장해도 그대로"
         );
 
-        // 아는 자식 하나를 지우면 번호는 다시 매기되 모르는 노드 연결은 남는다
         if let Some(a) = node_id(&snarl, "a") {
             snarl.remove_node(a);
         }

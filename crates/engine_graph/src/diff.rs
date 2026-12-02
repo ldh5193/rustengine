@@ -1,8 +1,4 @@
 //! 그래프 두 개의 의미 단위 비교 (`graph diff`).
-//!
-//! 텍스트 diff는 "12번째 줄이 바뀌었다"를 말하지만, 이것은 "노드 chase의 speed: 120 → 140",
-//! "엣지 sel.1 → flee.in 추가"를 말한다. 카탈로그를 주면 적지 않은 매개변수를 기본값으로 채운 뒤 비교해
-//! "기본값을 적었다 / 지웠다"는 차이로 치지 않는다. 노드 위치(레이아웃)는 비교하지 않는다.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -52,7 +48,6 @@ fn change(op: &'static str, path: String, before: Option<String>, after: Option<
     }
 }
 
-/// 카탈로그 기본값으로 빠진 매개변수를 채운 노드 (모르는 종류면 그대로).
 fn filled(node: &NodeDoc, domain: &str, catalog: Option<&Catalog>) -> NodeDoc {
     let mut node = node.clone();
     let Some(spec) = catalog
@@ -178,7 +173,7 @@ fn node_changes(path: &str, a: &NodeDoc, b: &NodeDoc, out: &mut Vec<Change>) {
     }
 }
 
-/// 같은 값인지 (정수 `2`와 실수 `2.0`, `"x"`와 `("x")`는 같은 값으로 본다).
+/// 같은 값인지 (`2`와 `2.0`, `"x"`와 `("x")`는 같다).
 fn same(a: &Value, b: &Value) -> bool {
     fn number(v: &Value) -> Option<f64> {
         #[expect(

@@ -1,8 +1,4 @@
-//! 결정적 난수 (`SplitMix64`).
-//!
-//! 게임플레이 시뮬레이션은 이 리소스로만 난수를 얻는다 (설계 §4.12 규칙 3).
-//! 같은 `--seed`면 같은 순서의 값이 나오므로 버그 재현·리플레이·네트워크 예측이 가능하다.
-//! UE 대응: `FRandomStream` (시드 고정 난수열).
+//! 결정적 난수 (`SplitMix64`). 게임플레이 난수는 이 리소스로만 얻는다.
 
 /// 시드 고정 난수 생성기. `DefaultPlugins`가 `--seed` 값으로 리소스를 넣는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +36,7 @@ impl Rng {
         min + (max - min) * self.next_f32()
     }
 
-    /// `[min, max)` 범위 정수. `min >= max`면 `min`. (나머지 연산의 편향은 2^-32 수준으로 무시)
+    /// `[min, max)` 범위 정수. `min >= max`면 `min`.
     pub fn range_u32(&mut self, min: u32, max: u32) -> u32 {
         if min >= max {
             return min;

@@ -1,12 +1,4 @@
-//! 배치: 노드 트리 → 화면 사각형. 엔진·egui와 무관한 순수 계산이라 단위 테스트로 확인한다.
-//!
-//! ```text
-//! measure(노드, 부모 내용 크기)   아래에서 위로: 고정(Px)·비율(Percent)·내용(Auto = 글자/이미지/자식 합)
-//! arrange(노드, 사각형)          위에서 아래로: Column/Row는 차례로 쌓고 남는 공간을 grow 비율로 나눔,
-//!                                Overlay(와 화면의 루트)는 anchor·pivot·offset으로 놓는다 (UMG Canvas 슬롯)
-//! ```
-//!
-//! flexbox의 작은 부분집합이다 (줄바꿈·shrink·min/max 없음). 같은 입력이면 같은 결과 (부동소수 순서 고정).
+//! 배치: 노드 트리 → 화면 사각형 (flexbox의 작은 부분집합).
 
 use glam::Vec2;
 
@@ -91,13 +83,12 @@ fn padding(style: &UiNode) -> Vec2 {
     )
 }
 
-/// 원하는 바깥 크기. `parent`는 부모의 내용 크기 (Percent 기준).
+/// 원하는 바깥 크기 (`parent` = 부모 내용 크기).
 fn measure(nodes: &[LayoutNode], index: usize, parent: Vec2) -> Vec2 {
     let node = &nodes[index];
     let style = &node.style;
     let fixed_w = axis(style.width, parent.x);
     let fixed_h = axis(style.height, parent.y);
-    // 자식의 Percent 기준: 내 크기를 알면 내 내용 크기, 모르면 부모 것 (근사)
     let inner_parent = Vec2::new(
         fixed_w.map_or(parent.x, |w| w - padding(style).x),
         fixed_h.map_or(parent.y, |h| h - padding(style).y),
@@ -132,14 +123,12 @@ fn children_extent(nodes: &[LayoutNode], node: &LayoutNode, inner: Vec2) -> Vec2
     out
 }
 
-/// 자식 `n`개 사이 간격의 합.
 fn gap_total(gap: f32, n: usize) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "자식 수는 작다")]
     let between = n.saturating_sub(1) as f32;
     gap * between
 }
 
-/// Overlay(또는 화면)에 놓기: `부모 + anchor × 부모 크기 - pivot × 내 크기 + offset`.
 fn place_overlay(style: &UiNode, size: Vec2, parent: Rect) -> Rect {
     let min = parent.min + style.anchor * parent.size - style.pivot * size + style.offset;
     Rect::new(min, size)
@@ -178,7 +167,6 @@ fn arrange(nodes: &[LayoutNode], index: usize, rect: Rect, rects: &mut [Rect]) {
         .iter()
         .map(|&c| nodes[c].style.grow.max(0.0))
         .sum();
-    // 남는 공간: grow가 있으면 비율로 나누고, 없으면 justify로 시작 위치를 민다
     let mut cursor = if grow_total > 0.0 || free <= 0.0 {
         0.0
     } else {
@@ -287,7 +275,6 @@ mod tests {
             node(grow(3.0), Vec2::new(20.0, 40.0), vec![]),
         ];
         let r = layout(&nodes, &[0], SCREEN);
-        // 남는 160 = 1:3 → 40, 120
         assert_eq!(r[1], Rect::new(Vec2::new(0.0, 15.0), Vec2::new(20.0, 10.0)));
         assert_eq!(
             r[2],
@@ -347,7 +334,6 @@ mod tests {
             node(fixed, Vec2::new(0.0, 20.0), vec![]),
         ];
         let r = layout(&nodes, &[0], SCREEN);
-        // justify End: 남는 60을 앞에 둔다
         assert_eq!(
             r[1],
             Rect::new(Vec2::new(0.0, 60.0), Vec2::new(120.0, 20.0))

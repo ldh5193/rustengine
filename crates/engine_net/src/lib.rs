@@ -1,16 +1,4 @@
-//! 멀티플레이 (M8, 계획 `docs/plans/multiplayer.md`).
-//!
-//! 서버 권한 + 클라이언트 예측. 신뢰성 계층(ack·재전송·조각화)은 `renet` 코어, 나머지는 직접 구현한다.
-//!
-//! - N0 전송과 직렬화: [`codec`], [`LinkConditioner`], [`MemoryNetwork`] → [`ServerEndpoint`]·[`ClientEndpoint`]
-//! - N1 복제: [`NetPlugin`] + [`NetServer`] 또는 [`NetClient`] 리소스, `app.replicate::<T>()`
-//!
-//! ```ignore
-//! // 서버                                              // 클라이언트
-//! app.add_plugins(NetPlugin)                           app.add_plugins(NetPlugin)
-//!    .insert_resource(NetServer::new(endpoint))           .insert_resource(NetClient::new(endpoint));
-//!    .replicate::<Enemy>();   // Enemy가 있는 엔티티를 복제 (UE: bReplicates)
-//! ```
+//! 멀티플레이: 서버 권한 복제와 클라이언트 예측.
 
 mod channels;
 mod client;
@@ -44,8 +32,7 @@ pub use transport::{
 };
 pub use udp::{MAX_CLIENTS, SERVER_PEER, UdpClientSocket, UdpError, UdpServerSocket, protocol_id};
 
-/// 네트워크 엔티티 ID. 서버가 1부터 발급하고 재사용하지 않는다 (UE: `NetGUID`).
-/// 서버·클라이언트 양쪽 엔티티에 붙는다 (등록 컴포넌트가 아니라 복제·씬 저장 대상은 아니다).
+/// 네트워크 엔티티 ID. 서버가 1부터 발급하고 재사용하지 않는다.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NetId(pub u32);
 
@@ -59,12 +46,11 @@ impl std::fmt::Display for NetId {
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Replicated;
 
-/// 이 클라이언트가 직접 계산하는 엔티티 (클라이언트 예측, N3). 보간하지 않는다.
+/// 이 클라이언트가 직접 계산하는 엔티티 (예측). 보간하지 않는다.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Predicted;
 
-/// 엔티티를 조종하는 클라이언트 (서버가 붙이고 복제된다). 클라이언트는 `NetClient::client_id()`와 비교해 내 것을 안다.
-/// UE: `PlayerController`가 빙의(possess)한 Pawn의 Owner.
+/// 엔티티를 조종하는 클라이언트 (서버가 붙이고 복제된다).
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Owner {
     /// 서버가 부르는 클라이언트 번호
@@ -121,7 +107,7 @@ impl ReplicationAppExt for App {
     }
 }
 
-/// 멀티플레이 플러그인. 역할은 리소스로 정한다: [`NetServer`]가 있으면 서버, [`NetClient`]가 있으면 클라이언트, 둘 다 없으면 아무것도 안 함.
+/// 멀티플레이 플러그인. [`NetServer`]·[`NetClient`] 리소스 유무로 역할이 정해진다.
 #[derive(Debug, Default)]
 pub struct NetPlugin;
 
@@ -142,14 +128,12 @@ impl Plugin for NetPlugin {
     }
 }
 
-/// `--serve PORT` / `--connect ADDR`: UDP 서버·클라이언트 리소스를 만든다. 실패하면 로그를 남기고 종료 코드 4로 끝낸다.
 fn start_from_args(app: &mut App) {
     let Some(args) = app.world().resource::<AppArgs>().cloned() else {
         return;
     };
     let protocol = protocol_id(PROTOCOL);
     if args.headless && (args.serve.is_some() || args.connect.is_some()) {
-        // 헤드리스는 기본적으로 최대 속도로 돈다. 상대가 실시간으로 도는 네트워크에서는 실시간으로
         app.set_headless_pacing(Some(Duration::from_nanos(
             engine_time::Time::DEFAULT_FIXED_STEP_NANOS,
         )));
@@ -188,13 +172,12 @@ fn start_from_args(app: &mut App) {
     }
 }
 
-/// netcode 프로토콜 이름 (엔진 버전과 함께 해시). 게임 구분은 연결 뒤 사전 해시가 맡는다.
 const PROTOCOL: &str = "rustengine";
 
-/// 복제 상태 요약: `NetId` 순으로 (ID, 이름, [(컴포넌트, 인코딩된 바이트)]). 제외 규칙을 따른다.
+/// 복제 상태 요약: `NetId` 순 (ID, 이름, [(컴포넌트, 인코딩된 바이트)]).
 pub type ReplicatedState = Vec<(NetId, Option<String>, Vec<(&'static str, Vec<u8>)>)>;
 
-/// 이 월드의 복제 엔티티 상태 (서버·클라이언트 공통). 서버와 클라이언트의 값을 바이트 단위로 비교할 때 쓴다.
+/// 이 월드의 복제 엔티티 상태. 서버·클라이언트 값을 바이트 단위로 비교할 때 쓴다.
 #[must_use]
 pub fn replicated_state(world: &mut World) -> ReplicatedState {
     let Some(registry) = world.remove_resource::<engine_scene::TypeRegistry>() else {
@@ -231,7 +214,6 @@ pub fn replicated_state(world: &mut World) -> ReplicatedState {
     out
 }
 
-/// 이번 프레임의 실제 경과 시간 (일시정지·배속과 무관 — 네트워크는 멈추지 않는다).
 fn frame_delta(world: &World) -> Duration {
     world
         .resource::<FrameClock>()

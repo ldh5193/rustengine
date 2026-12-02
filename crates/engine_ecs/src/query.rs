@@ -1,20 +1,4 @@
-//! 쿼리: "이 컴포넌트들을 가진 모든 엔티티"를 순회한다.
-//!
-//! ```ignore
-//! // 시스템 매개변수로 (권장)
-//! fn movement(time: Res<Time>, mut q: Query<(&mut Position, &Velocity)>) {
-//!     for (pos, vel) in &mut q { pos.0 += vel.0 * time.delta_secs(); }
-//! }
-//! // 월드에서 직접 (도구·테스트·`fn(&mut World)` 시스템)
-//! for (pos, vel) in world.query::<(&mut Position, &Velocity)>() { /* ... */ }
-//! ```
-//!
-//! UE 대응: `TActorIterator<AEnemy>` + `GetComponentByClass`를 엔티티마다 하는 대신,
-//! 조건에 맞는 **아키타입(표)** 만 골라 열을 통째로 순회한다.
-//!
-//! 빌림 규칙: `&T`는 읽기, `&mut T`는 쓰기. 같은 컴포넌트를 쓰기와 다른 접근으로 동시에 요청하면
-//! (`(&mut A, &A)`) `engine_check!` 실패 — 같은 데이터를 동시에 읽고 쓰는 것을 막는다.
-//! 읽기끼리는 겹쳐도 된다.
+//! 쿼리: 조건에 맞는 아키타입만 골라 컴포넌트를 순회한다.
 
 use std::marker::PhantomData;
 
@@ -26,9 +10,7 @@ use crate::system::Access;
 /// 쿼리에 필요한 컴포넌트 번호 목록 (8개까지는 힙 할당 없음).
 pub type ComponentList = smallvec::SmallVec<[ComponentId; 8]>;
 
-/// 쿼리로 가져올 수 있는 것: `&T`, `&mut T`, `Entity`, 그리고 이들의 튜플(최대 8개).
-///
-/// 한 아키타입에서 꺼낸 열 묶음이 [`QueryData::Slices`]이고, 그것을 순회하면 [`QueryData::Item`]이 나온다.
+/// 쿼리로 가져올 수 있는 것: `&T`, `&mut T`, `Entity`와 그 튜플(최대 8개).
 pub trait QueryData {
     /// 한 엔티티에 대해 돌려주는 값.
     type Item<'w>;
@@ -40,13 +22,13 @@ pub trait QueryData {
     /// 필요한 컴포넌트 번호를 `out`에 넣는다. 등록조차 안 된 타입이면 `false` (결과 없음).
     fn required(components: &Components, out: &mut ComponentList) -> bool;
 
-    /// 컴포넌트를 등록하고 읽기·쓰기 접근을 기록한다 (시스템 등록 시 충돌 검사용).
+    /// 컴포넌트를 등록하고 읽기·쓰기 접근을 기록한다.
     fn access(components: &mut Components, access: &mut Access);
 
     /// 아키타입에서 열을 빌린다.
     fn fetch<'w>(parts: &mut ArchetypeParts<'_, 'w>, components: &Components) -> Self::Slices<'w>;
 
-    /// 빌린 열을 더 짧은 수명으로 다시 빌린다 (같은 쿼리를 여러 번 순회하기 위해).
+    /// 빌린 열을 더 짧은 수명으로 다시 빌린다.
     fn reborrow<'a>(slices: &'a mut Self::Slices<'_>) -> Self::Slices<'a>;
 
     /// 열을 순회한다.
@@ -55,11 +37,11 @@ pub trait QueryData {
     /// `row`번째 엔티티의 값.
     fn get(slices: Self::Slices<'_>, row: usize) -> Option<Self::Item<'_>>;
 
-    /// 열들을 `mid`행에서 둘로 나눈다 (병렬 순회: 조각마다 다른 워커가 맡는다).
+    /// 열들을 `mid`행에서 둘로 나눈다 (병렬 순회용).
     fn split_at(slices: Self::Slices<'_>, mid: usize) -> (Self::Slices<'_>, Self::Slices<'_>);
 }
 
-/// 읽기만 하는 쿼리 (`&T`, `Entity`와 그 튜플). `Query::iter(&self)`·`get(&self)`에 쓴다.
+/// 읽기만 하는 쿼리 (`&T`, `Entity`와 그 튜플).
 pub trait ReadOnlyQueryData: QueryData {
     /// 공유 참조로부터 같은 열을 다시 빌린다.
     fn shared<'a>(slices: &'a Self::Slices<'_>) -> Self::Slices<'a>;
@@ -193,7 +175,7 @@ impl ReadOnlyQueryData for Entity {
         slices
     }
 }
-
+/// 튜플 쿼리의 반복자.
 /// 튜플 쿼리의 반복자: 각 요소 반복자를 나란히 진행한다.
 pub struct TupleIter<T>(T);
 
@@ -270,11 +252,10 @@ tuple_query!(A, B, C, D, E, F, G, H);
 
 /// 쿼리 필터: 값을 가져오지 않고 아키타입을 거르기만 한다.
 pub trait QueryFilter {
-    /// 이 아키타입을 순회 대상에 넣을지. `has`는 아키타입에 컴포넌트가 있는지 알려준다.
+    /// 이 아키타입을 순회 대상에 넣을지.
     fn matches(has: &dyn Fn(ComponentId) -> bool, components: &Components) -> bool;
 
-    /// 반드시 있어야 하는 컴포넌트(`with`)와 없어야 하는 컴포넌트(`without`)를 기록한다.
-    /// 시스템 등록 때 두 쿼리가 **같은 엔티티를 절대 함께 고를 수 없는지** 판단하는 데 쓴다.
+    /// 있어야 할(`with`)·없어야 할(`without`) 컴포넌트를 기록한다 (쿼리 배타성 판단용).
     fn filter_access(
         components: &mut Components,
         with: &mut ComponentList,
@@ -358,11 +339,10 @@ pub(crate) fn archetype_matches<F: QueryFilter>(
         && F::matches(&|id| parts.contains(id), components)
 }
 
-/// 월드에서 직접 하는 쿼리의 반복자 ([`crate::World::query`]). 맞는 아키타입을 하나씩 열어 순회한다.
+/// 월드에서 직접 하는 쿼리의 반복자.
 pub struct QueryIter<'w, Q: QueryData, F: QueryFilter = ()> {
     archetypes: std::slice::IterMut<'w, crate::archetype::Archetype>,
     components: &'w Components,
-    /// 아키타입마다 다시 채워 쓰는 대여 상태 버퍼 (열 8개까지는 힙 할당 없음).
     slots: smallvec::SmallVec<[Slot<'w>; 8]>,
     required: ComponentList,
     current: Option<Q::Iter<'w>>,
@@ -375,7 +355,6 @@ impl<'w, Q: QueryData, F: QueryFilter> QueryIter<'w, Q, F> {
         components: &'w Components,
     ) -> Self {
         let mut required = ComponentList::new();
-        // 등록조차 안 된 컴포넌트를 요청하면 맞는 아키타입이 있을 수 없다 → 빈 순회.
         let archetypes = if Q::required(components, &mut required) {
             archetypes
         } else {

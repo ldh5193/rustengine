@@ -1,12 +1,4 @@
-//! rapier3d 상태와 ECS 사이의 동기화, 접촉 목록·이벤트, 질의, 되감기 상태.
-//!
-//! 고정 틱 한 번:
-//! 1. **들여오기** — 콜라이더가 있는 엔티티를 번호순으로 훑어, 새것은 rapier에 넣고, 모양·종류·재질이 바뀐 것은
-//!    다시 만들고, 게임·AI가 `Transform`·`Velocity3d`를 바꾼 것은 그 값으로 옮긴다. 사라진 엔티티는 뺀다.
-//! 2. rapier 한 틱.
-//! 3. **내보내기** — 동적·키네마틱 강체의 위치·회전·속도를 컴포넌트에 쓴다. 쓴 값을 기억해 두고
-//!    다음 틱에 컴포넌트가 그 값과 다르면 "밖에서 바꿨다"로 본다.
-//! 4. 접촉 목록을 엔티티 번호순으로 만들고 직전 목록과 비교해 `started`/`ended` 이벤트를 낸다 (2D와 같은 방식).
+//! rapier3d 상태와 ECS 사이의 동기화, 접촉 이벤트, 질의, 되감기 상태.
 
 use std::collections::BTreeMap;
 
@@ -63,7 +55,6 @@ fn entity_of(user_data: u128) -> Entity {
     )
 }
 
-/// 바뀌면 rapier 물체를 다시 만드는 설정 묶음.
 #[derive(Debug, Clone, PartialEq)]
 struct Desc {
     collider: Collider3d,
@@ -73,16 +64,12 @@ struct Desc {
     child: bool,
 }
 
-/// 자식 콜라이더가 한 틱에 이보다 멀리(m) 옮겨지면 순간 이동으로 본다 (60 m/s @ 60 Hz).
-/// 키네마틱 목표 위치로 옮기면 rapier가 그 거리를 한 틱의 속도로 바꿔 이웃을 튕겨 내므로, 바로 놓는다.
+/// 자식 콜라이더가 한 틱에 이보다 멀리(m) 옮겨지면 순간 이동으로 보고 속도 없이 바로 놓는다.
 const TELEPORT_DISTANCE: f64 = 1.0;
-/// 한 틱에 이보다 크게(라디안) 돌면 순간 이동으로 본다.
 const TELEPORT_ANGLE: f32 = 0.5;
 
-/// 부모-자식 쌍을 거르는 rapier 훅: 엔티티가 상대의 조상이면 접촉도 겹침도 만들지 않는다.
-/// 훅 플래그는 자식 콜라이더에만 켠다 (쌍 중 한쪽만 켜져 있어도 불린다).
+/// 부모-자식 쌍을 거르는 rapier 훅 (자식 콜라이더에만 켠다).
 struct FamilyFilter<'a> {
-    /// 자식 엔티티 → 조상 엔티티들 (번호 비트)
     ancestors: &'a BTreeMap<u64, Vec<u64>>,
 }
 
@@ -116,7 +103,6 @@ impl rp::PhysicsHooks for FamilyFilter<'_> {
     }
 }
 
-/// 조상 엔티티들 (가까운 순, 걸음 수를 엔티티 수로 제한).
 fn ancestors_of(world: &World, entity: Entity) -> Vec<u64> {
     let mut out = Vec::new();
     let mut cursor = world.parent(entity);
@@ -130,17 +116,15 @@ fn ancestors_of(world: &World, entity: Entity) -> Vec<u64> {
     out
 }
 
-/// rapier에 들어간 엔티티 하나.
 #[derive(Debug, Clone)]
 struct Tracked {
     entity: Entity,
     body: rp::RigidBodyHandle,
     collider: rp::ColliderHandle,
     desc: Desc,
-    /// 마지막으로 보고 쓴 위치·회전 (컴포넌트가 이것과 다르면 밖에서 옮긴 것)
+    /// 마지막으로 쓴 위치·회전 (다르면 밖에서 옮긴 것)
     translation: DVec3,
     rotation: Quat,
-    /// 마지막으로 쓴 속도
     velocity: Velocity3d,
 }
 
@@ -186,8 +170,7 @@ pub struct RayHit3d {
     pub normal: Vec3,
 }
 
-/// 되감기용 물리 내부 상태: rapier의 물체·콜라이더·섬·넓은/좁은 단계 + 엔티티 연결 + 접촉 목록.
-/// 월드 컴포넌트는 `engine_scene::capture_state`가 따로 저장한다 (M7과 같은 사용법).
+/// 되감기용 rapier 내부 상태 (월드 컴포넌트는 `engine_scene::capture_state`가 따로 저장).
 #[derive(Clone, Default)]
 pub struct PhysicsState3d {
     islands: rp::IslandManager,
@@ -212,16 +195,14 @@ impl std::fmt::Debug for PhysicsState3d {
     }
 }
 
-/// 3D 물리 상태 리소스: rapier 월드, 엔티티 ↔ 핸들, 마지막 틱의 접촉 목록과 질의 함수.
+/// 3D 물리 상태 리소스: rapier 월드, 엔티티 ↔ 핸들, 접촉 목록과 질의.
 #[derive(Default)]
 pub struct PhysicsWorld3d {
     rapier: rp::PhysicsWorld,
     tracked: BTreeMap<u64, Tracked>,
     contacts: Vec<Collision3d>,
     previous: Vec<Collision3d>,
-    /// 이번 틱 직전 속도 (부딪힌 속도 계산)
     before: BTreeMap<u64, Vec3>,
-    /// 자식 콜라이더 엔티티 → 조상들 (부모-자식 쌍 거르기, 틱마다 다시 만든다)
     ancestors: BTreeMap<u64, Vec<u64>>,
     steps: u64,
 }
@@ -236,7 +217,6 @@ impl std::fmt::Debug for PhysicsWorld3d {
     }
 }
 
-/// 엔티티 하나를 들여올 때 쓰는 값.
 struct Input {
     entity: Entity,
     desc: Desc,
@@ -310,7 +290,7 @@ impl PhysicsWorld3d {
         }
     }
 
-    /// 저장한 내부 상태로 되돌린다 (월드 컴포넌트는 `engine_scene::restore_state`로 함께 되돌린다).
+    /// 저장한 내부 상태로 되돌린다.
     pub fn restore_state(&mut self, state: &PhysicsState3d) {
         let r = &mut self.rapier;
         r.islands.clone_from(&state.islands);
@@ -321,7 +301,6 @@ impl PhysicsWorld3d {
         r.impulse_joints.clone_from(&state.impulse_joints);
         r.multibody_joints.clone_from(&state.multibody_joints);
         r.soft_bodies.clone_from(&state.soft_bodies);
-        // 작업 공간 (상태가 아님): 새로 만든다
         r.physics_pipeline = rp::PhysicsPipeline::new();
         r.ccd_solver = rp::CCDSolver::new();
         self.tracked.clone_from(&state.tracked);
@@ -336,7 +315,7 @@ impl PhysicsWorld3d {
         &self.contacts
     }
 
-    /// `entity`와 지금 닿아 있는 상대들 (`GetOverlappingActors`).
+    /// `entity`와 지금 닿아 있는 상대들.
     pub fn touching(&self, entity: Entity) -> impl Iterator<Item = (Entity, &Collision3d)> + '_ {
         self.contacts
             .iter()
@@ -349,7 +328,7 @@ impl PhysicsWorld3d {
         self.tracked.len()
     }
 
-    /// 깨어 있는 동적 강체 수 (통계).
+    /// 깨어 있는 동적 강체 수.
     #[must_use]
     pub fn awake_bodies(&self) -> usize {
         self.tracked
@@ -403,7 +382,7 @@ impl PhysicsWorld3d {
         ))
     }
 
-    /// 광선을 쏴서 가장 가까운 물체 (`LineTraceByChannel`). 마지막 물리 틱 기준, 센서도 맞는다.
+    /// 광선을 쏴서 가장 가까운 물체 (센서도 맞는다).
     #[must_use]
     #[expect(clippy::cast_possible_truncation, reason = "rapier는 f32 (계획 §2)")]
     pub fn raycast(&self, origin: DVec3, dir: Vec3, max: f32, mask: u32) -> Option<RayHit3d> {
@@ -424,7 +403,7 @@ impl PhysicsWorld3d {
         })
     }
 
-    /// 구와 겹치는 물체들 (엔티티 번호순, `OverlapMultiByChannel`). 마지막 물리 틱 기준.
+    /// 구와 겹치는 물체들 (엔티티 번호순).
     #[must_use]
     pub fn overlap_sphere(&self, center: DVec3, radius: f32, mask: u32) -> Vec<Entity> {
         let ball = rp::Ball::new(radius);
@@ -438,7 +417,7 @@ impl PhysicsWorld3d {
         found
     }
 
-    /// 디버그 선용 콜라이더 목록 (엔티티 번호순, 마지막 틱 위치).
+    /// 디버그 선용 콜라이더 목록.
     #[must_use]
     pub fn wires(&self) -> Vec<WireShape> {
         self.tracked
@@ -460,7 +439,6 @@ impl PhysicsWorld3d {
             .collect()
     }
 
-    /// 월드에서 콜라이더가 있는 엔티티를 번호순으로 모은다. 자식의 조상 목록도 다시 만든다.
     fn gather(&mut self, world: &mut World) -> Vec<Input> {
         let mut found: Vec<(Entity, Collider3d, Transform)> = world
             .query::<(Entity, &Collider3d, &Transform)>()
@@ -476,7 +454,6 @@ impl PhysicsWorld3d {
                     self.ancestors
                         .insert(entity.to_bits(), ancestors_of(world, entity));
                 }
-                // 자식은 부모를 따라간다: 직전 프레임의 전역 트랜스폼
                 let (translation, rotation, scale) = match world.get::<GlobalTransform>(entity) {
                     Some(g) if child => (g.translation, g.rotation, g.scale),
                     _ => (transform.translation, transform.rotation, transform.scale),
@@ -542,11 +519,9 @@ impl PhysicsWorld3d {
                 rp::InteractionTestMode::And,
             ))
             .user_data(u128::from(input.entity.to_bits()))
-            // 키네마틱·정적끼리도 접촉·겹침을 알린다 (2D와 같다). 해결기는 깨어 있는 동적 강체가 낀
-            // 쌍만 풀므로 밀어내는 동작은 그대로다.
+            // 키네마틱·정적끼리도 접촉을 알린다 (밀어내기는 동적 강체만).
             .active_collision_types(rp::ActiveCollisionTypes::all());
         if desc.child {
-            // 자기 조상과의 쌍을 거른다 (`FamilyFilter`)
             collider = collider.active_hooks(
                 rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR,
             );
@@ -579,7 +554,6 @@ impl PhysicsWorld3d {
         );
     }
 
-    /// 1단계: 월드 → rapier.
     fn sync_in(&mut self, world: &mut World) {
         let inputs = self.gather(world);
         let live: std::collections::BTreeSet<u64> =
@@ -621,7 +595,6 @@ impl PhysicsWorld3d {
         }
     }
 
-    /// 이미 있는 물체: 밖에서 옮겼거나 속도를 바꿨으면 반영한다.
     fn update(&mut self, key: u64, input: &Input) {
         let Some(tracked) = self.tracked.get_mut(&key) else {
             return;
@@ -634,7 +607,6 @@ impl PhysicsWorld3d {
             let jump = (input.translation - tracked.translation).length() > TELEPORT_DISTANCE
                 || input.rotation.angle_between(tracked.rotation) > TELEPORT_ANGLE;
             if moved && jump {
-                // 순간 이동: 속도 없이 바로 놓는다 (이웃이 튕겨 나가지 않게)
                 body.set_position(pose(input.translation, input.rotation), true);
             } else if moved {
                 body.set_next_kinematic_position(pose(input.translation, input.rotation));
@@ -654,7 +626,6 @@ impl PhysicsWorld3d {
         }
     }
 
-    /// 3단계: rapier → 월드 (동적·키네마틱, 자식 제외).
     fn sync_out(&mut self, world: &mut World) {
         for tracked in self.tracked.values_mut() {
             if tracked.desc.child || tracked.kind() == BodyKind3d::Static {
@@ -684,7 +655,6 @@ impl PhysicsWorld3d {
         }
     }
 
-    /// 4단계: 접촉 목록 → 이벤트.
     fn detect(&mut self, events: &mut CollisionEvents3d) {
         std::mem::swap(&mut self.previous, &mut self.contacts);
         self.contacts.clear();
@@ -741,7 +711,6 @@ impl PhysicsWorld3d {
         }
         self.contacts.sort_by_key(Collision3d::key);
         self.contacts.dedup_by_key(|c| c.key());
-        // 두 목록 모두 엔티티 번호순 → 한 번 훑어 차이를 낸다
         let (mut n, mut o) = (0, 0);
         while n < self.contacts.len() || o < self.previous.len() {
             let old = self.previous.get(o).copied();
@@ -819,7 +788,6 @@ pub fn physics3d_step(world: &mut World) {
     world.insert_resource(physics);
 }
 
-/// 콜라이더 하나를 선으로 그린다.
 pub(crate) fn draw_wire(draw: &mut DebugDraw, wire: &WireShape, color: Color) {
     let up = wire.rotation * Vec3::Y;
     match wire.shape {

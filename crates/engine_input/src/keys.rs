@@ -1,10 +1,10 @@
-//! 키·마우스 버튼 이름. 물리 키 위치 기준 (키보드 배열이 달라도 WASD는 같은 자리).
+//! 키·마우스 버튼 이름 (물리 키 위치 기준).
 
 use engine_reflect::Reflect;
 
 macro_rules! key_codes {
     ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {
-        /// 키보드 키 (물리 위치 기준, US 배열 이름). UE 대응: `EKeys`.
+        /// 키보드 키 (물리 위치 기준, US 배열 이름).
         #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
         pub enum KeyCode {
             /// 알 수 없는 키
@@ -173,7 +173,7 @@ pub enum MouseButton {
 }
 
 impl KeyCode {
-    /// 이름으로 찾는다 (`"Space"` → `Space`). 저널 재생용.
+    /// 이름으로 찾는다 (`"Space"` → `Space`).
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|k| k.name() == name)

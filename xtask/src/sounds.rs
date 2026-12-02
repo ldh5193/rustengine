@@ -1,7 +1,4 @@
-//! `cargo xtask gen-sounds` — 예제 효과음(`assets/audio/*.wav`)을 코드로 합성한다 (M11).
-//!
-//! 녹음한 소리 대신 수식으로 만들어 저장소에 바이너리 출처가 남지 않고, 다시 만들면 바이트 단위로 같다.
-//! 모노 16비트 32 kHz.
+//! `cargo xtask gen-sounds`: 예제 효과음(`assets/audio/*.wav`)을 코드로 합성한다.
 
 use std::f32::consts::TAU;
 use std::path::Path;
@@ -11,7 +8,6 @@ use anyhow::{Context, Result};
 const RATE: u32 = 32_000;
 const RATE_F: f32 = 32_000.0;
 
-/// 재현 가능한 잡음 (xorshift).
 struct Noise(u32);
 
 impl Noise {
@@ -39,7 +35,6 @@ fn samples(seconds: f32) -> usize {
     (seconds * RATE as f32) as usize
 }
 
-/// 짧은 페이드 인·아웃 (딸깍 소리 방지).
 fn fade(buf: &mut [f32]) {
     let n = samples(0.004).min(buf.len() / 2);
     let len = buf.len();
@@ -51,7 +46,6 @@ fn fade(buf: &mut [f32]) {
     }
 }
 
-/// 부딪힘: 낮게 떨어지는 사인 + 짧은 잡음, 지수 감쇠.
 fn impact() -> Vec<f32> {
     let mut noise = Noise(0x1234_5678);
     let mut phase = 0.0f32;
@@ -61,7 +55,7 @@ fn impact() -> Vec<f32> {
             let t = time(i);
             let freq = 60.0 + 90.0 * (-t * 18.0).exp();
             phase += TAU * freq / RATE_F;
-            low += (noise.next() - low) * 0.25; // 간단한 저역 통과
+            low += (noise.next() - low) * 0.25;
             let body = phase.sin() * (-t * 14.0).exp();
             let click = low * (-t * 60.0).exp();
             (body * 0.75 + click * 0.9) * 0.9
@@ -71,7 +65,6 @@ fn impact() -> Vec<f32> {
     out
 }
 
-/// 사격: 내려가는 사각파 블립.
 fn shot() -> Vec<f32> {
     let mut phase = 0.0f32;
     let mut out: Vec<f32> = (0..samples(0.09))
@@ -87,7 +80,6 @@ fn shot() -> Vec<f32> {
     out
 }
 
-/// 처치: 두 음 차임 (5도 위로).
 fn chime() -> Vec<f32> {
     let mut out: Vec<f32> = (0..samples(0.35))
         .map(|i| {
@@ -105,7 +97,6 @@ fn chime() -> Vec<f32> {
     out
 }
 
-/// 웅웅거림: 1초 반복 (110 Hz·165 Hz 정수 주기라 이음매 없음).
 fn hum() -> Vec<f32> {
     (0..samples(1.0))
         .map(|i| {
@@ -116,7 +107,6 @@ fn hum() -> Vec<f32> {
         .collect()
 }
 
-/// 던짐: 잡음이 커졌다 작아지는 휙 소리.
 fn whoosh() -> Vec<f32> {
     let mut noise = Noise(0x0bad_cafe);
     let mut low = 0.0f32;

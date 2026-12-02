@@ -1,36 +1,4 @@
-//! 시스템 매개변수: 시스템 함수가 필요한 것을 **인자로 선언**하면 엔진이 꺼내 준다.
-//!
-//! ```ignore
-//! fn movement(time: Res<Time>, mut q: Query<(&mut Position, &Velocity)>) {
-//!     for (pos, vel) in &mut q {
-//!         pos.0 += vel.0 * time.delta_secs();
-//!     }
-//! }
-//! fn cleanup(commands: &mut Commands, q: Query<(Entity, &Health)>) {
-//!     for (e, hp) in &q { if hp.current <= 0.0 { commands.despawn(e); } }   // 시스템이 끝난 뒤 적용
-//! }
-//! app.add_systems(Stage::Update, movement);
-//! ```
-//!
-//! | 매개변수 | 뜻 | UE 대응 |
-//! |---|---|---|
-//! | `Res<T>` / `ResMut<T>` | 리소스 읽기 / 쓰기 | `GetWorld()->GetSubsystem<T>()` |
-//! | `Query<D, F>` | 컴포넌트 조합 순회 (`F` = `With`/`Without` 필터) | `TActorIterator` + `GetComponentByClass` |
-//! | `&mut Commands` | 구조 변경 예약 (시스템이 끝난 뒤 적용) | 지연 `Destroy()`·`SpawnActor` |
-//!
-//! ## 어떻게 동작하나 (unsafe 없음)
-//!
-//! ```text
-//! 등록 시: 매개변수마다 읽기·쓰기 대상을 Access에 기록 → 충돌(같은 컴포넌트를 쓰기 + 다른 접근)이면 즉시 에러
-//! 실행 시: ① Res/ResMut — 월드에서 리소스를 잠시 꺼낸다 (소유권 이동)
-//!          ② 월드를 아키타입·열 단위로 한 번 쪼갠다 (ArchetypeParts)
-//!          ③ Query마다 필요한 열을 빌린다: 쓰기 열은 한 매개변수만, 읽기 열은 여럿이 함께
-//!          ④ 함수 호출 → 꺼낸 리소스를 되돌리고 Commands를 적용
-//! ```
-//! 컴파일러의 빌림 규칙(`&mut`는 하나, `&`는 여럿)을 **열 단위**로 적용하는 것이라, 두 Query가
-//! 서로 다른 컴포넌트를 쓰면 동시에 가질 수 있다. `bevy_ecs`는 같은 일을 `unsafe` 포인터로 한다.
-//!
-//! 예전 방식 `fn(&mut World)`(독점 시스템)도 그대로 쓸 수 있다.
+//! 시스템 매개변수(`Res`·`ResMut`·`Query`·`Commands`)와 시스템 실행.
 
 use std::any::{Any, TypeId, type_name};
 use std::marker::PhantomData;
@@ -46,35 +14,22 @@ use crate::entity::{Entities, Entity};
 use crate::query::{ComponentList, QueryData, QueryFilter, ReadOnlyQueryData, archetype_matches};
 use crate::world::{Resource, ResourceBox, World};
 
-// ---------------------------------------------------------------- 접근 기록
-
-/// 시스템이 무엇을 읽고 쓰는지. 등록 시 충돌 검사에 쓰고, M12 잡 시스템이 병렬 실행 판단에 쓴다.
-///
-/// 컴포넌트 접근은 그것을 요청한 쿼리의 조건(반드시 있는 것 / 없어야 하는 것)과 함께 기록한다.
-/// 두 쿼리의 조건이 서로 배타적이면 (한쪽은 `X`가 반드시 있고 다른 쪽은 `Without<X>`) 같은 엔티티를
-/// 함께 고를 수 없으므로, 같은 컴포넌트를 한쪽이 쓰더라도 충돌이 아니다.
-///
-/// ```ignore
-/// // 허용: 플레이어 위치 읽기 + 플레이어가 아닌 적의 위치 쓰기
-/// fn chase(p: Query<&Transform, With<Player>>, e: Query<&mut Transform, (With<Enemy>, Without<Player>)>) {}
-/// // 거부: 플레이어이면서 적인 엔티티가 있을 수 있다 (With끼리는 배타적이지 않음)
-/// fn chase(p: Query<&Transform, With<Player>>, e: Query<&mut Transform, With<Enemy>>) {}
-/// ```
+/// 시스템이 읽고 쓰는 것. 등록 때 충돌 검사와 병렬 배치 판단에 쓴다.
 #[derive(Debug, Default, Clone)]
 pub struct Access {
     /// (컴포넌트, 쓰기 여부, 이름, 조건 번호)
     components: Vec<(ComponentId, bool, &'static str, usize)>,
     resources: Vec<(TypeId, bool, &'static str)>,
-    /// 쿼리별 조건 (반드시 있는 것, 없어야 하는 것). 0번은 "조건 없음".
+    /// 쿼리별 조건 (있어야 할 것, 없어야 할 것). 0번은 조건 없음.
     filters: Vec<(ComponentList, ComponentList)>,
     current: usize,
     conflicts: Vec<String>,
-    /// 지연 명령(`Commands`)을 쓰는지. 쓰면 그 효과를 다음 시스템이 봐야 하므로 배치가 거기서 끝난다.
+    /// 지연 명령(`Commands`)을 쓰는지 (쓰면 배치가 거기서 끝난다).
     deferred: bool,
 }
 
 impl Access {
-    /// 이후 기록하는 컴포넌트 접근이 이 조건의 쿼리에서 나온 것임을 알린다. [`Access::end_query`]로 끝낸다.
+    /// 이후 기록하는 접근이 이 조건의 쿼리에서 나온 것임을 알린다. [`Access::end_query`]로 끝낸다.
     pub fn begin_query(&mut self, with: ComponentList, without: ComponentList) {
         if self.filters.is_empty() {
             self.filters.push(Default::default());
@@ -88,7 +43,6 @@ impl Access {
         self.current = 0;
     }
 
-    /// 두 조건이 같은 엔티티를 함께 고를 수 없는지.
     fn disjoint(&self, a: usize, b: usize) -> bool {
         Self::filters_disjoint(self.filters.get(a), self.filters.get(b))
     }
@@ -121,9 +75,6 @@ impl Access {
     }
 
     /// 다른 시스템과 동시에 돌 수 없는 이유 (겹치지 않으면 `None`).
-    ///
-    /// 같은 컴포넌트를 한쪽이라도 쓰고 두 쿼리가 같은 엔티티를 고를 수 있으면, 또는 같은 리소스를 한쪽이라도
-    /// `ResMut`으로 쓰면 겹친다. 시스템 안의 매개변수 충돌 검사와 같은 규칙이다.
     #[must_use]
     pub fn overlap(&self, other: &Self) -> Option<String> {
         for &(id, write, name, filter) in &self.components {
@@ -237,9 +188,7 @@ pub fn short_name(name: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------- 실행 문맥
-
-/// 시스템(또는 한 배치의 시스템들) 실행 동안 쪼갠 월드: 아키타입마다 열 대여 상태 + 리소스 대여 상태.
+/// 시스템 실행 동안 쪼갠 월드: 열·리소스 대여 상태.
 pub struct SystemCtx<'w> {
     pub(crate) views: Vec<ArchetypeView<'w>>,
     pub(crate) slots: Vec<Slot<'w>>,
@@ -248,7 +197,7 @@ pub struct SystemCtx<'w> {
     pub(crate) components: &'w Components,
 }
 
-/// 리소스 하나의 대여 상태 (열의 [`Slot`]과 같은 규칙: 쓰기는 한 번, 읽기는 여러 번).
+/// 리소스 하나의 대여 상태.
 pub(crate) struct ResSlot<'w> {
     id: TypeId,
     borrow: ResBorrow<'w>,
@@ -268,7 +217,7 @@ impl<'w> SystemCtx<'w> {
         &mut slot.borrow
     }
 
-    /// 리소스를 읽기로 빌린다 (같은 배치의 다른 시스템도 함께 읽을 수 있다).
+    /// 리소스를 읽기로 빌린다.
     fn resource<T: Resource>(&mut self) -> &'w T {
         let slot = self.resource_slot(TypeId::of::<T>());
         let shared: &'w (dyn Any + Send + Sync) = match std::mem::replace(slot, ResBorrow::Taken) {
@@ -288,7 +237,7 @@ impl<'w> SystemCtx<'w> {
         value
     }
 
-    /// 리소스를 쓰기로 빌린다 (한 번만).
+    /// 리소스를 쓰기로 빌린다.
     fn resource_mut<T: Resource>(&mut self) -> &'w mut T {
         let slot = self.resource_slot(TypeId::of::<T>());
         let ResBorrow::Free(boxed) = std::mem::replace(slot, ResBorrow::Taken) else {
@@ -301,7 +250,7 @@ impl<'w> SystemCtx<'w> {
     }
 }
 
-/// 실행 사이에 재사용하는 빈 버퍼 (할당만 남기고 내용은 비어 있음).
+/// 실행 사이에 재사용하는 버퍼.
 #[derive(Default)]
 pub(crate) struct CtxBuffers {
     views: Vec<ArchetypeView<'static>>,
@@ -333,7 +282,6 @@ fn put_resources(world: &mut World, store: &mut ResourceStore) {
     }
 }
 
-/// 빠진 리소스 이름 (모두 있으면 `None`).
 fn missing_resource(world: &World, access: &Access) -> Option<&'static str> {
     access
         .resources()
@@ -341,8 +289,7 @@ fn missing_resource(world: &World, access: &Access) -> Option<&'static str> {
         .map(|(_, name)| name)
 }
 
-/// 빈 `Vec`의 할당을 다른 수명의 같은 모양 `Vec`으로 넘긴다 (unsafe 없이).
-/// 빈 반복자를 `collect`하면 표준 라이브러리가 원래 할당을 그대로 재사용한다.
+/// 빈 `Vec`의 할당을 다른 수명의 `Vec`으로 넘긴다 (`collect`가 할당을 재사용).
 fn recycle<T, U>(mut buffer: Vec<T>) -> Vec<U> {
     buffer.clear();
     buffer.into_iter().filter_map(|_| None).collect()
@@ -370,13 +317,11 @@ impl CtxBuffers {
     }
 }
 
-// ---------------------------------------------------------------- 매개변수 트레이트
-
 /// 시스템 함수의 인자가 될 수 있는 것.
 pub trait SystemParam {
     /// 실행 사이에 유지되는 상태 (등록 시 한 번 만든다).
     type State: Send + 'static;
-    /// 함수에 실제로 넘기는 값. 워커 스레드로 보낼 수 있어야 한다 (병렬 배치).
+    /// 함수에 넘기는 값.
     type Item<'w, 's>: Send;
 
     /// 상태를 만들고 접근을 기록한다 (컴포넌트·리소스 등록 포함).
@@ -391,8 +336,6 @@ pub trait SystemParam {
 
 /// 매개변수 `P`가 함수에 넘겨질 때의 타입.
 pub type SystemParamItem<'w, 's, P> = <P as SystemParam>::Item<'w, 's>;
-
-// ---------------------------------------------------------------- Res / ResMut
 
 /// 리소스 읽기 매개변수.
 pub struct Res<'w, T: Resource>(&'w T);
@@ -446,8 +389,6 @@ impl<T: Resource> SystemParam for ResMut<'_, T> {
     }
 }
 
-// ---------------------------------------------------------------- Commands
-
 impl SystemParam for &mut Commands {
     type State = Commands;
     type Item<'w, 's> = &'s mut Commands;
@@ -465,8 +406,6 @@ impl SystemParam for &mut Commands {
         state.apply(world);
     }
 }
-
-// ---------------------------------------------------------------- Query
 
 struct Table<'w, D: QueryData> {
     archetype: ArchetypeId,
@@ -503,7 +442,7 @@ impl<D: QueryData + 'static, F: QueryFilter + 'static> SystemParam for Query<'_,
         let mut with = ComponentList::new();
         let mut without = ComponentList::new();
         F::filter_access(world.components_mut(), &mut with, &mut without);
-        // 접근 기록이 컴포넌트를 등록하므로, 등록을 먼저 마친 뒤 필요 목록을 만든다.
+        // `access`가 컴포넌트를 등록하므로 필요 목록보다 먼저 부른다.
         D::access(world.components_mut(), &mut Access::default());
         let mut required = ComponentList::new();
         D::required(world.components(), &mut required);
@@ -554,7 +493,7 @@ impl<'w, D: QueryData, F: QueryFilter> Query<'w, D, F> {
         D::get(D::reborrow(&mut table.slices), location.row)
     }
 
-    /// 결과가 정확히 하나면 그 값 (수정 가능). 플레이어처럼 하나뿐인 엔티티용.
+    /// 결과가 정확히 하나면 그 값 (수정 가능).
     pub fn single_mut(&mut self) -> Option<D::Item<'_>> {
         if self.count() != 1 {
             return None;
@@ -583,10 +522,10 @@ impl<'w, D: QueryData, F: QueryFilter> Query<'w, D, F> {
     }
 }
 
-/// 병렬 순회에서 한 조각의 최소 행 수 (이보다 작으면 나눠 보내는 비용이 더 크다).
+/// 병렬 순회에서 한 조각의 최소 행 수.
 pub const PAR_CHUNK_MIN: usize = 256;
 
-/// 조각 크기: 워커마다 4조각쯤 (일이 고르지 않아도 빨리 끝난 워커가 남은 조각을 가져간다).
+/// 조각 크기: 워커마다 4조각쯤.
 fn par_chunk(rows: usize) -> Option<usize> {
     let threads = engine_platform::jobs::threads();
     (threads > 1 && rows >= PAR_CHUNK_MIN * 2).then(|| (rows / (threads * 4)).max(PAR_CHUNK_MIN))
@@ -611,11 +550,7 @@ fn chunk_slices<'a, D: QueryData>(
 }
 
 impl<D: QueryData, F: QueryFilter> Query<'_, D, F> {
-    /// 모든 결과를 여러 워커에서 나눠 수정한다 (UE `ParallelFor`). 끝나야 돌아온다.
-    ///
-    /// 결과를 행 조각으로 잘라 조각마다 다른 워커가 맡는다 — 각 조각은 서로 다른 `&mut [T]` 구간이라 안전하다.
-    /// `f`는 그 엔티티의 값만 바꿔야 한다 (다른 엔티티·공유 상태를 쓰면 순서가 정해지지 않는다).
-    /// 결과가 적거나(`PAR_CHUNK_MIN`×2 미만) `--threads 1`이면 지금 스레드에서 차례로 돈다.
+    /// 모든 결과를 여러 워커에서 나눠 수정한다. `f`는 그 엔티티의 값만 바꿔야 한다.
     ///
     /// ```ignore
     /// fn integrate(time: Res<Time>, mut q: Query<(&mut Pos, &Vel)>) {
@@ -760,8 +695,6 @@ impl<'a, 'w, D: ReadOnlyQueryData, F: QueryFilter> IntoIterator for &'a Query<'w
     }
 }
 
-// ---------------------------------------------------------------- 튜플
-
 macro_rules! tuple_param {
     ($($P:ident),*) => {
         impl<$($P: SystemParam),*> SystemParam for ($($P,)*) {
@@ -788,7 +721,6 @@ macro_rules! tuple_param {
     };
 }
 
-/// 매크로가 타입 이름(`A`, `B`..)을 변수 이름으로 재사용하므로 이 모듈에서만 이름 규칙 lint를 끈다.
 #[expect(
     non_snake_case,
     clippy::unused_unit,
@@ -807,8 +739,6 @@ mod tuple_params {
     tuple_param!(A, B, C, D, E, F, G);
     tuple_param!(A, B, C, D, E, F, G, H);
 }
-
-// ---------------------------------------------------------------- 함수 → 시스템
 
 /// 매개변수를 받는 시스템 함수. `fn(P1, P2, ..)` 모양이면 자동으로 구현된다.
 pub trait SystemParamFunction<Marker>: Send + 'static {
@@ -829,7 +759,7 @@ macro_rules! impl_system_function {
             type Param = ($($P,)*);
 
             fn run(&mut self, param: SystemParamItem<'_, '_, ($($P,)*)>) {
-                // 함수 타입을 매개변수 Item 타입으로 고정해 호출한다 (bevy_ecs와 같은 기법).
+                // 함수 타입을 매개변수 Item 타입으로 고정해 호출한다.
                 fn call_inner<$($P),*>(mut f: impl FnMut($($P),*), $($P: $P),*) {
                     f($($P),*);
                 }
@@ -838,7 +768,6 @@ macro_rules! impl_system_function {
             }
         }
 
-        /// 핫패치 빌드: 크기 0인 시스템 함수는 `HotFn`을 거쳐 부른다 → 패치된 본문이 실행된다.
         #[cfg(feature = "hotpatch")]
         impl<Func, $($P: SystemParam),*> SystemParamFunction<fn($($P,)*)> for Func
         where
@@ -861,7 +790,6 @@ macro_rules! impl_system_function {
     };
 }
 
-/// 위와 같은 이유로 이름 규칙 lint를 이 모듈에서만 끈다.
 #[expect(
     non_snake_case,
     clippy::too_many_arguments,
@@ -881,7 +809,7 @@ mod system_functions {
     impl_system_function!(A, B, C, D, E, F, G, H);
 }
 
-/// 독점 시스템(`fn(&mut World)`)을 실행 함수로 감싼다. 핫패치 빌드에서는 크기 0인 함수를 `HotFn`으로 부른다.
+/// 독점 시스템을 실행 함수로 감싼다 (핫패치 빌드는 `HotFn` 경유).
 mod hot {
     use super::World;
 
@@ -914,21 +842,20 @@ pub struct BoxedSystem {
     pub name: &'static str,
     /// 실행 방식.
     pub kind: SystemKind,
-    /// 핫패치(라이브 코딩 1단)로 본문을 바꿀 수 있는지: 함수 아이템이나 캡처 없는 클로저(크기 0)만 가능.
-    /// 무언가를 캡처한 클로저는 subsecond가 함수 포인터로 오인해 패치를 조용히 무시한다 (`docs/spikes/subsecond.md`).
+    /// 핫패치로 본문을 바꿀 수 있는지 (함수 아이템·캡처 없는 클로저만).
     pub hot_patchable: bool,
 }
 
 /// 시스템의 두 모양.
 pub enum SystemKind {
-    /// `fn(&mut World)`: 월드 전체를 가진다 → 언제나 혼자 실행 (병렬 배치의 경계).
+    /// `fn(&mut World)`: 언제나 혼자 실행한다.
     Exclusive(Box<dyn FnMut(&mut World) + Send>),
-    /// 매개변수 함수: 접근 범위를 알고 있어 겹치지 않는 시스템과 함께 실행할 수 있다.
+    /// 매개변수 함수: 겹치지 않는 시스템과 함께 실행할 수 있다.
     Params(Box<dyn ParamSystem>),
 }
 
 impl BoxedSystem {
-    /// 혼자(지금 스레드에서) 한 번 실행한다.
+    /// 혼자 한 번 실행한다.
     pub fn run(&mut self, world: &mut World) {
         match &mut self.kind {
             SystemKind::Exclusive(run) => run(world),
@@ -998,16 +925,15 @@ impl<Marker: 'static, F: SystemParamFunction<Marker>> IntoSystem<(ParamMarker, M
 /// 워커로 보낼 수 있는 한 번의 시스템 실행 (매개변수를 이미 꺼내 둔 함수 호출).
 pub type Job<'w> = Box<dyn FnOnce() + Send + 'w>;
 
-/// 매개변수 시스템의 실행 단계. 혼자 돌 때는 [`ParamSystem::run`], 배치로 돌 때는
-/// [`ParamSystem::ready`] → [`ParamSystem::job`](모두 꺼낸 뒤 동시에 실행) → [`ParamSystem::finish`](등록 순서대로).
+/// 매개변수 시스템의 실행 단계 (혼자는 `run`, 배치는 `ready` → `job` → `finish`).
 pub trait ParamSystem: Send {
     /// 접근 기록.
     fn access(&self) -> &Access;
-    /// 필요한 리소스가 모두 있는지. 없으면 이번 실행을 건너뛴다 (처음 한 번만 경고).
+    /// 필요한 리소스가 모두 있는지 (없으면 이번 실행을 건너뜀).
     fn ready(&mut self, world: &World) -> bool;
-    /// 혼자 한 번 실행한다 (리소스 꺼내기 → 호출 → 되돌리기 → 지연 명령 적용). 힙 할당 없음.
+    /// 혼자 한 번 실행한다.
     fn run(&mut self, world: &mut World);
-    /// 배치용: 쪼갠 월드에서 매개변수를 꺼내 호출을 잡으로 만든다. 리소스는 배치가 미리 꺼내 둔다.
+    /// 배치용: 쪼갠 월드에서 매개변수를 꺼내 호출을 잡으로 만든다.
     fn job<'w>(&'w mut self, ctx: &mut SystemCtx<'w>) -> Job<'w>;
     /// 배치용: 잡이 끝난 뒤 지연 명령을 적용한다.
     fn finish(&mut self, world: &mut World);
@@ -1045,7 +971,6 @@ impl<M: 'static, F: SystemParamFunction<M>> ParamSystem for FunctionSystem<F, M>
     }
 
     fn run(&mut self, world: &mut World) {
-        // 꺼내면서 확인한다 (있는지 먼저 따로 찾지 않는다 — 리소스마다 해시 조회 한 번).
         if take_resources(world, &self.access, &mut self.store) {
             let mut ctx = self.buffers.lend(world, &mut self.store);
             let item = F::Param::fetch(&mut self.state, &mut ctx);
@@ -1070,8 +995,6 @@ impl<M: 'static, F: SystemParamFunction<M>> ParamSystem for FunctionSystem<F, M>
     }
 }
 
-// ---------------------------------------------------------------- 병렬 배치
-
 /// 배치 안 시스템 하나가 실제로 돈 기록.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct JobTiming {
@@ -1085,16 +1008,7 @@ pub struct JobTiming {
     pub allocations: u64,
 }
 
-/// 접근이 겹치지 않는 시스템 묶음(배치)을 함께 실행한다.
-///
-/// ```text
-/// ① 준비: 시스템마다 리소스가 다 있는지 (없으면 그 시스템만 건너뜀)
-/// ② 배치가 필요한 리소스를 월드에서 한 번 꺼낸다 → 월드를 열·리소스 단위로 쪼갠다 (SystemCtx 하나)
-/// ③ 시스템마다 매개변수를 꺼내 잡으로 만든다 — 열·리소스 대여 상태가 겹침을 다시 확인한다
-/// ④ 잡들을 워커에서 동시에 실행 → 모두 끝날 때까지 기다림
-/// ⑤ 리소스를 되돌리고, 지연 명령을 **등록 순서대로** 적용
-/// ```
-/// 겹치지 않는 시스템만 넣어야 한다 (겹치면 ③에서 `engine_check!` 실패). 묶는 일은 `engine_app`의 스케줄이 한다.
+/// 접근이 겹치지 않는 시스템 묶음(배치)을 워커에서 함께 실행한다.
 #[derive(Default)]
 pub struct BatchRunner {
     buffers: CtxBuffers,
@@ -1102,8 +1016,7 @@ pub struct BatchRunner {
 }
 
 impl BatchRunner {
-    /// `systems`를 워커들에서 함께 실행하고 각자의 기록을 `timings`(같은 길이)에 쓴다.
-    /// 병렬로 돌릴지는 부르는 쪽이 정한다 (스레드 1이면 부르지 말고 하나씩 `run`).
+    /// `systems`를 함께 실행하고 각자의 기록을 `timings`(같은 길이)에 쓴다.
     pub fn run(
         &mut self,
         world: &mut World,

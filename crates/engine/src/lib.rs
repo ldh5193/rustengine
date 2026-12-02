@@ -109,12 +109,7 @@ pub mod prelude {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seed(pub u64);
 
-/// 기본 플러그인 묶음: 진단(로그·크래시) → 시간·종료 조건 → 씬 → 명령 → 트랜스폼·입력·에셋·그래픽 → (있으면) 물리·스크립트 → (창 모드면) 창 + 렌더.
-///
-/// | 모드 | 시계 | 창·GPU |
-/// |---|---|---|
-/// | 창 (기본) | 실제 시간 | 있음 |
-/// | `--headless` | 프레임당 고정 1/60초 (결정적) | 없음 |
+/// 기본 플러그인 묶음. 창 모드는 실제 시간, `--headless`는 프레임당 고정 1/60초로 돈다.
 #[derive(Debug, Clone)]
 pub struct DefaultPlugins {
     args: AppArgs,
@@ -133,8 +128,7 @@ impl DefaultPlugins {
         }
     }
 
-    /// 전역 로깅·크래시 핸들러를 설치하지 않는다 (테스트용: 한 프로세스에서 앱을 여러 개 만들고,
-    /// 테스트 프레임워크가 패닉을 직접 다루도록).
+    /// 전역 로깅·크래시 핸들러를 설치하지 않는다 (테스트용).
     #[must_use]
     pub fn without_diagnostics(mut self) -> Self {
         self.diagnostics = false;
@@ -166,7 +160,7 @@ impl Plugin for DefaultPlugins {
         };
         if self.diagnostics {
             if let Err(error) = engine_diag::init_logging(&config) {
-                // 로깅 자체가 실패했으므로 stderr에 직접 쓴다. stderr 쓰기 실패는 더 알릴 곳이 없다.
+                // 로깅이 실패했으므로 stderr에 직접 쓴다.
                 let _ = writeln!(std::io::stderr(), "[engine] 로깅 초기화 실패: {error}");
             }
             engine_diag::install_crash_handler(args.crash_dir.clone());
@@ -236,7 +230,7 @@ impl Plugin for DefaultPlugins {
     }
 }
 
-/// 프리팹 파일 텍스트: UID로 먼저, 없으면 경로로 에셋 폴더에서 찾는다 (`AssetRef`와 같은 규칙).
+/// 프리팹 파일 텍스트를 UID로 먼저, 없으면 경로로 찾는다.
 fn load_prefab_text(
     world: &engine_ecs::World,
     source: &engine_scene::PrefabRef,
@@ -273,8 +267,7 @@ impl DefaultPlugins {
         app.add_plugins(engine_devtools::DevtoolsPlugin);
     }
 
-    /// 헤드리스 오프스크린 렌더 (스크린숏·CI). render 기능이 없으면 경고만.
-    /// UI·개발 도구도 입력 없이 돌아, `render.screenshot {ui: true}`로 AI가 개발 도구 화면(그래프 뷰 등)을 본다.
+    /// 헤드리스 오프스크린 렌더 (스크린숏용).
     #[cfg(feature = "render")]
     fn add_offscreen(app: &mut App, (width, height): (u32, u32)) {
         app.add_plugins(engine_render::RenderPlugin {

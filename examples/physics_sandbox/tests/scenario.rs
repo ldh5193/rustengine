@@ -11,7 +11,6 @@ fn sandbox() -> TestApp {
     })
 }
 
-/// 계획 A2 완료 기준: 10단 쌓기가 10초 동안 서 있고 잠든다. 피라미드도 그대로.
 #[test]
 fn stack_and_pyramid_stand_and_sleep() {
     let mut app = sandbox();
@@ -34,12 +33,9 @@ fn stack_and_pyramid_stand_and_sleep() {
     assert!(app.get::<SleepState>("Pyramid4_0").asleep);
 }
 
-/// 발판에 탄 상자는 발판과 함께 올라가고 (꼭대기에서 발판이 내려가기 시작하면 관성으로 잠깐 뜬다 — 정상),
-/// 공은 경사면을 굴러 내려가 바닥에 있다.
 #[test]
 fn rider_follows_elevator_and_ball_rolls_down() {
     let mut app = sandbox();
-    // 발판은 200 / 60 = 3.3초(200프레임) 동안 올라간다
     for _ in 0..6 {
         app.step(30);
         let platform = app.get::<Transform>("Elevator").translation;

@@ -1,4 +1,4 @@
-//! 에디터 화면: 위 툴바, 왼쪽 계층, 오른쪽 인스펙터, 아래 에셋·로그, 가운데 뷰포트(투명, 엔진 렌더러가 보임).
+//! 에디터 화면: 툴바, 계층, 인스펙터, 에셋·로그, 뷰포트.
 
 use engine_ecs::World;
 use engine_reflect::Reflect;
@@ -68,7 +68,6 @@ pub fn editor_ui(world: &mut World) {
             redo_labels.as_deref(),
             &mut actions,
         );
-        // 패널 크기: 저장된 값으로 시작 (`editor.layout`이면 그 프레임만 강제), 사람이 끌어 바꾸면 놓을 때 저장
         let layout = state.layout;
         let force = std::mem::take(&mut state.force_layout);
         let sized = |panel: egui::Panel, size: f32| {
@@ -148,8 +147,6 @@ pub fn editor_ui(world: &mut World) {
         });
     });
 
-    // 게임 UI(M16)는 뷰포트 안에 보여 주고(UMG 디자이너), 에디터에서는 버튼이 눌리지 않게 한다.
-    // 게임 컴포넌트 값이 없으므로 바인딩은 원문 그대로 (디자인 모드)
     if let (Some(rect), Some(settings)) = (
         viewport_rect,
         world.resource_mut::<engine::widgets::UiSettings>(),
@@ -163,11 +160,9 @@ pub fn editor_ui(world: &mut World) {
         settings.design = true;
     }
 
-    // 패널 크기를 끌어 바꿨으면 놓은 뒤 저장
     let pointer_down = ctx.input(|i| i.pointer.any_down());
     let save_layout = state.layout_dirty && !pointer_down;
 
-    // 손동작 끝: 끌기도, 입력 칸 포커스도 없으면
     let busy = ctx.egui_is_using_pointer() || ctx.memory(|m| m.focused().is_some());
     if !busy {
         actions.push(Action::EndGesture);
@@ -184,7 +179,7 @@ pub fn editor_ui(world: &mut World) {
     }
 }
 
-/// 시스템 한글 글꼴을 egui에 더한다 (개발 도구와 같은 방식).
+/// 시스템 한글 글꼴을 egui에 더한다.
 fn install_fonts(ctx: &egui::Context) {
     let Some((path, bytes)) = engine_platform::fonts::system_cjk_font() else {
         tracing::warn!("한글 글꼴을 찾지 못했습니다. 에디터의 한글이 네모로 보일 수 있습니다");
@@ -208,7 +203,7 @@ fn install_fonts(ctx: &egui::Context) {
 
 fn shortcuts(ctx: &egui::Context, state: &EditorState, actions: &mut Vec<Action>) {
     if ctx.memory(|m| m.focused().is_some()) {
-        return; // 입력 칸에서 타이핑 중
+        return;
     }
     ctx.input_mut(|input| {
         let ctrl = egui::Modifiers::COMMAND;
@@ -345,7 +340,6 @@ fn toolbar(
             ui.label(format!("{title}{}", if doc.dirty() { " *" } else { "" }));
         });
     });
-    // 키 W/E/R (입력 칸 밖에서)
     if !ui.ctx().memory(|m| m.focused().is_some()) {
         ui.ctx().input(|i| {
             if i.key_pressed(egui::Key::W) && !i.modifiers.command {
@@ -393,7 +387,6 @@ fn hierarchy(
         for key in roots {
             tree_row(ui, doc, state, &key, 0, actions);
         }
-        // 빈 곳에 놓으면 최상위로
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), 40.0_f32.max(ui.available_height())),
             egui::Sense::click(),
@@ -442,7 +435,6 @@ fn tree_row(
     };
     let name = display_name(entity);
     let selected = state.is_selected(key);
-    // 프리팹: 인스턴스 루트는 파란 이름 + 원본 파일, 프리팹 안 엔티티는 흐리게(옮기거나 지울 수 없음)
     let instance = doc.raw_entity(key).and_then(|e| e.prefab.as_ref());
     let part = doc.is_part(key);
     let text = if instance.is_some() {
@@ -478,7 +470,6 @@ fn tree_row(
     });
     let label = row.inner;
     if label.clicked() {
-        // UE 아웃라이너와 같다: Ctrl = 넣고 빼기, Shift = 범위
         let modifiers = ui.ctx().input(|i| i.modifiers);
         actions.push(if modifiers.command {
             Action::ToggleSelect(key.to_owned())
@@ -770,7 +761,6 @@ fn viewport_panel(
     let painter = ui.painter_at(rect);
     let mouse = response.hover_pos();
 
-    // 카메라
     let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
     if response.hovered() && scroll.abs() > 0.0 {
         let factor = (scroll * 0.002).exp();
@@ -807,11 +797,9 @@ fn viewport_panel(
         _ => {}
     }
 
-    // 격자
     paint_grid(&painter, proj, camera);
     viewport::paint_markers(&painter, world, proj);
 
-    // 선택·기즈모
     let preview_entity = state.selected.as_ref().and_then(|k| {
         world
             .resource::<Preview>()
@@ -850,7 +838,6 @@ fn viewport_panel(
         && let (Some((_, (local, global, parent))), Some(handle), Some(key)) =
             (&gizmo_target, hot, state.selected.clone())
     {
-        // 함께 선택한 것도 같은 만큼 움직인다 (Transform이 있는 것만)
         let others = extra_entities
             .iter()
             .filter(|(k, _)| doc.component(k, "Transform").is_some())
@@ -924,7 +911,6 @@ fn viewport_panel(
         viewport::paint_gizmo(&painter, proj, global.translation, state.gizmo, showing);
     }
 
-    // 클릭 선택 (기즈모를 잡지 않은 클릭)
     if response.clicked_by(egui::PointerButton::Primary)
         && hot.is_none()
         && let Some(m) = response.interact_pointer_pos()
@@ -937,7 +923,6 @@ fn viewport_panel(
         });
     }
 
-    // 에셋 놓기
     if let Some(payload) = response.dnd_release_payload::<AssetPayload>() {
         let at = response
             .interact_pointer_pos()
@@ -950,7 +935,6 @@ fn viewport_panel(
                 ViewMode::ThreeD => proj.ground(m),
             });
         if payload.importer == "scene" {
-            // 씬은 끌어 놓으면 연다 (프리팹은 인스턴스로 놓는다)
             actions.push(Action::Open(payload.path.clone().into()));
         } else {
             actions.push(Action::PlaceAsset {
@@ -962,7 +946,6 @@ fn viewport_panel(
         }
     }
 
-    // 미리 보기 오류
     if let Some(error) = world.resource::<Preview>().and_then(|p| p.error.clone()) {
         painter.text(
             rect.left_top() + egui::vec2(8.0, 8.0),

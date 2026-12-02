@@ -1,12 +1,4 @@
-//! M12 AI 쪽 확인: AI가 MCP로 잡 시스템의 효과를 프로파일러로 잰다.
-//!
-//! ```text
-//! crowd --headless --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① stats.schedule: steer ‖ diffuse_heat, integrate ‖ tint가 같은 배치, 나뉜 이유가 보인다
-//!   ② jobs.threads 1 → profile_capture 30프레임 → 트레이스: 스레드 트랙 1개, Update 평균 시간
-//!   ③ jobs.threads 0 → profile_capture → 워커 트랙 여러 개, Update 평균 시간이 줄었다 (코어 4개 이상이면 1.5배 이상)
-//!   ④ 두 캡처 사이 world는 같은 입력이면 같은 결과 (테스트 crowd::many_threads_match_one_thread_bit_for_bit가 비트 단위로 확인)
-//! ```
+//! M12 AI 스모크: MCP로 배치 병렬 스케줄과 스레드 수에 따른 프로파일을 확인한다.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -19,7 +11,7 @@ use serde_json::{Value as Json, json};
 use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
 use crate::path_str;
 
-/// 캡처 하나의 요약: (Update 평균 ms, 시스템 구간이 찍힌 스레드 수).
+/// (Update 평균 ms, 시스템 구간이 찍힌 스레드 수)
 fn summarize(path: &Path) -> Result<(f64, usize)> {
     let text = std::fs::read_to_string(path).with_context(|| format!("{} 읽기", path.display()))?;
     let trace: Json = serde_json::from_str(&text)?;
@@ -55,7 +47,7 @@ fn capture(mcp: &mut Mcp, threads: u32, path: &Path) -> Result<(f64, usize)> {
     summarize(path)
 }
 
-/// ① 배치 확인. (병렬 배치 수, integrate가 나뉜 이유)
+/// (병렬 배치 수, integrate가 나뉜 이유)
 fn schedule(mcp: &mut Mcp) -> Result<(u64, String)> {
     let schedule = mcp.tool("stats_schedule", &json!({ "stage": "Update" }))?;
     let batches = schedule["stages"][0]["batches"]

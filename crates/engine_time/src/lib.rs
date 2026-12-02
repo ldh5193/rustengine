@@ -1,7 +1,4 @@
-//! 게임 시간과 고정 틱.
-//!
-//! UE 대응: `UWorld::GetDeltaSeconds()` / `GetTimeSeconds()` + 물리 서브스테핑.
-//! 정밀도 규칙(설계 §4.13): 경과 시간은 f64, 프레임 delta는 f32, 고정 틱 누적기는 정수 나노초.
+//! 게임 시간(일시정지·배속·단계 진행)과 고정 틱.
 
 use std::time::Duration;
 
@@ -44,28 +41,18 @@ impl Time {
     /// 기본 고정 틱 간격을 `Duration`으로.
     pub const DEFAULT_FIXED_STEP: Duration = Duration::from_nanos(Self::DEFAULT_FIXED_STEP_NANOS);
 
-    /// 프레임을 하나 진행한다. 게임 루프만 호출한다.
-    ///
-    /// `real_delta`가 `max_delta`(기본 250ms)보다 크면 잘라낸다. 디버거에 멈춰 있다가 돌아왔을 때
-    /// 고정 틱이 수백 번 몰아서 실행되는 것("죽음의 나선")을 막기 위해서다.
-    ///
-    /// | 상태 | 이번 프레임의 게임 시간 |
-    /// |---|---|
-    /// | 진행 중 | `real_delta` × 배속 (최대 `max_delta`) |
-    /// | 일시정지 + 단계 진행 대기 | 고정 틱 1개 (`step`마다 정확히 `FixedUpdate` 1회) |
-    /// | 일시정지 | 0 |
+    /// 프레임을 하나 진행한다 (`real_delta`는 `max_delta`로 자른다).
     pub fn advance(&mut self, real_delta: Duration) {
         self.begin_frame();
         self.apply_delta(real_delta);
     }
 
-    /// 프레임 번호만 올린다. 게임 루프는 이것 → 명령 처리 → [`Time::apply_delta`] 순으로 부른다
-    /// (명령이 이번 프레임의 시간 진행 방식을 정할 수 있도록).
+    /// 프레임 번호만 올린다. 이어서 [`Time::apply_delta`]를 부른다.
     pub fn begin_frame(&mut self) {
         self.frame += 1;
     }
 
-    /// 이번 프레임의 경과 시간을 적용한다 ([`Time::advance`] 표 참고).
+    /// 이번 프레임의 경과 시간을 적용한다.
     pub fn apply_delta(&mut self, real_delta: Duration) {
         let delta = if !self.paused {
             real_delta.min(self.max_delta).mul_f64(self.scale)
@@ -82,7 +69,6 @@ impl Time {
     }
 
     /// 누적된 시간에서 고정 틱 하나를 꺼낸다. 꺼냈으면 `true`.
-    /// 게임 루프는 이 함수가 `false`를 줄 때까지 `FixedUpdate`를 반복한다.
     pub fn expend_fixed_step(&mut self) -> bool {
         if self.fixed_accum_nanos >= self.fixed_step_nanos {
             self.fixed_accum_nanos -= self.fixed_step_nanos;
@@ -117,7 +103,7 @@ impl Time {
         Duration::from_nanos(self.fixed_step_nanos).as_secs_f32()
     }
 
-    /// 고정 틱 간격(초, f64). 물리처럼 f64로 적분하는 곳에서 쓴다 (정수 나노초에서 바로 계산 = 결정적).
+    /// 고정 틱 간격(초, f64).
     #[must_use]
     #[expect(
         clippy::cast_precision_loss,
@@ -127,7 +113,7 @@ impl Time {
         self.fixed_step_nanos as f64 / 1e9
     }
 
-    /// 지금까지 실행된 고정 틱 수. 네트워크·리플레이의 시간 기준이 된다.
+    /// 지금까지 실행된 고정 틱 수.
     #[must_use]
     pub fn fixed_tick(&self) -> u64 {
         self.fixed_tick
@@ -139,8 +125,7 @@ impl Time {
         self.paused
     }
 
-    /// 일시정지를 켜거나 끈다. 일시정지 중에도 프레임 번호는 증가한다 (렌더·도구는 계속 동작).
-    /// 일시정지를 풀면 남은 단계 진행 요청은 버린다.
+    /// 일시정지를 켜거나 끈다. 풀면 남은 단계 진행 요청은 버린다.
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         if !paused {
@@ -148,8 +133,7 @@ impl Time {
         }
     }
 
-    /// 일시정지 상태에서 다음 `frames`개 프레임을 고정 틱 하나씩 진행하도록 예약한다.
-    /// 일시정지 중이 아니면 먼저 일시정지한다. UE 대응: 에디터의 "Advance Single Frame".
+    /// 다음 `frames`개 프레임을 고정 틱 하나씩 진행하도록 예약한다 (일시정지도 켠다).
     pub fn request_steps(&mut self, frames: u32) {
         self.paused = true;
         self.pending_steps = self.pending_steps.saturating_add(frames);
@@ -167,7 +151,7 @@ impl Time {
         self.scale
     }
 
-    /// 배속을 바꾼다 (0~100). UE 대응: `slomo`.
+    /// 배속을 바꾼다 (0~100).
     pub fn set_scale(&mut self, scale: f64) {
         self.scale = if scale.is_finite() {
             scale.clamp(0.0, 100.0)
@@ -205,7 +189,6 @@ mod tests {
     fn huge_delta_is_clamped() {
         let mut time = Time::default();
         time.advance(Duration::from_secs(10));
-        // 250ms까지만 인정 → 15틱
         assert_eq!(drain(&mut time), 15);
     }
 

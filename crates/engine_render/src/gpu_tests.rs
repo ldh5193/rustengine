@@ -1,5 +1,4 @@
-//! GPU 테스트 (M9 G1): 오프스크린으로 실제로 그려서 픽셀을 CPU 계산과 비교한다.
-//! GPU(또는 소프트웨어 Vulkan)가 없으면 건너뛴다 — CI에서는 lavapipe가 있으면 돈다.
+//! GPU 테스트: 오프스크린으로 그린 픽셀을 CPU 계산과 비교한다 (GPU가 없으면 건너뛴다).
 
 use engine_asset::{Assets, Image};
 use engine_graphics::Color;
@@ -37,7 +36,6 @@ fn plane(model: Mat4, base: f32, metallic: f32, roughness: f32) -> Object3d {
     }
 }
 
-/// 정면 판, 정면 해: 카메라 원점에서 -Z를 보고, 판은 z = -2에서 +Z를 향한다.
 fn head_on(
     illuminance: f32,
     exposure: f32,
@@ -84,12 +82,11 @@ fn center_pixel(renderer: &mut Renderer, frame: &ExtractedFrame, name: &str) -> 
     [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
 }
 
-/// CPU 기준: 정면(N = V = L)일 때 셰이더와 같은 식 → 노출 → ACES → sRGB 8비트.
 fn expected(illuminance: f32, exposure: f32, base: f32, metallic: f32, roughness: f32) -> u8 {
     let pi = std::f32::consts::PI;
     let a = roughness.clamp(0.045, 1.0).powi(2);
-    let d = 1.0 / (pi * a * a); // GGX, N·H = 1
-    let v = 0.5 / 2.0; // Smith 높이 상관, N·V = N·L = 1
+    let d = 1.0 / (pi * a * a);
+    let v = 0.5 / 2.0;
     let f0 = 0.04 * (1.0 - metallic) + base * metallic;
     let diffuse = base * (1.0 - metallic);
     let radiance = (diffuse / pi + d * v * f0) * illuminance * exposure;
@@ -115,7 +112,6 @@ fn pbr_matches_cpu_reference() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    // (조도, 노출, 기본색, 금속성, 거칠기): 무광 회색, 매끈한 회색(정반사 강함), 금속
     let cases = [
         (10_000.0, 0.001, 0.5, 0.0, 1.0),
         (10_000.0, 0.0005, 0.5, 0.0, 0.3),

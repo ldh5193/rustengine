@@ -3,7 +3,6 @@
 use engine_input::{KeyCode, MouseButton};
 use winit::keyboard::KeyCode as W;
 
-/// 물리 키를 엔진 키로. 엔진에 없는 키는 `Unknown`.
 pub(crate) fn key_code(code: W) -> KeyCode {
     match code {
         W::KeyA => KeyCode::A,
@@ -74,7 +73,6 @@ pub(crate) fn key_code(code: W) -> KeyCode {
     }
 }
 
-/// 마우스 버튼. 뒤로·앞으로 등 추가 버튼은 무시.
 pub(crate) fn mouse_button(button: winit::event::MouseButton) -> Option<MouseButton> {
     match button {
         winit::event::MouseButton::Left => Some(MouseButton::Left),

@@ -1,4 +1,4 @@
-//! `script.*` 명령: 사람(콘솔)·AI(MCP)가 같은 방식으로 스크립트를 확인하고 다룬다.
+//! `script.*` 명령.
 
 use engine_asset::{AssetId, AssetServer};
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
@@ -11,7 +11,7 @@ fn runtime_missing() -> CommandError {
         .hint("ScriptPlugin(또는 engine의 `script` feature)을 켜세요")
 }
 
-/// 불러온 스크립트 목록과 상태 (버전 = 리로드 횟수 + 1, 오류가 있으면 그 내용).
+/// 불러온 스크립트 목록과 상태 (버전, 오류).
 #[derive(Reflect, Default)]
 pub struct ScriptList {}
 
@@ -39,7 +39,7 @@ impl Command for ScriptList {
     }
 }
 
-/// 불러온 스크립트를 모두 파일에서 다시 불러온다 (파일 감시가 꺼진 헤드리스 실행에서 쓴다). 엔티티별 상태는 유지.
+/// 불러온 스크립트를 모두 파일에서 다시 불러온다. 엔티티별 상태는 유지.
 #[derive(Reflect, Default)]
 pub struct ScriptReload {}
 
@@ -62,7 +62,7 @@ impl Command for ScriptReload {
     }
 }
 
-/// 에셋 폴더의 모든 `.luau`를 컴파일해 문법 오류를 찾는다 (실행하지 않음). 타입 검사는 luau-lsp + `script.types`.
+/// 에셋 폴더의 모든 `.luau`를 컴파일해 문법 오류를 찾는다 (실행하지 않음).
 #[derive(Reflect, Default)]
 pub struct ScriptCheck {}
 
@@ -92,7 +92,7 @@ impl Command for ScriptCheck {
     }
 }
 
-/// 실행 중인 게임에서 Luau 코드를 실행하고 마지막 `return` 값을 돌려준다. 스크립트와 같은 API(world, input, time, log).
+/// 실행 중인 게임에서 Luau 코드를 실행하고 마지막 `return` 값을 돌려준다.
 ///
 /// 예: `return world.find("Player").Player.coins`, `world.find("Ghost").Sprite.color.a = 1`
 #[derive(Reflect, Default)]
@@ -120,7 +120,7 @@ impl Command for ScriptEval {
     }
 }
 
-/// 등록된 컴포넌트로 Luau 타입 정의 파일(`.d.luau`, luau-lsp 정의 형식)을 쓴다. 에디터 자동완성·`--!strict` 검사에 쓴다.
+/// 등록된 컴포넌트로 Luau 타입 정의 파일(`.d.luau`)을 쓴다.
 #[derive(Reflect, Default)]
 pub struct ScriptTypes {
     /// 쓸 경로 (기본 .engine/engine.d.luau)
@@ -141,8 +141,7 @@ impl Command for ScriptTypes {
     }
 }
 
-/// Luau 비헤이비어 스크립트를 Rust로 승격하기 위한 골격을 만든다: 상태 컴포넌트(`self.x` → 필드), 쓰는·읽는 컴포넌트로 만든
-/// `Query`, 등록 줄, Luau 원본(주석). 본문은 사람·AI가 옮기고, 같은 동작인지는 `engine_test::port_difftest`로 확인한다.
+/// Luau 비헤이비어 스크립트를 Rust로 승격하기 위한 골격(상태 컴포넌트·`Query`·등록 줄)을 만든다.
 #[derive(Reflect, Default)]
 pub struct PortSkeleton {
     /// 스크립트 경로 (예: scripts/chaser.luau)

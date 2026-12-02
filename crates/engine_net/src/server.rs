@@ -1,16 +1,4 @@
-//! 서버 쪽 복제 (UE: 액터 복제 — 서버가 권한을 갖고 바뀐 것만 클라이언트로).
-//!
-//! 프레임마다 (`Stage::Last`):
-//! 1. `Replicated` 엔티티에 [`NetId`]를 붙이고 (재사용 없음), 사라진 것을 찾는다.
-//! 2. 등록된 컴포넌트를 바이트로 만든다 (같은 값 = 같은 바이트 → 바이트 비교가 곧 변경 감지).
-//! 3. 클라이언트마다:
-//!    - 구조 변경(스폰·디스폰·넣기·떼기) → Updates (신뢰). 넣은 값은 곧바로 "클라이언트가 가진 값"으로 본다 (신뢰 채널이 보장).
-//!    - 값 변경 → Mutations (비신뢰). **클라이언트가 확인(ack)한 값**과 다른 것만 보낸다 →
-//!      잃어버린 값은 확인이 오지 않으므로 다음 프레임에 자동으로 다시 간다 (`bevy_replicon` 방식).
-//!      확인 뒤에 보낸 값이 아직 확인 전이면 클라이언트가 그 값을 가졌을 수도 있다 → 지금 값과 다르면 다시 보낸다
-//!      (A 확인 → B 보냄·확인 잃음 → A로 돌아옴: 확인된 값과 같아도 클라이언트는 B일 수 있다).
-//!    - 내 캐릭터(`Owner`가 그 클라이언트)의 `Transform`은 "값 + 처리한 입력 번호"를 한 값으로 본다 →
-//!      서버가 입력을 처리할 때마다 값이 그대로여도 다시 가서 예측을 확인·보정할 수 있다 (UE `ClientAdjustPosition`).
+//! 서버 쪽 복제: 클라이언트가 확인한 값과 다른 것만 보낸다.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -29,38 +17,30 @@ use crate::{
 };
 
 type Key = (NetId, &'static str);
-/// 보낸 값들: (키, 바이트).
 type Entries = Vec<(Key, Vec<u8>)>;
 
-/// 확인 기록을 이만큼(틱) 지난 것은 버린다. 그 사이 확인이 안 왔으면 그 값이 클라이언트에 있는지 모르므로
-/// 확인된 값을 잊는다 → 값이 다시 간다.
+/// 이 틱 수가 지나도록 확인이 안 온 값은 클라이언트에 있는지 모르므로 다시 보낸다.
 const PENDING_TICKS: u64 = 120;
 
-/// 클라이언트가 예측하는 컴포넌트 (`client.rs`의 `write`와 같은 이름).
 const PREDICTED_COMPONENT: &str = "Transform";
 
 #[derive(Debug, Default)]
 struct ClientView {
     welcomed: bool,
-    /// 클라이언트에 만들어진 엔티티와 그 컴포넌트
     spawned: BTreeMap<NetId, BTreeSet<&'static str>>,
     /// 클라이언트가 가진 것으로 확인된 값 (틱, 바이트)
     acked: HashMap<Key, (u64, Vec<u8>)>,
     /// 보냈지만 확인 전인 Mutations 조각: (틱, 조각) → 값들
     pending: BTreeMap<(u64, u32), Entries>,
-    /// 보낸 Updates 메시지 수
     updates_sent: u64,
-    /// 가장 최근 입력 (번호, 값)
     input: Option<(u64, Value)>,
-    /// 아직 처리하지 않은 입력 (번호순): (번호, dt, 값)
     queue: VecDeque<(u64, f32, Value)>,
-    /// 처리한 마지막 입력 번호 (클라이언트 예측 보정의 기준)
     processed: u64,
-    /// 컴포넌트를 넣은 Updates 메시지 번호 (그 값 변경은 이 메시지 뒤에만 적용 가능)
+    /// 컴포넌트를 넣은 Updates 메시지 번호
     inserted_in: HashMap<Key, u64>,
 }
 
-/// 서버 리소스: 끝점 + 복제 상태. 게임은 `insert_resource(NetServer::new(endpoint))`로 서버가 된다.
+/// 서버 리소스: 끝점 + 복제 상태.
 #[derive(Debug)]
 pub struct NetServer {
     /// 끝점 (renet 통계는 `endpoint.renet`)
@@ -70,7 +50,6 @@ pub struct NetServer {
     next_id: u32,
     ids: BTreeMap<NetId, Entity>,
     clients: BTreeMap<ClientId, ClientView>,
-    /// 너무 깊어 보내지 않는 컴포넌트 (경고는 한 번만)
     too_deep: BTreeSet<&'static str>,
     /// 누적 통계
     pub stats: ServerStats,
@@ -83,7 +62,7 @@ pub struct ServerStats {
     pub updates: u64,
     /// 보낸 Mutations 값
     pub mutations: u64,
-    /// 확인 전에 **같은 값**을 다시 보낸 수 (값이 멈춘 뒤 확인이 올 때까지)
+    /// 확인 전에 같은 값을 다시 보낸 수
     pub resent: u64,
 }
 
@@ -132,9 +111,7 @@ impl NetServer {
         I::from_value(self.input_value(client)?).ok()
     }
 
-    /// 아직 처리하지 않은 입력을 **순서대로 모두** 꺼낸다: (번호, 그 입력의 프레임 시간, 값).
-    /// 꺼낸 마지막 번호가 클라이언트로 돌아가 예측 보정의 기준이 된다 (UE: `ServerMove`를 받은 순서대로 적용).
-    /// 클라이언트 예측을 쓰는 이동은 이것으로, 사격 방향처럼 최신 값만 필요한 것은 [`Self::input`]으로.
+    /// 아직 처리하지 않은 입력을 순서대로 모두 꺼낸다: (번호, 프레임 시간, 값). 예측하는 이동은 이것으로.
     pub fn take_inputs<I: Reflect>(&mut self, client: ClientId) -> Vec<(u64, f32, I)> {
         let Some(view) = self.clients.get_mut(&client) else {
             return Vec::new();
@@ -158,7 +135,6 @@ pub(crate) fn dictionary(registry: &TypeRegistry) -> Dictionary {
     Dictionary::new(names)
 }
 
-/// `Stage::First`: 패킷 받기, 연결·끊김, 확인 처리.
 pub(crate) fn server_receive(world: &mut World) {
     let dt = crate::frame_delta(world);
     let Some(mut server) = world.remove_resource::<NetServer>() else {
@@ -212,7 +188,6 @@ fn receive(server: &mut NetServer, dt: std::time::Duration) {
 
 /// 겹쳐 온 입력 중 처음 보는 것만 번호순으로 줄 세운다.
 fn queue_inputs(view: &mut ClientView, latest: u64, values: Vec<(f32, Value)>) {
-    /// 처리하지 않고 쌓아 둘 수 있는 입력 수 (넘으면 오래된 것부터 버린다)
     const MAX_QUEUED: usize = 64;
     let newest_known = view
         .queue
@@ -255,15 +230,12 @@ fn apply_acks(view: &mut ClientView, acks: &[(u64, u32)]) {
     }
 }
 
-/// 이번 프레임의 복제 대상 한 엔티티.
 struct Item {
     name: Option<String>,
-    /// 조종하는 클라이언트 (`Owner`)
     owner: Option<ClientId>,
     components: Vec<(&'static str, Vec<u8>)>,
 }
 
-/// 이번 프레임의 복제 대상: `NetId` → 엔티티.
 type Snapshot = BTreeMap<NetId, Item>;
 
 fn assign_ids(world: &mut World, server: &mut NetServer) {
@@ -311,7 +283,6 @@ fn snapshot(
                 .filter_map(|r| {
                     let value = r.value_of(world, *entity)?;
                     if !fits_depth(&value) {
-                        // 클라이언트가 읽지 못하는 값 (codec::MAX_DEPTH) → 보내지 않는다
                         if too_deep.insert(r.name()) {
                             tracing::warn!(
                                 component = r.name(),
@@ -336,7 +307,6 @@ fn snapshot(
         .collect()
 }
 
-/// `Stage::Last`: 복제 상태를 계산해 보낸다.
 pub(crate) fn server_send(world: &mut World) {
     let Some(mut server) = world.remove_resource::<NetServer>() else {
         return;
@@ -378,10 +348,10 @@ pub(crate) fn server_send(world: &mut World) {
     world.insert_resource(server);
 }
 
-/// 보낼 값: (키, 보낼 바이트, 비교용 바이트).
+/// (키, 보낼 바이트, 비교용 바이트).
 type Changed<'a> = (Key, &'a [u8], Cow<'a, [u8]>);
 
-/// 내 캐릭터의 예측 컴포넌트 비교용 바이트: 값 + 처리한 입력 번호 (보내는 바이트는 값만).
+/// 예측 컴포넌트 비교용 바이트: 값 + 처리한 입력 번호 (입력을 처리하면 값이 같아도 다시 보낸다).
 fn tracked_with_input(bytes: &[u8], processed: u64) -> Vec<u8> {
     let mut tracked = Vec::with_capacity(bytes.len() + 8);
     tracked.extend_from_slice(bytes);
@@ -389,7 +359,6 @@ fn tracked_with_input(bytes: &[u8], processed: u64) -> Vec<u8> {
     tracked
 }
 
-/// 한 클라이언트에 보낼 (Updates 메시지, Mutations 조각들).
 fn diff_for_client(
     view: &mut ClientView,
     client_id: ClientId,
@@ -403,7 +372,6 @@ fn diff_for_client(
         updates.welcome(dict.hash(), client_id);
         view.welcomed = true;
     }
-    // 사라진 엔티티
     let gone: Vec<NetId> = view
         .spawned
         .keys()
@@ -419,16 +387,13 @@ fn diff_for_client(
             }
         }
     }
-    // 보냈지만 확인 전인 값: 키 → [(틱, 비교용 바이트)]
     let mut in_flight: HashMap<Key, Vec<(u64, &[u8])>> = HashMap::new();
     for (&(sent_tick, _), entries) in &view.pending {
         for (key, bytes) in entries {
             in_flight.entry(*key).or_default().push((sent_tick, bytes));
         }
     }
-    // (키, 보낼 바이트, 비교용 바이트)
     let mut changed: Vec<Changed<'_>> = Vec::new();
-    // 확인 전에 같은 값을 또 보내는 것 (지연 동안 값이 멈춰 있으면 생긴다) — 손실 대비 비용
     let mut resent = 0;
     for (id, item) in current {
         let known = view.spawned.entry(*id).or_insert_with(|| {
@@ -459,7 +424,7 @@ fn diff_for_client(
             let acked = view.acked.get(&key);
             let acked_tick = acked.map(|(t, _)| *t);
             let unconfirmed = in_flight.get(&key);
-            // 확인된 값과 다르거나, 확인 뒤에 보낸 다른 값이 클라이언트에 있을 수 있으면 보낸다
+            // 확인된 값과 같아도, 확인 뒤에 보낸 다른 값이 클라이언트에 있을 수 있으면 보낸다
             let differs = acked.is_none_or(|(_, b)| b.as_slice() != &*tracked)
                 || unconfirmed.is_some_and(|sent| {
                     sent.iter()
@@ -496,8 +461,6 @@ fn diff_for_client(
     (updates, writer.finish())
 }
 
-/// [`PENDING_TICKS`]보다 오래된 확인 기록을 버린다. 끝내 확인이 안 온 값은 클라이언트가 가졌는지 모른다 →
-/// 그보다 옛 확인 값을 잊어 다시 보내게 한다.
 fn expire_pending(view: &mut ClientView, tick: u64) {
     let kept = view
         .pending

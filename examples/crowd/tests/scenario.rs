@@ -14,7 +14,6 @@ fn crowd(threads: usize) -> TestApp {
     })
 }
 
-/// 에이전트 위치(비트)와 열 격자(비트).
 fn state(app: &mut TestApp) -> (Vec<(u32, u64, u64)>, Vec<u32>) {
     let mut agents: Vec<(u32, u64, u64)> = app
         .world()
@@ -35,7 +34,6 @@ fn state(app: &mut TestApp) -> (Vec<(u32, u64, u64)>, Vec<u32>) {
     (agents, heat)
 }
 
-/// 완료 기준 1: 병렬 실행 결과 = 순차 실행 결과 (비트 단위).
 #[test]
 fn many_threads_match_one_thread_bit_for_bit() {
     let mut one = crowd(1);
@@ -45,7 +43,6 @@ fn many_threads_match_one_thread_bit_for_bit() {
     let (a, b) = (state(&mut one), state(&mut many));
     assert_eq!(a.0.len(), 3000);
     assert!(a == b, "스레드 수에 따라 결과가 달라짐");
-    // 실행 중에 바꿔도 같다 (jobs.threads).
     let mut switched = crowd(4);
     switched.step(30);
     switched
@@ -58,7 +55,6 @@ fn many_threads_match_one_thread_bit_for_bit() {
     );
 }
 
-/// 완료 기준 4: `steer` ‖ `diffuse_heat`, `integrate` ‖ `tint`가 같은 배치. 나뉜 이유가 보인다.
 #[test]
 fn schedule_groups_independent_systems() {
     let mut app = crowd(4);
@@ -104,7 +100,6 @@ fn schedule_groups_independent_systems() {
         .unwrap();
     let why = integrate["split_reason"].as_str().unwrap();
     assert!(why.contains("Transform") && why.contains("steer"), "{why}");
-    // 같은 배치 시스템은 워커에서 돈다.
     let steer = batches
         .iter()
         .flat_map(|b| b["systems"].as_array().unwrap())
@@ -116,7 +111,6 @@ fn schedule_groups_independent_systems() {
     );
 }
 
-/// 에이전트는 움직이고 화면 안에 머문다, 열이 쌓인다.
 #[test]
 fn agents_flow_and_leave_heat() {
     let mut app = crowd(0);

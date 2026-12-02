@@ -1,13 +1,4 @@
-//! 그래프 검사 (`graph check`): 엔진을 켜지 않고 카탈로그만으로 그래프 파일의 오류를 찾는다.
-//!
-//! 사람(에디터)·AI(MCP)·CI(`rengine graph check`)가 같은 함수를 쓴다.
-//!
-//! | 검사 | 예 |
-//! |---|---|
-//! | 도메인·노드 종류 | `kind: "MoveToo"` → 모르는 종류 (비슷한 이름 제안) |
-//! | 매개변수 | 모르는 이름, 값 타입 (`speed: "fast"`), 변수 이름·타입 (`target: "hp"`가 `Float`) |
-//! | 핀 | 없는 노드·핀, 출력 → 입력 방향, 핀 타입, 연결 하나짜리 핀에 여럿, 필수 핀 끊김, 번호 핀 빈칸 |
-//! | 구조 | 순환(도메인이 금지하면), 루트 없음·여럿, 루트에서 닿지 않는 노드(경고) |
+//! 그래프 검사 (`graph check`): 엔진 없이 카탈로그만으로 그래프 파일의 오류를 찾는다.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -79,7 +70,7 @@ impl Checker<'_> {
     }
 }
 
-/// 그래프를 카탈로그로 검사한다. 순서: 위치(경로)순.
+/// 그래프를 카탈로그로 검사한다 (경로순).
 #[must_use]
 pub fn check(doc: &GraphDoc, catalog: &Catalog) -> Vec<Issue> {
     let mut issues = Vec::new();
@@ -128,7 +119,6 @@ fn valid_id(id: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
-/// 편집 거리 (비슷한 이름 제안용).
 fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -146,7 +136,6 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// 비슷한 이름이 있으면 " (혹시 X?)".
 fn suggest<'n>(name: &str, candidates: impl Iterator<Item = &'n str>) -> String {
     candidates
         .map(|c| (distance(&name.to_lowercase(), &c.to_lowercase()), c))
@@ -214,7 +203,6 @@ impl Checker<'_> {
                     Some(param) => self.param_value(&at, &param.ty, value),
                 }
             }
-            // 적지 않은 변수 이름 매개변수는 기본 이름으로 검사한다 (빈 이름이면 필수)
             for param in &spec.params {
                 let ParamType::Key(expected) = &param.ty else {
                     continue;
@@ -350,7 +338,6 @@ enum Side {
 }
 
 impl Checker<'_> {
-    /// 엣지 끝 핀을 찾는다. 없으면 오류를 남기고 `None`.
     fn pin(&mut self, path: &str, at: &PinRef, side: Side) -> Option<(&'static str, PinSpec)> {
         let label = if side == Side::Output { "from" } else { "to" };
         let doc = self.doc;
@@ -442,7 +429,6 @@ impl Checker<'_> {
                 self.error(&path, format!("노드가 자기 자신에 연결됩니다: {edge}"));
             }
         }
-        // 핀마다 연결 수
         let mut outgoing: BTreeMap<&PinRef, Vec<usize>> = BTreeMap::new();
         let mut incoming: BTreeMap<&PinRef, Vec<usize>> = BTreeMap::new();
         for (i, edge) in doc.edges.iter().enumerate() {
@@ -486,7 +472,6 @@ impl Checker<'_> {
 
     fn structure(&mut self) {
         let doc = self.doc;
-        // 필수 핀과 번호 핀 빈칸
         for (id, node) in &doc.nodes {
             let Some(spec) = self.domain.node(&node.kind) else {
                 continue;

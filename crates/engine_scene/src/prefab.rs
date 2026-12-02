@@ -1,17 +1,4 @@
-//! 프리팹: 씬 안에 다른 씬(`*.prefab.ron`)을 넣고, 배치마다 바꾼 필드만 덮어쓴다 (계획 `docs/plans/prefabs.md`).
-//!
-//! UE 대응: 블루프린트 클래스를 레벨에 배치하고 Details에서 몇 값만 바꾸는 것. 차이점: 프리팹은 코드가 아니라
-//! 씬 텍스트이고, 덮어쓰기는 씬이 이미 쓰는 **부분 값**(기본값 생략과 같은 모양)이다.
-//!
-//! ```text
-//! 씬 SceneDoc (인스턴스 = prefab: (source: ..))
-//!    └─ expand(로더) ─→ 펼친 SceneDoc (보통 엔티티만) + 엔티티별 링크(인스턴스 키, 로컬 키, 원본 값)
-//!                          └─ spawn_expanded ─→ 월드 (PrefabInstance · PrefabPart)
-//!                                                 └─ snapshot: 원본 값과 비교해 바뀐 필드만 다시 덮어쓰기로
-//! ```
-//!
-//! 키: 프리팹 안 키에서 루트 접두사(`slime/`)를 뗀 것이 로컬 키(`eye`), 월드 키는 `인스턴스/로컬`(`slime_a/eye`).
-//! 루트의 로컬 키는 빈 문자열이고, 루트 덮어쓰기는 인스턴스 엔티티의 `components`에 둔다.
+//! 프리팹: 씬 안에 다른 씬(`*.prefab.ron`)을 넣고, 배치마다 바꾼 필드만 덮어쓴다.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -24,10 +11,10 @@ use crate::doc::{SceneDoc, SceneEntityDoc, SceneError};
 /// 프리팹 파일 이름 끝. 에셋 임포터 `prefab`, UID 접두사 `pfb_`.
 pub const PREFAB_SUFFIX: &str = ".prefab.ron";
 
-/// 펼치기 최대 깊이 (프리팹 안의 프리팹 …). 순환은 따로 잡지만, UID·경로가 섞인 순환의 마지막 방어선.
+/// 펼치기 최대 깊이.
 pub const MAX_DEPTH: usize = 16;
 
-/// 프리팹 파일 참조 (`(uid: "pfb_..", path: "prefabs/slime.prefab.ron")`). UID를 먼저, 없으면 경로로 찾는다.
+/// 프리팹 파일 참조. UID를 먼저, 없으면 경로로 찾는다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefabRef {
     /// `.meta`의 UID.
@@ -46,7 +33,6 @@ impl PrefabRef {
         }
     }
 
-    /// 순환 검사에 쓰는 이름 (UID가 있으면 UID).
     fn identity(&self) -> &str {
         self.uid.as_deref().unwrap_or(&self.path)
     }
@@ -271,9 +257,9 @@ fn override_from_value(value: &Value, at: &str) -> Result<PrefabOverride, SceneE
     Ok(out)
 }
 
-/// RON 텍스트로 쓴다 (`to_ron` 배치 규칙: 항목 한 줄에 하나, `indent` = 여는 줄의 들여쓰기 칸 수).
+/// RON 텍스트로 쓴다 (`indent` = 여는 줄의 들여쓰기 칸 수).
 pub(crate) fn write_ron(out: &mut String, prefab: &PrefabUse, indent: usize) {
-    // String에 쓰는 writeln!은 실패하지 않으므로 결과를 버린다.
+    // String에 쓰는 writeln!은 실패하지 않는다.
     let pad = " ".repeat(indent);
     let inner = " ".repeat(indent + 4);
     let item = " ".repeat(indent + 8);
@@ -326,8 +312,6 @@ pub(crate) fn write_ron(out: &mut String, prefab: &PrefabUse, indent: usize) {
     let _ = writeln!(out, "{pad}),");
 }
 
-// ── 값 병합·차이 ──────────────────────────────────────────────────────────
-
 /// 부분 값 `over`를 `base` 위에 덮는다. 구조체는 필드별로(재귀), 그 밖의 값은 통째로 바꾼다.
 #[must_use]
 pub fn merge(base: &Value, over: &Value) -> Value {
@@ -366,20 +350,17 @@ pub fn delta(current: &Value, base: &Value) -> Option<Value> {
                     None => Some((name.clone(), cv.clone())),
                 })
                 .collect();
-            // 필드 순서만 다르면 같은 값이다.
             (!fields.is_empty()).then_some(Value::Struct(fields))
         }
         _ => Some(current.clone()),
     }
 }
 
-/// 숫자 모양(F32/F64)을 맞춘다 (RON 텍스트를 한 번 거침). 타입을 모를 때(엔진 없는 CLI) 비교 전에 쓴다.
+/// 숫자 모양(F32/F64)을 맞춘다. 타입을 모를 때 비교 전에 쓴다.
 #[must_use]
 pub fn normalize(value: &Value) -> Value {
     ron::from_str(&ron::to_string(value)).unwrap_or_else(|_| value.clone())
 }
-
-// ── 펼치기 ────────────────────────────────────────────────────────────────
 
 /// 펼친 엔티티가 어느 인스턴스에서 왔는지.
 #[derive(Debug, Clone, PartialEq)]
@@ -388,7 +369,7 @@ pub struct PrefabLink {
     pub instance: String,
     /// 인스턴스 안 로컬 키 (루트면 빈 문자열).
     pub local: String,
-    /// 덮어쓰기 전 프리팹의 값 (부분 값, 이름순). 안쪽 프리팹은 이미 펼쳐 반영됨.
+    /// 덮어쓰기 전 프리팹의 값 (부분 값, 이름순).
     pub base: Vec<(String, Value)>,
     /// 덮어쓰기 전 프리팹의 부모 로컬 키 (루트면 `None`).
     pub base_parent: Option<String>,
@@ -458,11 +439,10 @@ pub fn prefab_root<'d>(doc: &'d SceneDoc, at: &str) -> Result<&'d SceneEntityDoc
     }
 }
 
-/// 씬 문서의 프리팹 인스턴스를 모두 펼친다 (안쪽 프리팹부터). 결과 문서에는 `prefab` 엔티티가 없다.
+/// 씬 문서의 프리팹 인스턴스를 모두 펼친다 (안쪽 프리팹부터).
 ///
 /// # Errors
-/// 프리팹을 읽을 수 없거나, 형식이 틀렸거나, 루트가 하나가 아니거나, 순환·깊이 초과, 없는 로컬 키를 덮어쓰거나,
-/// 펼친 키가 겹치면.
+/// 프리팹을 읽을 수 없거나, 형식·루트·순환·깊이·로컬 키·키 겹침 오류.
 pub fn expand(doc: &SceneDoc, load: &mut LoadFn<'_>) -> Result<Expanded, SceneError> {
     let mut stack = Vec::new();
     let mut out = Expanded::default();
@@ -479,7 +459,6 @@ pub fn expand(doc: &SceneDoc, load: &mut LoadFn<'_>) -> Result<Expanded, SceneEr
     Ok(out)
 }
 
-/// 프리팹 하나를 읽어 펼친 문서로 (캐시 없음 — 씬 로드 때 한 번).
 fn load_prefab(
     source: &PrefabRef,
     load: &mut LoadFn<'_>,
@@ -602,9 +581,7 @@ fn expand_into(
     Ok(())
 }
 
-// ── 실행 시간 ──────────────────────────────────────────────────────────────
-
-/// 프리팹 인스턴스의 루트 엔티티에 붙는다 (런타임 전용, 저장 때 `prefab: (source: ..)`로 돌아간다).
+/// 프리팹 인스턴스의 루트 엔티티에 붙는다 (런타임 전용).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct PrefabInstance {
     /// 원본 프리팹.
@@ -618,11 +595,11 @@ pub struct PrefabPart {
     pub instance: String,
     /// 인스턴스 안 로컬 키 (루트면 빈 문자열).
     pub local: String,
-    /// 덮어쓰기 전 원본 값: (컴포넌트 이름, 타입을 한 번 거친 전체 값). 등록된 컴포넌트만.
+    /// 덮어쓰기 전 원본 값 (타입을 한 번 거친 전체 값, 등록된 컴포넌트만).
     pub base: Vec<(String, Value)>,
 }
 
-/// 프리팹 텍스트를 읽는 함수 (`AssetPlugin`이 넣는다: UID → 경로 → 파일). 없으면 프리팹이 든 씬을 로드할 수 없다.
+/// 프리팹 텍스트를 읽는 함수 (`AssetPlugin`이 넣는다).
 #[derive(Debug, Clone, Copy)]
 pub struct PrefabLoader(pub fn(&World, &PrefabRef) -> Result<String, String>);
 

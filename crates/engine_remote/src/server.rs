@@ -7,28 +7,25 @@ use engine_command::{
     CommandRequest, CommandResponse, CommandSender, Json, Reply, Source, codes, json,
 };
 
-/// JSON-RPC 표준 에러 코드.
 mod rpc {
     pub const PARSE_ERROR: i64 = -32700;
     pub const INVALID_REQUEST: i64 = -32600;
     pub const METHOD_NOT_FOUND: i64 = -32601;
     pub const INVALID_PARAMS: i64 = -32602;
-    /// 명령이 돌려준 실패 (자세한 코드는 `data.code`).
     pub const COMMAND_FAILED: i64 = -32000;
 }
 
-/// 요청 한 줄의 최대 길이 (바이트). 넘으면 에러로 답하고 연결을 끊는다 (끝없는 줄로 메모리를 다 쓰지 않도록).
+/// 요청 한 줄의 최대 바이트. 넘으면 에러로 답하고 연결을 끊는다.
 pub const MAX_LINE: usize = 16 * 1024 * 1024;
 
-/// 실행 중인 원격 서버 (리소스). 리스너 스레드는 프로세스가 끝날 때 함께 끝난다.
+/// 실행 중인 원격 서버 (리소스).
 #[derive(Debug)]
 pub struct RemoteServer {
     addr: SocketAddr,
 }
 
 impl RemoteServer {
-    /// 127.0.0.1:`port`에서 연결을 받기 시작한다. `port`가 0이면 OS가 빈 포트를 고른다.
-    /// 실제 주소를 `info_path`에 JSON으로 적는다.
+    /// 127.0.0.1:`port`에서 연결을 받기 시작하고 주소를 `info_path`에 적는다 (0 = 자동).
     ///
     /// # Errors
     /// 포트를 열 수 없거나 스레드를 만들 수 없으면 I/O 에러.
@@ -81,22 +78,14 @@ fn accept_loop(listener: &TcpListener, sender: &CommandSender) {
     }
 }
 
-/// [`read_line_limited`]의 결과.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LineRead {
-    /// 한 줄을 읽었다 (끝의 `\n`·`\r\n`은 뺀다)
     Line(String),
-    /// 연결이 끝났다
     Eof,
-    /// 줄이 `max`바이트를 넘었다
     TooLong,
 }
 
-/// 줄 하나를 읽되 `max`바이트를 넘으면 멈춘다 (`BufRead::lines`에는 길이 제한이 없다).
-/// UTF-8이 아닌 바이트는 대체 문자로 바꾼다 (JSON 파싱에서 에러가 된다).
-///
-/// # Errors
-/// 읽기 실패.
+/// 줄 하나를 읽되 `max`바이트를 넘으면 멈춘다.
 pub(crate) fn read_line_limited(reader: &mut impl BufRead, max: usize) -> io::Result<LineRead> {
     let mut line = Vec::new();
     loop {
@@ -168,7 +157,7 @@ fn serve(stream: TcpStream, sender: &CommandSender) -> io::Result<()> {
             sender,
             Box::new(move |text: String| {
                 let mut stream = out.lock().unwrap_or_else(PoisonError::into_inner);
-                // 상대가 이미 끊었으면 쓸 곳이 없다. 연결 스레드가 읽기 실패로 정리한다.
+                // 상대가 끊었으면 읽기 쪽이 정리한다
                 let _ = writeln!(stream, "{text}").and_then(|()| stream.flush());
             }),
         );
@@ -183,9 +172,7 @@ fn serve(stream: TcpStream, sender: &CommandSender) -> io::Result<()> {
 /// 응답 한 줄을 보내는 콜백.
 pub type SendLine = Box<dyn FnOnce(String) + Send>;
 
-/// JSON-RPC 요청 한 줄을 처리한다. 요청 형식이 틀렸으면 바로 보낼 에러 응답을 돌려주고,
-/// 맞으면 명령 큐에 넣는다 (응답은 명령이 실행된 프레임에 `send`로 나간다).
-/// 알림(`id` 없음)은 실행만 하고 응답하지 않는다.
+/// JSON-RPC 요청 한 줄을 명령 큐에 넣는다 (응답은 실행 프레임에 `send`로). 형식 오류면 바로 보낼 에러 응답.
 #[must_use]
 pub fn handle_line(line: &str, sender: &CommandSender, send: SendLine) -> Option<String> {
     let request: Json = match serde_json::from_str(line) {

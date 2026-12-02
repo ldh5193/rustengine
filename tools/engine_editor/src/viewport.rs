@@ -1,12 +1,4 @@
-//! 뷰포트: 에디터 카메라, 화면 ↔ 월드 변환, 클릭 선택, 기즈모.
-//!
-//! 엔진 렌더러는 창 전체에 그리고 egui 패널이 가장자리를 덮는다. 좌표는 모두 egui 포인트(논리 픽셀) 기준이다.
-//!
-//! | 에디터 | UE |
-//! |---|---|
-//! | 2D: 가운데 버튼/오른쪽 끌기 = 이동, 휠 = 확대 | 2D 뷰포트 |
-//! | 3D: 오른쪽 끌기 = 회전, 가운데 끌기 = 이동, 휠 = 거리, F = 선택으로 | 궤도 카메라 (Alt+드래그) |
-//! | W / E / R = 이동 / 회전 / 크기 기즈모 | 같음 |
+//! 뷰포트: 에디터 카메라, 화면 ↔ 월드 변환(egui 포인트 기준), 클릭 선택, 기즈모.
 
 use engine_asset::{AssetServer, Assets, Image};
 use engine_ecs::{Entity, World};
@@ -157,9 +149,9 @@ pub struct Projection {
     pub screen: egui::Vec2,
     /// 2D/3D.
     pub mode: ViewMode,
-    /// 2D 가운데·배율 (포인트당 월드 = 1 / (zoom / ppp)).
+    /// 2D 화면 가운데 월드 좌표.
     center: DVec2,
-    /// 포인트당 화면 픽셀이 아닌, 월드 1단위당 포인트.
+    /// 월드 1단위당 포인트.
     points_per_unit: f64,
     eye: DVec3,
     rotation: Quat,
@@ -317,8 +309,7 @@ fn sprite_size(world: &mut World, sprite: &Sprite) -> glam::Vec2 {
     .unwrap_or(glam::Vec2::splat(32.0))
 }
 
-/// 화면 점 아래의 엔티티 (문서 키). 2D는 z가 큰 스프라이트, 3D는 가장 가까운 메시.
-/// 그림이 없는 엔티티(빈 그룹, 광원)는 위치 표시 근처(10포인트)를 누르면 고른다.
+/// 화면 점 아래의 엔티티 키. 2D는 z가 큰 스프라이트, 3D는 가장 가까운 메시, 그림 없는 엔티티는 위치 표시 근처.
 pub fn pick(world: &mut World, proj: &Projection, pos: egui::Pos2) -> Option<String> {
     let mut best: Option<(f64, Entity)> = None;
     match proj.mode {
@@ -366,7 +357,6 @@ pub fn pick(world: &mut World, proj: &Projection, pos: egui::Pos2) -> Option<Str
             }
         }
     }
-    // 그림 없는 엔티티: 위치 표시 근처
     let mut nearest: Option<(f32, String)> = None;
     let markers: Vec<(String, GlobalTransform)> = world
         .query::<(&SceneKey, &GlobalTransform)>()
@@ -412,7 +402,7 @@ fn hit_local(source: &MeshSource, o: DVec3, d: DVec3) -> Option<f64> {
             let half = f64::from(*size) * 0.5;
             (t > 0.0 && hit.x.abs() <= half && hit.z.abs() <= half).then_some(t)
         }
-        // glTF 메시는 크기를 모르니 1 m 상자로 근사
+        // glTF 메시는 1 m 상자로 근사한다.
         MeshSource::Gltf { .. } => slab(o, d, DVec3::splat(0.5)),
     }
 }
@@ -465,8 +455,7 @@ pub struct GizmoDrag {
     pub others: Vec<(String, engine_ecs::Entity, Transform)>,
 }
 
-/// 주 선택이 `from` → `to`로 바뀐 만큼 다른 선택(`start`)도 바꾼다: 위치는 더하고, 회전은 곱하고, 크기는 비율로.
-/// 부모가 같거나 둘 다 없을 때 정확하다 (다르면 로컬 공간 기준 근사 — UE도 다중 선택 이동은 같은 양을 더한다).
+/// 주 선택이 `from` → `to`로 바뀐 만큼 다른 선택도 바꾼다 (위치는 더하고, 회전은 곱하고, 크기는 비율로).
 #[must_use]
 pub fn follow(from: &Transform, to: &Transform, start: &Transform) -> Transform {
     let ratio = |a: f32, b: f32| if a.abs() > 1e-6 { b / a } else { 1.0 };
@@ -707,7 +696,7 @@ pub fn drag_transform(
                     ViewMode::ThreeD => -(proj.camera_axes().0.cross(proj.camera_axes().1)),
                 },
             };
-            // 화면 각은 y가 아래로 커지므로, 축이 카메라를 향하면 반대로
+            // 화면 y가 아래로 커지므로 축이 카메라를 향하면 반대로.
             let toward_camera = match proj.mode {
                 ViewMode::TwoD => true,
                 ViewMode::ThreeD => {

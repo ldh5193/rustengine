@@ -1,19 +1,4 @@
 //! M6 첫 2D 게임 "swarm": 몰려오는 적을 쏘아 버티는 탑다운 슈팅.
-//!
-//! | 부분 | 언어 | 파일 |
-//! |---|---|---|
-//! | 플레이어 이동·사격, 총알, 맞히기(충돌 이벤트), 점수, 재시작, HUD | Rust | 이 파일 |
-//! | 충돌 판정 | 엔진 2D 물리 (`Collider` + `CollisionEvents`, M7) | — |
-//! | 웨이브 진행 (`wait()` 코루틴) | Luau | `assets/scripts/director.luau` |
-//! | 추격자 | Luau → **Rust로 승격** ([`ChaserBrain`], `port_difftest`로 동등성 확인) | `assets/scripts/chaser.luau` |
-//! | 공전자 (플레이어 둘레를 돌며 좁혀 옴, 맞으면 `on_collision_start`로 번쩍) | Luau | `assets/scripts/orbiter.luau` |
-//!
-//! 2인 플레이 (M8): 같은 [`SwarmPlugin`]이 서버가 되고([`NetServer`] 리소스), 클라이언트는 [`SwarmClientPlugin`].
-//! 입력은 플레이어 엔티티의 [`SwarmInput`]으로 들어간다 — 혼자 하기는 키보드에서, 서버는 클라이언트가 보낸 입력에서
-//! (UE: `PlayerController`가 빙의한 `Pawn`에 입력). 첫 클라이언트는 씬의 Player를, 둘째는 복제본 Player2를 맡는다.
-//!
-//! 일부러 남긴 버그 (M6 "기록 재생으로 버그 재현" 시나리오): 총알 두 발이 **같은 프레임에** 한 적을 맞히면
-//! 점수가 두 번 오른다 ([`hits`] 참고). 드물게 일어나서 눈으로는 잡기 어렵다 → 저널을 재생해 그 프레임을 찾는다.
 
 use engine::net::{NetClient, NetServer, Owner, PredictionAppExt, ReplicationAppExt};
 use engine::physics::PhysicsWorld;
@@ -21,9 +6,9 @@ use engine::prelude::*;
 use engine::scene::{TypeRegistry, clear_scene_entities, load_scene_file};
 use engine::script::ScriptAppExt;
 
-/// 경기장 크기 (반폭, 반높이). 카메라 zoom 2 → 1280×720 창에 640×360 월드 단위.
+/// 경기장 크기 (반폭, 반높이).
 pub const ARENA: Vec2 = Vec2::new(300.0, 165.0);
-/// 충돌 레이어 (UE의 Object Type). 적의 콜라이더는 `director.luau`가 같은 값으로 만든다.
+/// 충돌 레이어. `director.luau`도 같은 값을 쓴다.
 pub mod layers {
     /// 플레이어: 적과만 닿는다
     pub const PLAYER: u32 = 1;
@@ -51,7 +36,7 @@ pub struct Player {
     pub cooldown: f32,
     /// 피격 후 무적 시간 (초)
     pub invulnerable: f32,
-    /// 플레이어 번호 (0 = 씬의 Player, 1 = Player2). 총알 점수가 이 번호로 간다
+    /// 플레이어 번호 (0 = Player, 1 = Player2)
     pub slot: u32,
 }
 
@@ -69,7 +54,7 @@ impl Default for Player {
     }
 }
 
-/// 적 (움직임은 스크립트나 승격된 Rust 시스템이 맡는다).
+/// 적.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct Enemy {
     /// 체력
@@ -101,14 +86,14 @@ pub struct Bullet {
     pub shooter: u32,
 }
 
-/// 웨이브 번호 (director.luau가 쓰고 HUD가 읽는다).
+/// 웨이브 번호.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
 pub struct Wave {
     /// 현재 웨이브
     pub number: u32,
 }
 
-/// `scripts/chaser.luau`의 Rust 버전 (M6 승격). 엔티티별 상태 = Luau의 `self.wobble`.
+/// `scripts/chaser.luau`의 Rust 버전 상태.
 #[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
 pub struct ChaserBrain {
     /// `on_start`를 실행했는지
@@ -117,7 +102,7 @@ pub struct ChaserBrain {
     pub wobble: f64,
 }
 
-/// 플레이어 한 명의 이번 프레임 입력 (네트워크로 보내는 값이기도 하다 — UE의 입력 벡터 + 버튼).
+/// 플레이어 한 명의 이번 프레임 입력 (네트워크로도 보낸다).
 #[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
 pub struct SwarmInput {
     /// 이동 방향 (WASD, 길이 1 이하)
@@ -147,9 +132,7 @@ impl SwarmInput {
 
 const BULLET_SPEED: f32 = 320.0;
 const FIRE_INTERVAL: f32 = 0.16;
-/// 쌍발 총구 간격 (진행 방향에 수직)
 const MUZZLE: f32 = 4.0;
-/// 총알 판정 반지름
 const BULLET_RADIUS: f64 = 2.0;
 
 fn scene_path(world: &World) -> std::path::PathBuf {
@@ -170,7 +153,6 @@ fn load(world: &mut World) {
     }
 }
 
-/// 혼자 하기: 키보드 입력을 (네트워크 소유자가 없는) 플레이어에게. 서버에서는 하지 않는다.
 fn local_input(world: &mut World) {
     if world.contains_resource::<NetServer>() {
         return;
@@ -186,13 +168,11 @@ fn local_input(world: &mut World) {
     }
 }
 
-/// 서버: 클라이언트마다 플레이어를 맡기고 (첫째 = 씬의 Player, 둘째부터 복제본), 받은 입력을 넣는다.
 fn server_players(world: &mut World) {
     let Some(server) = world.resource::<NetServer>() else {
         return;
     };
     let clients = server.clients();
-    // 끊긴 클라이언트의 플레이어는 주인 없음으로
     let owned: Vec<(Entity, u64)> = world
         .query::<(Entity, &Owner)>()
         .map(|(e, o)| (e, o.client))
@@ -221,7 +201,6 @@ fn server_players(world: &mut World) {
         .map(|(e, o)| (e, o.client))
         .collect();
     for (ship, client) in owners {
-        // 이동: 받은 입력을 순서대로 모두 (클라이언트 예측과 같은 계산), 사격·재시작: 최신 입력
         let moves = world
             .resource_mut::<NetServer>()
             .map_or_else(Vec::new, |s| s.take_inputs::<SwarmInput>(client));
@@ -236,7 +215,6 @@ fn server_players(world: &mut World) {
     }
 }
 
-/// 씬의 플레이어를 본떠 다음 번호의 플레이어를 만든다 (색만 다르게).
 fn clone_player(world: &mut World) -> Option<Entity> {
     let template = world.query_filtered::<Entity, With<Player>>().next()?;
     let slot = world
@@ -254,7 +232,6 @@ fn clone_player(world: &mut World) -> Option<Entity> {
         }
     }
     world.insert_resource(registry);
-    // 이름은 복사한 뒤에 (스크립트가 `world.find("Player")`로 첫 플레이어를 찾는다)
     world.insert(ship, Name::new(format!("Player{}", slot + 1)));
     world.insert(
         ship,
@@ -267,13 +244,11 @@ fn clone_player(world: &mut World) -> Option<Entity> {
         transform.translation.x += 30.0 * f64::from(slot);
     }
     if let Some(sprite) = world.get_mut::<Sprite>(ship) {
-        sprite.color = Color::rgba(1.0, 0.65, 0.3, 1.0); // 주황 (초록 슬라임과 구분)
+        sprite.color = Color::rgba(1.0, 0.65, 0.3, 1.0);
     }
     Some(ship)
 }
 
-/// WASD로 움직인다. 경기장 밖으로는 못 나간다.
-/// 혼자 하기의 플레이어 (서버에서는 클라이언트 입력을 받은 순서대로 [`move_ship`]한다).
 fn steer(world: &mut World) {
     if world.contains_resource::<NetServer>() {
         return;
@@ -288,7 +263,7 @@ fn steer(world: &mut World) {
     }
 }
 
-/// 이동 한 번. 서버(받은 입력마다)와 클라이언트 예측이 **같은 함수**를 쓴다 → 같은 입력이면 같은 결과.
+/// 이동 한 번. 서버와 클라이언트 예측이 같이 쓴다.
 pub fn move_ship(world: &mut World, ship: Entity, input: &SwarmInput, dt: f32) {
     let Some(player) = world.get::<Player>(ship) else {
         return;
@@ -304,12 +279,11 @@ pub fn move_ship(world: &mut World, ship: Entity, input: &SwarmInput, dt: f32) {
     }
 }
 
-/// 사격음 (M11, M6 부족한 점 #11).
+/// 사격음.
 pub const SHOT_SOUND: &str = "audio/shot.wav";
 /// 처치음.
 pub const KILL_SOUND: &str = "audio/kill.wav";
 
-/// 방향키로 그 방향에 쌍발 사격.
 fn fire(
     time: Res<Time>,
     commands: &mut Commands,
@@ -347,7 +321,6 @@ fn fire(
     }
 }
 
-/// 총알 이동과 수명.
 fn bullets(
     time: Res<Time>,
     commands: &mut Commands,
@@ -363,11 +336,7 @@ fn bullets(
     }
 }
 
-/// 총알이 적을 맞힌다: 이번 프레임에 "닿기 시작한" 총알-적 쌍 (엔진 충돌 이벤트, UE `OnBeginOverlap`).
-///
-/// **일부러 남긴 버그**: 이미 체력이 0이 된 적도 다시 맞는다. 쌍발 두 발이 같은 틱에 체력 1짜리 적에
-/// 닿으면 이벤트가 두 개 오고 "처치"가 두 번 일어나 점수·처치 수가 두 배로 오른다.
-/// 고치려면 맞히기 전에 `enemy.hp > 0`을 확인한다.
+// 일부러 남긴 버그: 이미 죽은 적도 다시 맞아 같은 틱의 두 발이 처치를 두 번 센다.
 fn hits(
     events: Res<CollisionEvents>,
     commands: &mut Commands,
@@ -385,7 +354,6 @@ fn hits(
         } else {
             continue;
         };
-        // 총알 한 발은 적 하나만 (두 적에 동시에 닿아도)
         if spent.contains(&shot) {
             continue;
         }
@@ -412,8 +380,6 @@ fn hits(
     }
 }
 
-/// 적이 플레이어에 닿아 있으면 체력이 준다 (맞은 뒤 1초 무적). 엔진이 유지하는 "닿아 있는 쌍" 목록을 본다
-/// (UE `GetOverlappingActors`) — 무적이 끝났을 때 계속 붙어 있던 적도 다시 때린다.
 fn contact(
     time: Res<Time>,
     physics: Res<PhysicsWorld>,
@@ -450,7 +416,6 @@ fn hurt(
     }
 }
 
-/// 무적 중에는 깜빡인다.
 fn blink(time: Res<Time>, mut ships: Query<(&Player, &mut Sprite)>) {
     for (player, sprite) in &mut ships {
         let on = player.invulnerable <= 0.0 || (time.elapsed_secs() * 12.0).sin() > 0.0;
@@ -464,7 +429,6 @@ fn blink(time: Res<Time>, mut ships: Query<(&Player, &mut Sprite)>) {
     }
 }
 
-/// 게임 오버 뒤 R: 씬을 처음 상태로 다시 불러온다 (스크립트 상태도 새로).
 fn restart(world: &mut World) {
     let over = world.query::<&Player>().all(|p| p.hp <= 0);
     let pressed = world.query::<&SwarmInput>().any(|i| i.restart);
@@ -476,7 +440,6 @@ fn restart(world: &mut World) {
         world.insert_resource(registry);
         info!(cleared, "다시 시작");
     }
-    // 씬 밖에서 만든 플레이어(Player2 ...)도 지운다 → 다음 프레임에 다시 배정
     let extra: Vec<Entity> = world.query_filtered::<Entity, With<Player>>().collect();
     for ship in extra {
         world.despawn(ship);
@@ -484,11 +447,7 @@ fn restart(world: &mut World) {
     load(world);
 }
 
-/// `scripts/chaser.luau`의 Rust 버전 (M6 승격, `port.skeleton` 골격에서 이식).
-/// 플레이어 쪽으로 다가오며 진행 방향에 수직으로 살짝 흔든다. Luau와 같은 값이 나오도록 f64로 계산한다.
-///
-/// 플레이어 `Transform`(읽기)과 추격자 `Transform`(쓰기)을 한 시스템에서 쓴다. 추격자 쿼리에
-/// `Without<Player>`가 있어 두 쿼리가 같은 엔티티를 고를 수 없으므로 매개변수 충돌이 아니다 (M7 A0).
+/// `scripts/chaser.luau`의 Rust 버전: 플레이어 쪽으로 흔들며 다가간다.
 pub fn chaser_brain(
     time: Res<Time>,
     players: Query<&Transform, With<Player>>,
@@ -496,7 +455,6 @@ pub fn chaser_brain(
 ) {
     let dt = f64::from(time.delta_secs());
     for (brain, transform, enemy) in &mut chasers {
-        // 가장 가까운 플레이어 (혼자 하기에서는 Luau `world.find("Player")`와 같다)
         let here = transform.translation;
         let target = players.iter().map(|t| t.translation).min_by(|a, b| {
             a.distance_squared(here)
@@ -524,7 +482,6 @@ pub fn chaser_brain(
     }
 }
 
-/// HUD (창 모드에서만 보임): 점수·체력·웨이브. 게임 오버면 안내.
 fn hud(world: &mut World) {
     use engine::ui::{UiContext, egui};
     let Some(ui) = world.resource::<UiContext>().cloned() else {
@@ -574,7 +531,6 @@ fn swarm_actions() -> ActionMap {
         .bind("restart", KeyCode::R)
 }
 
-/// 서버와 클라이언트가 **같게** 등록해야 하는 컴포넌트 (복제 사전이 같아야 한다).
 fn register(app: &mut App) {
     app.register_component::<Player>()
         .register_component::<Enemy>()
@@ -583,16 +539,13 @@ fn register(app: &mut App) {
         .register_component::<ChaserBrain>();
 }
 
-/// swarm 게임: 컴포넌트 등록, 입력 매핑, 씬 로드, 시스템. `DefaultPlugins` 뒤에 넣는다.
-///
-/// 혼자 하기와 **서버**가 같은 플러그인이다: `NetServer` 리소스가 있으면 플레이어·적·총알·웨이브를 복제한다.
+/// swarm 게임 플러그인 (혼자 하기·서버). `DefaultPlugins` 뒤에 넣는다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SwarmPlugin;
 
 impl Plugin for SwarmPlugin {
     fn build(&self, app: &mut App) {
         register(app);
-        // 승격: chaser.luau가 붙은 엔티티는 Rust 시스템이 돌린다 (Luau 스크립트는 Update 맨 앞 → 이것도 먼저 등록)
         app.port_script::<ChaserBrain>("scripts/chaser.luau")
             .add_systems(Stage::Update, chaser_brain)
             .replicate::<Player>()
@@ -614,8 +567,7 @@ impl Plugin for SwarmPlugin {
     }
 }
 
-/// swarm **클라이언트** (M8): 게임 규칙은 돌리지 않는다. 키보드 입력을 서버로 보내고, 서버가 보낸 것을 그린다.
-/// 씬에서 배경·카메라만 쓴다 (플레이어·웨이브·스크립트는 서버 것이 복제되어 온다). N3에서 내 캐릭터 예측이 더해진다.
+/// swarm 클라이언트 플러그인: 입력을 서버로 보내고 복제된 것을 그린다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SwarmClientPlugin;
 
@@ -625,14 +577,11 @@ impl Plugin for SwarmClientPlugin {
         app.insert_resource(swarm_actions())
             .add_startup_system(client_scene)
             .add_systems(Stage::Update, send_input)
-            // 내 플레이어는 입력 즉시 움직이고, 서버 값과 어긋나면 고친다 (서버와 같은 move_ship)
             .predict::<SwarmInput>(move_ship)
             .add_systems(Stage::PostUpdate, hud);
     }
 }
 
-/// 클라이언트 씬: 배경·카메라만 남긴다.
-/// (서버 시간 `dt.min(0.1)`: 클라이언트가 보낸 프레임 시간은 믿지 않고 상한을 둔다 — 빨리 움직이기 치트 방지)
 fn client_scene(world: &mut World) {
     load(world);
     let gameplay: Vec<Entity> = world
@@ -644,7 +593,6 @@ fn client_scene(world: &mut World) {
     }
 }
 
-/// 클라이언트: 키보드 입력을 서버로.
 fn send_input(world: &mut World) {
     let Some(input) = world.resource::<Actions>().map(SwarmInput::from_actions) else {
         return;

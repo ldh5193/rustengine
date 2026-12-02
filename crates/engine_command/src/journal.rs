@@ -1,22 +1,4 @@
-//! 명령 저널: 상태를 바꾼 명령을 프레임 번호와 함께 JSON Lines로 남기고, `--replay`로 다시 넣는다.
-//!
-//! UE 대응: 리플레이 시스템(`DemoNetDriver`)의 작은 버전.
-//! 같은 시드 + 같은 저널이면 같은 결과가 나온다 (설계 §5.5).
-//!
-//! | 줄 | 언제 기록 | 재생 |
-//! |---|---|---|
-//! | `method` | 상태를 바꾼 명령 (원격·콘솔·인스펙터) | 같은 프레임에 같은 명령 |
-//! | `dt` (µs) | 창 모드(실제 시계)의 매 프레임 | 그 프레임의 경과 시간으로 사용 → 헤드리스에서도 창 모드 실행과 같은 시간 흐름 |
-//! | `input` | 창에서 들어온 실제 키보드·마우스 이벤트 | 같은 프레임에 같은 이벤트 (`engine_input`이 넣는다) |
-//!
-//! ```text
-//! saved/journal/run-1795478055691-10584.jsonl   (유닉스ms-프로세스ID)
-//! {"journal":2,"seed":0,"clock":"real"}
-//! {"frame":2,"dt":16702}
-//! {"frame":2,"input":[{"key":"W","down":true}]}
-//! {"frame":212,"method":"time.pause","params":null}
-//! {"frame":230,"method":"component.set","params":{"entity":"Slime","component":"Health","path":"max","value":50}}
-//! ```
+//! 명령 저널: 상태를 바꾼 명령·프레임 데이터를 JSON Lines로 남기고 `--replay`로 다시 넣는다.
 
 use std::collections::VecDeque;
 use std::io::{BufWriter, Write};
@@ -38,7 +20,7 @@ pub struct JournalEntry {
     pub params: Json,
 }
 
-/// 실행 중 기록되는 저널 리소스. 첫 기록 때 파일을 만든다 (조회만 한 실행은 파일이 없다).
+/// 실행 중 기록되는 저널 리소스. 첫 기록 때 파일을 만든다.
 pub struct Journal {
     dir: PathBuf,
     header: Json,
@@ -101,7 +83,7 @@ impl Journal {
         self.write_line(format_args!("{line}"));
     }
 
-    /// 경과 시간 한 줄 (창 모드의 매 프레임 — 할당 없이 쓴다).
+    /// 경과 시간 한 줄 (µs).
     pub fn record_delta(&mut self, frame: u64, micros: u64) {
         self.write_line(format_args!(r#"{{"frame":{frame},"dt":{micros}}}"#));
     }
@@ -147,11 +129,8 @@ impl Journal {
 #[derive(Debug, Default)]
 pub struct Replay {
     entries: VecDeque<JournalEntry>,
-    /// 프레임 데이터 (`dt`, `input`): (프레임, 종류, 값), 프레임 순.
     data: VecDeque<(u64, String, Json)>,
-    /// 머리말 (`{"journal":2,"seed":..}`).
     header: Json,
-    /// 마지막 기록의 프레임.
     last_frame: u64,
 }
 

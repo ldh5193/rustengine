@@ -1,10 +1,4 @@
 //! M12 잡 시스템 시연: 2만 에이전트 크라우드.
-//!
-//! ```text
-//! cargo run -p crowd --release                        # 창 모드: T = 1 스레드 ↔ 코어 수, F2 통계
-//! cargo run -p crowd --release -- --headless --frames 600 --threads 1   # 순차 기준
-//! cargo run -p crowd -- --agents 5000                 # 에이전트 수
-//! ```
 
 use crowd::CrowdPlugin;
 use engine::prelude::*;

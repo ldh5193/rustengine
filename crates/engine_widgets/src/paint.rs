@@ -1,7 +1,4 @@
-//! 측정·그리기: 게임 UI 전용 egui 컨텍스트로 글자를 재고, 배치 결과를 epaint 도형으로 그려 [`GameUiFrame`]에 넣는다.
-//!
-//! 개발 도구와 컨텍스트를 나누는 이유: 개발 도구는 화면에만 그리고(스크린숏 제외) 입력을 먹지만, 게임 UI는
-//! 메인 텍스처에 그리고(스크린숏 포함) 입력은 엔진이 직접 판정한다. egui의 위젯·창은 쓰지 않고 도형만 쓴다.
+//! 측정·그리기: 게임 UI 전용 egui 컨텍스트로 글자를 재고 배치 결과를 [`GameUiFrame`]에 그린다.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,7 +24,7 @@ const PROGRESS_SIZE: Vec2 = Vec2::new(160.0, 14.0);
 pub(crate) struct GameUi {
     ctx: egui::Context,
     fonts_ready: bool,
-    /// 에셋 → (egui 텍스처, 올린 버전). 손잡이를 버리면 egui가 텍스처를 지운다.
+    /// 에셋 → (egui 텍스처, 올린 버전).
     textures: HashMap<AssetId, (egui::TextureHandle, u32)>,
 }
 
@@ -64,7 +61,6 @@ fn erect(rect: Rect) -> egui::Rect {
     )
 }
 
-/// 노드 하나의 그리기 재료.
 struct Visual {
     galley: Option<Arc<egui::Galley>>,
     text_align: UiAlign,
@@ -87,7 +83,6 @@ pub(crate) fn layout_and_paint(
         engine_ui::install_cjk_fonts(&ui.ctx);
         ui.fonts_ready = true;
     }
-    // 프레임 번호로 시계를 만든다: 같은 프레임이면 같은 화면 (egui 애니메이션은 쓰지 않는다)
     #[expect(clippy::cast_precision_loss, reason = "프레임 수 → 초")]
     let time = world
         .resource::<engine_time::Time>()
@@ -111,7 +106,6 @@ pub(crate) fn layout_and_paint(
     let (nodes, roots) = tree(gathered, &visuals);
     let rects = layout_in(&nodes, &roots, area);
 
-    // 그리는 순서: 루트(층·순서)마다 부모 → 자식 깊이 우선
     let mut order = Vec::with_capacity(nodes.len());
     let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
     while let Some(i) = stack.pop() {
@@ -164,14 +158,13 @@ pub(crate) fn layout_and_paint(
             frame.0.textures_delta.append(output.textures_delta);
         }
     } else {
-        // 그릴 곳이 없으면 텍스처 변경을 버린다 (egui 규칙: clear 후 버린다)
         output.textures_delta.clear();
     }
     world.insert_resource(ui);
     drawn
 }
 
-/// 노드 하나를 그린다: 배경 → 진행 막대 → 이미지 → 글자. `(hovered, pressed)`는 버튼 상태.
+/// 노드 하나를 그린다. `(hovered, pressed)`는 버튼 상태.
 fn paint_node(
     world: &World,
     painter: &egui::Painter,
@@ -243,7 +236,6 @@ fn paint_node(
     }
 }
 
-/// 노드의 자기 내용: 글자 갤리, 이미지 텍스처.
 fn visual(world: &mut World, ui: &mut GameUi, g: &Gathered) -> Visual {
     let galley = g.text.as_ref().map(|(filled, t)| {
         ui.ctx.fonts_mut(|f| {
@@ -265,7 +257,7 @@ fn visual(world: &mut World, ui: &mut GameUi, g: &Gathered) -> Visual {
     }
 }
 
-/// 이미지 에셋을 요청하고, 읽혔으면 egui 텍스처로 올린다 (버전이 바뀌면 다시 — 핫 리로드).
+/// 이미지 에셋을 요청하고, 읽혔으면 egui 텍스처로 올린다.
 fn image_texture(
     world: &mut World,
     ui: &mut GameUi,
@@ -303,7 +295,7 @@ fn image_texture(
     result
 }
 
-/// 배치 입력 트리: 보이는 노드만 자식으로, 형제는 (층, 순서, 파일 순서, 엔티티)로 정렬.
+/// 배치 입력 트리 (보이는 노드만, 형제는 층·순서·파일 순서로 정렬).
 fn tree(gathered: &[Gathered], visuals: &[Visual]) -> (Vec<LayoutNode>, Vec<usize>) {
     let mut nodes: Vec<LayoutNode> = gathered
         .iter()
@@ -326,7 +318,6 @@ fn tree(gathered: &[Gathered], visuals: &[Visual]) -> (Vec<LayoutNode>, Vec<usiz
             }
         })
         .collect();
-    // 보이는지: 자기와 모든 조상이 visible (부모 사슬을 따라 올라감, 순환은 계층 API가 막는다)
     let visible = |mut i: usize| -> bool {
         loop {
             if !gathered[i].style.visible {

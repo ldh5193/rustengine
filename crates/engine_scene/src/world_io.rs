@@ -1,10 +1,4 @@
 //! 월드 ↔ 씬 문서.
-//!
-//! - [`snapshot`]: 월드 → 씬 문서 (기본값 생략, 이름순, 안정적인 키)
-//! - [`spawn_scene`]: 씬 문서 → 월드 (빠진 필드는 기본값, 실패하면 이번에 만든 엔티티를 모두 되돌림)
-//! - [`spawn_expanded`]: 프리팹을 펼친 문서 → 월드 + 프리팹 링크(`PrefabInstance`·`PrefabPart`)
-//!
-//! 스냅샷은 프리팹에서 온 엔티티를 따로 쓰지 않고, 원본 값과 비교해 바뀐 필드만 인스턴스의 덮어쓰기로 되돌린다.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,8 +11,7 @@ use crate::prefab::{
 };
 use crate::registry::TypeRegistry;
 
-/// 씬에서 온 엔티티의 키와 파일 속 순서. 다시 저장할 때 같은 키·같은 순서로 써서 diff를 깨끗하게 유지한다.
-/// 런타임 전용이라 씬 파일에는 저장되지 않는다.
+/// 씬에서 온 엔티티의 키와 파일 속 순서 (런타임 전용).
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct SceneKey {
     /// 파일 속 키.
@@ -36,8 +29,7 @@ pub struct LoadReport {
     pub warnings: Vec<String>,
 }
 
-/// 실행 중에 만들어지는 엔티티 표시: 씬 저장·`clear_scene_entities`에서 빠진다 (예: glTF를 펼친 자식들 —
-/// 저장하면 다시 로드할 때 두 벌이 된다). UE의 `Transient` 플래그.
+/// 실행 중에 만들어지는 엔티티 표시: 씬 저장·`clear_scene_entities`에서 빠진다.
 #[derive(engine_ecs::Component, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Transient;
 
@@ -110,10 +102,6 @@ impl Keys<'_> {
 }
 
 /// 월드를 씬 문서로 만든다.
-///
-/// 대상: 등록된 컴포넌트·부모 관계·씬 키 중 하나라도 가진 엔티티.
-/// 순서: 씬에서 온 엔티티는 파일 순서, 새 엔티티는 그 뒤에 생성 순서.
-/// 키: 씬에서 온 엔티티는 원래 키, 새 엔티티는 `부모키/이름`(소문자).
 #[must_use]
 pub fn snapshot(world: &World, registry: &TypeRegistry) -> SceneDoc {
     let mut entities: Vec<Entity> = world
@@ -167,7 +155,6 @@ pub fn snapshot(world: &World, registry: &TypeRegistry) -> SceneDoc {
     }
 }
 
-/// 프리팹 부품 하나의 (덮어쓸 부분 값, 뺀 컴포넌트): 원본 값과 지금 값의 차이.
 fn part_delta(
     world: &World,
     registry: &TypeRegistry,
@@ -196,7 +183,6 @@ fn part_delta(
     (components, removed)
 }
 
-/// 프리팹 부품을 인스턴스로 되접는다. 루트가 사라진 부품은 보통 엔티티로 남는다.
 fn fold_prefabs(
     world: &World,
     registry: &TypeRegistry,
@@ -260,7 +246,7 @@ fn fold_prefabs(
         .collect()
 }
 
-/// 씬 대상 엔티티([`snapshot`]이 저장하는 것)를 모두 지운다. 지운 수를 돌려준다 (라이브 재시작 복원 전에 쓴다).
+/// 씬 대상 엔티티를 모두 지우고 지운 수를 돌려준다.
 pub fn clear_scene_entities(world: &mut World, registry: &TypeRegistry) -> usize {
     let targets: Vec<Entity> = world
         .iter_entities()
@@ -273,7 +259,7 @@ pub fn clear_scene_entities(world: &mut World, registry: &TypeRegistry) -> usize
     before - world.entity_count()
 }
 
-/// 씬 문서의 엔티티를 월드에 만든다. 실패하면 이번에 만든 엔티티를 모두 지우고 에러를 돌려준다.
+/// 씬 문서의 엔티티를 월드에 만든다. 실패하면 이번에 만든 엔티티를 모두 지운다.
 ///
 /// # Errors
 /// 컴포넌트 값이 타입과 맞지 않거나, 부모 키가 없거나, 순환이 있으면 [`SceneError`].
@@ -354,8 +340,7 @@ fn spawn_inner(
     Ok(())
 }
 
-/// 프리팹을 펼친 문서를 월드에 만들고, 프리팹에서 온 엔티티에 링크(`PrefabPart`, 루트에 `PrefabInstance`)를 붙인다.
-/// 링크의 원본 값은 타입을 한 번 거친 전체 값이라, 스냅샷이 바뀐 필드만 정확히 골라낸다.
+/// 프리팹을 펼친 문서를 월드에 만들고 프리팹 링크(`PrefabPart`·`PrefabInstance`)를 붙인다.
 ///
 /// # Errors
 /// [`spawn_scene`]과 같음.
@@ -391,7 +376,6 @@ pub fn spawn_expanded(
     Ok(report)
 }
 
-/// 부분 값 목록 → 기본값을 채워 타입을 한 번 거친 전체 값 목록 (등록된 컴포넌트만).
 fn canonical_values(
     registry: &TypeRegistry,
     partial: &[(String, engine_reflect::Value)],
@@ -424,14 +408,7 @@ pub struct PrefabRefresh {
     pub errors: Vec<String>,
 }
 
-/// 프리팹 파일이 바뀐 뒤 월드의 모든 인스턴스를 다시 펼쳐 맞춘다 (실행 중 핫 리로드).
-///
-/// 인스턴스마다 지금 값과 옛 원본 값의 차이(= 덮어쓰기, 실행 중에 바꾼 값 포함)를 구해 새 프리팹 위에 다시 얹는다.
-/// 그래서 덮어쓰지 않은 값만 새 프리팹을 따르고, 엔티티 ID와 같은 값인 컴포넌트는 그대로다
-/// (다시 만들지 않으므로 스크립트 상태·물리 상태가 유지된다). 중첩 프리팹 때문에 바뀐 파일과 상관없이 모든 인스턴스를 본다 —
-/// 안 바뀐 인스턴스는 비교만 하고 지나간다.
-///
-/// UE의 블루프린트 컴파일 뒤 레벨 인스턴스 재구성(덮어쓴 속성 유지)에 해당한다.
+/// 프리팹 파일이 바뀐 뒤 월드의 모든 인스턴스를 다시 펼쳐 맞춘다 (덮어쓴 값·엔티티 유지).
 pub fn refresh_prefab_instances(world: &mut World, registry: &TypeRegistry) -> PrefabRefresh {
     let mut out = PrefabRefresh::default();
     let doc = snapshot(world, registry);
@@ -485,7 +462,6 @@ pub fn refresh_prefab_instances(world: &mut World, registry: &TypeRegistry) -> P
     out
 }
 
-/// 엔티티의 등록된 컴포넌트를 문서 값과 같게 만든다 (같은 값은 건드리지 않는다).
 fn sync_components(
     world: &mut World,
     registry: &TypeRegistry,
@@ -524,7 +500,6 @@ fn sync_components(
     }
 }
 
-/// 프리팹에 새로 생긴 부품을 만든다. 부모가 이미 있는 엔티티면 그 밑에 붙인다.
 fn spawn_fresh(
     world: &mut World,
     registry: &TypeRegistry,

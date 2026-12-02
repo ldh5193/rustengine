@@ -1,16 +1,4 @@
-//! M11 3D 물리 + 오디오 샌드박스: 상자 10단 탑, 경사면을 굴러가는 공, 웅웅거리는 발전기, 던지는 공.
-//!
-//! | 조작 | |
-//! |---|---|
-//! | 왼쪽 버튼 끌기 / 휠 | 궤도 카메라 회전 / 거리 |
-//! | Space | 카메라가 보는 쪽으로 공 던지기 (휙 소리) |
-//! | F3 | 콜라이더·접촉점 표시 (`physics3d.debug`) |
-//! | R | 처음부터 |
-//!
-//! 부딪히면 그 자리에서 충돌음이 난다 (부딪힌 속도 → 크기). 귀는 카메라(`AudioListener`)라
-//! 왼쪽에서 무너지면 왼쪽 스피커가 크다. 발전기(`Generator`)는 반복음을 내며, 밀려나면 소리도 따라간다.
-//!
-//! AI는 같은 것을 MCP로: `physics3d_contacts`, `physics3d_raycast`, `physics3d_debug` + `render_screenshot`, `audio_status`, `audio_capture`.
+//! M11 3D 물리 + 오디오 샌드박스: 상자 탑, 경사면 공, 발전기 반복음, 던지는 공과 충돌음.
 
 use engine::physics3d::PhysicsSettings3d;
 use engine::prelude::*;
@@ -36,7 +24,7 @@ pub struct SandboxItem;
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 pub struct Thrown;
 
-/// 궤도 카메라 (`viewer3d`와 같음).
+/// 궤도 카메라.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct Orbit {
     /// 바라보는 점
@@ -147,7 +135,6 @@ pub fn spawn_ball(world: &mut World, name: &str, at: DVec3, velocity: Vec3) -> E
 
 /// 장면 전체 (R로 다시 만든다).
 pub fn build_level(world: &mut World) {
-    // 바닥 (윗면 y = 0)
     world.spawn((
         Name::new("Floor"),
         SandboxItem,
@@ -162,7 +149,6 @@ pub fn build_level(world: &mut World) {
             ..Collider3d::cuboid(40.0, 0.5, 40.0)
         },
     ));
-    // 상자 10단 탑 (0.01 m씩 띄워 놓는다)
     for i in 0..FLOORS {
         let shade = f32::from(u8::try_from(i).unwrap_or(0)) / 10.0;
         spawn_crate(
@@ -172,7 +158,6 @@ pub fn build_level(world: &mut World) {
             Color::rgba(0.85, 0.35 + shade * 0.4, 0.15, 1.0),
         );
     }
-    // 경사면과 그 위의 공
     solid(
         world,
         "Ramp",
@@ -181,7 +166,6 @@ pub fn build_level(world: &mut World) {
         Color::rgba(0.25, 0.4, 0.75, 1.0),
     );
     spawn_ball(world, "Roller", DVec3::new(8.2, 3.2, 2.0), Vec3::ZERO);
-    // 발전기: 반복음, 밀려나면 소리도 따라간다
     world.spawn((
         Name::new("Generator"),
         SandboxItem,
@@ -225,7 +209,6 @@ fn setup(world: &mut World) {
     build_level(world);
 }
 
-/// Space = 던지기, R = 처음부터, F3 = 콜라이더.
 fn controls(world: &mut World) {
     let Some(keys) = world.resource::<Keys>() else {
         return;
@@ -271,14 +254,13 @@ pub fn throw_ball(world: &mut World, from: DVec3, velocity: Vec3) -> Entity {
     ball
 }
 
-/// 부딪힌 속도 → 충돌음 크기 (dB): 0.8 m/s = -18 dB, 8 m/s 이상 = 0 dB.
+/// 부딪힌 속도 → 충돌음 크기 (dB).
 #[must_use]
 pub fn impact_volume(speed: f32) -> f32 {
     let t = ((speed - QUIET_BELOW) / (8.0 - QUIET_BELOW)).clamp(0.0, 1.0);
     -18.0 + 18.0 * t.sqrt()
 }
 
-/// 이번 프레임에 부딪힌 곳마다 충돌음 (한 프레임 최대 6개, 빠른 순).
 fn impact_sounds(events: Res<CollisionEvents3d>, mut audio: ResMut<Audio>) {
     let mut hits: Vec<&Collision3d> = events
         .started

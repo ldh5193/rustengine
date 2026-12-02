@@ -1,8 +1,4 @@
 //! ECS 성능 측정: 같은 작업을 평범한 `Vec` 순회와 비교한다.
-//!
-//! ```text
-//! cargo run --release -p ecs_bench
-//! ```
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -43,7 +39,6 @@ fn main() {
     let _ = init_logging(&LogConfig::default());
     let dt = black_box(0.016_f32);
 
-    // 1) 기준선: Vec<(Pos, Vel)> 순회
     let mut plain: Vec<(Pos, Vel)> = (0..N).map(|_| (Pos([0.0; 3]), Vel([1.0; 3]))).collect();
     let plain_secs = best_of(|| {
         for _ in 0..ROUNDS {
@@ -56,7 +51,6 @@ fn main() {
         black_box(&plain);
     });
 
-    // 2) ECS 쿼리 순회 (아키타입 2개로 나눠 둠: 절반은 Tag가 붙어 있음)
     let mut world = World::new();
     let spawn_secs = best_of(|| {
         let mut w = World::new();
@@ -80,7 +74,6 @@ fn main() {
         }
     });
 
-    // 3) 구조 변경: 컴포넌트 추가·제거 (아키타입 이동)
     let entities: Vec<Entity> = world.query::<Entity>().collect();
     let churn_secs = best_of(|| {
         for &e in &entities {

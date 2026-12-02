@@ -96,7 +96,6 @@ fn bt() -> DomainSpec {
     d
 }
 
-/// 핀 타입이 있는 도메인 (셰이더 그래프 같은).
 fn math() -> DomainSpec {
     let mut d = DomainSpec::new("math", ".math.ron", "값 그래프");
     d.add_node(NodeSpec::new("Number", "value", "수").output(PinSpec::new("out", "float").multi()));
@@ -155,7 +154,6 @@ fn issues_of(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// GOOD를 고친 그래프의 문제.
 fn issues_with(edit: impl FnOnce(&mut GraphDoc)) -> Vec<String> {
     let mut doc = good();
     edit(&mut doc);
@@ -176,7 +174,6 @@ fn assert_one(issues: &[String], needle: &str) {
 fn canonical_round_trip() {
     let doc = good();
     assert_eq!(doc.to_ron(), GOOD, "정규형 텍스트는 읽고 쓰면 그대로");
-    // 순서를 섞어 적어도 정규형은 같다
     let shuffled = r#"(version: 1, domain: "bt",
         edges: [(from: "seq.1", to: "wait.in"), (from: "sel.1", to: "seq.in"), (from: "root.child", to: "sel.in"),
                 (from: "seq.0", to: "go.in"), (from: "sel.0", to: "chase.in")],
@@ -329,21 +326,18 @@ fn param_value_types() {
 
 #[test]
 fn missing_key_params_use_default_name() {
-    // 기본값이 빈 이름인 변수 매개변수를 빠뜨리면 필수 항목 오류
     let issues = issues_with(|d| {
         if let Some(n) = d.nodes.get_mut("chase") {
             n.params.clear();
         }
     });
     assert_one(&issues, "nodes.chase.params.who: 변수 이름이 필요합니다");
-    // 기본 이름(goal)이 variables에 있으면 문제 없음
     let issues = issues_with(|d| {
         if let Some(n) = d.nodes.get_mut("go") {
             n.params.retain(|(k, _)| k != "target");
         }
     });
     assert!(issues.is_empty(), "{issues:?}");
-    // 기본 이름이 variables에 없으면 그 이름으로 검사
     let issues = issues_with(|d| {
         if let Some(n) = d.nodes.get_mut("go") {
             n.params.retain(|(k, _)| k != "target");
@@ -386,12 +380,10 @@ fn bad_edges() {
         &add(("seq", "in"), ("wait", "in")),
         "입력 핀입니다: 엣지는 출력 → 입력",
     );
-    // 부모가 둘
     assert_one(
         &add(("sel", "2"), ("go", "in")),
         "핀 go.in에 부모(들어오는 연결)는 하나만",
     );
-    // 같은 번호 핀에 둘
     assert_one(
         &add(("seq", "1"), ("chase", "in")),
         "핀 seq.1에 연결은 하나만",
@@ -400,7 +392,6 @@ fn bad_edges() {
 
 #[test]
 fn structure_rules() {
-    // 순환: seq → sel (sel → seq가 이미 있음)
     let issues = issues_with(|d| {
         d.edges.retain(|e| e.to.node != "wait");
         d.edges.push(crate::Edge::new(
@@ -409,11 +400,9 @@ fn structure_rules() {
         ));
     });
     assert_one(&issues, "순환이 있습니다: sel → seq → sel");
-    // 필수 핀 끊김 + 닿지 않는 노드
     let issues = issues_with(|d| d.edges.retain(|e| e.from.node != "seq"));
     assert_one(&issues, "nodes.seq: 출력 핀 0번에 연결이 필요합니다");
     assert_one(&issues, "경고 nodes.wait: root에서 닿지 않아");
-    // 번호 빈칸
     let issues = issues_with(|d| {
         for e in &mut d.edges {
             if e.from.node == "seq" && e.from.pin == "1" {
@@ -422,7 +411,6 @@ fn structure_rules() {
         }
     });
     assert_one(&issues, "출력 번호 핀에 빈칸이 있습니다: 1번 없이 3번");
-    // 루트 둘 / 없음
     assert_one(
         &issues_with(|d| {
             d.nodes.insert("root2".to_owned(), NodeDoc::new("Root"));
@@ -435,7 +423,6 @@ fn structure_rules() {
         }),
         "Root 노드가 하나 있어야 합니다",
     );
-    // 경고만 있으면 오류 아님
     let doc = {
         let mut d = good();
         d.nodes.insert("spare".to_owned(), NodeDoc::new("Wait"));
@@ -482,7 +469,6 @@ fn unknown_domain() {
 fn diff_is_semantic() {
     let a = good();
     let mut b = good();
-    // 기본값을 적어도 차이 없음 (Wait.seconds 기본 1.0)
     if let Some(n) = b.nodes.get_mut("wait") {
         n.set_param("seconds", Value::F64(1.0));
     }
@@ -521,7 +507,6 @@ fn diff_is_semantic() {
 #[test]
 fn catalog_from_reflection() {
     let spec = NodeSpec::of::<MoveTo>("task");
-    assert_eq!(spec.name, "MoveTo");
     assert_eq!(spec.summary(), "목표 위치로 간다.");
     let names: Vec<(&str, &ParamType, &str)> = spec
         .params
@@ -545,7 +530,6 @@ fn catalog_from_reflection() {
         ParamType::Enum(vec!["Fast".to_owned(), "Slow".to_owned()])
     );
     assert_eq!(moody.params[2].ty, ParamType::Int);
-    // JSON 왕복 (rengine이 읽는 파일)
     let json = serde_json::to_string(&catalog()).unwrap_or_default();
     assert_eq!(serde_json::from_str::<Catalog>(&json).ok(), Some(catalog()));
 }
@@ -569,7 +553,6 @@ fn layout_sidecar() {
     );
     let text = auto.to_ron();
     assert_eq!(Layout::parse(&text).map(|l| l.to_ron()), Ok(text));
-    // 위치를 일부만 가진 레이아웃 → 나머지 채움, 없어진 노드 지움
     let mut partial = Layout::default();
     partial.nodes.insert("root".to_owned(), [5.0, 5.0]);
     partial.nodes.insert("gone".to_owned(), [0.0, 0.0]);

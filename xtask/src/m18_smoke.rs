@@ -1,13 +1,4 @@
-//! M18 AI 쪽 확인: 에디터 다중 선택과 패널 배치 저장을 MCP로 다룬다.
-//!
-//! ```text
-//! rengine-editor --assets <에셋 사본> --game dodge  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① editor_select keys [slime_a, slime_b, ghost] → editor_set selection: true Chaser 속도 50
-//!      → 셋 다 50 (슬라임은 덮어쓰기, ghost는 보통 값), Undo 한 칸 → 18·14·22
-//!   ② editor_duplicate (키 없음 = 선택 전부) → 엔티티 17, 선택 = 복제본 3 → editor_delete → 14 (각각 Undo 한 칸)
-//!   ③ editor_select toggle: coin_1, coin_2 넣고 coin_1 빼기
-//!   ④ editor_layout {left, right, bottom} → 다시 띄운 에디터가 같은 크기 → 원래 크기로 되돌림
-//! ```
+//! M18 AI 스모크: MCP로 에디터 다중 선택·다중 편집과 패널 배치 저장을 확인한다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -94,7 +85,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let mut editor = launch(root, &out, &assets, "first")?;
     let mcp = &mut editor.mcp;
 
-    // ① 다중 편집
     let selected = mcp.tool(
         "editor_select",
         &json!({ "keys": ["slime_a", "slime_b", "ghost"] }),
@@ -133,7 +123,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("Undo 한 번에 셋이 돌아오지 않음: {undone:?}");
     }
 
-    // ② 한 번에 복제·지우기
     mcp.tool(
         "editor_select",
         &json!({ "keys": ["slime_a", "slime_b", "ghost"] }),
@@ -154,7 +143,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         );
     }
 
-    // ③ 넣고 빼기
     mcp.tool("editor_select", &json!({ "key": "coin_1", "toggle": true }))?;
     mcp.tool("editor_select", &json!({ "key": "coin_2", "toggle": true }))?;
     let toggled = mcp.tool("editor_select", &json!({ "key": "coin_1", "toggle": true }))?;
@@ -162,7 +150,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("Ctrl 선택 결과가 다름: {}", toggled["selection"]);
     }
 
-    // ④ 패널 배치 저장 → 다시 띄우면 같은 배치
     let original = mcp.tool("editor_state", &json!({}))?["layout"].clone();
     let wanted = json!({ "left": 300.0, "right": 260.0, "bottom": 220.0 });
     mcp.tool("editor_layout", &wanted)?;
@@ -170,7 +157,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     drop(editor);
     let mut again = launch(root, &out, &assets, "second")?;
     let restored = again.mcp.tool("editor_state", &json!({}))?["layout"].clone();
-    // 원래 배치로 되돌린다 (사람이 쓰는 저장소의 에디터 설정을 바꿔 두지 않게)
     again.mcp.tool("editor_layout", &original)?;
     again.mcp.tool("engine_exit", &json!({}))?;
     if restored != wanted {

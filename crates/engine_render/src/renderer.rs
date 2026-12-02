@@ -1,5 +1,4 @@
-//! GPU 렌더러: 렌더 그래프(`graph`)가 정한 순서로 3D(그림자 → PBR → 톤매핑)와 2D(스프라이트·디버그 선)를
-//! 메인 텍스처에 그리고, 창 서피스로 복사한다.
+//! GPU 렌더러: 렌더 그래프 순서로 3D와 2D를 메인 텍스처에 그리고 창 서피스로 복사한다.
 
 use std::collections::HashMap;
 use std::io::BufWriter;
@@ -18,15 +17,12 @@ use crate::graph::{Pass, schedule};
 use crate::render3d::{Renderer3d, frame_uniform};
 use crate::shaders;
 
-/// UI 그리기 입력 (`ui` 기능이면 egui 결과, 아니면 빈 타입).
 #[cfg(feature = "ui")]
 pub(crate) type UiInput = engine_ui::UiFrame;
-/// UI 그리기 입력 (`ui` 기능이면 egui 결과, 아니면 빈 타입).
 #[cfg(not(feature = "ui"))]
 pub(crate) struct UiInput;
 
-/// 이번 프레임의 UI 두 벌. 개발 도구(`tools`)는 화면에만, 게임 UI(`game`)는 메인 텍스처에 그려 스크린숏에 찍힌다.
-/// egui 컨텍스트가 따로라 텍스처 번호가 겹치므로 egui 렌더러도 따로 둔다.
+/// 이번 프레임의 UI 두 벌 (개발 도구는 화면에만, 게임 UI는 메인 텍스처에).
 #[derive(Default)]
 pub(crate) struct UiFrames {
     /// 개발 도구 (`engine_ui::UiFrame`).
@@ -35,11 +31,11 @@ pub(crate) struct UiFrames {
     pub game: Option<UiInput>,
 }
 
-/// 게임 화면 텍스처 형식. sRGB라 셰이더는 선형으로 계산하고 저장 시 감마가 적용된다. PNG로 그대로 읽어낼 수 있다.
+/// 게임 화면 텍스처 형식 (sRGB).
 const MAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-/// 스프라이트 인스턴스 하나의 f32 개수 (`center` 2, `size` 2, `axis` 2, `anchor` 2, `color` 4, `uv_min` 2, `uv_max` 2).
+/// 스프라이트 인스턴스 하나의 f32 개수.
 const INSTANCE_FLOATS: usize = 16;
-/// 선 정점 하나의 f32 개수 (위치 2, 색 4).
+/// 선 정점 하나의 f32 개수.
 const LINE_FLOATS: usize = 6;
 
 #[derive(Debug, thiserror::Error)]
@@ -54,15 +50,12 @@ pub(crate) enum RenderError {
     UnsupportedSurface,
 }
 
-/// 그릴 곳.
 enum Target {
-    /// 창.
     Surface {
         surface: wgpu::Surface<'static>,
         config: wgpu::SurfaceConfiguration,
         blit: Blit,
     },
-    /// 창 없이 메인 텍스처만 (헤드리스 `--offscreen`).
     Offscreen,
 }
 
@@ -85,7 +78,7 @@ struct GpuTexture {
     height: u32,
 }
 
-/// GPU 시간 측정 (타임스탬프 쿼리). 결과는 몇 프레임 늦게 도착한다 — 기다리지 않는다.
+/// GPU 시간 측정 (타임스탬프 쿼리, 결과는 몇 프레임 늦게 도착한다).
 struct GpuTimer {
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
@@ -94,13 +87,12 @@ struct GpuTimer {
     latest_ns: Option<u64>,
 }
 
-/// 읽기 버퍼 상태: 비어 있음 → 복사 기록됨 → 매핑 중 → 읽을 수 있음 → 비어 있음.
+/// 읽기 버퍼 상태: 비어 있음 → 복사 기록됨 → 매핑 중 → 읽을 수 있음.
 const FREE: u8 = 0;
 const RESOLVED: u8 = 1;
 const READY: u8 = 2;
 const MAPPING: u8 = 3;
 
-/// 렌더러 리소스. `wgpu` 타입은 이 크레이트 밖으로 나가지 않는다 (RHI 경계).
 pub(crate) struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -112,7 +104,7 @@ pub(crate) struct Renderer {
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     white: GpuTexture,
-    /// 이미지 번호 → (GPU 텍스처, 올린 버전). 버전이 바뀌면(핫 리로드) 다시 올린다.
+    /// 이미지 번호 → (GPU 텍스처, 올린 버전).
     textures: HashMap<u64, (GpuTexture, u32)>,
     linear_sampler: wgpu::Sampler,
     instances: wgpu::Buffer,
@@ -122,23 +114,19 @@ pub(crate) struct Renderer {
     instance_data: Vec<f32>,
     line_data: Vec<f32>,
     batches: Vec<(u64, u32, u32)>,
-    /// 이번 프레임에 화면 표시를 기다린 시간 (수직 동기화, ns).
+    /// 이번 프레임에 화면 표시를 기다린 시간 (ns).
     present_wait_ns: u64,
-    /// egui 렌더러 (`ui` 기능). 첫 UI 프레임에 만든다.
     #[cfg(feature = "ui")]
     ui: Option<egui_wgpu::Renderer>,
-    /// 게임 UI용 egui 렌더러 (메인 텍스처 형식).
     #[cfg(feature = "ui")]
     game_ui: Option<egui_wgpu::Renderer>,
-    /// 3D 패스 (M9)
     three: Renderer3d,
-    /// 마지막 프레임의 렌더 그래프 (`render.graph`)
+    /// 마지막 프레임의 렌더 그래프.
     pub report: RenderGraphReport,
-    /// 어댑터 이름·백엔드 (진단용).
+    /// 어댑터 이름·백엔드.
     pub adapter: String,
 }
 
-/// 렌더러를 만들 때 고르는 대상.
 pub(crate) enum TargetKind {
     Window(PrimaryWindow, u32, u32),
     Offscreen(u32, u32),
@@ -187,7 +175,6 @@ impl Renderer {
         let texture_layout = texture_layout(&device, "sprite texture layout");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sprite sampler"),
-            // 픽셀 아트가 뭉개지지 않도록 가장 가까운 텍셀 (M4에서 텍스처별 설정).
             mag_filter: wgpu::FilterMode::Nearest,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
@@ -246,7 +233,6 @@ impl Renderer {
         Ok(renderer)
     }
 
-    /// 창 크기가 바뀌면 서피스와 메인 텍스처를 다시 만든다. 0 크기(최소화)는 건너뛴다.
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -288,22 +274,18 @@ impl Renderer {
         }
     }
 
-    /// 화면 크기 (픽셀).
     pub(crate) fn size(&self) -> (u32, u32) {
         (self.main.width, self.main.height)
     }
 
-    /// 이번 프레임에 수직 동기화로 기다린 시간 (ns). CPU 시간에서 빼야 실제 작업 시간이다.
     pub(crate) fn present_wait_ns(&self) -> u64 {
         self.present_wait_ns
     }
 
-    /// 최근 측정된 GPU 시간 (ns).
     pub(crate) fn gpu_ns(&self) -> Option<u64> {
         self.timer.as_ref().and_then(|t| t.latest_ns)
     }
 
-    /// 이미지 번호의 GPU 텍스처. 처음 보거나 버전이 바뀌었으면 올린다. 없으면 `None`.
     fn texture_for(&mut self, key: u64, images: &Assets<Image>) -> Option<&GpuTexture> {
         if key == 0 {
             return Some(&self.white);
@@ -332,7 +314,6 @@ impl Renderer {
         self.textures.get(&key).map(|(t, _)| t)
     }
 
-    /// 장면 준비: 2D 카메라·인스턴스·선, 3D 그리기 목록과 그 텍스처. 3D 물체 수를 돌려준다.
     fn prepare_scene(
         &mut self,
         frame: &ExtractedFrame,
@@ -377,7 +358,6 @@ impl Renderer {
     }
 
     /// 한 프레임을 그린다. `screenshot`이 있으면 메인 텍스처를 PNG로 저장한다.
-    /// UI는 보통 찍히지 않는다 (창 서피스에만 그림). 오프스크린에서 `(경로, true)`면 UI를 메인 텍스처 위에 그린 뒤 찍는다.
     pub(crate) fn render(
         &mut self,
         frame: &ExtractedFrame,
@@ -434,7 +414,6 @@ impl Renderer {
         self.finish_game_ui(game);
         self.report = self.graph_report(&passes, &plan);
         if ui_shot && let Some(ui) = ui.take() {
-            // 오프스크린 UI 스크린숏: 메인 텍스처 위에 UI → 복사 (그래프 밖의 한 번짜리 단계)
             let (w, h) = (self.main.width, self.main.height);
             let texture = self.main.texture.clone();
             extra.extend(self.paint_ui(&mut encoder, &texture, MAIN_FORMAT, (w, h), ui));
@@ -566,7 +545,6 @@ impl Renderer {
         self.queue.write_buffer(&self.lines, 0, bytes);
     }
 
-    /// 계획대로 패스를 기록한다. 스크린숏 복사 버퍼를 돌려준다.
     fn run_passes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -620,7 +598,6 @@ impl Renderer {
         readback
     }
 
-    /// 이번 프레임의 패스 선언 (렌더 그래프 입력).
     fn declare_passes(
         &self,
         objects: u32,
@@ -658,7 +635,6 @@ impl Renderer {
                 })
                 .optional(),
             Pass::new("main2d").writes(&["main"]).draws(draws_2d),
-            // 게임 UI (M16): 장면 위, 스크린숏·화면 복사 전 → 스크린숏에 찍힌다
             Pass::new("ui_game")
                 .reads(&["main"])
                 .writes(&["main"])
@@ -677,7 +653,6 @@ impl Renderer {
         ]
     }
 
-    /// `render.graph`용 보고.
     fn graph_report(&self, passes: &[Pass], plan: &crate::graph::Schedule) -> RenderGraphReport {
         RenderGraphReport {
             frame: 0,
@@ -700,7 +675,6 @@ impl Renderer {
         }
     }
 
-    /// 자원 설명 (`render.graph`).
     fn describe_resources(&self) -> Vec<(String, String)> {
         let (w, h) = self.size();
         let mut out = vec![("main".to_owned(), format!("Rgba8UnormSrgb {w}×{h}"))];
@@ -708,7 +682,6 @@ impl Renderer {
         out
     }
 
-    /// 2D: 스프라이트·디버그 선 → 메인 텍스처 (3D가 없으면 지우고 시작, 있으면 톤매핑 결과 위에).
     fn draw_main(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -764,7 +737,6 @@ impl Renderer {
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            // 창이 가려졌거나(최소화) 시간 초과: 이번 프레임은 화면에 내보내지 않는다.
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
                 return None;
             }
@@ -810,8 +782,7 @@ impl Renderer {
         Some(frame)
     }
 
-    /// UI(egui)를 `target` 위에 그린다 (창 서피스, 또는 오프스크린의 메인 텍스처). egui 콜백이 만든 명령 버퍼를 돌려준다 (먼저 제출해야 함).
-    /// egui는 감마 공간 색을 내므로 sRGB 텍스처도 sRGB가 아닌 뷰로 그린다 (텍스처의 `view_formats`에 있어야 함).
+    /// UI(egui)를 `target`의 sRGB가 아닌 뷰에 그린다. 먼저 제출할 명령 버퍼를 돌려준다.
     #[cfg(feature = "ui")]
     fn paint_ui(
         &mut self,
@@ -861,13 +832,12 @@ impl Renderer {
         for id in &delta.free {
             renderer.free_texture(id);
         }
-        // egui 규칙: 적용한 변경 목록은 clear 후 버린다 (적용 안 된 채 버리면 패닉).
+        // 적용한 변경 목록을 clear 없이 버리면 egui가 패닉한다.
         delta.clear();
         ui.primitives.clear();
         extra
     }
 
-    /// 게임 UI 텍스처·버퍼를 올린다 (그리기는 렌더 그래프의 `ui_game` 패스에서).
     #[cfg(feature = "ui")]
     fn prepare_game_ui(
         &mut self,
@@ -903,7 +873,6 @@ impl Renderer {
         }
     }
 
-    /// `ui_game` 패스: 메인 텍스처의 sRGB가 아닌 뷰에 게임 UI를 그린다 (egui는 감마 공간 색을 낸다).
     #[cfg(feature = "ui")]
     fn draw_game_ui(&self, encoder: &mut wgpu::CommandEncoder, game: Option<&UiInput>) {
         let (Some(game), Some(renderer)) = (game, &self.game_ui) else {
@@ -933,7 +902,6 @@ impl Renderer {
         );
     }
 
-    /// 그린 뒤 정리: 지울 텍스처를 지우고 변경 목록을 비운다 (egui 규칙: 적용한 변경은 clear 후 버린다).
     #[cfg(feature = "ui")]
     fn finish_game_ui(&mut self, game: Option<&mut UiInput>) {
         let Some(game) = game else {
@@ -980,7 +948,7 @@ impl Renderer {
         Vec::new()
     }
 
-    /// 메인 텍스처를 읽기용 버퍼로 복사한다. 행 길이는 256바이트 배수여야 한다 (GPU 복사 규칙).
+    /// 메인 텍스처를 읽기용 버퍼로 복사한다 (행 길이는 256바이트 배수).
     fn copy_main(&self, encoder: &mut wgpu::CommandEncoder) -> (wgpu::Buffer, u32) {
         let unpadded = self.main.width * 4;
         let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
@@ -1086,7 +1054,7 @@ impl Renderer {
             .iter()
             .find(|(_, s)| s.load(Ordering::Acquire) == FREE)
         else {
-            return; // 읽기 버퍼가 모두 대기 중이면 이번 프레임은 재지 않는다.
+            return;
         };
         encoder.resolve_query_set(&timer.queries, 0..2, &timer.resolve, 0);
         encoder.copy_buffer_to_buffer(&timer.resolve, 0, buffer, 0, 16);
@@ -1127,7 +1095,6 @@ impl MainTexture {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
-            // 오프스크린 UI 스크린숏: egui는 sRGB가 아닌 뷰에 그린다
             view_formats: &[MAIN_FORMAT.remove_srgb_suffix()],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -1224,7 +1191,6 @@ impl GpuTimer {
     }
 }
 
-/// 렌더 대상을 만든다: 창이면 서피스 구성 + 복사 파이프라인, 아니면 오프스크린.
 fn make_target(
     kind: TargetKind,
     surface: Option<wgpu::Surface<'static>>,
@@ -1236,9 +1202,8 @@ fn make_target(
             let mut config = surface
                 .get_default_config(adapter, width.max(1), height.max(1))
                 .ok_or(RenderError::UnsupportedSurface)?;
-            // 백엔드마다 기본 표시 모드가 달라(M0: Vulkan=Fifo, DX12=Mailbox) 수직 동기화로 고정한다.
             config.present_mode = wgpu::PresentMode::AutoVsync;
-            // UI(egui)는 감마 공간 출력을 기대하므로 sRGB가 아닌 보기도 만들 수 있게 한다.
+            // egui는 감마 공간 출력을 기대하므로 sRGB가 아닌 뷰도 허용한다.
             config.view_formats = vec![config.format.remove_srgb_suffix()];
             surface.configure(device, &config);
             tracing::info!(format = ?config.format, present_mode = ?config.present_mode, "서피스 구성");
@@ -1260,7 +1225,6 @@ fn make_target(
     Ok(made)
 }
 
-/// 카메라 배율 유니폼 (16바이트)과 그 바인드 그룹.
 fn camera_resources(
     device: &wgpu::Device,
 ) -> (wgpu::Buffer, wgpu::BindGroupLayout, wgpu::BindGroup) {
@@ -1315,7 +1279,6 @@ fn buffer(
     })
 }
 
-/// 버퍼가 작으면 2배씩 키운다 (프레임마다 다시 만들지 않도록).
 fn ensure_capacity(
     device: &wgpu::Device,
     buf: &mut wgpu::Buffer,
@@ -1465,7 +1428,6 @@ fn upload_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        // sRGB 그림은 샘플링할 때 선형으로 바뀐다. 데이터 텍스처(.meta srgb: false)는 그대로.
         format: if srgb {
             wgpu::TextureFormat::Rgba8UnormSrgb
         } else {
@@ -1520,7 +1482,6 @@ fn device_linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     })
 }
 
-/// 게임 UI 그리기 수 (`render.graph`의 `ui_game` 패스).
 #[cfg(feature = "ui")]
 fn game_ui_draws(game: Option<&UiInput>) -> u32 {
     game.map_or(0, |g| u32::try_from(g.primitives.len()).unwrap_or(u32::MAX))

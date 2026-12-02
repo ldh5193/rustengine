@@ -1,27 +1,4 @@
-//! 엔진 공통 명령줄 인자.
-//!
-//! ```text
-//! --headless            창·GPU 없이 실행 (CI, AI 에이전트, 데디케이티드 서버)
-//! --frames <N>          N 프레임 실행 후 종료
-//! --seed <N>            난수 시드 (결정성, 설계 P9)
-//! --log <FILTER>        로그 필터 (예: "debug", "info,engine_app=trace")
-//! --log-dir <DIR>       JSON 로그 디렉터리 (기본 saved/logs)
-//! --crash-dir <DIR>     크래시 리포트 디렉터리 (기본 saved/crashes)
-//! --export-schema <P>   시작 시 컴포넌트 스키마를 JSON으로 내보냄 (예: .engine/schema.json)
-//! --remote <PORT>       원격 제어(JSON-RPC) 서버를 127.0.0.1:PORT에 연다. 0이면 빈 포트 자동 선택
-//! --serve <PORT>        멀티플레이 서버로 UDP 0.0.0.0:PORT에서 기다린다 (`net` 기능). 0이면 자동
-//! --connect <ADDR>      멀티플레이 클라이언트로 ADDR(예: 127.0.0.1:5000)에 붙는다 (`net` 기능)
-//! --remote-info <P>     원격 서버 주소를 적을 파일 (기본 .engine/remote.json, MCP 브리지가 읽음)
-//! --journal-dir <DIR>   상태를 바꾼 명령의 기록 디렉터리 (기본 saved/journal)
-//! --replay <P>          저널 파일을 읽어 기록된 프레임에 같은 명령을 다시 실행
-//! --assets <DIR>        에셋 폴더 (기본 assets)
-//! --restore <P>         시작 직후 라이브 스냅샷(live.snapshot)으로 월드를 되살린다 (라이브 코딩 2단)
-//! --offscreen           헤드리스에서도 GPU로 그린다 (창 없이 텍스처에, 스크린숏용)
-//! --size <WxH>          창·오프스크린 크기 (기본 1280x720)
-//! --threads <N>         병렬 시스템 실행 스레드 수 (기본 0 = 코어 수, 1 = 한 스레드에서 차례로)
-//! --render-thread       파이프라인 렌더 스레드를 켠다 (게임이 한 프레임 앞서 감, 기본 끔)
-//! ```
-//! 엔진이 모르는 인자는 [`AppArgs::rest`]에 남겨 게임이 직접 해석한다.
+//! 엔진 공통 명령줄 인자. 엔진이 모르는 인자는 [`AppArgs::rest`]에 남는다.
 
 use std::path::PathBuf;
 
@@ -62,9 +39,9 @@ pub struct AppArgs {
     pub serve: Option<u16>,
     /// 멀티플레이 서버 주소 (`--connect`).
     pub connect: Option<String>,
-    /// 잡 시스템 스레드 수 (0 = 코어 수, 1 = 순차 실행 — 웹 폴백·디버깅).
+    /// 잡 시스템 스레드 수 (0 = 코어 수, 1 = 순차).
     pub threads: usize,
-    /// 파이프라인 렌더 스레드로 시작 (M13).
+    /// 파이프라인 렌더 스레드로 시작한다.
     pub render_thread: bool,
     /// 엔진이 해석하지 않은 나머지 인자.
     pub rest: Vec<String>,

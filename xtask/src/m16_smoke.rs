@@ -1,12 +1,4 @@
-//! M16 AI 쪽 확인: AI가 MCP로 게임 UI(HUD)를 읽고, 스크린숏으로 보고, 버튼을 누른다.
-//!
-//! ```text
-//! dodge --headless --offscreen --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① ui_tree: hud/coins = "동전 0", 바인딩 오류 없음, hud 상자는 (12, 12)
-//!   ② render_screenshot: HUD 상자·버튼 자리 픽셀이 UI 색 (게임 UI는 스크린숏에 찍힌다), render_graph에 ui_game 패스
-//!   ③ component_set Player.coins = 7 → time_step 1 → ui_tree "동전 7" (바인딩)
-//!   ④ ui_hit 버튼 가운데 → hud/reset, ui_click hud/reset → time_step 3 → Player.coins = 0, last_command ok
-//! ```
+//! M16 AI 스모크: MCP로 게임 UI를 읽고, 스크린숏으로 보고, 버튼을 누른다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -77,7 +69,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
 
-    // ① 읽기
     let tree = mcp.tool("ui_tree", &json!({}))?;
     if node(&tree, "hud/coins")?["text"] != "동전 0" {
         bail!("hud/coins 글자가 다름: {tree}");
@@ -91,13 +82,11 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     }
     let button = rect(node(&tree, "hud/reset")?)?;
 
-    // ② 보기
     screenshot(&mut mcp, &shot)?;
     let (bx, by) = at(button[0] + 3.0, button[1] + button[3] / 2.0);
     let button_px = pixel(&shot, bx, by)?;
     let (ox, oy) = at(hud[0] + hud[2] + 40.0, hud[1] + 6.0);
     let outside_px = pixel(&shot, ox, oy)?;
-    // 버튼 바탕 (0.15, 0.25, 0.6) 선형 → sRGB 파랑이 빨강보다 확실히 크다
     if !(button_px[2] > 120 && button_px[2] > button_px[0] + 60) {
         bail!("버튼 자리 ({bx},{by}) 픽셀이 버튼 색이 아님: {button_px:?} (바깥 {outside_px:?})");
     }
@@ -113,7 +102,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("ui_game 패스 그리기 0: {ui_pass}");
     }
 
-    // ③ 바인딩
     mcp.tool(
         "component_set",
         &json!({ "entity": "Player", "component": "Player", "path": "coins", "value": 7 }),
@@ -124,7 +112,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("바인딩이 따라오지 않음: {}", node(&tree, "hud/coins")?);
     }
 
-    // ④ 누르기
     let (cx, cy) = (button[0] + button[2] / 2.0, button[1] + button[3] / 2.0);
     let hit = mcp.tool("ui_hit", &json!({ "x": cx, "y": cy }))?;
     if hit["button"] != "hud/reset" {
@@ -158,7 +145,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 fn screenshot(mcp: &mut Mcp, path: &Path) -> Result<()> {
     let _ = std::fs::remove_file(path);
     mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    // 다음 명령은 파일이 써진 뒤 실행된다
+    // 파일이 써진 뒤 실행되는 명령으로 기다린다.
     mcp.tool("stats_frame", &json!({}))?;
     wait_for(path, Duration::from_secs(10))
 }

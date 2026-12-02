@@ -1,14 +1,4 @@
-//! M11 AI 쪽 확인: AI가 MCP로 3D 물리와 소리를 조사한다.
-//!
-//! ```text
-//! sandbox3d --headless --offscreen --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① 탑: 10단 상자 탑이 2초 동안 서 있다 (entity_get), physics3d_raycast가 위에서 맨 위 상자를 맞힌다
-//!   ② 소리 방향: 카메라 왼쪽의 발전기 반복음 → audio_capture의 왼쪽 RMS가 크다
-//!   ③ 되감기 준비: physics3d_snapshot
-//!   ④ 던지기: 공을 탑 위로 옮기고 속도를 준다 (component_set) → 탑이 무너지고 충돌음이 난다
-//!   ⑤ 콜라이더 표시: physics3d_debug 켠 화면과 끈 화면이 다르다 (3D 선)
-//!   ⑥ 되감기: physics3d_restore → 같은 입력 → 맨 위 상자 위치가 비트 단위로 같다
-//! ```
+//! M11 AI 스모크: MCP로 3D 물리(탑·광선·되감기)와 소리 방향을 확인한다.
 
 use std::io::BufReader;
 use std::path::Path;
@@ -50,7 +40,6 @@ fn rms(capture: &Json, channel: usize) -> f64 {
     capture["rms"][channel].as_f64().unwrap_or(0.0)
 }
 
-/// 공을 탑 위쪽으로 옮겨 탑 쪽으로 던진다 (같은 입력 = 같은 명령).
 fn throw(mcp: &mut Mcp) -> Result<()> {
     mcp.tool(
         "component_set",
@@ -66,9 +55,8 @@ fn throw(mcp: &mut Mcp) -> Result<()> {
     Ok(())
 }
 
-/// ① 탑이 서 있고 광선이 맨 위 상자를 맞힌다, ② 발전기 소리는 왼쪽이 크다. (이동 거리, 맨 위 위치, 캡처)
+/// (이동 거리, 맨 위 위치, 캡처)
 fn tower_and_hum(mcp: &mut Mcp) -> Result<(f64, [f64; 3], Json)> {
-    // ① 탑
     let before = top(mcp)?;
     mcp.tool("time_step", &json!({ "frames": 120 }))?;
     let after = top(mcp)?;
@@ -87,7 +75,6 @@ fn tower_and_hum(mcp: &mut Mcp) -> Result<(f64, [f64; 3], Json)> {
         bail!("위에서 쏜 광선이 맨 위 상자에 맞아야 함: {ray}");
     }
 
-    // ② 소리 방향 (발전기는 카메라 왼쪽)
     let hum = mcp.tool("audio_capture", &json!({ "seconds": 1.0 }))?;
     if rms(&hum, 0) < rms(&hum, 1) * 1.3 || rms(&hum, 0) < 0.005 {
         bail!("발전기 소리는 왼쪽이 커야 함: {hum}");
@@ -128,7 +115,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 
     let (drift, after, hum) = tower_and_hum(&mut mcp)?;
 
-    // ③ 저장 → ④ 던지기
     mcp.tool("physics3d_snapshot", &json!({ "name": "before" }))?;
     throw(&mut mcp)?;
     let fallen = top(&mut mcp)?;
@@ -148,7 +134,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("충돌음이 들려야 함: {crash}");
     }
 
-    // ⑤ 콜라이더 표시
     let plain = shot(&mut mcp, &out.join("plain.png"))?;
     mcp.tool("physics3d_debug", &json!({ "colliders": true }))?;
     let debug = shot(&mut mcp, &out.join("colliders.png"))?;
@@ -162,14 +147,12 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("콜라이더 선이 보여야 함: 바뀐 픽셀 {changed}");
     }
 
-    // ⑥ 되감기: 같은 입력이면 같은 결과
     let restored = mcp.tool("physics3d_restore", &json!({ "name": "before" }))?;
     if restored["lost"] != 0 {
         bail!("되감기 실패: {restored}");
     }
     throw(&mut mcp)?;
     let again = top(&mut mcp)?;
-    // 첫 던지기 뒤에는 스크린숏용으로 2프레임 더 돌았으므로, 같은 시점(던지고 120프레임)인 fallen과 비교한다
     if again
         .iter()
         .zip(fallen.iter())

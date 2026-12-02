@@ -1,6 +1,4 @@
-//! `physics.*` 명령: 사람(콘솔)과 AI(MCP)가 "왜 안 맞았나"를 조사하는 도구.
-//!
-//! 질의는 마지막 물리 틱의 상태를 본다 (멈춘 상태면 지금 화면과 같다).
+//! `physics.*` 명령: 2D 물리 조사 (마지막 물리 틱 기준).
 
 use std::collections::BTreeMap;
 
@@ -39,7 +37,7 @@ fn contact_json(world: &World, c: &Collision) -> Json {
     })
 }
 
-/// 광선을 쏴서 처음 닿는 콜라이더를 찾는다 (UE `LineTraceByChannel`). 마지막 물리 틱 기준.
+/// 광선을 쏴서 처음 닿는 콜라이더를 찾는다.
 #[derive(Reflect, Default)]
 pub struct PhysicsRaycast {
     /// 출발 x
@@ -74,7 +72,7 @@ impl Command for PhysicsRaycast {
     }
 }
 
-/// 원과 겹치는 콜라이더 목록 (UE `OverlapMultiByChannel`). 마지막 물리 틱 기준.
+/// 원과 겹치는 콜라이더 목록.
 #[derive(Reflect, Default)]
 pub struct PhysicsOverlap {
     /// 중심 x
@@ -105,7 +103,7 @@ impl Command for PhysicsOverlap {
     }
 }
 
-/// 지금 닿아 있는 쌍과 물체 정보. `entity`를 주면 그 엔티티의 콜라이더·레이어·접촉만 (UE `GetOverlappingActors`).
+/// 지금 닿아 있는 쌍과 물체 정보. `entity`를 주면 그 엔티티의 콜라이더·레이어·접촉만.
 #[derive(Reflect, Default)]
 pub struct PhysicsContacts {
     /// 이름, 씬 키, 또는 ID (없으면 전체)
@@ -161,7 +159,7 @@ impl Command for PhysicsContacts {
     }
 }
 
-/// 콜라이더(초록·센서 하늘색)와 접촉점·법선(빨강)을 디버그 선으로 그린다 (UE `show collision`).
+/// 콜라이더와 접촉점·법선을 디버그 선으로 그린다.
 #[derive(Reflect, Default)]
 pub struct PhysicsDebug {
     /// 켜기·끄기 (없으면 뒤집기)
@@ -184,7 +182,7 @@ impl Command for PhysicsDebug {
     }
 }
 
-/// `physics.snapshot`이 저장한 상태들 (이름 → 월드 컴포넌트, 물리 내부 상태, 저장한 프레임).
+/// `physics.snapshot`이 저장한 상태들.
 #[derive(Debug, Default)]
 pub struct SavedStates(pub BTreeMap<String, (WorldState, PhysicsState, u64)>);
 
@@ -194,8 +192,7 @@ fn frame_of(world: &World) -> u64 {
         .map_or(0, engine_time::Time::frame)
 }
 
-/// 시뮬레이션 상태를 메모리에 저장한다: 등록된 컴포넌트 전체 + 물리 내부 상태 (되감기, UE 네트워크 물리의 resim).
-/// `physics.restore`로 되돌리면 같은 입력에서 비트 단위로 같은 결과가 나온다.
+/// 시뮬레이션 상태(등록된 컴포넌트 + 물리 내부 상태)를 메모리에 저장한다 (되감기).
 #[derive(Reflect, Default)]
 pub struct PhysicsSnapshot {
     /// 저장 이름 (기본 "default")
@@ -235,7 +232,7 @@ impl Command for PhysicsSnapshot {
     }
 }
 
-/// `physics.snapshot`으로 저장한 상태로 되돌린다. 저장 뒤에 생긴 엔티티는 지우고, 지워졌던 엔티티는 되살리지 못한다(`lost`).
+/// `physics.snapshot`으로 저장한 상태로 되돌린다. 저장 뒤에 생긴 엔티티는 지운다.
 #[derive(Reflect, Default)]
 pub struct PhysicsRestore {
     /// 저장 이름 (기본 "default")

@@ -1,18 +1,9 @@
-//! M7 2D 물리 샌드박스 (계획 A2 완료 기준): 상자 10단 쌓기, 15개 피라미드, 튀는 공, 경사면, 위아래로 움직이는 발판.
-//!
-//! | 키 | 동작 |
-//! |---|---|
-//! | Space | 위에서 상자 하나 |
-//! | B | 위에서 공 하나 (반발 0.6) |
-//! | F3 | 콜라이더·접촉점 표시 (`physics.debug`) |
-//! | R | 처음부터 |
-//!
-//! AI는 같은 것을 MCP로: `physics_contacts`(깨어 있는 수·접촉 수), `physics_raycast`, `physics_debug` + `render_screenshot`.
+//! M7 2D 물리 샌드박스: 상자 쌓기, 피라미드, 공, 경사면, 움직이는 발판.
 
 use engine::physics::{PhysicsMaterial, PhysicsSettings, RigidBody, Velocity};
 use engine::prelude::*;
 
-/// 샌드박스 기능. `bench`가 있으면 그 수만큼 강체를 경기장에 쏟아붓는다 (성능 측정).
+/// 샌드박스 기능. `bench`가 있으면 그 수만큼 강체를 쏟아붓는다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SandboxPlugin {
     /// 성능 측정용 강체 수
@@ -23,7 +14,7 @@ pub struct SandboxPlugin {
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct SandboxItem;
 
-/// 움직이는 발판: 위아래로 왕복한다 (키네마틱).
+/// 위아래로 왕복하는 키네마틱 발판.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct Elevator {
     /// 아래 끝 y
@@ -111,7 +102,6 @@ fn level(world: &mut World) {
         Vec2::new(20.0, 700.0),
         0.0,
     );
-    // 10단 쌓기
     for i in 0..10u8 {
         let shade = 0.45 + f32::from(i) * 0.05;
         spawn_box(
@@ -122,7 +112,6 @@ fn level(world: &mut World) {
             Color::rgba(shade, 0.55, 0.9, 1.0),
         );
     }
-    // 피라미드 5-4-3-2-1
     for row in 0..5u8 {
         for col in 0..(5 - row) {
             let x = -100.0 + (f64::from(col) - f64::from(4 - row) * 0.5) * (box_size + 1.0);
@@ -135,7 +124,6 @@ fn level(world: &mut World) {
             );
         }
     }
-    // 움직이는 발판 + 그 위의 상자
     world.spawn((
         Name::new("Elevator"),
         SandboxItem,
@@ -159,7 +147,6 @@ fn level(world: &mut World) {
         FLOOR_Y + 36.0,
         Color::rgba(0.9, 0.9, 0.95, 1.0),
     );
-    // 경사면 (돌린 정적 상자) 위로 굴러 내려갈 공
     static_box(
         world,
         "Ramp",
@@ -170,7 +157,6 @@ fn level(world: &mut World) {
     spawn_ball(world, "Ball", 520.0, FLOOR_Y + 260.0);
 }
 
-/// 성능 측정: 경기장 안에 `n`개를 격자로 띄워 떨어뜨린다 (상자·공 반반).
 fn bench(world: &mut World, n: u32) {
     level(world);
     let columns = 40;
@@ -185,7 +171,6 @@ fn bench(world: &mut World, n: u32) {
     }
 }
 
-/// 발판을 위아래 끝에서 되돌린다.
 fn elevators(mut q: Query<(&Elevator, &Transform, &mut Velocity)>) {
     for (elevator, transform, velocity) in &mut q {
         let y = transform.translation.y;
@@ -196,7 +181,6 @@ fn elevators(mut q: Query<(&Elevator, &Transform, &mut Velocity)>) {
     }
 }
 
-/// Space·B·F3·R.
 fn controls(world: &mut World) {
     let Some(actions) = world.resource::<Actions>() else {
         return;

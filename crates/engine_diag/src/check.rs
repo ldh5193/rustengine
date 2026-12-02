@@ -1,13 +1,4 @@
-//! 단언 매크로 — UE의 `check` / `ensure` / `checkSlow` / `checkNoEntry` 대응 (코딩 표준 §4).
-//!
-//! | 매크로 | 실패 시 | UE |
-//! |---|---|---|
-//! | [`engine_check!`] | 에러 로그 → 패닉 → 크래시 리포트 (릴리스에서도 검사) | `check` |
-//! | [`engine_ensure!`] | 호출 위치마다 **처음 한 번만** 에러 로그 + 백트레이스, 실행은 계속. `bool`을 돌려줌 | `ensure` |
-//! | [`engine_debug_check!`] | 디버그 빌드에서만 `engine_check!` | `checkSlow` |
-//! | [`engine_check_no_entry!`] | 도달하면 안 되는 곳. 항상 실패 | `checkNoEntry` |
-//!
-//! 엔진 코드에서 `panic!`·`unwrap`은 lint로 금지되어 있고, 패닉은 이 모듈 한 곳에서만 난다.
+//! 단언 매크로 (`engine_check!`·`engine_ensure!` 등). 엔진의 패닉은 이 모듈에서만 난다.
 
 use std::backtrace::Backtrace;
 

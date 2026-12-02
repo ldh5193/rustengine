@@ -1,23 +1,4 @@
 //! 씬 문서: 씬 파일(`*.scene.ron`)의 내용을 월드와 무관하게 다루는 모양.
-//! 엔진 없이 도는 CLI(`rengine`)도 이 모양으로 읽고 비교한다.
-//!
-//! ```ron
-//! (
-//!     format: 1,
-//!     entities: {
-//!         "player": (
-//!             components: {
-//!                 "Health": (current: 50.0),
-//!                 "Name": ("Player"),
-//!             },
-//!         ),
-//!         "player/weapon": (
-//!             parent: "player",
-//!             components: {"Name": ("Weapon")},
-//!         ),
-//!     },
-//! )
-//! ```
 
 use std::fmt::Write as _;
 
@@ -40,13 +21,13 @@ pub struct SceneDoc {
 /// 씬 속 엔티티 하나.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneEntityDoc {
-    /// 파일 안에서 엔티티를 가리키는 안정적인 키 (`"player/weapon"`). 런타임 `Entity` 번호는 저장하지 않는다.
+    /// 파일 안에서 엔티티를 가리키는 안정적인 키 (`"player/weapon"`).
     pub key: String,
     /// 부모 엔티티의 키.
     pub parent: Option<String>,
     /// (컴포넌트 이름, 값). 이름순. 프리팹 인스턴스면 루트에 덮어쓸 부분 값.
     pub components: Vec<(String, Value)>,
-    /// 프리팹 인스턴스면 원본·뺀 컴포넌트·자식 덮어쓰기 (`docs/plans/prefabs.md`).
+    /// 프리팹 인스턴스 정보.
     pub prefab: Option<PrefabUse>,
 }
 
@@ -247,12 +228,9 @@ impl SceneDoc {
     }
 
     /// 씬 파일 텍스트로 쓴다 (끝에 줄바꿈).
-    ///
-    /// 배치 규칙 (diff 친화): 엔티티 본문과 컴포넌트 목록은 **항상 한 줄에 하나**.
-    /// 그래야 컴포넌트 하나를 추가·수정해도 그 줄만 바뀐다. 컴포넌트 값은 80칸 안이면 한 줄.
     #[must_use]
     pub fn to_ron(&self) -> String {
-        // String에 쓰는 write!는 실패하지 않으므로 결과를 버린다.
+        // String에 쓰는 write!는 실패하지 않는다.
         let mut out = String::new();
         let _ = writeln!(out, "(\n    format: {FORMAT},\n    entities: {{");
         for entity in &self.entities {
@@ -285,7 +263,7 @@ impl SceneDoc {
         out
     }
 
-    /// 프리팹 인스턴스가 있는지 (있으면 [`crate::prefab::expand`]로 펼친 뒤 월드에 만든다).
+    /// 프리팹 인스턴스가 있는지.
     #[must_use]
     pub fn has_prefabs(&self) -> bool {
         self.entities.iter().any(|e| e.prefab.is_some())

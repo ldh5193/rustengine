@@ -1,13 +1,4 @@
-//! M13 AI 쪽 확인: AI가 MCP로 렌더 스레드를 켜고 끄며 프로파일러로 비교한다.
-//!
-//! ```text
-//! crowd --headless --offscreen --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① 끔: profile_capture 60프레임 → 프레임 평균 시간, render 트랙 없음 → 스크린숏
-//!   ② render_pipeline {"enabled": true} → profile_capture → 프레임 평균이 줄었다, render 트랙이 있다
-//!      stats_frame: rendered_frame = 게임 프레임 - 1 (한 프레임 앞서 감)
-//!   ③ 켠 상태 스크린숏 = 끈 상태 스크린숏 (픽셀 동일, 시간 멈춤)
-//!   ④ 다시 끄고 켜기 → 렌더러가 그대로 (GPU 다시 초기화 없음 = 로그에 "GPU 어댑터" 한 번)
-//! ```
+//! M13 AI 스모크: MCP로 렌더 스레드를 켜고 끄며 프레임 시간·화면 동일·렌더러 유지를 확인한다.
 
 use std::io::BufReader;
 use std::path::Path;
@@ -20,7 +11,7 @@ use serde_json::{Value as Json, json};
 use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
 use crate::path_str;
 
-/// 트레이스에서 render 트랙의 tid (`engine_app::stats::RENDER_THREAD + 1`).
+/// 트레이스의 render 트랙 tid (`RENDER_THREAD + 1`).
 const RENDER_TID: i64 = 999;
 
 fn rgba(path: &Path) -> Result<Vec<u8>> {
@@ -70,7 +61,7 @@ fn capture(mcp: &mut Mcp, path: &Path) -> Result<(f64, usize, f64)> {
 fn shot(mcp: &mut Mcp, path: &Path) -> Result<Vec<u8>> {
     let _ = std::fs::remove_file(path);
     mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    // 다음 명령은 파일이 써진 뒤 실행된다 (켜져 있으면 한 프레임 더). time_step은 멈춘 시간도 진행시키므로 쓰지 않는다.
+    // 파일이 써진 뒤 실행되는 명령으로 기다린다 (time_step은 쓰지 않는다).
     mcp.tool("stats_frame", &json!({}))?;
     wait_for(path, Duration::from_secs(10))?;
     rgba(path)
@@ -83,6 +74,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m13");
     let info = out.join("remote.json");
+    let _ = std::fs::remove_file(&info);
     let game = Command::new(exe(root, "crowd"))
         .args(["--headless", "--offscreen", "--size", "1280x720"])
         .args(["--agents", "20000"])
@@ -105,17 +97,14 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     mcp.notify("notifications/initialized")?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
-    // 멈추면 장면이 그대로라 켠/끈 스크린숏을 비교할 수 있다 (시스템은 계속 돌아 비용은 같다).
     mcp.tool("time_pause", &json!({}))?;
 
-    // ① 끔
     let (off_ms, off_render, _) = capture(&mut mcp, &out.join("off.json"))?;
     if off_render != 0 {
         bail!("끈 상태인데 render 트랙이 있음");
     }
     let off_shot = shot(&mut mcp, &out.join("off.png"))?;
 
-    // ② 켬
     mcp.tool("render_pipeline", &json!({ "enabled": true }))?;
     let (on_ms, on_render, render_ms) = capture(&mut mcp, &out.join("on.json"))?;
     if on_render < 30 {
@@ -131,13 +120,11 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("켜면 프레임이 빨라져야 함: 끔 {off_ms:.2} ms, 켬 {on_ms:.2} ms");
     }
 
-    // ③ 화면 동일
     let on_shot = shot(&mut mcp, &out.join("on.png"))?;
     if off_shot != on_shot {
         bail!("켠 화면과 끈 화면이 다름");
     }
 
-    // ④ 끄고 켜기
     for enabled in [false, true, false] {
         mcp.tool("render_pipeline", &json!({ "enabled": enabled }))?;
         mcp.tool("stats_frame", &json!({}))?;

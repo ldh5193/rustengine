@@ -1,18 +1,4 @@
-//! 지연 명령: 쿼리로 순회하는 동안에는 월드 구조(엔티티 추가·삭제, 컴포넌트 추가·제거)를 바꿀 수 없다.
-//! 바꿀 내용을 `Commands`에 적어 두었다가 순회가 끝난 뒤 한꺼번에 적용한다.
-//!
-//! ```ignore
-//! let mut commands = Commands::default();
-//! for (entity, hp) in world.query::<(Entity, &Health)>() {
-//!     if hp.current <= 0.0 {
-//!         commands.despawn(entity);   // 지금은 기록만
-//!     }
-//! }
-//! commands.apply(world);              // 여기서 실제로 삭제
-//! ```
-//!
-//! UE 대응: 액터 배열을 순회하다 `Destroy()`를 부르면 안 되는 문제를 "나중에 처리" 큐로 해결하는 것과 같다.
-//! Rust에서는 빌림 검사기가 순회 중 변경을 **컴파일 단계에서** 막기 때문에 이 패턴이 필수다.
+//! 순회 중에 못 하는 월드 구조 변경을 모았다가 나중에 적용하는 지연 명령.
 
 use crate::bundle::Bundle;
 use crate::component::Component;

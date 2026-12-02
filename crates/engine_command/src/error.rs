@@ -33,12 +33,7 @@ pub mod codes {
     pub const INTERNAL: &str = "INTERNAL";
 }
 
-/// 명령 실패: 코드 + 원인 + 해결 힌트 (설계 §5.2).
-///
-/// ```text
-/// ENTITY_NOT_FOUND: `Slme`라는 엔티티가 없습니다
-///   힌트: world.query로 목록을 확인하세요. 비슷한 이름: Slime
-/// ```
+/// 명령 실패: 코드 + 원인 + 해결 힌트.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandError {
     /// 안정적인 코드 ([`codes`]).

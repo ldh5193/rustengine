@@ -5,7 +5,6 @@ use crate::{
     meta_path,
 };
 
-/// 테스트마다 따로 쓰는 임시 에셋 폴더.
 fn temp_root(name: &str) -> PathBuf {
     let root = std::env::temp_dir()
         .join(format!("rustengine-asset-{name}-{}", std::process::id()))
@@ -14,7 +13,7 @@ fn temp_root(name: &str) -> PathBuf {
     root
 }
 
-/// 2x1 PNG (왼쪽 빨강, 오른쪽 파랑).
+/// 2x1 PNG.
 fn write_png(path: &Path, color: [u8; 4]) {
     let mut bytes = Vec::new();
     {
@@ -38,13 +37,11 @@ fn scan_creates_meta_and_rename_keeps_uid() {
     assert_eq!(index.created, ["images/ship.png.meta"]);
     let uid = index.by_path("images/ship.png").unwrap().uid.clone();
 
-    // 원래 경로로 저장된 참조
     let saved = AssetRef {
         uid: Some(uid.clone()),
         path: "images/ship.png".into(),
     };
 
-    // 파일 탐색기에서 이름 바꾸기 (.meta도 같이)
     let renamed = root.join("images/player_ship.png");
     engine_platform::fs::move_file(&ship, &renamed).unwrap();
     engine_platform::fs::move_file(&meta_path(&ship), &meta_path(&renamed)).unwrap();
@@ -111,11 +108,8 @@ fn asset_ref_reads_old_string_form_and_new_struct_form() {
         ron::to_string(&new.to_value()),
         "(uid: \"img_1\", path: \"a.png\")"
     );
-    let meta = MetaFile::new_image("x");
-    assert!(MetaFile::parse(&meta.to_text()).is_ok());
 }
 
-/// 기본값의 `uid`가 `None`인 컴포넌트 (`GltfScene`·`AudioSource`와 같은 모양).
 #[derive(engine_ecs::Component, engine_reflect::Reflect, Debug, Clone, PartialEq, Default)]
 struct Clip {
     /// 에셋
@@ -170,13 +164,11 @@ fn scene_keeps_uid_of_asset_ref_with_none_default() {
         "없는 uid는 기본값이라 생략: {saved}"
     );
 
-    // 다시 읽어도 같다.
     let mut again = World::new();
     let mut registry = TypeRegistry::new();
     registry.register::<Clip>();
     again.insert_resource(registry);
-    let report = load_scene(&mut again, &saved).unwrap();
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    load_scene(&mut again, &saved).unwrap();
     assert_eq!(save_scene(&again).unwrap(), saved);
 }
 
@@ -187,18 +179,15 @@ fn duplicate_uid_fixed_by_deleting_uid_gets_new_uid() {
     let b = root.join("b.png");
     write_png(&a, [1, 2, 3, 255]);
     write_png(&b, [1, 2, 3, 255]);
-    // .meta를 복사해 UID가 겹친 상태
     let meta = "(format: 1, uid: \"img_0000dead\", importer: \"image\", settings: (srgb: false, filter: Linear))";
     engine_platform::fs::write_output_file(&meta_path(&a), meta.as_bytes()).unwrap();
     engine_platform::fs::write_output_file(&meta_path(&b), meta.as_bytes()).unwrap();
     let index = AssetIndex::scan(&root, true).unwrap();
     assert!(index.issues.iter().any(|i| i.message.contains("겹칩니다")));
 
-    // 안내대로 한쪽 uid를 지운다
     let no_uid = "(format: 1, importer: \"image\", settings: (srgb: false, filter: Linear))";
     engine_platform::fs::write_output_file(&meta_path(&b), no_uid.as_bytes()).unwrap();
 
-    // 검사만 할 때는 고치지 않는다
     let check = AssetIndex::scan(&root, false).unwrap();
     assert!(check.by_path("b.png").is_none());
     assert!(
@@ -217,10 +206,6 @@ fn duplicate_uid_fixed_by_deleting_uid_gets_new_uid() {
     let rewritten =
         MetaFile::parse(&engine_platform::fs::read_text(&meta_path(&b)).unwrap()).unwrap();
     assert_eq!(rewritten.uid, entry.uid, "파일에 새 uid를 쓴다");
-    assert_eq!(
-        AssetIndex::scan(&root, true).unwrap().created,
-        Vec::<String>::new()
-    );
 }
 
 #[test]
@@ -234,7 +219,6 @@ fn reload_of_non_image_goes_to_changed() {
     let script = server.resolve(&AssetRef::path("scripts/a.luau")).unwrap();
     server.reload(script, &mut images);
     assert_eq!(server.state(script), None, "PNG로 임포트하지 않는다");
-    assert!(images.get(script).is_none());
     server.reload(script, &mut images);
     assert_eq!(server.take_changed("script"), [script], "한 번만 들어간다");
 

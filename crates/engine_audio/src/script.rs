@@ -1,9 +1,4 @@
-//! Luau 연결 (`script` 기능): `audio.play(clip)`, `audio.play_at(clip, x, y, z, volume_db?)`.
-//!
-//! ```lua
-//! audio.play("audio/shot.wav")
-//! audio.play_at("audio/hit.wav", self.Transform.translation.x, 0, 0, -6)
-//! ```
+//! Luau 연결: `audio.play(clip)`, `audio.play_at(clip, x, y, z, volume_db?)`.
 
 use engine_app::App;
 use engine_script::{ScriptExtendExt, ScriptValue};

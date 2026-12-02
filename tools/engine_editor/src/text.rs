@@ -1,22 +1,4 @@
-//! 저장할 때 바꾸지 않은 부분의 원본 텍스트를 지킨다.
-//!
-//! 씬 파일은 사람이 손으로 쓰기도 한다(주석, 줄 맞춤). 문서 전체를 다시 쓰면 바꾸지 않은 엔티티까지 diff에 나온다.
-//! 그래서 원본을 엔티티 블록 단위로 나눠 두고, 저장할 때 **바뀐 엔티티 블록만** 새로 쓴다.
-//!
-//! ```text
-//! (                               ← 머리 (주석 포함, 그대로)
-//!     format: 1,
-//!     entities: {
-//!         "player": (             ← 블록 시작: 8칸 들여쓰기 + "키": (
-//!             ...
-//!         ),                      ← 블록 끝: 8칸 들여쓰기 + ),
-//!         // 주석                 ← 다음 블록의 앞부분으로 붙는다
-//!         "slime": ( ... ),
-//!     },                          ← 꼬리 (그대로)
-//! )
-//! ```
-//!
-//! 나누기가 실패하거나 결과를 다시 읽은 문서가 다르면 전체를 새로 쓴다 (안전한 쪽).
+//! 저장할 때 바뀐 엔티티 블록만 새로 쓰고 나머지 원본 텍스트(주석·줄 맞춤)는 지킨다.
 
 use engine_scene::{SceneDoc, SceneEntityDoc};
 
@@ -69,7 +51,6 @@ fn split(text: &str) -> Option<Split> {
         }
         if let Some(key) = block_key(&line) {
             let leading = if blocks.is_empty() {
-                // 첫 블록 앞의 것은 머리
                 header.append(&mut pending);
                 Vec::new()
             } else {
@@ -94,7 +75,6 @@ fn split(text: &str) -> Option<Split> {
     })
 }
 
-/// 엔티티 하나를 새로 쓴 블록 줄들.
 fn fresh_block(entity: &SceneEntityDoc) -> Vec<String> {
     let text = SceneDoc {
         entities: vec![entity.clone()],
@@ -137,7 +117,6 @@ pub fn render_preserving(original: &str, before: &SceneDoc, after: &SceneDoc) ->
     if original.ends_with('\n') {
         text.push_str(newline);
     }
-    // 안전 확인: 다시 읽은 문서가 같아야 한다
     match SceneDoc::parse(&text) {
         Ok(check) if check == *after => text,
         _ => after.to_ron(),

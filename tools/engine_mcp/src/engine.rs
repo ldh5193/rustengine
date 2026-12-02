@@ -31,9 +31,9 @@ impl fmt::Display for EngineTarget {
 /// 명령 호출 실패.
 #[derive(Debug)]
 pub enum CallError {
-    /// 요청을 보내지 못했다 (연결이 이미 끊겼거나 쓰기 실패) → 엔진은 명령을 받지 않았다. 다시 연결해 보내도 된다.
+    /// 요청을 보내지 못했다 (다시 보내도 된다).
     NotSent(String),
-    /// 요청은 보냈지만 결과를 모른다 (응답 시간 초과, 응답 전에 연결 끊김) → 명령이 이미 실행됐을 수 있다. 다시 보내면 안 된다.
+    /// 보냈지만 결과를 모른다 (이미 실행됐을 수 있어 다시 보내면 안 된다).
     Unknown(String),
 }
 
@@ -87,7 +87,7 @@ impl Engine {
         })
     }
 
-    /// 명령 하나를 보내고 응답을 기다린다. 바깥 `Err` = 연결 문제, 안쪽 `Err` = 명령 실패(JSON-RPC error 객체).
+    /// 명령 하나를 보내고 응답을 기다린다. 바깥 `Err` = 연결 문제, 안쪽 `Err` = 명령 실패.
     pub fn call(&mut self, method: &str, params: &Json) -> Result<Result<Json, Json>, CallError> {
         if self.peer_closed() {
             return Err(CallError::NotSent("엔진이 연결을 끊었습니다".to_owned()));
@@ -97,7 +97,6 @@ impl Engine {
         let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let mut line = request.to_string();
         line.push('\n');
-        // 한 번에 쓴다: 일부만 쓰고 실패했으면 엔진은 완성된 줄을 받지 못했으므로 명령은 실행되지 않는다
         self.writer
             .write_all(line.as_bytes())
             .and_then(|()| self.writer.flush())
@@ -116,7 +115,7 @@ impl Engine {
             let response: Json = serde_json::from_str(&line)
                 .map_err(|e| CallError::Unknown(format!("응답이 JSON이 아닙니다: {e}")))?;
             if response["id"].as_u64() != Some(id) {
-                continue; // 이전에 시간 초과로 버린 요청의 늦은 응답
+                continue;
             }
             return Ok(match response.get("error") {
                 Some(error) => Err(error.clone()),
@@ -125,8 +124,7 @@ impl Engine {
         }
     }
 
-    /// 상대가 이미 연결을 닫았는지 (보내기 전에 확인: 닫힌 연결에 쓰면 쓰기는 성공해도 명령은 가지 않는다).
-    /// 읽지 않은 데이터(늦은 응답)가 있으면 살아 있는 것으로 본다.
+    /// 상대가 이미 연결을 닫았는지 (닫힌 연결에 쓰면 쓰기는 성공해도 명령은 가지 않는다).
     fn peer_closed(&mut self) -> bool {
         if !self.reader.buffer().is_empty() {
             return false;

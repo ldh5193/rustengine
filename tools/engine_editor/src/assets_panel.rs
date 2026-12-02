@@ -1,4 +1,4 @@
-//! 에셋 브라우저 (UE 콘텐츠 브라우저): 폴더 목록, 이미지 썸네일, 뷰포트로 끌어 놓기, 씬 더블클릭 = 열기.
+//! 에셋 브라우저: 폴더 목록, 이미지 썸네일, 뷰포트로 끌어 놓기, 씬 더블클릭 = 열기.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -209,7 +209,6 @@ pub fn show(
                                 "{}\n{} {}",
                                 item.path, item.importer, item.uid
                             ));
-                        // 씬·프리팹 더블클릭 = 열기 (프리팹도 씬과 같은 형식이라 그대로 편집한다)
                         if response.double_clicked()
                             && (item.importer == "scene" || item.importer == "prefab")
                         {

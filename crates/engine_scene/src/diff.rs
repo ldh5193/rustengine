@@ -1,6 +1,4 @@
 //! 씬 문서 두 개의 의미 단위 비교.
-//!
-//! 텍스트 diff는 "몇 번째 줄이 바뀌었다"를 말하지만, 이것은 "엔티티 player의 Health.max가 100 → 120"을 말한다.
 
 use std::fmt;
 
@@ -15,7 +13,7 @@ pub struct Change {
     pub op: &'static str,
     /// 엔티티 키.
     pub entity: String,
-    /// 엔티티 안의 위치 (`Health.max`, `parent`). 엔티티 자체의 추가·삭제면 비어 있음.
+    /// 엔티티 안의 위치 (`Health.max`, `parent`). 엔티티 추가·삭제면 비어 있음.
     pub path: String,
     /// 이전 값 (RON).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,7 +47,6 @@ impl fmt::Display for Change {
     }
 }
 
-/// 값 트리를 (경로, 잎 값) 목록으로 편다. 구조체 필드는 `.이름`, 튜플 요소는 `.번호`.
 fn flatten(value: &Value, prefix: &str, out: &mut Vec<(String, String)>) {
     let join = |segment: &str| {
         if prefix.is_empty() {
@@ -64,7 +61,6 @@ fn flatten(value: &Value, prefix: &str, out: &mut Vec<(String, String)>) {
                 flatten(v, &join(name), out);
             }
         }
-        // 길이 1 튜플(Name("x"))은 안쪽 값 자체로 본다.
         Value::Tuple(items) if items.len() == 1 => flatten(&items[0], prefix, out),
         Value::Tuple(items) if !items.is_empty() => {
             for (i, v) in items.iter().enumerate() {
@@ -83,7 +79,6 @@ fn component_leaves(entity: &SceneEntityDoc, name: &str) -> Vec<(String, String)
     leaves
 }
 
-/// 프리팹 인스턴스 정보를 잎 목록으로: `prefab.source`, `prefab.removed.Speed`, `prefab.overrides.eye.Look.tint`.
 fn prefab_leaves(entity: &SceneEntityDoc) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let Some(prefab) = &entity.prefab else {
@@ -148,7 +143,7 @@ fn change(
     }
 }
 
-/// 두 씬의 차이. 순서: 이후 씬의 엔티티 순서, 삭제된 엔티티는 그 뒤.
+/// 두 씬의 차이 (이후 씬의 엔티티 순서, 삭제된 엔티티는 그 뒤).
 #[must_use]
 pub fn diff(before: &SceneDoc, after: &SceneDoc) -> Vec<Change> {
     let mut changes = Vec::new();

@@ -1,6 +1,4 @@
-//! 스키마로 값을 편집하는 위젯. 게임 컴포넌트도 스키마만 있으면 편집된다 (UE의 디테일 패널이 `UPROPERTY`로 그려지는 것처럼).
-//!
-//! 모든 위젯은 채워진 값(`&mut Value`)을 고치고 "바뀌었다"를 돌려준다. 바뀐 값을 문서 연산으로 만드는 것은 호출한 쪽이다.
+//! 스키마로 값을 편집하는 위젯. 채워진 값을 고치고 바뀌었는지 돌려준다.
 
 use engine_reflect::Value;
 use engine_scene::schema::KindSchema;
@@ -299,7 +297,7 @@ fn edit_depth(
             changed
         }
         KindSchema::Option { some } => {
-            // 파일에서는 `Some(..)`을 생략해 쓴다 (`image: (uid: .., path: ..)`): Option이 아닌 값 = 있음
+            // 파일에서는 `Some(..)`을 생략해 쓴다: Option이 아닌 값 = 있음.
             let implicit = !matches!(value, Value::Option(_) | Value::Unit);
             if implicit {
                 let inner = std::mem::replace(value, Value::Unit);
@@ -325,7 +323,6 @@ fn edit_depth(
                     changed |= edit_depth(ui, schema, some, inner, &format!("{id}?"), depth + 1);
                 });
             }
-            // 원래 생략형이었으면 생략형으로 되돌린다 (파일 모양 유지)
             if implicit && let Value::Option(Some(inner)) = value {
                 let inner = std::mem::replace(inner.as_mut(), Value::Unit);
                 *value = inner;

@@ -1,5 +1,4 @@
-//! `audio.*` 명령: 사람(콘솔)과 AI(MCP)가 소리를 조사한다. AI는 소리를 들을 수 없으므로 `audio.capture`가
-//! 최근 소리를 WAV 파일 + 채널별 크기(RMS·최대) + 0.1초 단위 크기 곡선으로 돌려준다 (화면의 `render.screenshot`과 같은 역할).
+//! `audio.*` 명령: 소리 상태 조사, 재생, 캡처(WAV + 크기), 볼륨.
 
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
 use engine_ecs::Name;
@@ -22,7 +21,7 @@ fn round3(v: f32) -> f64 {
     (f64::from(v) * 1000.0).round() / 1000.0
 }
 
-/// 오디오 출력 방식, 리스너, 재생 중인 소리 목록(위치·리스너와의 거리·크기·반복)을 본다 (UE `au.Debug.Sounds`).
+/// 오디오 출력 방식, 리스너, 재생 중인 소리 목록을 본다.
 #[derive(Reflect, Default)]
 pub struct AudioStatus {}
 
@@ -72,7 +71,7 @@ impl Command for AudioStatus {
     }
 }
 
-/// 소리를 한 번 재생한다 (UE `PlaySoundAtLocation`). 위치를 주면 3D, 없으면 가운데.
+/// 소리를 한 번 재생한다. 위치를 주면 3D, 없으면 가운데.
 #[derive(Reflect, Default)]
 pub struct AudioPlay {
     /// 소리 파일 (에셋 폴더 기준, 예: "audio/hit.wav")
@@ -113,8 +112,7 @@ impl Command for AudioPlay {
     }
 }
 
-/// 최근 소리를 WAV로 저장하고 크기를 잰다: 채널별 RMS·최대값, 0.1초마다의 크기 곡선 (AI가 소리를 "보는" 방법).
-/// 헤드리스(게임 시간 구동)에서는 같은 입력이면 같은 샘플이 나온다.
+/// 최근 소리를 WAV로 저장하고 크기(채널별 RMS·최대값, 0.1초 크기 곡선)를 잰다.
 #[derive(Reflect, Default)]
 pub struct AudioCapture {
     /// 몇 초 (기본 1, 최대 10)

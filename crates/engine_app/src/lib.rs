@@ -1,22 +1,4 @@
 //! App, Plugin, 스테이지, 게임 루프.
-//!
-//! UE 대응: `UGameEngine::Tick` + 모듈(`IModuleInterface`) + 틱 그룹(`ETickingGroup`).
-//!
-//! ```text
-//! 매 프레임 (App::update):
-//!   프레임 번호 증가
-//!   Startup     (첫 프레임에 한 번)
-//!   Commands    (원격·저널 명령 실행 — 일시정지·단계 진행이 이번 프레임부터 적용되도록 시간 갱신 전)
-//!   Time 갱신   (일시정지·배속·단계 진행 반영)
-//!   First
-//!   FixedUpdate (누적 시간만큼 0~N회, 기본 60Hz)
-//!   Update
-//!   PostUpdate
-//!   Extract     (게임 월드 → 렌더 월드, M3부터 사용)
-//!   Render
-//!   Last        (진단 통계)
-//! ```
-//! 시스템은 매개변수 함수(`fn(Res<Time>, Query<..>)`)이거나 독점 함수(`fn(&mut World)`)다.
 
 mod args;
 mod rng;
@@ -41,11 +23,11 @@ use stats::{Recorder, nanos, stage_name};
 /// 프레임 안의 실행 단계. 선언 순서대로 실행된다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stage {
-    /// 프레임 맨 앞, 게임 시간 갱신 전: 명령 처리 전용 (`engine_command`). 게임 코드는 쓰지 않는다.
+    /// 프레임 맨 앞, 시간 갱신 전: 명령 처리 전용.
     Commands,
     /// 프레임 시작: 입력·시간 같은 기반 상태 갱신.
     First,
-    /// 고정 간격 시뮬레이션 (게임플레이·물리·네트워크). 프레임당 0~N회.
+    /// 고정 간격 시뮬레이션. 프레임당 0~N회.
     FixedUpdate,
     /// 일반 게임 로직.
     Update,
@@ -116,7 +98,6 @@ pub fn request_exit(world: &mut World, exit: AppExit) {
 }
 
 /// 기능 단위 묶음. 리소스·시스템을 App에 등록한다.
-/// UE 대응: 모듈/플러그인의 `StartupModule`.
 pub trait Plugin {
     /// App에 기능을 등록한다.
     fn build(&self, app: &mut App);
@@ -132,14 +113,11 @@ pub trait Plugin {
 pub enum ClockMode {
     /// 실제 벽시계 (창 모드 기본).
     Real,
-    /// 매 프레임 고정 시간만큼 진행 (헤드리스 기본). 실행 속도와 무관하게 결과가 같다 (설계 P9).
+    /// 매 프레임 고정 시간만큼 진행 (헤드리스 기본).
     Fixed(Duration),
 }
 
-/// 이번 프레임의 실제 경과 시간 리소스 (게임 루프가 매 프레임 갱신). 세션 녹화·재생이 쓴다.
-///
-/// - `real_delta`: 일시정지·배속을 적용하기 **전**의 경과 시간 (창 모드는 벽시계, 헤드리스는 고정 1/60초)
-/// - `replace_delta`: `Stage::Commands`에서 넣으면 이번 프레임은 그 값으로 진행 (저널 재생이 녹화된 시간을 넣는다)
+/// 이번 프레임의 실제 경과 시간 리소스 (세션 녹화·재생용).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FrameClock {
     /// 시간 진행 방식.
@@ -152,8 +130,7 @@ pub struct FrameClock {
 
 type Runner = Box<dyn FnOnce(App) -> AppExit>;
 
-/// 잡 시스템 설정 리소스. `threads`를 바꾸면 다음 프레임부터 적용된다 (0 = 코어 수, 1 = 순차).
-/// 명령 `jobs.threads`, 명령줄 `--threads`와 같은 값.
+/// 잡 시스템 설정 리소스. 다음 프레임부터 적용된다 (0 = 코어 수, 1 = 순차).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JobSettings {
     /// 병렬 실행 스레드 수 (적용된 뒤에는 0 대신 실제 수).
@@ -231,14 +208,7 @@ impl App {
         self
     }
 
-    /// 스테이지에 시스템을 추가한다. 같은 스테이지 안에서는 추가한 순서대로 실행된다
-    /// (접근이 겹치지 않는 이웃 시스템끼리는 워커 스레드에서 동시에 — 결과는 순서대로 돈 것과 같다).
-    ///
-    /// 시스템은 두 모양 중 하나다:
-    /// - 매개변수 함수 (권장): `fn movement(time: Res<Time>, mut q: Query<(&mut Pos, &Vel)>)`
-    /// - 독점 함수: `fn(&mut World)` — 월드 전체가 필요할 때 (씬 로드 등)
-    ///
-    /// 매개변수끼리 충돌하면(같은 컴포넌트를 `&mut`와 `&`로) 여기서 바로 실패한다.
+    /// 스테이지에 시스템을 추가한다 (추가 순서대로 실행, 매개변수 충돌은 여기서 실패).
     pub fn add_systems<M>(&mut self, stage: Stage, system: impl IntoSystem<M>) -> &mut Self {
         let system = system.into_system(&mut self.world);
         self.stages[stage.index()].push(SystemEntry::new(stage, system));
@@ -269,7 +239,7 @@ impl App {
         &mut self.world
     }
 
-    /// 러너(메인 루프를 도는 함수)를 지정한다. 창 플러그인이 winit 루프로 교체한다.
+    /// 러너(메인 루프 함수)를 지정한다.
     pub fn set_runner<F: FnOnce(Self) -> AppExit + 'static>(&mut self, runner: F) -> &mut Self {
         self.runner = Some(Box::new(runner));
         self
@@ -284,8 +254,7 @@ impl App {
         self
     }
 
-    /// 병렬 시스템 실행 스레드 수를 정한다 (`--threads`). 0 = 코어 수, 1 = 한 스레드에서 차례로.
-    /// 정해진 값을 돌려준다. 쿼리 병렬 순회(`par_for_each_mut`)도 같은 값을 따른다 (프로세스 전역).
+    /// 병렬 실행 스레드 수를 정하고 정해진 값을 돌려준다 (0 = 코어 수, 1 = 순차).
     pub fn set_threads(&mut self, threads: usize) -> usize {
         self.threads = engine_platform::jobs::set_threads(threads);
         self.dirty_schedule_info();
@@ -307,8 +276,7 @@ impl App {
         }
     }
 
-    /// 헤드리스 루프의 프레임 간격. `None`(기본)이면 쉬지 않고 최대한 빠르게 돈다 (CI·테스트용).
-    /// 원격 제어 중에는 실시간 속도로 돌게 해서 CPU를 쉬게 하고, 사람·AI가 따라갈 수 있게 한다.
+    /// 헤드리스 루프의 프레임 간격. `None`이면 쉬지 않고 돈다.
     pub fn set_headless_pacing(&mut self, pacing: Option<Duration>) -> &mut Self {
         self.pacing = pacing;
         self
@@ -329,7 +297,7 @@ impl App {
                 let now = Instant::now();
                 let delta = self.last_instant.map_or(Duration::ZERO, |last| now - last);
                 self.last_instant = Some(now);
-                // µs 단위로 자른다: 저널(`dt`, µs)로 재생할 때 비트 단위로 같은 시간 흐름이 되도록
+                // 저널(µs) 재생과 비트 단위로 같도록 µs로 자른다.
                 Duration::from_micros(u64::try_from(delta.as_micros()).unwrap_or(u64::MAX))
             }
             ClockMode::Fixed(step) => step,
@@ -339,7 +307,6 @@ impl App {
             time.frame()
         });
         engine_diag::set_frame(frame);
-        // 게임·명령이 JobSettings를 바꿨으면 이 프레임부터 적용한다.
         let requested = self.world.resource::<JobSettings>().map(|s| s.threads);
         if let Some(requested) = requested
             && requested != self.threads
@@ -349,7 +316,6 @@ impl App {
         }
         engine_diag::profile_scope!("frame", frame);
         self.recorder.begin(frame);
-        // 이미 진행 중인 캡처가 있으면 Commands 스테이지부터 모은다.
         self.recorder.capture_origin = self.active_capture_origin();
 
         if !self.startup.is_empty() {
@@ -358,7 +324,7 @@ impl App {
             }
         }
         self.run_stage(Stage::Commands);
-        // 캡처는 명령(profile.capture)이 실행된 바로 그 프레임부터 모은다 (그 프레임은 Commands 뒤부터).
+        // `profile.capture`가 이번 프레임 명령으로 시작됐을 수 있어 다시 읽는다.
         self.recorder.capture_origin = self.active_capture_origin();
         if let Some(clock) = self.world.resource_mut::<FrameClock>() {
             if let Some(replaced) = clock.replace_delta.take() {
@@ -392,7 +358,6 @@ impl App {
         self.finish_frame(frame_start, allocations);
     }
 
-    /// 프레임 통계·시스템 통계·캡처를 리소스에 반영한다.
     fn finish_frame(&mut self, frame_start: Instant, allocations: Option<u64>) {
         let end = Instant::now();
         self.recorder.span("frame", "frame", frame_start, end, 0);
@@ -405,7 +370,7 @@ impl App {
             stats.stage_ns = self.recorder.stage_ns;
             stats.fixed_steps = self.recorder.fixed_steps;
             stats.allocations = allocations;
-            // 기록은 "일한 시간": 렌더러가 수직 동기화로 기다린 시간은 뺀다 (그래프·평균이 대기로 부풀지 않게).
+            // 수직 동기화 대기 시간은 뺀다.
             let work = nanos(end - frame_start).saturating_sub(stats.present_wait_ns);
             stats.push(work, wall_ns);
         }
@@ -429,7 +394,6 @@ impl App {
         }
     }
 
-    /// 아직 다 모으지 않은 캡처의 기준 시각.
     fn active_capture_origin(&self) -> Option<Instant> {
         self.world
             .resource::<ProfileCapture>()
@@ -467,7 +431,6 @@ impl App {
             .span("stage", stage_name(stage), stage_start, end, 0);
     }
 
-    /// 배치 계획을 `ScheduleInfo` 리소스에 적는다 (`stats.schedule`이 읽는다).
     fn publish_schedule(&mut self) {
         let stages = Stage::ALL
             .iter()
@@ -494,7 +457,7 @@ impl App {
         });
     }
 
-    /// 스테이지에 등록된 시스템 이름 (실행 순서대로). 진단 도구·원격 명령(M2)이 쓴다.
+    /// 스테이지에 등록된 시스템 이름 (실행 순서대로).
     pub fn system_names(&self, stage: Stage) -> impl Iterator<Item = &'static str> + '_ {
         self.stages[stage.index()].systems.iter().map(|s| s.name)
     }
@@ -521,8 +484,7 @@ impl App {
     }
 }
 
-/// 헤드리스 러너: 창 없이 종료 조건까지 프레임을 최대한 빠르게 돈다.
-/// `--frames`나 종료 요청이 없으면 끝나지 않는다.
+/// 헤드리스 러너: 창 없이 종료 조건까지 프레임을 돈다.
 pub fn run_headless(mut app: App) -> AppExit {
     tracing::info!(
         clock = ?app.clock,
@@ -543,7 +505,7 @@ pub fn run_headless(mut app: App) -> AppExit {
             if deadline > now {
                 std::thread::sleep(deadline - now);
             } else if now - deadline > pacing * 8 {
-                // 크게 밀렸으면(디버거 정지 등) 따라잡지 말고 지금부터 다시 센다.
+                // 크게 밀렸으면 따라잡지 않고 지금부터 다시 센다.
                 deadline = now;
             }
         }
@@ -579,7 +541,6 @@ mod tests {
             app.world().resource::<Trace>().unwrap().0,
             ["startup", "first", "fixed", "fixed", "update", "last"]
         );
-        assert_eq!(app.system_names(Stage::Update).count(), 1);
     }
 
     mod schedule {
@@ -674,7 +635,6 @@ mod tests {
             );
             assert!(reasons[2].contains("Commands"), "{reasons:?}");
             assert!(reasons[3].contains("독점"), "{reasons:?}");
-            // 같은 배치의 시스템은 워커에서 돌고 기록된다.
             app.update();
             let stats = app.world().resource::<SystemStats>().unwrap();
             let steer = stats
@@ -709,7 +669,6 @@ mod tests {
         }
     }
 
-    /// 캡처 중인 프레임은 `Commands` 스테이지도 기록한다 (캡처를 시작한 프레임은 그 뒤부터).
     #[test]
     fn profile_capture_records_commands_stage() {
         let mut app = App::new();

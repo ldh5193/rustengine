@@ -1,7 +1,4 @@
-//! Extract: 게임 월드 → 렌더 데이터 (설계 §4.4 "렌더 월드 분리"). UE의 `FPrimitiveSceneProxy` 생성에 해당.
-//!
-//! 정밀도 규칙(§4.13)을 여기서 적용한다: 위치를 **f64로 카메라 위치를 뺀 뒤** f32로 줄인다.
-//! 그래서 카메라가 원점에서 아무리 멀리 있어도 화면 근처의 물체는 떨리지 않는다.
+//! Extract: 게임 월드 → 렌더 데이터. 위치는 f64로 카메라를 뺀 뒤 f32로 줄인다.
 
 use engine_asset::{AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
@@ -28,17 +25,17 @@ pub(crate) struct SpriteData {
     pub z: f32,
     /// 이미지 번호 (`AssetId`). 0 = 단색.
     pub image: u64,
-    /// 이미지를 찾거나 읽지 못함 → 자홍색으로 그린다.
+    /// 이미지를 찾거나 읽지 못함 (자홍색으로 그린다).
     pub missing: bool,
 }
 
-/// GPU 메시 캐시 열쇠 (같은 도형·같은 크기면 한 번만 올린다).
+/// GPU 메시 캐시 열쇠.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum MeshKey {
     Cube(u32),
     Sphere(u32, u32),
     Plane(u32),
-    /// (모델 에셋, 모델 버전, 메시, 프리미티브) — 파일이 바뀌면 버전이 올라 다시 올린다
+    /// (모델 에셋, 모델 버전, 메시, 프리미티브)
     Gltf(u64, u32, u32, u32),
 }
 
@@ -63,7 +60,6 @@ impl MeshKey {
         })
     }
 
-    /// 기본 도형의 메시 데이터.
     pub(crate) fn primitive(&self) -> Option<MeshData> {
         Some(match self {
             Self::Cube(size) => MeshData::cube(f32::from_bits(*size)),
@@ -94,7 +90,7 @@ impl std::fmt::Debug for ObjectUniform {
 pub(crate) struct Frame3d {
     /// 3D 카메라가 있다
     pub active: bool,
-    /// 카메라 회전의 역 (이동 없음 — 카메라가 원점)
+    /// 카메라 회전의 역 (카메라가 원점)
     pub view: Mat4,
     pub fov: f32,
     pub near: f32,
@@ -149,7 +145,6 @@ pub(crate) fn extract(
     frame.clear = clear.0;
     frame.sprites.clear();
     for (sprite, global) in &sprites {
-        // 이미지: UID(없으면 경로)로 찾아 요청한다. 읽는 중이면 이번 프레임은 그리지 않는다.
         let (image, missing) = match &sprite.image {
             None => (0, false),
             Some(reference) => match server.resolve(reference) {
@@ -183,7 +178,7 @@ pub(crate) fn extract(
             missing,
         });
     }
-    // 그리는 순서: z가 작은 것부터. 같은 z면 이미지끼리 모아 그리기 호출을 줄인다.
+    // z가 작은 것부터, 같은 z면 이미지끼리 모아 그리기 호출을 줄인다.
     frame
         .sprites
         .sort_by(|a, b| a.z.total_cmp(&b.z).then(a.image.cmp(&b.image)));
@@ -196,7 +191,6 @@ pub(crate) fn extract(
     });
 }
 
-/// 이미지 참조 → 번호. 읽는 중이면 `None` (흰색으로 그리고 다음 프레임에 다시).
 fn image_id(
     server: &mut AssetServer,
     images: &mut Assets<Image>,
@@ -212,12 +206,10 @@ fn image_id(
     if images.get(id).is_some() { id.0 } else { 0 }
 }
 
-/// 카메라 기준 상대 좌표 (f64로 빼고 f32로 줄인다 — 카메라 근처가 정밀, §4.13).
 fn relative3(position: DVec3, camera: DVec3) -> Vec3 {
     (position - camera).as_vec3()
 }
 
-/// 3D: 카메라·물체·광원. (머티리얼이 없는 메시도 있어 월드를 직접 본다.)
 pub(crate) fn extract_3d(world: &mut World) {
     let Some(mut frame) = world.remove_resource::<ExtractedFrame>() else {
         return;
@@ -300,7 +292,6 @@ fn fill_3d(
     }
     let color = |c: Color| Vec3::new(c.r, c.g, c.b);
     for (light, global) in world.query::<(&DirectionalLight, &GlobalTransform)>() {
-        // 빛은 -Z로 나간다 → 표면에서 빛 쪽은 +Z
         let toward = (global.rotation * Vec3::Z).normalize_or(Vec3::Y);
         three.suns.push((
             toward,
@@ -334,11 +325,10 @@ mod tests {
     use engine_asset::{AssetServer, Assets, Image, LoadMode};
     use engine_ecs::World;
     use engine_graphics::{Camera3d, Mesh3d};
-    use engine_transform::{DVec3, GlobalTransform, Transform};
+    use engine_transform::{GlobalTransform, Transform};
 
     use super::{ExtractedFrame, extract_3d};
 
-    /// 정밀도 규칙 (§4.13): 카메라와 물체가 원점에서 1e7 m 떨어져 있어도, GPU로 가는 상대 위치는 원점 근처와 비트 단위로 같다.
     #[test]
     fn far_from_origin_is_as_precise_as_near() {
         let relative_at = |base: f64| {
@@ -361,8 +351,6 @@ mod tests {
         let near = relative_at(0.0);
         let far = relative_at(1.0e7);
         assert_eq!(near, [0.5, -0.75, -3.25, 1.0]);
-        // f32로 절대 좌표를 보냈다면 1e7 근처의 간격은 1 m (= 화면에서 크게 떨림)
         assert_eq!(far, near, "1e7 m 밖에서도 같은 상대 위치");
-        let _ = DVec3::ZERO;
     }
 }

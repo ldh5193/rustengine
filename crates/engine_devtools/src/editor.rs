@@ -1,14 +1,11 @@
-//! 리플렉션 정보로 편집 칸을 자동으로 만든다 (UE Details 패널이 `UPROPERTY`로 칸을 만드는 것과 같다).
-//!
-//! 값은 `entity.get`이 준 JSON이고, 바뀐 칸은 (필드 경로, 새 값)으로 모아 `component.set`으로 보낸다.
+//! 리플렉션 정보로 컴포넌트 편집 칸을 만든다. 바뀐 칸은 `component.set`으로 보낸다.
 
 use engine_command::{Json, json};
 use engine_reflect::{TypeInfo, TypeKind};
 use engine_ui::egui;
 use glam::{DQuat, EulerRot};
 
-/// 편집 중인 글 칸 하나의 버퍼. 칸 값은 매 프레임 `entity.get`에서 다시 오므로, 포커스가 있는 동안은
-/// 친 글을 여기에 두었다가 Enter·포커스 잃음에 한 번 보낸다 (Esc는 취소).
+/// 편집 중인 글 칸 버퍼. Enter·포커스 잃음에 한 번 보내고 Esc는 취소한다.
 #[derive(Debug, Default)]
 pub(crate) struct TextBuffer {
     /// 편집 중인 칸 (엔티티/컴포넌트/필드 경로). 없으면 편집 중 아님.
@@ -17,7 +14,7 @@ pub(crate) struct TextBuffer {
 }
 
 impl TextBuffer {
-    /// 이번 프레임 칸에 보여 줄 글: 그 칸이 포커스를 가진 채 편집 중이면 버퍼, 아니면 현재 값.
+    /// 칸에 보여 줄 글 (편집 중이면 버퍼, 아니면 현재 값).
     pub(crate) fn shown(&self, key: &str, current: &str, focused: bool) -> String {
         if focused && self.key.as_deref() == Some(key) {
             self.text.clone()
@@ -26,8 +23,7 @@ impl TextBuffer {
         }
     }
 
-    /// 칸을 그린 뒤. 포커스 중이면 글을 담아 두고, 이번 프레임에 포커스를 잃었으면(`lost`: Enter·다른 곳 누름)
-    /// 바뀐 글을 돌려준다. `cancel`(Esc)이면 버린다. 그 밖에 남은 버퍼(칸이 안 보이는 사이 포커스가 사라짐)는 버린다.
+    /// 칸을 그린 뒤 부른다. 포커스를 잃었으면 바뀐 글을 돌려주고, `cancel`이면 버린다.
     pub(crate) fn update(
         &mut self,
         key: &str,
@@ -53,7 +49,6 @@ impl TextBuffer {
 
 /// 편집 칸이 모으는 결과 (경로, 새 값)와 글 칸 버퍼.
 pub(crate) struct Edits<'a> {
-    /// 바뀐 칸.
     pub list: Vec<(String, Json)>,
     text: &'a mut TextBuffer,
     /// 글 칸 키 앞부분 (엔티티/컴포넌트).
@@ -61,7 +56,6 @@ pub(crate) struct Edits<'a> {
 }
 
 impl<'a> Edits<'a> {
-    /// `scope`(엔티티/컴포넌트) 안의 편집을 모은다.
     pub(crate) fn new(text: &'a mut TextBuffer, scope: String) -> Self {
         Self {
             list: Vec::new(),
@@ -182,7 +176,7 @@ pub(crate) fn edit(
     }
 }
 
-/// 구조체: 필드마다 한 줄 (이름 + 편집 칸). 필드 문서 주석은 이름에 마우스를 올리면 보인다.
+/// 구조체: 필드마다 이름 + 편집 칸 (필드 문서 주석은 툴팁).
 fn edit_struct(
     ui: &mut egui::Ui,
     value: &Json,
@@ -246,13 +240,12 @@ fn number(ui: &mut egui::Ui, value: &Json, info: &TypeInfo, path: String, edits:
     }
 }
 
-/// 색 선택 버튼 (선형 RGBA).
 fn color(ui: &mut egui::Ui, value: &Json, path: String, edits: &mut Edits<'_>) {
     #[expect(clippy::cast_possible_truncation, reason = "색 성분 0..1")]
     let get = |k: &str| value[k].as_f64().unwrap_or(1.0) as f32;
     let mut rgba = [get("r"), get("g"), get("b"), get("a")];
     ui.horizontal(|ui| {
-        // 버튼에는 사본을 준다: egui는 알파를 곱했다 되돌리므로 a=0이면 rgb가 0으로 지워진다.
+        // egui가 알파를 곱했다 되돌려 a=0이면 rgb가 지워지므로 사본을 준다.
         let mut picked = rgba;
         let mut changed = false;
         if ui
@@ -282,7 +275,7 @@ fn color(ui: &mut egui::Ui, value: &Json, path: String, edits: &mut Edits<'_>) {
     });
 }
 
-/// 쿼터니언 `[x, y, z, w]` → 축별 각도 `[x°, y°, z°]`. 순서는 YXZ (Y 먼저 → X → Z): 2D 회전(z축만)은 `[0, 0, 각]`.
+/// 쿼터니언 `[x, y, z, w]` → 축별 각도 `[x°, y°, z°]` (순서 YXZ).
 pub(crate) fn quat_to_degrees(q: [f64; 4]) -> [f64; 3] {
     let q = DQuat::from_xyzw(q[0], q[1], q[2], q[3]);
     let q = if q.length_squared() > 0.0 {
@@ -294,7 +287,7 @@ pub(crate) fn quat_to_degrees(q: [f64; 4]) -> [f64; 3] {
     [x.to_degrees(), y.to_degrees(), z.to_degrees()]
 }
 
-/// 축별 각도 `[x°, y°, z°]` → 쿼터니언 `[x, y, z, w]` ([`quat_to_degrees`]의 반대).
+/// 축별 각도 → 쿼터니언 ([`quat_to_degrees`]의 반대).
 pub(crate) fn degrees_to_quat(d: [f64; 3]) -> [f64; 4] {
     let q = DQuat::from_euler(
         EulerRot::YXZ,
@@ -305,7 +298,7 @@ pub(crate) fn degrees_to_quat(d: [f64; 3]) -> [f64; 4] {
     [q.x, q.y, q.z, q.w]
 }
 
-/// 회전은 쿼터니언 대신 축별 각도(도) 셋으로 보여 준다 (UE의 Rotator 표시처럼). 한 칸을 바꿔도 나머지 축은 그대로.
+/// 회전을 축별 각도(도) 셋으로 편집한다.
 fn rotation(ui: &mut egui::Ui, value: &Json, path: String, edits: &mut Edits<'_>) {
     let get = |k: &str, default: f64| value[k].as_f64().unwrap_or(default);
     let mut degrees = quat_to_degrees([get("x", 0.0), get("y", 0.0), get("z", 0.0), get("w", 1.0)]);
@@ -343,13 +336,11 @@ mod tests {
             let back = quat_to_degrees(degrees_to_quat(d));
             assert!(close(back, d), "{d:?} → {back:?}");
         }
-        // 2D 회전 (z축만): 예전 표시와 같은 각도
         let half = 40f64.to_radians() / 2.0;
         assert!(close(
             quat_to_degrees([0.0, 0.0, half.sin(), half.cos()]),
             [0.0, 0.0, 40.0]
         ));
-        // z만 바꿔도 x·y 회전이 지워지지 않는다
         let mut d = quat_to_degrees(degrees_to_quat([10.0, 20.0, 30.0]));
         d[2] = 50.0;
         assert!(close(
@@ -362,36 +353,30 @@ mod tests {
     fn text_buffer_keeps_typing_until_focus_is_lost() {
         let mut buffer = TextBuffer::default();
         let key = "3v0/Name/0";
-        // 첫 프레임: 포커스를 얻고 한 글자
         let shown = buffer.shown(key, "Ghost", false);
         assert_eq!(shown, "Ghost");
         assert_eq!(
             buffer.update(key, "Ghost", "Ghosts".to_owned(), true, false, false),
             None
         );
-        // 다음 프레임: 값은 여전히 "Ghost"지만 친 글이 보인다
         let shown = buffer.shown(key, "Ghost", true);
         assert_eq!(shown, "Ghosts");
         assert_eq!(
             buffer.update(key, "Ghost", format!("{shown}!"), true, false, false),
             None
         );
-        // 다른 칸은 영향 없음
         assert_eq!(buffer.shown("3v0/Name/1", "x", false), "x");
-        // Enter (포커스 잃음) → 한 번 보낸다
         let shown = buffer.shown(key, "Ghost", true);
         assert_eq!(
             buffer.update(key, "Ghost", shown, false, true, false),
             Some("Ghosts!".to_owned())
         );
         assert_eq!(buffer.shown(key, "Ghosts!", true), "Ghosts!", "버퍼 비움");
-        // Esc → 취소
         buffer.update(key, "a", "ab".to_owned(), true, false, false);
         assert_eq!(
             buffer.update(key, "a", "ab".to_owned(), false, true, true),
             None
         );
-        // 바뀌지 않았으면 보내지 않음
         buffer.update(key, "a", "a".to_owned(), true, false, false);
         assert_eq!(
             buffer.update(key, "a", "a".to_owned(), false, true, false),

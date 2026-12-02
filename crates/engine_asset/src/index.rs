@@ -1,17 +1,16 @@
-//! 에셋 색인: 에셋 폴더를 훑어 UID ↔ 경로 표를 만든다. 엔진과 `rengine`이 같은 코드를 쓴다.
+//! 에셋 색인: 에셋 폴더를 훑어 UID ↔ 경로 표를 만든다.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::meta::{ImageSettings, MetaFile};
 
-/// `.meta`가 필요한(임포터가 있는) 소스 확장자.
 const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb", "wav", "ogg"];
 
-/// 도메인 그래프 파일 이름 끝 (M10, `engine_graph`). 임포터 `graph`, UID 접두사 `gph_`.
+/// 도메인 그래프 파일 이름 끝.
 pub const GRAPH_SUFFIXES: &[&str] = &[".bt.ron"];
 
-/// 프리팹 파일 이름 끝 (M15, `engine_scene::prefab::PREFAB_SUFFIX`와 같음). 임포터 `prefab`, UID 접두사 `pfb_`.
+/// 프리팹 파일 이름 끝.
 pub const PREFAB_SUFFIX: &str = ".prefab.ron";
 
 /// 색인 항목 하나.
@@ -41,9 +40,9 @@ pub struct IndexIssue {
 pub struct AssetIndex {
     by_uid: BTreeMap<String, IndexEntry>,
     by_path: HashMap<String, String>,
-    /// 색인을 만들며 발견한 문제 (깨진 `.meta`, 중복 UID, 원본 없는 `.meta`).
+    /// 색인 중 발견한 문제.
     pub issues: Vec<IndexIssue>,
-    /// 이번에 새로 만들었거나 새 uid를 넣어 고쳐 쓴 `.meta` (경로).
+    /// 이번에 새로 만들었거나 고쳐 쓴 `.meta` 경로.
     pub created: Vec<String>,
 }
 
@@ -79,8 +78,7 @@ pub fn meta_path(source: &Path) -> PathBuf {
 }
 
 impl AssetIndex {
-    /// `root`(에셋 폴더)를 훑는다. `create_missing`이면 `.meta`가 없는 소스에 새 UID로 만들어 준다
-    /// (유니티가 에셋을 처음 볼 때 `.meta`를 만드는 것과 같다).
+    /// `root`(에셋 폴더)를 훑는다. `create_missing`이면 `.meta`가 없는 소스에 새로 만든다.
     ///
     /// # Errors
     /// 폴더를 읽을 수 없으면 I/O 에러 메시지.
@@ -104,7 +102,6 @@ impl AssetIndex {
             }
             let meta_file = meta_path(file);
             let meta = if engine_platform::fs::exists(&meta_file) {
-                // `create_missing`이면 uid가 빠진 .meta(중복을 풀려고 지운 경우)에 새 uid를 주고 설정은 유지해 다시 쓴다.
                 let parsed = engine_platform::fs::read_text(&meta_file)
                     .map_err(|e| e.to_string())
                     .and_then(|t| {

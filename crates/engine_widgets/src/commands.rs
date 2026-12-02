@@ -1,4 +1,4 @@
-//! `ui.*` 명령: AI가 게임 UI를 보고(`ui.tree`·`ui.hit`) 누른다(`ui.click`). UE Widget Reflector + 자동화 클릭.
+//! `ui.*` 명령: 게임 UI 조회·히트 테스트·클릭.
 
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
 use engine_input::MouseButton;
@@ -37,8 +37,7 @@ fn node_json(state: &UiState, n: &DrawnNode) -> Json {
     out
 }
 
-/// 게임 UI 트리: 그린 노드(그리는 순서, 뒤가 위)의 키·사각형 `[x, y, w, h]`(UI 픽셀, 왼쪽 위 기준)·채운 글자·진행 막대·버튼 상태,
-/// 바인딩 오류, 마지막 버튼 명령 결과. 지난 `PostUpdate` 배치 결과다.
+/// 게임 UI 트리: 노드 키·사각형 `[x, y, w, h]`(UI 픽셀)·글자·진행 비율·버튼 상태, 바인딩 오류, 마지막 버튼 명령 결과.
 #[derive(Reflect, Default)]
 pub struct UiTree {
     /// 이 노드와 그 아래만 (이름·씬 키·ID)
@@ -86,7 +85,7 @@ impl Command for UiTree {
     }
 }
 
-/// 화면 점(UI 픽셀)에 있는 노드들 (위에 있는 것부터)과 그 점에서 누를 버튼.
+/// 화면 점(UI 픽셀)에 있는 노드들(위에 있는 것부터)과 누를 버튼.
 #[derive(Reflect, Default)]
 pub struct UiHit {
     /// x (UI 픽셀, 왼쪽 기준)
@@ -116,8 +115,8 @@ impl Command for UiHit {
     }
 }
 
-/// UI 노드를 클릭한다: 노드 가운데로 커서를 옮기고 마우스 왼쪽을 누른 뒤 뗀다 (`input.mouse`와 같은 합성 입력 —
-/// 게임은 실제 클릭과 구분하지 못한다). 누름은 다음 프레임, 클릭(뗌)은 그다음 프레임에 처리되므로 `time_step {"frames": 2}` 뒤에 확인한다.
+/// UI 노드를 합성 마우스로 클릭한다.
+/// 누름은 다음 프레임, 클릭은 그다음 프레임에 처리되므로 `time_step {"frames": 2}` 뒤에 확인한다.
 #[derive(Reflect, Default)]
 pub struct UiClick {
     /// 누를 노드 (이름·씬 키·ID)
@@ -139,7 +138,6 @@ impl Command for UiClick {
             .hint("ui_tree로 그려진 노드와 키를 확인하세요 (UiNode.visible, 부모의 visible)"));
         };
         let center = node.rect.center();
-        // 가운데가 다른 노드에 가려 있으면 그 노드가 눌린다 — 알려 준다
         let topmost = state.hit(center, true).map(|n| n.entity);
         if !node.button {
             tracing::debug!(node = %node.label, "버튼이 아닌 노드 클릭");

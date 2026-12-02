@@ -1,13 +1,4 @@
-//! M9 완료 기준의 AI 쪽 확인: AI가 MCP로 3D 뷰어를 조사한다.
-//!
-//! ```text
-//! viewer3d --headless --offscreen --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① render_graph: 패스 순서 shadow → opaque3d → tonemap → main2d, 물체 수
-//!   ② glTF: 랜턴의 자식 프리미티브 `Glow#0`이 glTF 메시를 그린다
-//!   ③ 그림자: 해 그림자를 켠 화면과 끈 화면을 비교 → 켠 쪽에만 어두운 자리가 넉넉히 있고, 밝아진 곳은 없다.
-//!      끄면 render_graph에서 shadow 패스가 "그릴 것 없음"으로 빠진다
-//!   ④ 조명: 해를 끄면(0 lux) 화면 평균 밝기가 크게 떨어진다
-//! ```
+//! M9 AI 스모크: MCP로 3D 뷰어의 렌더 그래프·glTF·그림자·조명을 확인한다.
 
 use std::io::BufReader;
 use std::path::Path;
@@ -28,7 +19,6 @@ fn rgba(path: &Path) -> Result<Vec<u8>> {
     Ok(buffer)
 }
 
-/// 밝기 (0..255, 사람 눈 가중치).
 fn luma(p: &[u8]) -> f64 {
     0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])
 }
@@ -36,7 +26,6 @@ fn luma(p: &[u8]) -> f64 {
 fn shot(mcp: &mut Mcp, dir: &Path, name: &str) -> Result<Vec<u8>> {
     let path = dir.join(format!("{name}.png"));
     mcp.tool("render_screenshot", &json!({ "path": path_str(&path)? }))?;
-    // 스크린숏은 다음 렌더에서 써진다
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
     wait_for(&path, Duration::from_secs(10))?;
     rgba(&path)
@@ -78,9 +67,8 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     mcp.notify("notifications/initialized")?;
     mcp.tool("time_pause", &json!({}))?;
-    mcp.tool("time_step", &json!({ "frames": 2 }))?; // glTF 펼치기 + 첫 렌더
+    mcp.tool("time_step", &json!({ "frames": 2 }))?;
 
-    // ① 렌더 그래프
     let graph = mcp.tool("render_graph", &json!({}))?;
     let order = passes(&graph);
     if order != ["shadow", "opaque3d", "tonemap", "main2d"] {
@@ -91,13 +79,11 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("물체 수 {objects} (바닥·기둥·상자·구 12·glTF 2 = 17 이상)");
     }
 
-    // ② glTF
     let glow = mcp.tool("entity_get", &json!({ "entity": "Glow#0" }))?;
     if glow["components"]["Mesh3d"]["source"]["Gltf"]["asset"]["path"] != "models/lantern.gltf" {
         bail!("glTF 프리미티브가 아님: {glow}");
     }
 
-    // ③ 그림자 켬/끔
     let lit = shot(&mut mcp, &out, "shadows-on")?;
     mcp.tool(
         "component_set",
@@ -123,7 +109,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("그림자를 끄면 shadow 패스가 빠져야 함: {culled}");
     }
 
-    // ④ 해를 끄면 어두워진다
     mcp.tool(
         "component_set",
         &json!({ "entity": "Sun", "component": "DirectionalLight", "value": { "illuminance": 0.0 } }),

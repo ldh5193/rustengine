@@ -1,6 +1,4 @@
-//! 에셋 참조 검사·수정과 이름 바꾸기 (`rengine asset check`의 참조 부분, `rengine asset mv`).
-//!
-//! 씬 파일은 **다시 쓰지 않고 참조 문자열만 바꾼다** — 사람이 적은 주석·줄 배치가 그대로 남는다.
+//! 에셋 참조 검사·수정과 이름 바꾸기 (`asset check`의 참조 부분, `asset mv`). 씬은 참조 문자열만 바꾼다.
 
 use std::path::{Path, PathBuf};
 
@@ -39,7 +37,6 @@ pub struct RefIssue {
     pub fixed: bool,
 }
 
-/// `(uid: .., path: ..)` 모양의 값이면 참조로 본다.
 fn as_ref(value: &Value) -> Option<(Option<String>, String)> {
     let fields = match value {
         Value::Struct(fields) => fields,
@@ -144,15 +141,11 @@ pub fn prefab_loader<'a>(
     }
 }
 
-/// `바깥#이름`을 (바깥, `#이름`)으로 나눈다. `#`이 없으면 (전체, "").
 fn split_sub(text: &str) -> (&str, &str) {
     text.find('#').map_or((text, ""), |i| text.split_at(i))
 }
 
 /// 참조를 색인과 맞춰 본다.
-///
-/// 하위 에셋 참조(`uid: "mdl_..#image0", path: "models/a.gltf#image0"`)는 `AssetServer::resolve`처럼
-/// `#` 앞의 바깥 에셋으로 찾는다 (색인에는 바깥 에셋만 있다).
 #[must_use]
 pub fn check_refs(file: &str, doc: &SceneDoc, index: &AssetIndex) -> Vec<RefIssue> {
     let mut issues = Vec::new();
@@ -211,7 +204,7 @@ pub fn check_refs(file: &str, doc: &SceneDoc, index: &AssetIndex) -> Vec<RefIssu
     issues
 }
 
-/// 고칠 수 있는 문제를 파일에 반영한다 (문자열 치환). 고친 개수.
+/// 고칠 수 있는 문제를 파일에 반영하고 고친 개수를 돌려준다.
 ///
 /// # Errors
 /// 파일을 읽거나 쓸 수 없으면.
@@ -228,7 +221,6 @@ pub fn apply_fixes(file: &Path, issues: &mut [RefIssue]) -> Result<usize> {
             issue.fixed = true;
             fixed += 1;
         } else if text.contains(to.as_str()) {
-            // 같은 참조가 여러 번 나오면 첫 수정이 모두 바꿨다
             issue.fixed = true;
         }
     }
@@ -253,12 +245,7 @@ pub struct MoveReport {
     pub applied: bool,
 }
 
-/// 에셋을 옮기고 모든 씬의 참조 경로를 고친다. `from`·`to`는 에셋 폴더 기준.
-/// 하위 에셋 참조(`path: "models/a.gltf#image0"`)도 함께 고친다.
-///
-/// 순서: 에셋 → `.meta`를 먼저 옮기고(`.meta`가 실패하면 에셋을 되돌린다) 그다음 씬을 고친다.
-/// 옮기기가 실패해도 씬이 없는 경로를 가리키게 되지 않는다.
-///
+/// 에셋과 `.meta`를 옮기고 모든 씬의 참조 경로(하위 에셋 포함)를 고친다.
 /// # Errors
 /// 원본이 없거나, 대상이 이미 있거나, 파일을 옮길 수 없으면.
 pub fn move_asset(
@@ -280,7 +267,6 @@ pub fn move_asset(
     if meta_path(&target).exists() {
         bail!("{}이(가) 이미 있습니다", meta_path(&target).display());
     }
-    // .meta가 없으면 여기서 만든다 (UID가 있어야 옮긴 뒤에도 찾을 수 있다). `--dry-run`은 아무것도 쓰지 않는다.
     let index = AssetIndex::scan(root, !dry_run).map_err(anyhow::Error::msg)?;
     let uid = match index.by_path(&from) {
         Some(entry) => entry.uid.clone(),
@@ -289,7 +275,6 @@ pub fn move_asset(
         }
         None => bail!("{from}의 .meta를 읽을 수 없습니다"),
     };
-    // 에셋 자체 `path: "a.gltf"`와 하위 에셋 `path: "a.gltf#image0"`
     let patterns = [
         (format!("path: \"{from}\""), format!("path: \"{to}\"")),
         (format!("path: \"{from}#"), format!("path: \"{to}#")),
@@ -315,7 +300,6 @@ pub fn move_asset(
         }
         std::fs::rename(&source, &target).context("파일 옮기기")?;
         if let Err(error) = std::fs::rename(meta_path(&source), meta_path(&target)) {
-            // 에셋만 옮겨진 채로 두지 않는다 (UID가 .meta를 따라가므로).
             let rollback = std::fs::rename(&target, &source);
             return Err(anyhow::Error::new(error)).context(match rollback {
                 Ok(()) => ".meta 옮기기 (에셋은 원래 자리로 되돌림)".to_owned(),
@@ -338,7 +322,6 @@ pub fn move_asset(
     })
 }
 
-/// 에셋 폴더 기준 경로로: `assets/images/a.png`, `images\a.png` → `images/a.png`.
 fn normalize(root: &Path, path: &str) -> String {
     let path = path.replace('\\', "/");
     let root = root.to_string_lossy().replace('\\', "/");
@@ -357,7 +340,6 @@ mod tests {
 
     use super::{check_refs, move_asset};
 
-    /// 테스트마다 따로 쓰는 빈 에셋 폴더.
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir()
             .join(format!("rengine-assets-{name}-{}", std::process::id()))
@@ -448,7 +430,6 @@ mod tests {
             &meta_path(&root.join("a.png")),
             "(format: 1, uid: \"img_00000001\")",
         );
-        // 대상 폴더 자리에 파일이 있어 옮기기가 실패한다
         write(&root.join("blocker"), "");
         let scene_file = root.join("s.scene.ron");
         let text = scene("a.png", "img_00000001");
@@ -474,7 +455,6 @@ mod tests {
     fn mv_unreadable_meta_touches_nothing() {
         let root = temp_root("mvmeta");
         write(&root.join("a.png"), "png");
-        // 원본 .meta가 폴더라 읽을 수도 옮길 수도 없다 → 색인 단계에서 거부
         std::fs::create_dir_all(meta_path(&root.join("a.png"))).unwrap();
         let scene_file = root.join("s.scene.ron");
         let text = scene("a.png", "img_00000001");

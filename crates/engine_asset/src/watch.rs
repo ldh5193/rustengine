@@ -1,7 +1,4 @@
-//! 파일 감시 (핫 리로드): 백그라운드 스레드가 불러온 파일의 크기·수정 시각을 주기적으로 비교한다.
-//!
-//! OS 알림(`notify` 크레이트) 대신 폴링을 쓴다: 모든 플랫폼에서 같게 동작하고 의존성이 없으며,
-//! 개발 중 감시하는 파일은 많아야 수백 개라 0.3초 간격이면 충분히 싸다.
+//! 파일 감시 (핫 리로드): 백그라운드 스레드가 파일 크기·수정 시각을 주기적으로 비교한다.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,7 +14,7 @@ type Stamp = Option<(u64, SystemTime)>;
 struct Shared {
     watched: Vec<(AssetId, PathBuf, Stamp)>,
     changed: Vec<AssetId>,
-    /// 감시하던 파일이 사라짐 (이름이 바뀌었을 수 있음) → 색인을 다시 만들어야 한다.
+    /// 감시하던 파일이 사라짐 → 색인을 다시 만들어야 한다.
     missing: bool,
 }
 

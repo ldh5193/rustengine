@@ -1,37 +1,4 @@
-//! Luau 스크립팅 (설계 §4.9, P13): 엔티티에 `.luau` 스크립트를 붙여 게임 로직을 쓴다.
-//!
-//! ```lua
-//! --!strict
-//! -- assets/scripts/coin.luau  (씬: "Script": (source: (path: "scripts/coin.luau")))
-//! local Coin = {}
-//!
-//! function Coin.on_start(self: Entity)
-//!     self.phase = self.Transform.translation.x * 0.05   -- 컴포넌트가 아닌 이름 = 엔티티별 상태
-//! end
-//!
-//! function Coin.on_update(self: Entity, dt: number)
-//!     local s = 1 + 0.15 * math.sin(time.elapsed() * 4 + self.phase)
-//!     self.Transform.scale.x = s                          -- Rust 컴포넌트를 그대로 읽고 쓴다
-//! end
-//!
-//! return Coin
-//! ```
-//!
-//! | 항목 | 동작 | UE 대응 |
-//! |---|---|---|
-//! | 바인딩 | 수작업 없음 — 씬에 등록된 컴포넌트(리플렉션)가 곧 스크립트 API | `UPROPERTY(BlueprintReadWrite)` 자동화 |
-//! | 실행 | `Update` 스테이지, 엔티티마다 `on_start`(처음 한 번)·`on_update(self, dt)` | 액터 `BeginPlay`·`Tick` |
-//! | 기다리기 | `on_start`·`task.spawn` 안에서 `wait(초)` — 게임 시간 기준, 일시정지 중엔 멈춤 | `Delay` 노드·타이머 |
-//! | 리로드 | 파일을 저장하면 다음 프레임에 새 코드. **엔티티별 상태(`self.x`)는 유지** | 블루프린트 컴파일 (PIE 유지) |
-//! | 오류 | 그 스크립트만 멈추고 로그 (`파일:줄`). 고쳐서 저장하면 다시 돈다. 게임은 계속 | 블루프린트 런타임 에러 |
-//! | 무한 루프 | 한 번 호출이 0.25초를 넘으면 중단 | 블루프린트 무한 루프 감지 |
-//! | 샌드박스 | 파일·OS 접근 없음, 전역 표는 읽기 전용, 스크립트마다 별도 전역 | — |
-//! | 승격 | `port.skeleton`으로 Rust 골격 → 본문 이식 → `app.port_script::<C>(경로)` → `engine_test::port_difftest`로 동등성 확인 | 블루프린트 → C++ |
-//! | 확장 | 다른 플러그인이 `add_script_function`(예: `physics.raycast`)·`add_script_callback`(예: `on_collision_start`)으로 더함 | `UFUNCTION(BlueprintCallable)`, 블루프린트 이벤트 |
-//! | 타입 | `script.types`가 `.d.luau`(luau-lsp 정의 파일) 생성 → 에디터 자동완성·`--!strict` 검사 | 블루프린트 핀 타입 |
-//!
-//! Luau ↔ Rust 경계 비용(측정, Windows x64 릴리스): Luau→Rust 함수 호출 ≈ 43ns, Rust→Luau ≈ 63ns.
-//! 엔티티 수천 개를 매 프레임 도는 로직은 Rust 시스템으로 (설계 §4.9.1 "경계 비용").
+//! Luau 스크립팅: 엔티티에 `.luau` 스크립트를 붙여 게임 로직을 쓴다.
 
 mod commands;
 pub mod convert;
@@ -64,7 +31,7 @@ use crate::convert::{from_lua, to_lua};
 /// 엔티티에 붙이는 Luau 스크립트.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Default)]
 pub struct Script {
-    /// 스크립트 에셋 (예: scripts/coin.luau). 모듈 표를 돌려줘야 한다: `on_start(self)`, `on_update(self, dt)`
+    /// 스크립트 에셋 (예: scripts/coin.luau)
     pub source: AssetRef,
 }
 
@@ -97,7 +64,7 @@ struct Vm {
     tick: Function,
     update: Function,
     make_ext: Function,
-    /// 확장 이름공간 표 (`physics` 등). 스크립트 전역 → 이 표 → 엔진 전역 순으로 찾는다.
+    /// 확장 이름공간 표 (`physics` 등).
     extras: Table,
     /// `extras`에 설치한 확장 함수 수.
     installed: usize,
@@ -139,7 +106,6 @@ fn live(world: &World, id: f64) -> Option<Entity> {
     world.contains(entity).then_some(entity)
 }
 
-/// 오류 메시지를 한 덩어리로 (호출 스택 줄은 들여쓴다).
 fn describe(error: &mlua::Error) -> String {
     let text = error.to_string();
     text.trim()
@@ -205,7 +171,7 @@ impl Vm {
         self.deadline.store(u64::MAX, Ordering::Relaxed);
     }
 
-    /// 새로 등록된 확장 함수를 이름공간 표에 넣는다 (`physics.raycast` → `api.ext("physics.raycast", ...)`).
+    /// 새로 등록된 확장 함수를 이름공간 표에 넣는다.
     fn install(&mut self, functions: &ScriptFunctions) -> mlua::Result<()> {
         if functions.len() == self.installed {
             return Ok(());
@@ -231,7 +197,7 @@ impl Vm {
         Ok(())
     }
 
-    /// 스크립트마다 따로 쓰는 전역 표 (읽기 전용 엔진 전역을 물려받는다).
+    /// 스크립트마다 따로 쓰는 전역 표.
     fn environment(&self) -> mlua::Result<Table> {
         let env = self.lua.create_table()?;
         let meta = self.lua.create_table()?;
@@ -254,7 +220,7 @@ impl Vm {
         result
     }
 
-    /// 월드에 닿는 엔진 함수를 `api` 표에 채운 상태로 `body`를 실행한다. 함수는 이 호출이 끝나면 무효가 된다.
+    /// 월드에 닿는 엔진 함수를 `api` 표에 채운 상태로 `body`를 실행한다.
     #[expect(
         clippy::too_many_lines,
         reason = "엔진 API 함수 표 — 함수마다 짧은 블록 하나"
@@ -432,7 +398,6 @@ impl Vm {
             api.raw_set(
                 "random",
                 scope.create_function(move |_, ()| {
-                    // 엔진 시드(`--seed`)의 난수 — 저널 재생·동등성 검사에서 같은 값이 나온다
                     #[expect(clippy::cast_precision_loss, reason = "53비트만 써서 [0, 1) 실수로")]
                     Ok(w.borrow_mut()
                         .resource_mut::<engine_app::Rng>()
@@ -481,7 +446,7 @@ impl ScriptRuntime {
     /// 새 실행기 (Luau VM + 프렐류드 + 샌드박스).
     ///
     /// # Errors
-    /// 프렐류드를 실행할 수 없으면 (엔진 버그).
+    /// 프렐류드를 실행할 수 없으면.
     pub fn new() -> Result<Self, String> {
         Ok(Self {
             vm: Vm::new().map_err(|e| describe(&e))?,
@@ -497,8 +462,7 @@ impl ScriptRuntime {
             .map(|(id, m)| (*id, m.path.as_str(), m.version, m.error.as_deref()))
     }
 
-    /// 지워진 엔티티의 스크립트 상태를 버린다: 스크립트가 붙었던 엔티티뿐 아니라 Luau에 건넨 모든 엔티티 객체
-    /// (`world.spawn`·`world.find`·`world.each`·확장 함수 결과)도. 안 그러면 객체·상태가 쌓이기만 한다.
+    /// 지워진 엔티티의 스크립트 상태와 Luau에 건넨 엔티티 객체를 버린다.
     fn forget_dead(&mut self, world: &World) {
         self.started.retain(|&e| world.contains(e));
         let held: Vec<f64> = match self.vm.ids.call::<Vec<f64>>(()) {
@@ -515,7 +479,7 @@ impl ScriptRuntime {
         }
     }
 
-    /// Luau가 붙잡고 있는 엔티티 객체 수 (테스트·진단용).
+    /// Luau가 붙잡고 있는 엔티티 객체 수.
     #[cfg(test)]
     fn held_entities(&self) -> usize {
         self.vm.ids.call::<Vec<f64>>(()).map_or(0, |ids| ids.len())
@@ -556,7 +520,7 @@ impl ScriptRuntime {
                 call_module(vm, modules, started, cell, entity, id, dt);
             }
             for (entity, name, args) in callbacks {
-                // targets는 엔티티 번호순으로 정렬돼 있다
+                // targets는 엔티티 번호순으로 정렬돼 있다.
                 let Ok(index) =
                     targets.binary_search_by_key(&entity.to_bits(), |(e, _)| e.to_bits())
                 else {
@@ -607,7 +571,7 @@ impl ScriptRuntime {
         result.map_err(|e| describe(&e))?
     }
 
-    /// 불러온 스크립트를 모두 다시 불러온다 (`script.reload`). 다시 불러온 모듈 수.
+    /// 불러온 스크립트를 모두 다시 불러오고 그 수를 돌려준다.
     pub fn reload_all(&mut self, world: &mut World) -> usize {
         let ids: Vec<AssetId> = self.modules.keys().copied().collect();
         let Some(registry) = world.remove_resource::<TypeRegistry>() else {
@@ -688,7 +652,6 @@ fn call_module(
     id: AssetId,
     dt: f32,
 ) {
-    // 대상 목록은 프레임 처음에 모았다: 그 뒤 다른 스크립트가 지운 엔티티는 건너뛴다 (`started`에도 넣지 않음)
     if !world.borrow().contains(entity) {
         return;
     }
@@ -721,7 +684,6 @@ fn call_module(
     vm.disarm();
     if let Err(error) = result {
         if start_failed {
-            // on_start가 끝까지 돌지 못했다: 고쳐 저장하면(리로드) 다시 on_start부터
             started.remove(&entity);
         }
         halt(vm, module, world, entity, &error);
@@ -752,7 +714,7 @@ fn halt(
     module.halted = true;
 }
 
-/// 엔티티 스크립트의 콜백 하나를 코루틴으로 부른다 (`on_collision_start(self, other)` 등, 안에서 `wait` 가능).
+/// 엔티티 스크립트의 콜백 하나를 코루틴으로 부른다.
 fn call_callback(
     vm: &Vm,
     modules: &mut BTreeMap<AssetId, Module>,
@@ -762,7 +724,6 @@ fn call_callback(
     name: &str,
     args: Vec<ScriptValue>,
 ) {
-    // 이번 프레임 앞쪽 스크립트가 지운 엔티티에는 콜백을 보내지 않는다
     if !world.borrow().contains(entity) {
         return;
     }
@@ -796,10 +757,7 @@ fn call_callback(
     }
 }
 
-// ---------------------------------------------------------------- 플러그인
-
-/// 스크립팅 기능: `Script` 컴포넌트 등록, `Update`에서 스크립트 실행, `script.*` 명령.
-/// `--export-schema`가 있으면 같은 폴더에 `engine.d.luau`(타입 정의)도 쓴다.
+/// 스크립팅 기능: `Script` 컴포넌트, `Update`에서 스크립트 실행, `script.*` 명령, `.d.luau` 내보내기.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScriptPlugin;
 
@@ -861,7 +819,7 @@ fn run_scripts(world: &mut World) {
     if targets.is_empty() && changed.is_empty() {
         return;
     }
-    // 실행 순서 고정 (결정성): 엔티티 번호순
+    // 결정성·이진 탐색을 위해 엔티티 번호순.
     targets.sort_by_key(|(e, _)| e.to_bits());
     let mut resolved: Vec<(Entity, AssetId)> = match world.resource_mut::<AssetServer>() {
         Some(server) => targets

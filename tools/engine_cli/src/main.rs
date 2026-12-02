@@ -1,22 +1,4 @@
-//! `rengine` — 엔진을 켜지 않고 에셋을 검증·조회·비교하는 CLI (설계 §4.7.6).
-//!
-//! ```text
-//! rengine asset check [경로..]      씬·프리팹 문법 + 스키마 검증(프리팹은 펼쳐서) + 에셋 참조(UID·경로) 검사 (기본 경로: --assets 폴더)
-//!         --fix                     바뀐 경로·빠진 UID를 씬 파일에 반영 (주석·줄 배치는 그대로)
-//! rengine asset mv <from> <to>      에셋 이름 바꾸기: 파일 + .meta를 옮기고 모든 씬의 경로를 고친다
-//!         --dry-run                 바꿀 내용만 보여 준다
-//! rengine asset show <파일>         기본값까지 채운 전체 내용 (프리팹 인스턴스는 펼쳐서)
-//! rengine asset diff <a> <b>        의미 단위 비교 ("player  Health.max: 100.0 → 120.0")
-//! rengine schema [타입]             컴포넌트·타입 스키마 조회
-//! rengine graph check [경로..]      도메인 그래프 검사 (모르는 노드·핀, 타입, 끊긴 핀, 순환) — 카탈로그 .engine/graphs.json
-//! rengine graph diff <a> <b>        그래프 의미 단위 비교 ("nodes.chase.params.speed: 120.0 → 140.0")
-//! rengine graph show <파일>         정규형 + 기본값 + 문제 목록
-//!
-//! 공통 옵션: --schema <경로> (기본 .engine/schema.json), --assets <폴더> (기본 assets), --json (AI·도구용 출력)
-//! 종료 코드: 0 문제 없음, 1 문제 있음(검사 실패·차이 있음), 2 사용법·입출력 오류
-//! ```
-//!
-//! UE와 비교: `.uasset`은 에디터나 커맨드렛을 띄워야 내용을 볼 수 있다. 여기서는 창·GPU 없이 1초 안에 끝난다.
+//! `rengine`: 엔진을 켜지 않고 에셋·스키마·그래프를 검사·조회·비교하는 CLI.
 
 #![expect(
     clippy::print_stdout,
@@ -202,7 +184,6 @@ fn move_cmd(options: &Options) -> Result<bool> {
     Ok(true)
 }
 
-/// `asset check`가 훑을 폴더: 인자가 없으면 색인과 같은 `--assets` 폴더.
 fn check_roots(options: &Options) -> Vec<PathBuf> {
     if options.positional.is_empty() {
         vec![options.assets.clone()]
@@ -213,7 +194,6 @@ fn check_roots(options: &Options) -> Vec<PathBuf> {
 
 fn check(options: &Options) -> Result<bool> {
     let schema = load_schema(&options.schema_path)?;
-    // 에셋 색인 (.meta). 검사는 읽기만 한다 — 없는 .meta를 만들지 않는다.
     let index = options
         .assets
         .is_dir()
@@ -295,7 +275,6 @@ fn check(options: &Options) -> Result<bool> {
     Ok(unfixed == 0)
 }
 
-/// 씬·프리팹 문서 하나: 프리팹 루트, 펼친 뒤 스키마, 에셋 참조 (`--fix`면 고침).
 fn check_doc(
     options: &Options,
     schema: Option<&Schema>,
@@ -315,7 +294,6 @@ fn check_doc(
             message: e.to_string(),
         });
     }
-    // 프리팹 인스턴스는 펼쳐서 검사한다: 덮어쓴 값까지 스키마로, 없는 프리팹·로컬 키·순환은 문제로.
     let mut load = assets::prefab_loader(&options.assets, index);
     let flat = match engine_scene::prefab::expand(doc, &mut load) {
         Ok(expanded) => expanded.doc,
@@ -360,7 +338,6 @@ fn show(options: &Options) -> Result<bool> {
         bail!("파일 하나가 필요합니다\n{}", usage());
     };
     let doc = read_doc(file)?;
-    // 프리팹 인스턴스는 펼쳐서 보여 준다 (덮어쓴 값이 반영된 실제 내용).
     let index = options
         .assets
         .is_dir()
@@ -405,7 +382,6 @@ fn diff_files(options: &Options) -> Result<bool> {
     };
     let (mut before, mut after) = (read_doc(a)?, read_doc(b)?);
     if let Some(schema) = load_schema(&options.schema_path)? {
-        // 기본값을 채운 뒤 비교: "생략"과 "기본값을 직접 적음"을 같은 것으로 본다.
         before = schema.fill_defaults(&before);
         after = schema.fill_defaults(&after);
     }

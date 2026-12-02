@@ -1,5 +1,4 @@
-//! 에디터 동작. UI(사람)와 `editor.*` 명령(AI)이 같은 [`Action`]을 쌓고, [`apply_actions`]가 한곳에서 처리한다
-//! (설계 §5: 사람 UI와 AI가 같은 경로).
+//! 에디터 동작: UI와 `editor.*` 명령이 같은 [`Action`]을 쌓고 [`apply_actions`]가 처리한다.
 
 use std::path::{Path, PathBuf};
 
@@ -38,8 +37,7 @@ pub enum Action {
     ToggleSelect(String),
     /// 주 선택부터 이 키까지 계층 순서로 선택 (Shift+클릭).
     SelectRange(String),
-    /// 선택한 엔티티들에 같은 편집: 주 선택의 컴포넌트를 `value`로 바꾸고, 바뀐 필드만 다른 선택에도 같은 값으로
-    /// (그 컴포넌트가 있는 것만). Undo 한 칸. UE 디테일 패널의 다중 편집.
+    /// 선택 모두에 같은 편집: 주 선택 값을 바꾸고, 바뀐 필드만 그 컴포넌트가 있는 다른 선택에도 넣는다. Undo 한 칸.
     EditAll {
         /// Undo 이름.
         label: String,
@@ -98,14 +96,14 @@ pub enum Action {
     TogglePause,
     /// 실행 중인 게임 한 프레임.
     Step,
-    /// 엔티티(자손 포함)를 프리팹 파일로 만들고 그 자리를 인스턴스로 바꾼다 (UE "Convert to Blueprint").
+    /// 엔티티(자손 포함)를 프리팹 파일로 만들고 그 자리를 인스턴스로 바꾼다.
     MakePrefab {
         /// 엔티티 키.
         key: String,
         /// 저장할 경로 (에셋 폴더 기준, `.prefab.ron`). `None`이면 `prefabs/<이름>.prefab.ron`.
         path: Option<String>,
     },
-    /// 프리팹 인스턴스를 보통 엔티티로 푼다 (덮어쓴 값 반영, 안쪽 프리팹까지). UE "Break Link".
+    /// 프리팹 인스턴스를 보통 엔티티로 푼다 (덮어쓴 값 반영, 안쪽 프리팹까지).
     UnpackPrefab {
         /// 인스턴스 키.
         key: String,
@@ -117,8 +115,7 @@ pub enum Action {
         /// 컴포넌트 (`None` = 이 엔티티의 덮어쓰기 전부).
         component: Option<String>,
     },
-    /// 프리팹 안 엔티티의 덮어쓰기를 프리팹 파일에 써 넣고 덮어쓰기를 지운다 (UE "Apply Instance Changes to Blueprint",
-    /// Unity "Apply"). 그 프리팹의 다른 인스턴스도 (덮어쓰지 않은 값이면) 따라 바뀐다.
+    /// 프리팹 안 엔티티의 덮어쓰기를 프리팹 파일에 써 넣고 덮어쓰기를 지운다.
     ApplyOverride {
         /// 엔티티 키 (펼친 키).
         key: String,
@@ -227,8 +224,7 @@ fn edit(world: &mut World, label: &str, op: EditOp) {
     });
 }
 
-/// 편집을 문서 연산으로 바꾼다: 프리팹 안 엔티티의 컴포넌트 편집 → 인스턴스의 덮어쓰기
-/// (프리팹 값과 다른 필드만). 프리팹 안 엔티티를 옮기거나 지우는 것은 거부한다.
+/// 편집을 문서 연산으로 바꾼다: 프리팹 안 엔티티의 컴포넌트 편집은 인스턴스 덮어쓰기가 된다.
 ///
 /// # Errors
 /// 프리팹 안 엔티티를 옮기거나 지우려 할 때 (이유 문장).
@@ -330,7 +326,6 @@ pub fn load_prefabs(world: &mut World, force: bool) {
     }
 }
 
-/// 문서가 아직 읽지 않은 프리팹을 가리키면 읽는다 (놓기·Undo 뒤).
 fn ensure_prefabs(world: &mut World) {
     let missing = world.resource::<EditorDoc>().is_some_and(|d| {
         d.view_revision != Some(d.revision) || (d.view_error.is_some() && d.scene.has_prefabs())
@@ -554,7 +549,6 @@ fn make_prefab(world: &mut World, key: &str, path: Option<String>) {
         log(world, format!("{path}가 이미 있습니다"));
         return;
     }
-    // 프리팹 안 키: 루트 = 이름, 자손 = `이름/나머지` (인스턴스 안 로컬 키와 같은 규칙)
     let rename = |k: &str| match k.strip_prefix(key).and_then(|r| r.strip_prefix('/')) {
         _ if k == key => stem.clone(),
         Some(rest) => format!("{stem}/{rest}"),
@@ -584,7 +578,6 @@ fn make_prefab(world: &mut World, key: &str, path: Option<String>) {
         log(world, format!("프리팹 쓰기 실패 {}: {e}", target.display()));
         return;
     }
-    // 색인에 넣어 UID(.meta)를 받는다
     let uid = world
         .resource_mut::<engine_asset::AssetServer>()
         .and_then(|server| {
@@ -692,7 +685,7 @@ fn revert_override(world: &mut World, key: &str, component: Option<String>) {
         return;
     };
     let names = match component {
-        // 하나를 지정하면 덮어썼는지 묻지 않고 지운다 (뺀 컴포넌트 되살리기 포함, 예전 동작)
+        // 하나를 지정하면 덮어썼는지 묻지 않고 지운다 (뺀 컴포넌트 되살리기 포함).
         Some(name) => vec![name],
         None => overridden_names(doc, key, None),
     };
@@ -733,10 +726,8 @@ fn overridden_names(doc: &EditorDoc, key: &str, component: Option<String>) -> Ve
     names
 }
 
-/// 프리팹에 적용: 프리팹 파일의 그 엔티티 컴포넌트를 지금 보이는 값(프리팹 값 + 덮어쓰기)으로 바꿔 쓰고,
-/// 인스턴스의 덮어쓰기를 지운다. 파일은 바꾼 엔티티 블록만 다시 쓴다 (주석·손으로 맞춘 줄 유지).
-///
-/// Undo는 인스턴스의 덮어쓰기만 되살린다 — 프리팹 파일 변경은 되돌리지 않는다 (파일 작업, "프리팹으로 만들기"와 같음).
+/// 프리팹에 적용: 프리팹 파일의 그 엔티티 컴포넌트를 지금 보이는 값으로 바꿔 쓰고 인스턴스 덮어쓰기를 지운다.
+/// Undo는 덮어쓰기만 되살리고 프리팹 파일은 되돌리지 않는다.
 fn apply_override(world: &mut World, key: &str, component: Option<String>) {
     let assets = world
         .resource::<Project>()
@@ -862,8 +853,6 @@ fn drop_missing_selection(world: &mut World) {
     }
 }
 
-// ── 다중 선택 ─────────────────────────────────────────────────────────────
-
 fn select_many(world: &mut World, keys: Vec<String>) {
     let mut unique: Vec<String> = Vec::new();
     for k in keys {
@@ -887,7 +876,6 @@ fn toggle_select(world: &mut World, key: String) {
     if s.selected.is_none() {
         s.selected = Some(key);
     } else if s.selected.as_deref() == Some(key.as_str()) {
-        // 주 선택을 빼면 다음 것이 주 선택
         s.selected = if s.extra.is_empty() {
             None
         } else {
@@ -963,7 +951,6 @@ fn duplicate_selected(world: &mut World) {
     let Some(doc) = world.resource::<EditorDoc>() else {
         return;
     };
-    // 복제 연산은 지금 문서 기준(새 키·위치)이라, 사본 문서에 하나씩 적용하며 만든 뒤 한 묶음으로 실제 문서에 적용한다
     let mut scratch = doc.clone();
     let mut ops = Vec::new();
     let mut copies = Vec::new();
@@ -1049,7 +1036,6 @@ fn place_asset(
     importer: &str,
     at: DVec3,
 ) {
-    // 파일에 손으로 쓰는 모양 그대로: `(uid: "..", path: "..")` (Option의 Some은 생략)
     let asset = Value::Struct(vec![
         ("uid".to_owned(), Value::String(uid.to_owned())),
         ("path".to_owned(), Value::String(path.to_owned())),
@@ -1060,7 +1046,7 @@ fn place_asset(
     }
     let (component, value) = match importer {
         "image" => {
-            // 크기 0 = 이미지 크기 그대로 (`Sprite::image`와 같음)
+            // 크기 0 = 이미지 크기 그대로.
             let zero = Value::Struct(vec![
                 ("x".to_owned(), Value::F64(0.0)),
                 ("y".to_owned(), Value::F64(0.0)),
@@ -1117,7 +1103,7 @@ fn place_asset(
     apply_one(world, Action::Select(Some(key)));
 }
 
-/// 프리팹 인스턴스를 놓는다: 위치만 덮어쓴다 (2D는 x·y만 — 프리팹의 앞뒤 순서 z를 지킨다).
+/// 프리팹 인스턴스를 놓는다: 위치만 덮어쓴다 (2D는 x·y만).
 fn place_prefab(world: &mut World, path: &str, uid: &str, at: DVec3) {
     let three_d = world
         .resource::<EditorCamera>()
@@ -1188,7 +1174,6 @@ fn save(world: &mut World, path: Option<PathBuf>) {
     });
     if let Some(target) = saved {
         project::remember(world, &target);
-        // 프리팹 파일을 저장했으면 그것을 쓰는 다른 문서가 다시 읽게 (지금 문서의 펼친 모양도)
         if target.to_string_lossy().ends_with(prefab::PREFAB_SUFFIX) {
             if let Some(server) = world.resource_mut::<engine_asset::AssetServer>() {
                 server.rescan();
@@ -1253,7 +1238,6 @@ fn open(world: &mut World, path: &Path) {
             ..EditorCamera::default()
         };
     }
-    // 씬 카메라가 있으면 그 자리에서 시작
     let scene_camera = world.resource::<EditorDoc>().and_then(|d| {
         d.scene.entities.iter().find_map(|e| {
             let has_camera = e
@@ -1297,14 +1281,12 @@ fn frame_key(world: &mut World, key: &str, from_scene_camera: bool) {
         .map(|v| schema.filled("Transform", v))
         .and_then(|v| Transform::from_value(&v).ok())
         .unwrap_or_default();
-    // 부모가 있으면 미리 보기의 월드 위치를 쓴다
     let global = world
         .resource::<preview::Preview>()
         .and_then(|p| p.entities.get(key).copied())
         .and_then(|e| world.get::<engine_transform::GlobalTransform>(e).copied());
     let position = global.map_or(transform.translation, |g| g.translation);
     let rotation = global.map_or(transform.rotation, |g| g.rotation);
-    // 씬 2D 카메라의 배율 (게임 화면과 같은 크기로 보이게)
     let scene_zoom = world
         .resource::<EditorDoc>()
         .and_then(|d| d.component(key, "Camera2d"))

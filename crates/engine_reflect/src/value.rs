@@ -7,9 +7,9 @@ pub enum Value {
     Unit,
     /// `true` / `false`
     Bool(bool),
-    /// 정수. i64·u64를 모두 담도록 i128.
+    /// 정수 (i64·u64를 모두 담는 i128).
     Int(i128),
-    /// 32비트 실수 (f32를 f64로 넓히면 `0.1`이 `0.10000000149..`로 출력되므로 따로 보관).
+    /// 32비트 실수.
     F32(f32),
     /// 64비트 실수.
     F64(f64),
@@ -23,7 +23,7 @@ pub enum Value {
     Struct(Vec<(String, Value)>),
     /// `{ "key": value }` — 맵. 순서 = 작성 순서.
     Map(Vec<(Value, Value)>),
-    /// enum 변형: `Idle`, `Move(1.0)`, `Move(x: 1.0)`. 이름 있는 구조체 `Health(current: 1)`도 이 모양으로 읽힌다.
+    /// enum 변형: `Idle`, `Move(1.0)`, `Move(x: 1.0)`.
     Enum {
         /// 변형(또는 타입) 이름.
         variant: String,

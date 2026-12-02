@@ -1,14 +1,4 @@
-//! M9 3D 뷰어: 텍스트 씬(`assets/scenes/viewer3d.scene.ron`)의 도형·광원을 PBR과 그림자로 그린다.
-//!
-//! | 조작 | |
-//! |---|---|
-//! | 왼쪽 버튼 끌기 | 궤도 카메라 회전 |
-//! | 휠 | 가까이·멀리 |
-//! | R | 카메라 처음 위치 |
-//!
-//! 장면: 바닥, 상자 기둥, glTF 랜턴(`assets/models/lantern.gltf`), 금속성(가로) × 거칠기(세로) 구 격자, 해(그림자), 주황 점광원, 하늘빛.
-//! `--write-scene`으로 실행하면 코드로 만든 장면을 RON으로 저장한다 (씬 파일을 다시 만들 때).
-//! `--cubes N`이면 상자 N개를 더 놓는다 (`cargo xtask budget`의 3D 프레임 비용 측정).
+//! M9 3D 뷰어: 텍스트 씬의 도형·광원을 PBR과 그림자로 그린다.
 
 use engine::graphics::GltfScene;
 use engine::prelude::*;
@@ -16,7 +6,7 @@ use engine::prelude::*;
 /// 씬 파일 (에셋 폴더 기준).
 pub const SCENE: &str = "scenes/viewer3d.scene.ron";
 
-/// 궤도 카메라: `target` 둘레를 `yaw`·`pitch`(라디안)로 돌며 `distance`만큼 떨어져 본다 (UE의 스프링 암 + 마우스 회전).
+/// 궤도 카메라: `target` 둘레를 `yaw`·`pitch`로 돌며 `distance`만큼 떨어져 본다.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct Orbit {
     /// 바라보는 점
@@ -52,7 +42,6 @@ impl Orbit {
     }
 }
 
-/// 마우스로 궤도를 돌린다.
 fn orbit(
     buttons: Res<MouseButtons>,
     mouse: Res<Mouse>,
@@ -83,7 +72,6 @@ pub fn build_scene(world: &mut World) {
     world.spawn((
         Name::new("Sun"),
         DirectionalLight::default(),
-        // 왼쪽 위에서 → 그림자가 카메라 쪽 오른편으로 보인다
         Transform::from_xyz(-7.0, 8.0, 2.0).looking_at(DVec3::ZERO, Vec3::Y),
     ));
     world.spawn((
@@ -123,7 +111,6 @@ pub fn build_scene(world: &mut World) {
         Material3d::color(Color::rgba(0.2, 0.35, 0.8, 1.0)),
         Transform::from_xyz(2.8, 0.5, 1.8).with_rotation(Quat::from_rotation_y(0.5)),
     ));
-    // glTF 모델: 체커 받침(텍스처 기본색 + 금속성·거칠기 텍스처) 위에 빛나는 팔면체 (자식 노드)
     world.spawn((
         Name::new("Lantern"),
         Transform::from_xyz(2.4, 0.0, -1.8).with_scale(Vec3::splat(1.6)),
@@ -131,7 +118,6 @@ pub fn build_scene(world: &mut World) {
             asset: AssetRef::path("models/lantern.gltf"),
         },
     ));
-    // 구 격자: 가로 = 금속성 0 → 1, 세로(앞 → 뒤) = 거칠기 0.1 → 0.9
     for row in 0..3u8 {
         for col in 0..4u8 {
             let metallic = f32::from(col) / 3.0;
@@ -154,7 +140,7 @@ pub fn build_scene(world: &mut World) {
     }
 }
 
-/// 뷰어: 궤도 카메라 등록, 씬 로드 (`--write-scene`이면 코드 장면을 저장하고 끝).
+/// 뷰어 기능: 궤도 카메라 등록과 씬 로드 (`--write-scene`이면 코드 장면을 저장하고 끝).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ViewerPlugin;
 
@@ -200,9 +186,8 @@ fn load(world: &mut World) {
     }
 }
 
-/// 측정용 상자 격자 (카메라 앞 바닥 위, 서로 다른 색).
+/// 측정용 상자 격자.
 pub fn spawn_cubes(world: &mut World, count: u32) {
-    // 정수 제곱근 (올림): 격자 한 변
     let side = (1..=count).find(|s| s * s >= count).unwrap_or(1);
     for i in 0..count {
         let (x, z) = (f64::from(i % side), f64::from(i / side));

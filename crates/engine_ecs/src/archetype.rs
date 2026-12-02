@@ -1,20 +1,4 @@
-//! 아키타입 저장소.
-//!
-//! 같은 컴포넌트 조합을 가진 엔티티끼리 한 "표"에 모은다. 컴포넌트 타입마다 열(column)이 하나씩 있고,
-//! 열은 그 타입의 `Vec<T>`다. 같은 행 번호 = 같은 엔티티.
-//!
-//! ```text
-//! 아키타입 [Position, Velocity]
-//!   entities : [ e1,   e4,   e7  ]
-//!   Position : [ p1,   p4,   p7  ]   ← Vec<Position>, 메모리에 연속
-//!   Velocity : [ v1,   v4,   v7  ]   ← Vec<Velocity>
-//! ```
-//!
-//! UE와 차이: UE는 액터마다 컴포넌트 객체가 흩어져 힙에 있다. 여기서는 같은 타입이 연속 배열이라
-//! "모든 Velocity를 순회"가 캐시 친화적이다.
-//!
-//! **unsafe 없음**: 열은 `Box<dyn Column>`이고 `Any`로 `TypedColumn<T>`로 다운캐스트한다.
-//! 다운캐스트는 아키타입당 한 번이라 순회 비용에 거의 영향이 없다.
+//! 아키타입 저장소: 같은 컴포넌트 조합의 엔티티를 타입별 연속 배열(열)로 모은 표.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -99,18 +83,14 @@ pub(crate) enum Slot<'w> {
     Taken,
 }
 
-/// 쿼리·시스템이 한 아키타입에서 열들을 동시에 빌릴 때 쓰는 조각.
-///
-/// 열마다 [`Slot`]으로 대여 상태를 기록한다: 쓰기는 한 번만, 읽기는 여러 번, 쓰기와 읽기는 함께 불가.
-/// 컴파일러의 빌림 규칙(`&mut`는 하나, `&`는 여럿)을 열 단위로 실행 중에 적용하는 것이다.
-/// 대여 상태(`slots`)는 바깥 버퍼의 한 구간이라 매 실행 새로 할당하지 않는다.
+/// 한 아키타입에서 열들을 동시에 빌리는 조각 (열 단위 빌림 규칙을 실행 중에 검사).
 pub struct ArchetypeParts<'a, 'w> {
     pub(crate) entities: &'w [Entity],
     pub(crate) slots: &'a mut [Slot<'w>],
     pub(crate) column_index: &'w HashMap<ComponentId, usize>,
 }
 
-/// 아키타입 하나의 대여 정보 (대여 상태 버퍼에서 어디부터인지).
+/// 아키타입 하나의 대여 정보.
 pub(crate) struct ArchetypeView<'w> {
     pub(crate) id: ArchetypeId,
     pub(crate) entities: &'w [Entity],
@@ -120,7 +100,6 @@ pub(crate) struct ArchetypeView<'w> {
 }
 
 impl<'w> ArchetypeView<'w> {
-    /// 대여 상태 버퍼에서 이 아키타입 구간을 잘라 조각을 만든다.
     pub(crate) fn parts<'a>(&self, slots: &'a mut [Slot<'w>]) -> ArchetypeParts<'a, 'w> {
         ArchetypeParts {
             entities: self.entities,
@@ -131,7 +110,6 @@ impl<'w> ArchetypeView<'w> {
 }
 
 impl<'w> ArchetypeParts<'_, 'w> {
-    /// 이 아키타입에 컴포넌트가 있는지.
     pub(crate) fn contains(&self, id: ComponentId) -> bool {
         self.column_index.contains_key(&id)
     }
@@ -255,7 +233,7 @@ impl Archetype {
             .map(|c| &mut c.0)
     }
 
-    /// 이 아키타입을 대여 정보와 열 대여 상태로 나눈다. 대여 상태는 `slots` 끝에 붙인다.
+    /// 대여 정보를 만들고 열 대여 상태를 `slots` 끝에 붙인다.
     pub(crate) fn lend<'w>(
         &'w mut self,
         first_slot: usize,
@@ -272,7 +250,7 @@ impl Archetype {
         }
     }
 
-    /// 불변식: 모든 열의 길이 = 엔티티 수. 디버그 빌드에서만 검사한다 (`checkSlow`).
+    /// 모든 열의 길이 = 엔티티 수 (디버그 빌드만).
     pub(crate) fn debug_check_consistent(&self) {
         engine_diag::engine_debug_check!(
             self.columns.iter().all(|c| c.len() == self.entities.len()),
@@ -297,8 +275,7 @@ impl Archetype {
         self.entities.get(row).copied()
     }
 
-    /// 행을 `dst` 아키타입으로 옮긴다. `dst`에 없는 열의 값은 drop, `skip` 열은 호출자가 이미 꺼냈다.
-    /// 돌려주는 값: (`dst`에서의 새 행, 이 아키타입에서 `row`로 옮겨진 엔티티).
+    /// 행을 `dst`로 옮긴다 (`skip` 열은 호출자가 이미 꺼냄). 반환: (새 행, `row`로 옮겨진 엔티티).
     pub(crate) fn move_row_to(
         &mut self,
         row: usize,

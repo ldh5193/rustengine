@@ -1,20 +1,5 @@
-//! 편집 중인 씬 문서와 편집 연산, Undo/Redo.
-//!
-//! 규칙: 문서는 **편집 연산([`EditOp`])으로만** 바뀐다. 연산을 적용하면 역연산을 돌려주고, 그것을 Undo 스택에 쌓는다.
-//! UE의 `FScopedTransaction` + `Modify()`와 같은 자리지만, 객체 상태를 통째로 찍는 대신 연산 단위로 되돌린다.
-//!
-//! 문서 안 컴포넌트 값은 **파일에 적힌 모양 그대로**(기본값과 같은 필드는 빠진 모양)다. 그래야 건드리지 않은
-//! 컴포넌트는 저장할 때 바이트 단위로 같다.
-//!
-//! 프리팹(M15): `scene`은 파일 그대로(인스턴스 = `prefab: ..`)이고, `view`는 인스턴스를 펼친 모양이다.
-//! 읽기(`entity`·`component`·`children`)는 `view`를 보고, 프리팹 안 엔티티를 고치는 편집은
-//! [`EditOp::SetPrefabOverride`]로 인스턴스의 덮어쓰기를 바꾼다 (UE에서 배치한 블루프린트의 값만 바꾸는 것).
-//!
-//! ```text
-//! scene (파일 그대로) ──expand(prefab_texts)──► view (펼친 모양 + 링크)  ← 계층·인스펙터·미리 보기가 읽음
-//!   ▲ EditOp                                         │ 프리팹 안 엔티티 편집
-//!   └──────────── SetPrefabOverride (instance, local, 컴포넌트) ◄┘
-//! ```
+//! 편집 중인 씬 문서, 편집 연산([`EditOp`], 적용하면 역연산을 돌려준다), Undo/Redo.
+//! `scene`은 파일 그대로이고 `view`는 프리팹 인스턴스를 펼친 모양이다.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
@@ -103,7 +88,7 @@ pub struct EditorDoc {
     pub revision: u64,
     /// 마지막으로 저장(또는 연) 때의 `revision`.
     pub saved_revision: u64,
-    /// 마지막으로 읽거나 쓴 파일 텍스트와 그 문서 — 저장할 때 바꾸지 않은 엔티티의 원본 줄을 지킨다.
+    /// 마지막으로 읽거나 쓴 파일 텍스트와 그 문서 (저장 때 원본 줄 보존용).
     pub source: Option<(String, SceneDoc)>,
     /// 프리팹을 펼친 모양 (`revision`마다 다시 만든다).
     pub view: Expanded,
@@ -111,7 +96,7 @@ pub struct EditorDoc {
     pub view_revision: Option<u64>,
     /// 펼치기 실패 이유 (없는 프리팹 등). 실패하면 `view`는 인스턴스를 펼치지 않은 문서.
     pub view_error: Option<String>,
-    /// 읽어 둔 프리팹 파일 텍스트 (에셋 폴더 기준 경로 → 텍스트). 펼치기는 파일을 다시 읽지 않는다.
+    /// 읽어 둔 프리팹 파일 텍스트 (에셋 폴더 기준 경로 → 텍스트).
     pub prefab_texts: BTreeMap<String, String>,
     /// 프리팹 UID → 경로.
     pub prefab_uids: BTreeMap<String, String>,
@@ -131,7 +116,6 @@ impl EditorDoc {
     #[must_use]
     pub fn dirty(&self) -> bool {
         match &self.source {
-            // 마지막으로 읽거나 쓴 내용과 비교 (Undo로 되돌리면 깨끗해진다)
             Some((_, saved)) => *saved != self.scene,
             None => self.revision != self.saved_revision,
         }
@@ -225,8 +209,7 @@ impl EditorDoc {
         }
     }
 
-    /// 부모로 둘 수 있는 키인지: 파일 문서의 엔티티, 펼친 엔티티, 또는 (묶음 연산 도중 아직 펼치지 않은)
-    /// 문서 속 인스턴스의 안쪽 키(`인스턴스/…`).
+    /// 부모로 둘 수 있는 키인지 (펼친 엔티티·아직 펼치지 않은 인스턴스 안쪽 키 포함).
     fn parent_exists(&self, key: &str) -> bool {
         self.raw_entity(key).is_some()
             || self.entity(key).is_some()
@@ -238,7 +221,7 @@ impl EditorDoc {
             })
     }
 
-    /// 파일 문서를 다시 펼친다 (읽어 둔 `prefab_texts`로, 파일은 읽지 않음). 편집·Undo마다 자동으로 부른다.
+    /// 읽어 둔 `prefab_texts`로 파일 문서를 다시 펼친다.
     pub fn rebuild_view(&mut self) {
         let texts = &self.prefab_texts;
         let uids = &self.prefab_uids;
@@ -306,7 +289,7 @@ impl EditorDoc {
             }
             steps += 1;
             if steps > self.shown().entities.len() {
-                return false; // 문서가 순환을 갖고 있음 (직접 고친 파일)
+                return false;
             }
             cursor = self.entity(&current).and_then(|e| e.parent.clone());
         }
@@ -394,7 +377,6 @@ impl EditorDoc {
                 let index = self
                     .index_of(&key)
                     .ok_or_else(|| error(format!("엔티티 `{key}`가 없습니다")))?;
-                // 이 엔티티(또는 이 인스턴스의 프리팹 안 엔티티)를 부모로 둔 엔티티가 있으면 안 된다
                 let parts: Vec<&str> = self
                     .view
                     .doc
@@ -520,7 +502,7 @@ impl EditorDoc {
     pub fn remove_subtree(&self, key: &str) -> EditOp {
         let mut order = Vec::new();
         self.collect_subtree(key, &mut order);
-        order.reverse(); // 자손이 먼저
+        order.reverse();
         EditOp::Batch(
             order
                 .into_iter()
@@ -568,13 +550,11 @@ impl EditorDoc {
                 .find(|(old, _)| old == k)
                 .map(|(_, new)| new.clone())
                 .or_else(|| {
-                    // 프리팹 안 엔티티: 복제한 인스턴스 안의 같은 자리
                     let link = self.link(k)?;
                     let instance = renamed.iter().find(|(old, _)| *old == link.instance)?;
                     Some(prefab::world_key(&instance.1, &link.local))
                 })
         };
-        // 원본 서브트리 바로 뒤에 넣는다.
         let mut index = order
             .iter()
             .filter_map(|k| self.index_of(k))
@@ -633,13 +613,12 @@ fn set_flag(list: &mut Vec<String>, name: &str, on: bool) -> bool {
 pub struct History {
     undo: Vec<(String, EditOp)>,
     redo: Vec<(String, EditOp)>,
-    /// 진행 중인 손동작(드래그·타이핑)의 묶음 키. 같은 키의 편집은 Undo 한 번으로 합친다.
+    /// 진행 중인 손동작(드래그·타이핑)의 묶음 키.
     open: Option<String>,
 }
 
 impl History {
-    /// 연속 편집(드래그 중 매 프레임, 타이핑 한 글자씩)을 하나로 합쳐 적용한다. 같은 `gesture` 키가
-    /// [`History::end_gesture`] 전까지 이어지면, Undo는 손동작 전 상태로 한 번에 돌아간다.
+    /// 연속 편집(드래그·타이핑)을 Undo 한 칸으로 합쳐 적용한다 ([`History::end_gesture`] 전까지 같은 `gesture`).
     ///
     /// # Errors
     /// 연산이 실패하면 문서와 스택은 그대로다.

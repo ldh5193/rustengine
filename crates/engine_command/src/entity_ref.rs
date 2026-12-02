@@ -7,7 +7,6 @@ use serde_json::{Value as Json, json};
 use crate::{CommandError, codes};
 
 /// `"Slime"`(이름), `"hero/pet"`(씬 키), `"3v0"`(ID) 중 하나로 엔티티를 찾는다.
-/// 이름이 같은 엔티티가 여럿이면 에러로 알리고 ID를 쓰도록 안내한다.
 ///
 /// # Errors
 /// `ENTITY_NOT_FOUND`, `AMBIGUOUS_ENTITY`.
@@ -72,7 +71,7 @@ pub fn resolve_entity(world: &mut World, text: &str) -> Result<Entity, CommandEr
     }
 }
 
-/// 엔티티를 가리키는 요약: `{"id": "2v0", "name": "Slime", "key": "slime"}` (없는 항목은 생략).
+/// 엔티티 요약 JSON (`id`, 있으면 `name`·`key`).
 #[must_use]
 pub fn describe_entity(world: &World, entity: Entity) -> Json {
     let mut out = json!({ "id": entity.to_string() });

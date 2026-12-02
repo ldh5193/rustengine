@@ -1,4 +1,4 @@
-//! `bt.*` 명령: 비헤이비어 트리 조사 (UE BT 디버거를 텍스트로).
+//! `bt.*` 명령: 비헤이비어 트리 조사.
 
 use engine_asset::AssetServer;
 use engine_command::{Access, Command, CommandContext, CommandError, Json, json};
@@ -13,8 +13,8 @@ fn name_of(world: &World, entity: Entity) -> Json {
         .map_or(Json::Null, |n| Json::from(n.as_str()))
 }
 
-/// 비헤이비어 트리 상태: 실행 중인 경로(루트 → 잎), 노드별 마지막 결과, 블랙보드, 최근 전이, 컴파일 오류.
-/// 엔티티를 주지 않으면 트리가 붙은 엔티티 목록과 각자의 실행 중 잎.
+/// 비헤이비어 트리 상태: 실행 경로, 노드별 마지막 결과, 블랙보드, 최근 전이, 컴파일 오류.
+/// 엔티티를 주지 않으면 트리가 붙은 엔티티 목록.
 #[derive(Reflect, Default)]
 pub struct BtStatus {
     /// 이름, 씬 키, 또는 ID

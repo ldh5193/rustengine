@@ -1,11 +1,4 @@
-//! M2 완료 기준을 그대로 자동화한 스모크 테스트:
-//! "AI 에이전트가 MCP로 게임을 멈추고, 엔티티를 찾아 값을 바꾸고, 1프레임 진행시키고, 로그를 확인한다."
-//!
-//! ```text
-//! scene_demo --headless --remote 0 ◄──TCP── engine_mcp ◄──stdio(MCP)── 이 테스트 (= AI 에이전트 역할)
-//!      │ 명령 저널
-//!      └► scene_demo --replay 저널 → 저장된 씬이 글자 하나까지 같은지 확인 (결정성)
-//! ```
+//! M2 AI 스모크: MCP로 게임을 멈추고 값을 바꾸고 1프레임 진행한 뒤, 저널 재생 결과가 같은지 확인한다.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -53,7 +46,6 @@ impl Mcp {
                 }
                 return Ok(response["result"].clone());
             }
-            // 알림(notifications/tools/list_changed)은 건너뛴다.
         }
     }
 
@@ -66,7 +58,7 @@ impl Mcp {
         Ok(self.stdin.flush()?)
     }
 
-    /// 도구를 호출하고 결과 JSON(structuredContent)을 돌려준다. 실패면 에러.
+    /// 도구를 호출하고 결과 JSON(structuredContent)을 돌려준다.
     pub(crate) fn tool(&mut self, name: &str, arguments: &Json) -> Result<Json> {
         let result = self.request(
             "tools/call",
@@ -133,7 +125,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         crashes: out.join("crashes"),
     };
 
-    // 1) 게임을 원격 제어와 함께 띄운다 (실시간 속도).
     let mut game = paths.game(root)?;
     game.args(["--remote", "0", "--remote-info", path_str(&paths.info)?])
         .args(["--journal-dir", path_str(&paths.journal_dir)?])
@@ -141,7 +132,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let mut game = KillOnDrop(game.spawn().context("scene_demo 실행 실패")?);
     wait_for(&paths.info, Duration::from_secs(20))?;
 
-    // 2) MCP 브리지를 띄우고 AI 에이전트처럼 대화한다.
     let mut mcp = start_bridge(root, &paths.info)?;
     converse(&mut mcp)?;
     let status = game.0.wait()?;
@@ -152,7 +142,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         );
     }
 
-    // 3) 저널 재생 → 같은 결과인지.
     replay_matches(root, &paths, &out)
 }
 
@@ -175,7 +164,6 @@ pub(crate) fn start_bridge(root: &Path, info: &Path) -> Result<Mcp> {
     })
 }
 
-/// 완료 기준 시나리오: 멈춤 → 찾기 → 값 변경 → 1프레임 → 확인 → 로그 → 종료.
 fn converse(mcp: &mut Mcp) -> Result<()> {
     let init = mcp.request(
         "initialize",
@@ -220,7 +208,6 @@ fn converse(mcp: &mut Mcp) -> Result<()> {
     let hp = after["components"]["Health"]["current"]
         .as_f64()
         .context("Health.current")?;
-    // 1프레임 = 고정 틱 1회: 50 - 4 × (1/60) = 49.933334 (f32)
     if (hp - 49.933_334).abs() > 1e-4 {
         bail!("1프레임 진행 후 체력이 예상과 다름: {hp}");
     }
@@ -239,7 +226,6 @@ fn converse(mcp: &mut Mcp) -> Result<()> {
     Ok(())
 }
 
-/// 헤드리스 고정 시간 + 같은 시드 + 같은 명령 = 같은 씬.
 fn replay_matches(root: &Path, paths: &Paths, out: &Path) -> Result<()> {
     let journal = single_file(&paths.journal_dir)?;
     let mut replay = paths.game(root)?;

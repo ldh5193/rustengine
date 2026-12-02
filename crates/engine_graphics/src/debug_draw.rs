@@ -1,13 +1,4 @@
-//! 디버그 그리기 (UE `DrawDebugLine`·`DrawDebugBox`·`DrawDebugCircle`).
-//!
-//! ```ignore
-//! fn show_aim(mut draw: ResMut<DebugDraw>, q: Query<&GlobalTransform, With<Player>>) {
-//!     for t in &q { draw.circle(t.translation.truncate(), 40.0, Color::YELLOW); }   // 이번 프레임만
-//! }
-//! ```
-//! 같은 도형을 AI가 `debug.draw` 명령으로 그릴 수 있다 (`duration_secs`로 몇 초 유지).
-//!
-//! 3D 선(`line3`·`box3`·`sphere3`)은 3D 카메라로 보며 물체에 가려진다 (M11, 3D 물리 콜라이더 표시).
+//! 디버그 그리기 (2D 선·사각형·원, 3D 선·상자·구).
 
 use glam::{DVec2, DVec3, Quat, Vec3};
 
@@ -89,7 +80,7 @@ impl DebugDraw {
         self.shape_for(DebugShape::Line3 { from, to }, color, 0.0);
     }
 
-    /// 3D 상자 테두리 (모서리 12개, 이번 프레임만). `half`는 반 크기.
+    /// 3D 상자 테두리 (이번 프레임만). `half`는 반 크기.
     pub fn box3(&mut self, center: DVec3, rotation: Quat, half: Vec3, color: Color) {
         let corner = |i: u8| {
             let sign = |bit: u8| if i & bit == 0 { -1.0 } else { 1.0 };
@@ -100,15 +91,15 @@ impl DebugDraw {
             (0, 1),
             (2, 3),
             (4, 5),
-            (6, 7), // x
+            (6, 7),
             (0, 2),
             (1, 3),
             (4, 6),
-            (5, 7), // y
+            (5, 7),
             (0, 4),
             (1, 5),
             (2, 6),
-            (3, 7), // z
+            (3, 7),
         ] {
             self.line3(corner(a), corner(b), color);
         }
@@ -162,7 +153,7 @@ impl DebugDraw {
         self.entries.is_empty()
     }
 
-    /// 2D 선분 목록으로 펼친다: `out(from, to, color)` (3D 선은 [`Self::for_each_segment_3d`]).
+    /// 2D 선분 목록으로 펼친다: `out(from, to, color)`.
     pub fn for_each_segment(&self, mut out: impl FnMut(DVec2, DVec2, Color)) {
         for entry in &self.entries {
             match entry.shape {

@@ -1,23 +1,4 @@
-//! 게임 UI (M16, 계획 `docs/plans/game-ui.md`) — UE UMG에 해당. 위젯 트리 = 씬 엔티티 + `Ui*` 컴포넌트.
-//!
-//! ```text
-//! 씬/프리팹 ─► UiNode(배치)·UiPanel·UiText·UiImage·UiButton·UiProgress (부모-자식 = 위젯 트리)
-//!   Update 맨 앞  ui_interact  마우스 → 지난 프레임 사각형으로 호버·누름·클릭 → UiButton.command 실행
-//!   PostUpdate   ui_layout    바인딩 채우기 → 글자 측정(egui 글꼴) → 배치 → (화면이 있으면) 그리기 → GameUiFrame
-//!   Render       engine_render `ui_game` 패스가 메인 텍스처에 그림 → 스크린숏에 찍힘
-//! ```
-//!
-//! | 이 엔진 | UE 대응 |
-//! |---|---|
-//! | [`UiNode`] `layout: Column/Row/Overlay`, `grow` | Vertical/Horizontal Box, Overlay, Slot의 Fill |
-//! | [`UiNode`] `anchor`·`pivot`·`offset` | Canvas Panel 슬롯의 Anchors·Alignment·Position |
-//! | [`UiPanel`] / [`UiImage`] | Border / Image |
-//! | [`UiText`] `"동전 {Player:Player.coins}"` | Text Block + 속성 바인딩 |
-//! | [`UiProgress`] `bind` | Progress Bar Percent 바인딩 |
-//! | [`UiButton`] `command` | Button `OnClicked` (여기서는 엔진 명령 — AI도 같은 명령을 부른다) |
-//! | `ui.tree` / `ui.hit` / `ui.click` | Widget Reflector / 히트 테스트 / 자동화 테스트의 클릭 |
-//!
-//! 헤드리스(화면 없음)에서도 배치·바인딩·클릭이 돈다 — 시나리오 테스트와 AI 조사용. 삼각형은 화면이 있을 때만 만든다.
+//! 게임 UI: 씬 엔티티 + `Ui*` 컴포넌트로 된 위젯 트리, 배치·바인딩·버튼 명령·`ui.*` 명령.
 
 mod bind;
 mod commands;
@@ -43,12 +24,12 @@ pub use layout::Rect;
 /// 자식을 어떻게 놓을지.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UiLayout {
-    /// 위에서 아래로 쌓기 (Vertical Box)
+    /// 위에서 아래로 쌓기
     #[default]
     Column,
-    /// 왼쪽에서 오른쪽으로 쌓기 (Horizontal Box)
+    /// 왼쪽에서 오른쪽으로 쌓기
     Row,
-    /// 겹쳐 놓기: 자식마다 anchor·pivot·offset (Overlay·Canvas Panel)
+    /// 겹쳐 놓기 (자식마다 anchor·pivot·offset)
     Overlay,
 }
 
@@ -134,9 +115,9 @@ pub struct UiNode {
     pub justify: UiAlign,
     /// 부모가 Column·Row일 때 남는 공간을 나눠 갖는 비율 (0 = 안 늘어남)
     pub grow: f32,
-    /// 부모가 Overlay(루트는 화면)일 때 기준점: 부모 안 비율 (0,0 = 왼쪽 위, 1,1 = 오른쪽 아래)
+    /// 부모가 Overlay(루트는 화면)일 때 기준점 (부모 안 비율, 0,0 = 왼쪽 위)
     pub anchor: Vec2,
-    /// 내 사각형의 어느 점을 기준점에 맞출지 (0,0 = 왼쪽 위, 0.5,0.5 = 가운데)
+    /// 기준점에 맞출 내 사각형의 점 (0.5,0.5 = 가운데)
     pub pivot: Vec2,
     /// 기준점에서 더 옮길 픽셀 (오른쪽·아래가 +)
     pub offset: Vec2,
@@ -169,7 +150,7 @@ impl Default for UiNode {
     }
 }
 
-/// 배경 상자 (UMG Border).
+/// 배경 상자.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct UiPanel {
     /// 채울 색 (선형, a = 불투명도)
@@ -193,10 +174,10 @@ impl Default for UiPanel {
     }
 }
 
-/// 글자 (UMG Text Block). `{엔티티:컴포넌트.필드}`는 매 프레임 월드 값으로 채운다.
+/// 글자. `{엔티티:컴포넌트.필드}`는 매 프레임 월드 값으로 채운다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct UiText {
-    /// 글자 (바인딩 `{Player:Player.coins}`, 실수 자릿수 `{..|1}`, 중괄호 글자는 `{{` `}}`)
+    /// 글자 (바인딩 `{Player:Player.coins}`, 자릿수 `{..|1}`, 중괄호는 `{{` `}}`)
     pub text: String,
     /// 글자 크기 (픽셀)
     pub size: f32,
@@ -217,7 +198,7 @@ impl Default for UiText {
     }
 }
 
-/// 이미지 (UMG Image). 크기가 Auto면 이미지 픽셀 크기.
+/// 이미지. 크기가 Auto면 이미지 픽셀 크기.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct UiImage {
     /// 이미지 (PNG)
@@ -235,8 +216,7 @@ impl Default for UiImage {
     }
 }
 
-/// 누를 수 있는 노드 (UMG Button). 누르면 `command`(엔진 명령)를 실행하고 [`UiState::clicked`]에 남는다.
-/// 같은 노드의 `UiPanel` 색이 올려 두면 밝아지고 누르면 어두워진다.
+/// 누를 수 있는 노드. 누르면 `command`를 실행하고 [`UiState::clicked`]에 남는다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct UiButton {
     /// 누르면 실행할 엔진 명령 (예: `dodge.reset`). 비면 실행하지 않음
@@ -263,7 +243,7 @@ impl Default for UiButton {
     }
 }
 
-/// 진행 막대 (UMG Progress Bar). 비율 = 값 / 최대.
+/// 진행 막대. 비율 = 값 / 최대.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct UiProgress {
     /// 값 (`bind`가 비었을 때)
@@ -293,7 +273,7 @@ impl Default for UiProgress {
     }
 }
 
-/// UI 배율 리소스: 화면 물리 픽셀 = UI 픽셀 × 배율 (UMG DPI Scale). 기본 1.
+/// UI 배율 리소스: 물리 픽셀 = UI 픽셀 × 배율. 기본 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiScale(pub f32);
 
@@ -303,14 +283,14 @@ impl Default for UiScale {
     }
 }
 
-/// 게임 UI 설정 리소스. 에디터처럼 화면 일부(뷰포트)에 게임 화면을 보여 주는 곳이 쓴다 (UMG 디자이너).
+/// 게임 UI 설정 리소스 (에디터 뷰포트 미리 보기용).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiSettings {
     /// UI를 놓을 화면 영역 (물리 픽셀). `None`이면 화면 전체
     pub area: Option<Rect>,
-    /// 끄면 마우스로 버튼을 누를 수 없다 (호버·클릭·명령 실행 없음, `ui.click`도 클릭되지 않음)
+    /// 끄면 마우스로 버튼을 누를 수 없다
     pub interactive: bool,
-    /// 디자인 모드: 바인딩을 채우지 않고 `{Player:Player.coins}` 원문을 보인다 (게임 값이 없는 에디터)
+    /// 디자인 모드: 바인딩을 채우지 않고 원문을 보인다
     pub design: bool,
 }
 
@@ -409,10 +389,8 @@ impl Plugin for WidgetsPlugin {
     }
 }
 
-/// 입력: 지난 프레임 배치로 호버·누름·클릭을 정하고, 클릭된 버튼의 명령을 실행한다.
-///
-/// 누름과 뗌이 같은 버튼 위일 때만 클릭이다 (UMG 기본 `ClickMethod`). 버튼이 실행한 명령은 저널에 쓰지 않는다 —
-/// 클릭을 만든 입력(실제 마우스 `input` 줄 또는 `ui.click` 명령)이 이미 저널에 있어 재생 때 다시 클릭된다.
+/// 입력: 지난 배치로 호버·누름·클릭을 정하고 클릭된 버튼의 명령을 실행한다.
+/// 버튼 명령은 저널에 쓰지 않는다 (클릭을 만든 입력이 이미 저널에 있다).
 pub fn ui_interact(world: &mut World) {
     let scale = world.resource::<UiScale>().map_or(1.0, |s| s.0.max(0.01));
     let cursor = world
@@ -493,7 +471,6 @@ fn run_button_command(
     result.map_err(|e| format!("{} ({})", e.message, e.code))
 }
 
-/// 씬 키 → 이름 → ID.
 fn label_of(world: &World, entity: Entity) -> String {
     world
         .get::<SceneKey>(entity)
@@ -502,7 +479,6 @@ fn label_of(world: &World, entity: Entity) -> String {
         .unwrap_or_else(|| entity.to_string())
 }
 
-/// 한 노드의 이번 프레임 입력 (배치 전).
 struct Gathered {
     entity: Entity,
     parent: Option<usize>,

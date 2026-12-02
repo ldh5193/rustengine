@@ -1,18 +1,10 @@
-//! 실제 입력(창에서 온 키보드·마우스)을 저널에 녹화하고, `--replay`로 같은 프레임에 다시 넣는다.
-//!
-//! 합성 입력(`input.key` 명령)은 명령 자체가 저널에 남으므로 여기서 다시 적지 않는다.
-//! 재생 중에는 창에서 오는 실제 입력을 버린다 (녹화와 섞이면 결과가 달라진다).
-//!
-//! ```text
-//! {"frame":212,"input":[{"key":"W","down":true},{"mouse":[640.0,360.0]},{"button":"Left","down":false}]}
-//! ```
+//! 실제 입력을 저널에 녹화하고 `--replay`로 같은 프레임에 다시 넣는다.
 
 use engine_command::{Json, json};
 use glam::Vec2;
 
 use crate::{InputEvent, KeyCode, MouseButton};
 
-/// 이벤트 → JSON 한 칸.
 pub(crate) fn to_json(event: InputEvent) -> Json {
     match event {
         InputEvent::Key { key, pressed } => json!({ "key": key.name(), "down": pressed }),

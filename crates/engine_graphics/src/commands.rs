@@ -22,7 +22,7 @@ pub enum DebugDrawShape {
     Circle,
 }
 
-/// 월드 좌표에 디버그 도형을 그린다 (선·사각형·원). 사람과 AI가 같은 화면을 보며 위치를 짚을 때 쓴다.
+/// 월드 좌표에 디버그 도형을 그린다 (선·사각형·원).
 #[derive(Reflect, Default)]
 pub struct DebugDrawCommand {
     /// `Line`, `Rect`, `Circle`
@@ -88,12 +88,12 @@ pub struct ScreenshotRequest {
     pub ui: bool,
 }
 
-/// 이번 프레임 화면을 PNG로 저장한다. 다음 명령은 파일이 써진 뒤 실행된다. 헤드리스는 `--offscreen`일 때만.
+/// 이번 프레임 화면을 PNG로 저장한다. 헤드리스는 `--offscreen`일 때만.
 #[derive(Reflect, Default)]
 pub struct RenderScreenshot {
     /// 저장 경로 (기본 `saved/screenshots/shot-<유닉스ms>.png`)
     path: Option<String>,
-    /// 참이면 UI(개발 도구·그래프 뷰)까지 찍는다. 헤드리스 `--offscreen`에서만 (창 모드 UI는 화면에만 그려짐)
+    /// 참이면 UI(개발 도구·그래프 뷰)까지 찍는다 (헤드리스 `--offscreen`에서만)
     ui: Option<bool>,
 }
 
@@ -125,7 +125,7 @@ impl Command for RenderScreenshot {
             path: path.clone(),
             ui: self.ui.unwrap_or(false),
         });
-        // 렌더 스레드가 켜져 있으면 파일은 다음 프레임의 동기화 때 써진다 → 한 프레임 더 기다린다.
+        // 렌더 스레드가 켜져 있으면 파일은 다음 프레임에 써진다.
         let pipelined = ctx
             .world
             .resource::<RenderPipeline>()
@@ -139,20 +139,14 @@ impl Command for RenderScreenshot {
     }
 }
 
-/// 렌더 스레드(M13) 켜고 끄기 리소스. 바꾸면 다음 Render 스테이지부터 적용된다 (`--render-thread`, `render.pipeline`).
-///
-/// 켜면 게임이 N+1 프레임을 계산하는 동안 렌더 스레드가 N 프레임을 그린다. 화면·스크린숏은 한 프레임 늦고,
-/// 렌더 결과(`render.graph`, `stats.frame`)에는 그린 프레임 번호가 붙는다.
+/// 렌더 스레드 켜고 끄기 리소스. 켜면 화면·스크린숏이 한 프레임 늦다.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RenderPipeline {
     /// 렌더 스레드를 쓰는지.
     pub enabled: bool,
 }
 
-/// 렌더 스레드를 켜거나 끈다 (UE `-norenderthread`를 실행 중에). 다음 프레임부터 적용, GPU 다시 초기화 없음.
-///
-/// 켜면 게임 로직과 렌더가 겹쳐 돌아 프레임 시간이 (합 → 큰 쪽)으로 준다. 화면은 한 프레임 늦는다.
-/// 인자 없이 부르면 지금 상태만 돌려준다.
+/// 렌더 스레드를 켜거나 끈다 (다음 프레임부터). 인자 없이 부르면 지금 상태만 돌려준다.
 #[derive(Reflect, Default)]
 pub struct RenderPipelineCommand {
     /// 켤지 (없으면 그대로)
@@ -213,7 +207,7 @@ pub struct PassReport {
     pub draws: u32,
 }
 
-/// 렌더 그래프: 마지막 프레임의 패스 실행 순서, 각 패스가 읽고 쓴 자원, 그리기 수, 빠진 패스와 이유 (UE `r.RDG.Debug`).
+/// 렌더 그래프: 마지막 프레임의 패스 순서, 읽고 쓴 자원, 그리기 수, 빠진 패스와 이유.
 #[derive(Reflect, Default)]
 pub struct RenderGraph {}
 

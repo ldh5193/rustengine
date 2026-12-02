@@ -1,14 +1,4 @@
-//! 3D 그리기 데이터 (M9): 카메라, 메시, 머티리얼, 광원. GPU 코드는 없다 (`engine_render`가 그린다).
-//!
-//! | rustengine | UE |
-//! |---|---|
-//! | [`Camera3d`] | `UCameraComponent` (Perspective) + 노출(Exposure) |
-//! | [`Mesh3d`] | `UStaticMeshComponent` |
-//! | [`Material3d`] | 기본 PBR 머티리얼의 인스턴스 (Base Color, Metallic, Roughness, Emissive) |
-//! | [`DirectionalLight`] / [`PointLight`] / [`AmbientLight`] | Directional / Point Light, Sky Light(단색) |
-//!
-//! 좌표: 오른손, Y-up, 단위 1 = 1m (glTF와 같음). 카메라·해는 `Transform`의 **-Z 방향**을 본다.
-//! 광원 단위는 물리 단위(lux, lumen)이고 카메라 노출(EV100)로 화면 밝기가 정해진다 (실제 카메라와 같은 관계).
+//! 3D 그리기 데이터: 카메라, 메시, 머티리얼, 광원. 오른손 Y-up, 1 = 1m, 카메라·해는 -Z를 본다.
 
 use engine_asset::AssetRef;
 use engine_ecs::Component;
@@ -16,14 +6,14 @@ use engine_reflect::Reflect;
 
 use crate::Color;
 
-/// 3D 카메라 (원근 투영, 깊이는 reverse-Z 무한 원평면). 여럿이면 `order`가 큰 것.
+/// 3D 카메라 (원근 투영). 여럿이면 `order`가 큰 것.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct Camera3d {
     /// 세로 시야각 (도)
     pub fov_degrees: f32,
-    /// 가까운 평면 (m). 이보다 가까운 것은 잘린다
+    /// 가까운 평면 (m)
     pub near: f32,
-    /// 노출 EV100. 클수록 어둡게 찍힌다 (맑은 낮 ≈ 15, 실내 ≈ 7). 기본 9.7은 해 10000 lux와 어울림
+    /// 노출 EV100. 클수록 어둡게 찍힌다
     pub exposure_ev100: f32,
     /// 우선순위
     pub order: i32,
@@ -68,7 +58,7 @@ pub enum MeshSource {
         /// 한 변 길이
         size: f32,
     },
-    /// glTF 파일 안의 메시 하나 (G2)
+    /// glTF 파일 안의 메시 하나
     Gltf {
         /// 파일
         asset: AssetRef,
@@ -121,7 +111,7 @@ impl Mesh3d {
     }
 }
 
-/// PBR 머티리얼 (glTF metallic-roughness와 같은 값). UE 기본 머티리얼의 Base Color·Metallic·Roughness·Emissive.
+/// PBR 머티리얼 (glTF metallic-roughness).
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct Material3d {
     /// 기본색 (선형). 텍스처가 있으면 곱한다
@@ -132,9 +122,9 @@ pub struct Material3d {
     pub metallic: f32,
     /// 거칠기 0(거울)..1(무광)
     pub roughness: f32,
-    /// 금속성(B)·거칠기(G) 텍스처 (glTF 규약, 선형). 값에 곱한다
+    /// 금속성(B)·거칠기(G) 텍스처 (선형). 값에 곱한다
     pub metallic_roughness_texture: Option<AssetRef>,
-    /// 스스로 내는 빛 (선형 색 × 세기, cd/m² 단위 — 노출의 영향을 받는다)
+    /// 스스로 내는 빛 (선형 색, cd/m²)
     pub emissive: Color,
     /// 스스로 내는 빛의 세기
     pub emissive_strength: f32,
@@ -168,14 +158,14 @@ impl Material3d {
     }
 }
 
-/// 해 (평행광). 방향 = `Transform`의 -Z. 세기는 lux (맑은 낮 직사광 ≈ 100000, 흐린 날 ≈ 1000).
+/// 해 (평행광). 방향 = `Transform`의 -Z, 세기는 lux.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct DirectionalLight {
     /// 빛 색 (선형)
     pub color: Color,
     /// 조도 (lux)
     pub illuminance: f32,
-    /// 그림자를 드리운다 (G3, 해 하나만)
+    /// 그림자를 드리운다 (해 하나만)
     pub shadows: bool,
 }
 
@@ -189,7 +179,7 @@ impl Default for DirectionalLight {
     }
 }
 
-/// 점광원. 세기는 lumen (60W 전구 ≈ 800). `range` 밖은 0으로 부드럽게 줄인다.
+/// 점광원. 세기는 lumen, `range` 밖은 0.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct PointLight {
     /// 빛 색 (선형)
@@ -210,7 +200,7 @@ impl Default for PointLight {
     }
 }
 
-/// 사방에서 오는 고른 빛 (하늘). 씬의 아무 엔티티에 하나 (여럿이면 처음 것).
+/// 사방에서 오는 고른 빛. 여럿이면 처음 것.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct AmbientLight {
     /// 색 (선형)
@@ -228,7 +218,7 @@ impl Default for AmbientLight {
     }
 }
 
-/// 한 메시의 정점·인덱스 (CPU). 정점 = 위치·법선·UV, 삼각형 = 인덱스 3개 (반시계 = 앞면).
+/// 한 메시의 정점·인덱스 (CPU). 삼각형은 반시계가 앞면.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MeshData {
     /// 위치 (m)
@@ -296,11 +286,10 @@ impl MeshData {
         Ok(())
     }
 
-    /// 정육면체: 면마다 정점 4개 (법선이 면마다 달라야 모서리가 각진다).
+    /// 정육면체 (면마다 정점 4개).
     #[must_use]
     pub fn cube(size: f32) -> Self {
         let h = size * 0.5;
-        // (법선, 면 위의 u축, v축)
         let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
             ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
             ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
@@ -337,7 +326,7 @@ impl MeshData {
         }
     }
 
-    /// 구 (위도·경도 격자). `segments`는 경도 분할 수 (3 이상), 위도는 그 절반.
+    /// 구. `segments`는 경도 분할 수 (3 이상), 위도는 그 절반.
     #[must_use]
     pub fn sphere(radius: f32, segments: u32) -> Self {
         let lon = segments.max(3);
@@ -366,7 +355,6 @@ impl MeshData {
             for x in 0..lon {
                 let a = y * row + x;
                 let b = a + row;
-                // 반시계(바깥에서 볼 때)
                 mesh.indices
                     .extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
             }
@@ -398,12 +386,11 @@ mod tests {
             let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             assert!((len - 1.0).abs() < 1e-4, "법선 길이 {len}");
         }
-        // 반시계 = 바깥쪽: 삼각형의 기하 법선이 정점 법선과 같은 쪽
         for tri in mesh.indices.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| glam::Vec3::from(mesh.positions[tri[i] as usize]));
             let face = (b - a).cross(c - a);
             if face.length() < 1e-6 {
-                continue; // 구의 극점
+                continue;
             }
             let n = glam::Vec3::from(mesh.normals[tri[0] as usize]);
             assert!(
@@ -451,7 +438,6 @@ mod tests {
     #[test]
     fn exposure_matches_physical_formula() {
         let camera = Camera3d::default();
-        // EV100 9.7 → 1/(1.2·2^9.7) ≈ 0.0010
         assert!((camera.exposure() - 0.001_002).abs() < 1e-5);
     }
 }

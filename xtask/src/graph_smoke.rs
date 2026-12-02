@@ -1,11 +1,4 @@
-//! M10 완료 기준 (설계 §8): RON 그래프 diff와 `graph check`가 엔진 없이 동작한다.
-//!
-//! ```text
-//! guard --headless --frames 1 --export-schema …/schema.json   → …/graphs.json (노드 카탈로그)
-//! rengine graph check assets --catalog …/graphs.json           → 저장소의 그래프는 문제 없음
-//! (guard.bt.ron을 일부러 망가뜨린 사본)                          → 오류 3개를 정확한 위치로
-//! rengine graph diff assets/ai/guard.bt.ron <고친 사본>         → 의미 단위 변경 목록
-//! ```
+//! 그래프 스모크: 엔진 없이 `rengine graph check`·`graph diff`가 동작한다.
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -24,7 +17,6 @@ fn rengine(root: &Path, catalog: &Path, args: &[&str]) -> Result<Output> {
         .context("rengine 실행 실패")
 }
 
-/// 한 군데를 바꾼 사본 (`from`이 정확히 한 번 있어야 함).
 fn edited(text: &str, from: &str, to: &str) -> Result<String> {
     if text.matches(from).count() != 1 {
         bail!("guard.bt.ron에 {from:?}가 한 번 있어야 합니다");
@@ -63,7 +55,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("저장소 그래프 검사 실패:\n{clean_text}");
     }
 
-    // 일부러 망가뜨린 사본: 종류 오타, 값 타입, 변수 타입 (Vec2 자리에 Entity 키)
     let original = std::fs::read_to_string(root.join("assets/ai/guard.bt.ron"))?;
     let mut broken = edited(&original, "(kind: \"Follow\",", "(kind: \"Folow\",")?;
     broken = edited(
@@ -95,7 +86,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         );
     }
 
-    // 고친 사본: 매개변수 하나, 노드 하나 추가(+엣지), 주석은 레이아웃처럼 의미가 있으니 diff에 나옴
     let mut tuned = edited(
         &original,
         "speed: 150.0, accept_radius: 22.0",

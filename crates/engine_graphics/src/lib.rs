@@ -1,16 +1,4 @@
-//! 그리기 데이터: 스프라이트, 카메라, 색, 디버그 그리기. **GPU 코드는 없다** — 그리는 일은 `engine_render`가 한다.
-//!
-//! 이렇게 나눈 이유: 데디케이티드 서버 빌드(창·GPU 없음)에서도 같은 씬 파일(스프라이트 포함)을
-//! 읽고 저장할 수 있어야 하고, AI가 `component.set`으로 `Sprite.color`를 바꿀 수 있어야 하기 때문이다.
-//!
-//! | rustengine | UE |
-//! |---|---|
-//! | [`Sprite`] | `UPaperSpriteComponent` (`Paper2D`) |
-//! | [`Camera2d`] | `UCameraComponent` (Orthographic) |
-//! | [`DebugDraw`] | `DrawDebugLine` / `DrawDebugBox` / `DrawDebugCircle` |
-//! | [`Camera3d`], [`Mesh3d`], [`Material3d`], 광원 (M9) | 카메라, `StaticMesh`, 머티리얼, 라이트 |
-//!
-//! 좌표: 월드 단위 1 = 줌 1에서 화면 1픽셀. y는 위가 +.
+//! 그리기 데이터: 스프라이트, 카메라, 색, 디버그 그리기 (GPU 코드 없음, 그리는 일은 `engine_render`).
 
 mod commands;
 mod debug_draw;
@@ -37,10 +25,7 @@ pub use three::{
     PointLight,
 };
 
-/// 선형(linear) RGBA 색, 각 성분 0..1. 셰이더가 받는 값 그대로다.
-///
-/// 포토샵·웹의 색(sRGB)을 쓰려면 [`Color::srgb`] / [`Color::hex`]로 만든다 — 같은 숫자라도
-/// sRGB 0.5는 선형 0.21이다 (모니터 감마). UE의 `FLinearColor` vs `FColor`와 같은 구분.
+/// 선형 RGBA 색, 각 성분 0..1. sRGB 색은 [`Color::srgb`] / [`Color::hex`]로 만든다.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct Color {
     /// 빨강 (선형)
@@ -127,9 +112,7 @@ impl Default for ClearColor {
     }
 }
 
-/// 2D 스프라이트: 사각형 하나를 색 또는 이미지로 그린다. `Transform`과 함께 붙인다.
-///
-/// 그리는 순서는 `Transform.translation.z`가 작은 것부터 (z가 클수록 앞).
+/// 2D 스프라이트: 사각형 하나를 색 또는 이미지로 그린다. `Transform.translation.z`가 클수록 앞.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct Sprite {
     /// 곱할 색 (이미지가 없으면 이 색으로 채움)
@@ -167,7 +150,7 @@ impl Sprite {
         }
     }
 
-    /// 이미지 스프라이트 (크기는 이미지 크기). 경로는 에셋 폴더 기준 — UID는 로드할 때 찾는다.
+    /// 이미지 스프라이트 (크기는 이미지 크기, 경로는 에셋 폴더 기준).
     #[must_use]
     pub fn image(path: impl Into<String>) -> Self {
         Self {
@@ -178,7 +161,7 @@ impl Sprite {
     }
 }
 
-/// 2D 카메라 (직교 투영). `Transform`의 위치가 화면 가운데가 된다. 여럿이면 `order`가 가장 큰 것을 쓴다.
+/// 2D 카메라 (직교 투영). 여럿이면 `order`가 가장 큰 것을 쓴다.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct Camera2d {
     /// 확대 배율 (1 = 월드 1단위가 1픽셀, 2 = 2픽셀)
@@ -196,7 +179,7 @@ impl Default for Camera2d {
     }
 }
 
-/// 그리기 데이터 기능: 컴포넌트를 씬에 등록하고, 디버그 그리기 수명 관리와 `debug.draw`·`render.screenshot` 명령을 넣는다.
+/// 그리기 데이터 기능: 컴포넌트 등록, 디버그 그리기 수명 관리, `debug.draw`·`render.screenshot` 명령.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GraphicsPlugin;
 
@@ -223,7 +206,6 @@ impl Plugin for GraphicsPlugin {
     }
 }
 
-/// 프레임 끝: 수명이 다한 디버그 도형을 지운다 (그리기는 그 전에 끝났다).
 fn age_debug_shapes(time: Res<Time>, mut draw: ResMut<DebugDraw>) {
     draw.age(time.delta_secs());
 }

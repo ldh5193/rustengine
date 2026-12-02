@@ -1,8 +1,4 @@
-//! 창·GPU 없는 빌드 예제 (데디케이티드 서버 모양). `engine`을 기본 기능 없이 의존한다.
-//!
-//! ```text
-//! cargo run -p server -- --frames 300
-//! ```
+//! 창·GPU 없는 빌드 예제 (데디케이티드 서버 모양).
 
 use engine::prelude::*;
 

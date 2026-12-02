@@ -1,11 +1,4 @@
 //! M1 예제: 텍스트 씬을 로드 → 시뮬레이션 → 저장.
-//!
-//! ```text
-//! cargo run -p scene_demo -- --headless --frames 120 --export-schema .engine/schema.json
-//! cargo run -p scene_demo -- --headless --remote 0      (원격 제어: 실시간 속도, engine.exit로 종료)
-//!   --scene <경로>   읽을 씬 (기본 assets/scenes/demo.scene.ron)
-//!   --save <경로>    마지막 프레임에 저장할 곳 (기본 saved/scenes/demo.scene.ron)
-//! ```
 
 use std::path::PathBuf;
 
@@ -109,7 +102,6 @@ fn load(world: &mut World) {
     }
 }
 
-/// 고정 틱마다 중독 피해. 체력이 0 이하가 되면 삭제 예약 (시스템이 끝난 뒤 적용).
 fn poison(
     time: Res<Time>,
     commands: &mut Commands,
@@ -125,7 +117,6 @@ fn poison(
     }
 }
 
-/// 마지막 프레임(`--frames`)이나 종료 요청(`engine.exit` 명령 등)이 있는 프레임에 씬을 저장한다.
 fn save_on_last_frame(world: &mut World) {
     let frame = world.resource::<Time>().map_or(0, Time::frame);
     let last = world.resource::<AppArgs>().and_then(|a| a.frames);

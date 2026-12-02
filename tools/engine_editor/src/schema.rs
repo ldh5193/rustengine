@@ -1,7 +1,4 @@
-//! 게임 스키마(`.engine/*.schema.json`)를 에디터가 쓰기 좋게 감싼 것: 기본값, 타입 모양, 새 값 만들기.
-//!
-//! 에디터는 게임 코드를 링크하지 않는다. 게임 컴포넌트(`Player`, `Collider`..)의 필드는 이 스키마로만 안다 —
-//! UE 에디터가 게임 모듈 DLL을 로드해 리플렉션을 읽는 것 대신.
+//! 게임 스키마(`.engine/*.schema.json`) 래퍼: 기본값, 타입 모양, 새 값 만들기.
 
 use std::collections::BTreeMap;
 
@@ -120,10 +117,8 @@ impl EditorSchema {
         }
     }
 
-    /// 채워진 값 → 파일 모양 (기본값과 같은 필드를 뺌).
+    /// 채워진 값 → 파일 모양 (기본값과 같은 필드를 뺌, 빠진 필드 = 기본값).
     #[must_use]
-    ///
-    /// 일부 필드만 준 값도 받는다 (빠진 필드 = 기본값).
     pub fn stored(&self, component: &str, full: &Value) -> Value {
         let full = self.filled(component, full);
         match self.default_of(component) {
@@ -139,7 +134,7 @@ impl EditorSchema {
             .map_or(Value::Unit, |d| self.stored(component, d))
     }
 
-    /// 타입의 "빈" 값: 숫자 0, 빈 문자열, 첫 변형, `None`, 빈 리스트. enum 변형을 바꿀 때나 리스트에 항목을 더할 때.
+    /// 타입의 빈 값 (숫자 0, 빈 문자열, 첫 변형, `None`, 빈 리스트).
     #[must_use]
     pub fn zero(&self, type_key: &str) -> Value {
         self.zero_depth(type_key, 0)
@@ -209,10 +204,7 @@ impl EditorSchema {
     }
 }
 
-/// 값을 "파일에서 읽은 모양"으로 맞춘다: RON 텍스트로 썼다가 다시 읽는다.
-///
-/// 리플렉션(`to_value`)은 `f32`를 `F32`로 주지만 파일을 읽으면 `F64`다. 모양이 다르면 기본값 비교(`strip_defaults`)가
-/// 같은 값을 다르다고 보고 필드를 남긴다. 텍스트를 한 번 거치면 둘이 같은 모양이 된다.
+/// RON 텍스트로 썼다 다시 읽어 파일에서 읽은 모양(`f32` → `F64`)으로 맞춘다.
 #[must_use]
 pub fn normalize(value: &Value) -> Value {
     ron::from_str(&ron::to_string(value)).unwrap_or_else(|_| value.clone())
@@ -249,7 +241,7 @@ pub fn int_range(type_key: &str) -> Option<(f64, f64)> {
     })
 }
 
-/// 엔진 자신의 레지스트리에서 스키마를 만든다 (게임 스키마가 없을 때, 또는 합칠 때).
+/// 엔진 레지스트리에서 스키마를 만든다.
 #[must_use]
 pub fn engine_schema(registry: &engine_scene::TypeRegistry) -> Schema {
     engine_scene::schema::export(registry)

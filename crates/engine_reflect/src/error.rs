@@ -68,7 +68,7 @@ impl ReflectError {
         }
     }
 
-    /// 에러 위치에 필드 이름을 덧붙인다 (안쪽부터 바깥으로: `max: ` → `stats.max: `).
+    /// 에러 위치에 필드 이름을 덧붙인다.
     #[must_use]
     pub fn at(self, segment: &str) -> Self {
         match self {

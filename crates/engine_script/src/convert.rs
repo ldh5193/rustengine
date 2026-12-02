@@ -1,23 +1,9 @@
 //! 리플렉션 값([`Value`]) ↔ Luau 값.
-//!
-//! | Rust (`Value`) | Luau |
-//! |---|---|
-//! | 구조체 `(x: 1.0, y: 2.0)` | 테이블 `{ x = 1, y = 2 }` |
-//! | 실수·정수 | number |
-//! | 요소 1개 튜플 구조체 `Name("Player")` | 안쪽 값 그대로 `"Player"` |
-//! | 리스트·튜플 | 배열 테이블 `{ a, b }` |
-//! | 데이터 없는 enum 변형 `Nearest` | 문자열 `"Nearest"` |
-//! | 데이터 있는 enum 변형 `Move(1.0)` | 키 하나인 테이블 `{ Move = 1 }` |
-//! | `None` / `Some(x)` | `nil` / `x` |
-//! | `()` (표시 컴포넌트 `Coin`) | 빈 테이블 `{}` |
-//!
-//! Luau → Rust는 **현재 값을 틀로 삼아** 바꾼다: 틀이 f32면 f32, 테이블에 없는 필드는 원래 값 유지.
-//! 그래서 스크립트가 `self.Transform.translation.x = 5`처럼 일부만 바꿔도 나머지는 그대로다.
 
 use engine_reflect::Value;
 use mlua::{Lua, Table, Value as LuaValue};
 
-/// 변환 실패: 어느 필드(`translation.x`)에서 무엇이 틀렸는지.
+/// 변환 실패: 필드 경로와 원인.
 #[derive(Debug)]
 pub struct ConvertError {
     /// 필드 경로.
@@ -149,7 +135,7 @@ fn wrong(path: &str, expected: &str, value: &LuaValue) -> ConvertError {
     )
 }
 
-/// Luau 값 → `Value`. `template`(현재 값 또는 기본값)의 모양을 따른다.
+/// Luau 값 → `Value`. `template`(현재 값 또는 기본값)의 모양을 따르고, 없는 필드는 유지한다.
 ///
 /// # Errors
 /// 모양이 틀리면 필드 경로와 원인.
@@ -214,9 +200,7 @@ pub fn from_lua(value: &LuaValue, template: &Value, path: &str) -> Result<Value,
             for (key, field) in fields {
                 let v: LuaValue = t.raw_get(key.as_str()).map_err(|e| lua_err(path, &e))?;
                 let converted = match (&v, field) {
-                    // Option 필드에 nil = None
                     (LuaValue::Nil, Value::Option(_)) => Value::Option(None),
-                    // 다른 필드에 nil = 그대로 둔다
                     (LuaValue::Nil, _) => field.clone(),
                     _ => from_lua(&v, field, &join(path, key))?,
                 };
@@ -266,7 +250,7 @@ pub fn from_lua(value: &LuaValue, template: &Value, path: &str) -> Result<Value,
     })
 }
 
-/// 틀 없이 바꾼다 (`None`이던 Option 필드, 맵 등). 수는 f64, 배열은 리스트, 테이블은 구조체.
+/// 틀 없이 바꾼다 (수는 f64, 배열은 리스트, 테이블은 구조체).
 ///
 /// # Errors
 /// 함수 등 값으로 바꿀 수 없는 것이 들어 있으면.
@@ -292,7 +276,6 @@ pub fn infer(value: &LuaValue, path: &str) -> Result<Value, ConvertError> {
                     let field_path = join(path, &k);
                     fields.push((k, infer(&v, &field_path)?));
                 }
-                // 테이블 순서는 정해져 있지 않으므로 이름순 (결정성)
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
                 Value::Struct(fields)
             }

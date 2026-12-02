@@ -1,10 +1,4 @@
-//! 전송: 바이트 패킷을 주고받는 소켓과, renet(신뢰성 계층)을 소켓에 잇는 서버·클라이언트 끝점.
-//!
-//! ```text
-//!  게임 ── send_message(채널, 바이트) ──► RenetClient ── 패킷 ──► Socket ──(조건기)──► Socket ──► RenetServer ──► 게임
-//!                                         (ack·재전송·조각화)        (메모리 / UDP)
-//! ```
-//! renet은 시계를 직접 보지 않는다 (`update(dt)`로 받는다) → 고정 틱으로 돌리면 결정적이다.
+//! 전송: 패킷 소켓과, renet(신뢰성 계층)을 소켓에 잇는 서버·클라이언트 끝점.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,7 +9,7 @@ use renet::{ConnectionConfig, RenetClient, RenetServer};
 use crate::channels::connection_config;
 use crate::conditioner::{Link, LinkConditioner};
 
-/// 끝점 주소. 메모리 전송에서는 임의 번호, UDP(N4)에서는 연결 번호.
+/// 끝점 주소 (메모리 전송은 임의 번호, UDP는 연결 번호).
 pub type PeerId = u64;
 
 /// 패킷 소켓 (UDP 소켓과 같은 모양: 순서·도착 보장 없음).
@@ -24,7 +18,7 @@ pub trait Socket: Send + Sync {
     fn send(&mut self, now: Duration, to: PeerId, bytes: &[u8]);
     /// `now`까지 도착한 패킷을 `out`에 넣는다.
     fn recv(&mut self, now: Duration, out: &mut Vec<(PeerId, Vec<u8>)>);
-    /// (클라이언트) 전송 계층 연결이 끝났는지. 메모리 전송은 처음부터 연결.
+    /// (클라이언트) 전송 계층 연결이 끝났는지.
     fn is_connected(&self) -> bool {
         true
     }
@@ -32,18 +26,17 @@ pub trait Socket: Send + Sync {
     fn is_disconnected(&self) -> bool {
         false
     }
-    /// (서버) 전송 계층에서 끊긴 상대 (시간 초과·연결 끊기 패킷). 꺼내면 비워진다.
+    /// (서버) 전송 계층에서 끊긴 상대를 꺼낸다.
     fn take_disconnects(&mut self) -> Vec<PeerId> {
         Vec::new()
     }
-    /// 전송 계층 연결을 끊는다 (renet이 연결을 끊었을 때: 깨진 패킷, 신뢰 채널 넘침 등).
-    /// 서버는 그 상대를, 클라이언트는 서버를. 상대에게 끊김을 알리고, 그 상대의 패킷은 더 받지 않는다.
+    /// 전송 계층 연결을 끊고 상대에게 알린다. 그 상대의 패킷은 더 받지 않는다.
     fn disconnect(&mut self, _now: Duration, _peer: PeerId) {}
     /// 묶인 주소 (UDP).
     fn local_addr(&self) -> Option<std::net::SocketAddr> {
         None
     }
-    /// 보내는 패킷에 링크 조건을 건다. 지원하지 않으면 `false` (메모리 전송은 [`MemoryNetwork::set_conditioner`]).
+    /// 보내는 패킷에 링크 조건을 건다. 지원하지 않으면 `false`.
     fn set_conditioner(&mut self, _conditioner: LinkConditioner) -> bool {
         false
     }
@@ -64,9 +57,8 @@ struct Hub {
     conditioner: LinkConditioner,
     seed: u64,
     seq: u64,
-    /// 끊긴 연결 (작은 번호, 큰 번호) — 이 사이 패킷은 버린다
+    /// 끊긴 연결 (작은 번호, 큰 번호)
     closed: BTreeSet<(PeerId, PeerId)>,
-    /// 받는 쪽 → 그쪽에서 끊긴 상대 (꺼내면 비워진다)
     notices: BTreeMap<PeerId, Vec<PeerId>>,
 }
 
@@ -86,10 +78,7 @@ impl Hub {
     }
 }
 
-/// 프로세스 안 가상 네트워크 (테스트·한 프로세스 서버+클라이언트). 복제해도 같은 네트워크를 가리킨다.
-///
-/// 시각은 보내는 쪽 `now` + 조건기 지연 → 받는 쪽 `now`가 그 시각을 지나면 도착한다.
-/// 서버·클라이언트가 같은 고정 틱으로 돌면 결과가 결정적이다.
+/// 프로세스 안 가상 네트워크. 복제해도 같은 네트워크를 가리킨다.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryNetwork(Arc<Mutex<Hub>>);
 
@@ -193,7 +182,6 @@ impl Socket for MemorySocket {
                 i += 1;
             }
         }
-        // 끊기 전에 보낸 패킷이 늦게 와도 버린다
         arrived.retain(|p| !hub.closed.contains(&pair(p.from, self.id)));
         arrived.sort_by_key(|p| (p.arrive, p.seq));
         out.extend(arrived.into_iter().map(|p| (p.from, p.bytes)));
@@ -218,7 +206,7 @@ impl Socket for MemorySocket {
     }
 }
 
-/// 서버 끝점: renet 서버 + 소켓. 처음 패킷을 보낸 주소를 새 클라이언트로 받아들인다 (메모리 전송용; UDP는 N4에서 netcode 핸드셰이크).
+/// 서버 끝점: renet 서버 + 소켓. 처음 패킷을 보낸 주소를 새 클라이언트로 받아들인다.
 pub struct ServerEndpoint {
     /// 신뢰성 계층 (메시지 보내기·받기는 여기로)
     pub renet: RenetServer,
@@ -287,7 +275,7 @@ impl ServerEndpoint {
                 self.renet.add_connection(from);
             }
             if bytes.is_empty() {
-                continue; // 인사 (메모리 전송의 첫 패킷, UDP 연결 완료)
+                continue; // 빈 패킷 = 인사
             }
             if let Err(error) = self.renet.process_packet_from(&bytes, from) {
                 tracing::debug!(from, %error, "패킷 처리 실패");
@@ -296,8 +284,7 @@ impl ServerEndpoint {
         self.close_disconnected();
     }
 
-    /// renet이 끊은 연결 (깨진 패킷, 모르는 채널, 신뢰 채널 넘침, `renet.disconnect`)을 정리한다:
-    /// 연결을 지워 `ClientDisconnected` 이벤트를 내고, 전송 계층(netcode)도 끊는다 (`renet_netcode`와 같은 일).
+    /// renet이 끊은 연결을 지우고 전송 계층도 끊는다.
     fn close_disconnected(&mut self) {
         for id in self.renet.disconnections_id() {
             let reason = self.renet.disconnect_reason(id);
@@ -331,7 +318,6 @@ pub struct ClientEndpoint {
     server: PeerId,
     now: Duration,
     buffer: Vec<(PeerId, Vec<u8>)>,
-    /// 전송 계층에 끊김을 알렸는지
     closed: bool,
 }
 
@@ -408,7 +394,6 @@ impl ClientEndpoint {
         self.close_if_disconnected();
     }
 
-    /// renet이 연결을 끊었으면 (깨진 패킷 등) 전송 계층(netcode)도 끊어 서버에 알린다 (한 번만).
     fn close_if_disconnected(&mut self) {
         if self.renet.is_disconnected() && !self.closed {
             self.closed = true;

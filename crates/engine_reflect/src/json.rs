@@ -1,28 +1,10 @@
 //! JSON ↔ 값 트리, 그리고 타입 정보 → JSON Schema.
-//!
-//! 원격 명령(설계 §5)의 인자와 결과는 JSON이다. JSON에는 `f32`/`f64`, enum, 튜플 구분이 없으므로
-//! **타입 정보를 보면서** 변환한다.
-//!
-//! | Rust 타입 | JSON |
-//! |---|---|
-//! | 구조체 `Health { current, max }` | `{"current": 30.0, "max": 30.0}` |
-//! | 필드 하나짜리 튜플 구조체 `Name(String)` | `"Slime"` (감싸지 않음) |
-//! | 튜플 구조체 `Pair(a, b)` | `[a, b]` |
-//! | 데이터 없는 변형 `Team::Enemy` | `"Enemy"` |
-//! | 데이터 있는 변형 `State::Walk(1.0)` / `Attack { .. }` | `{"Walk": 1.0}` / `{"Attack": {..}}` |
-//! | `Option<T>` | `null` 또는 값 |
-//!
-//! UE 대응: `FJsonObjectConverter::UStructToJsonObject` — 다만 UE는 `UPROPERTY`만 보고 변환하고,
-//! 여기는 [`TypeInfo`]를 본다.
 
 use serde_json::{Map, Number, Value as Json, json};
 
 use crate::{FieldInfo, ReflectError, TypeInfo, TypeKind, Value, VariantKind};
 
-/// 스키마를 펼칠 최대 깊이 (자기 자신을 담는 타입에서 무한 재귀를 막는다).
 const MAX_DEPTH: usize = 16;
-
-// ---------------------------------------------------------------- 값 → JSON
 
 /// 값 트리를 JSON으로 바꾼다. 타입 정보로 newtype·enum 모양을 정한다.
 #[must_use]
@@ -137,7 +119,6 @@ fn int_to_json(i: i128) -> Json {
     }
 }
 
-/// `f32`를 가장 짧은 10진 표기 그대로 JSON 숫자로 (`0.1f32` → `0.1`, `0.10000000149..`가 아님).
 fn f32_to_json(v: f32) -> Json {
     format!("{v}")
         .parse::<f64>()
@@ -146,14 +127,9 @@ fn f32_to_json(v: f32) -> Json {
         .map_or(Json::Null, Json::Number)
 }
 
-// ---------------------------------------------------------------- JSON → 값
-
 /// JSON을 타입 정보에 맞춰 값 트리로 바꾼다. 결과는 `T::from_value`에 넣을 수 있다.
-///
-/// 구조체에서 빠진 `Option` 필드는 `None`으로 채운다. 다른 필드가 빠지면 `from_value`가 알려준다.
-///
 /// # Errors
-/// JSON 모양이 타입과 맞지 않거나, 없는 필드·변형 이름을 쓰면 [`ReflectError`]. 위치는 `a.b: ` 형식.
+/// JSON 모양이 타입과 맞지 않으면 [`ReflectError`].
 pub fn from_json(json: &Json, info: &TypeInfo) -> Result<Value, ReflectError> {
     match &info.kind {
         TypeKind::Primitive => primitive_from_json(json, info.name),
@@ -265,7 +241,6 @@ fn tuple_from_json(json: &Json, fields: &[FieldInfo]) -> Result<Vec<Value>, Refl
                 .map(|(i, (v, f))| from_json(v, &(f.type_info)()).map_err(|e| e.at(&i.to_string())))
                 .collect()
         }
-        // 필드 하나짜리는 감싸지 않은 값: Name("Slime") == "Slime"
         (other, [field]) => Ok(vec![from_json(other, &(field.type_info)())?]),
         (other, _) => Err(mismatch("배열 [..]", other)),
     }
@@ -321,8 +296,7 @@ pub fn from_json_untyped(json: &Json) -> Value {
     }
 }
 
-/// 모양을 정하지 않은 JSON 값. 명령 인자에서 "아무 값이나" 받는 칸에 쓴다
-/// (`component.set`의 `value`처럼 어떤 타입이 올지 실행 중에야 아는 경우).
+/// 모양을 정하지 않은 JSON 값 (실행 중에야 타입을 아는 명령 인자용).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct JsonValue(pub Json);
 
@@ -380,11 +354,7 @@ fn field_list(fields: &[FieldInfo]) -> String {
     fields.iter().map(|f| f.name).collect::<Vec<_>>().join(", ")
 }
 
-// ---------------------------------------------------------------- 필드 경로
-
 /// 값 트리 안의 한 위치를 `.`으로 이은 경로로 찾아 JSON 값으로 바꾼다.
-/// 경로는 필드 이름(`max`), 튜플·리스트 번호(`0`), enum 변형의 필드(`Attack.power`)로 이뤄진다.
-/// 빈 경로는 값 전체.
 ///
 /// ```ignore
 /// set_path(&mut value, &Health::type_info(), "max", &json!(50.0))?;
@@ -496,10 +466,7 @@ fn path_choices(info: &TypeInfo) -> String {
     }
 }
 
-// ---------------------------------------------------------------- JSON Schema
-
 /// 타입 정보로 JSON Schema(2020-12의 일부)를 만든다. 문서 주석이 `description`이 된다.
-/// MCP 도구의 `inputSchema`, `cmd.describe`가 쓴다.
 #[must_use]
 pub fn schema(info: &TypeInfo) -> Json {
     let mut out = schema_at(info, 0);
@@ -633,7 +600,6 @@ fn primitive_schema(name: &str) -> Json {
 }
 
 /// JSON 객체를 기존 값에 덮어쓴다. 적은 필드만 바뀌고 나머지는 그대로 남는다 (중첩 구조체도 같은 규칙).
-/// 객체가 아닌 JSON이면 값 전체를 바꾼다.
 ///
 /// ```ignore
 /// // Health { current: 30, max: 30 } + {"max": 50} → Health { current: 30, max: 50 }

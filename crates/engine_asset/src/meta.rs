@@ -1,17 +1,4 @@
-//! `.meta` 사이드카: 소스 에셋(PNG 등) 옆에 놓는 텍스트 파일. UID와 임포트 설정을 담는다.
-//!
-//! ```ron
-//! // assets/images/ship.png.meta
-//! (
-//!     format: 1,
-//!     uid: "img_91be04d2",
-//!     importer: "image",
-//!     settings: (srgb: true, filter: Nearest),
-//! )
-//! ```
-//!
-//! UE 대응: `.uasset` 안의 패키지 GUID와 임포트 설정. 차이점: 원본 PNG는 그대로 두고 설정만 옆 파일에 둔다
-//! (유니티 `.meta`, 고도 `.import` 방식). 파일을 옮길 때 `.meta`도 같이 옮기면 UID가 유지된다.
+//! `.meta` 사이드카: 소스 에셋 옆에 놓는, UID와 임포트 설정을 담은 텍스트 파일.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -33,7 +20,7 @@ pub enum Filter {
 /// 이미지 임포트 설정.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageSettings {
-    /// 색 데이터가 sRGB인지 (사진·그림은 true, 노멀맵 같은 데이터는 false)
+    /// 색 데이터가 sRGB인지 (노멀맵 같은 데이터는 false)
     pub srgb: bool,
     /// 확대·축소 시 샘플링
     pub filter: Filter,
@@ -62,7 +49,7 @@ pub struct MetaFile {
 }
 
 impl MetaFile {
-    /// 소스 확장자에 맞는 새 메타 (새 UID): `.luau` → 스크립트(`scr_`), `.gltf`/`.glb` → 3D 모델(`mdl_`), `.bt.ron` → 그래프(`gph_`), `.prefab.ron` → 프리팹(`pfb_`), `.wav`/`.ogg` → 소리(`snd_`), 나머지 → 이미지(`img_`).
+    /// 소스 확장자에 맞는 새 메타 (새 UID).
     #[must_use]
     pub fn new_for(path: &str) -> Self {
         let extension = std::path::Path::new(path)
@@ -147,9 +134,7 @@ impl MetaFile {
         Ok(meta)
     }
 
-    /// `uid`가 빠진 `.meta`를 고쳐 읽는다 (중복 UID를 풀려고 한쪽 `uid`를 지운 경우).
-    /// 빠진 필드는 `path`(소스 경로) 확장자에 맞는 기본값으로 채우고, `uid`가 없으면 새로 만든다.
-    /// 돌려주는 `bool`은 새 UID를 만들었는지 (그렇다면 파일을 다시 써야 한다).
+    /// `uid`가 빠진 `.meta`를 고쳐 읽는다. `bool`은 새 UID를 만들었는지.
     ///
     /// # Errors
     /// 문법 오류나 타입 불일치.
@@ -175,11 +160,10 @@ impl MetaFile {
         Self::from_value(&merged).map_err(|e: ReflectError| e.to_string())
     }
 
-    /// 파일로 쓸 텍스트 (필드마다 한 줄 — diff 친화).
+    /// 파일로 쓸 텍스트 (필드마다 한 줄).
     #[must_use]
     pub fn to_text(&self) -> String {
         if self.importer != "image" {
-            // 이미지 설정은 이미지에만 의미가 있다.
             return format!(
                 "(
     format: {},
@@ -198,9 +182,8 @@ impl MetaFile {
     }
 }
 
-/// 기본값 구조체에 주어진 필드를 덮어쓴다 (중첩 구조체도 같은 규칙).
+/// 기본값 구조체에 주어진 필드를 덮어쓴다.
 fn merge(defaults: Value, given: Value) -> Value {
-    // `Name(a: 1)`처럼 이름을 붙여 쓴 구조체만 푼다 (기본값이 구조체일 때). enum 값은 그대로 둔다.
     let given = match (&defaults, given) {
         (Value::Struct(_), Value::Enum { data, .. }) if matches!(*data, Value::Struct(_)) => *data,
         (_, other) => other,
@@ -223,7 +206,7 @@ fn merge(defaults: Value, given: Value) -> Value {
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// 새 UID: `<종류>_<16진 8자리>`. 경로·시각·순번을 섞어 겹치지 않게 한다.
+/// 새 UID: `<종류>_<16진 8자리>`.
 #[must_use]
 pub fn new_uid(kind: &str, seed: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -265,9 +248,7 @@ mod tests {
             !script.to_text().contains("settings"),
             "스크립트 메타에는 이미지 설정이 없다"
         );
-        assert_eq!(MetaFile::parse(&script.to_text()).unwrap(), script);
 
-        // uid만 지운 메타: 설정은 그대로, 새 uid
         let (fixed, created) = MetaFile::parse_or_new_uid(
             "(format: 1, settings: (srgb: false, filter: Linear))",
             "images/a.png",

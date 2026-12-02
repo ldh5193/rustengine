@@ -9,7 +9,7 @@ use engine_scene::{TypeRegistry, snapshot};
 
 use crate::{DEFAULT_SNAPSHOT, LiveState, write_snapshot};
 
-/// 월드를 라이브 스냅샷으로 저장한다 (재시작 뒤 `--restore`로 되살림). `rengine live`가 재시작 직전에 부른다.
+/// 월드를 라이브 스냅샷으로 저장한다 (재시작 뒤 `--restore`로 되살림).
 #[derive(Reflect, Default)]
 pub struct LiveSnapshot {
     /// 저장 경로 (기본 .engine/live/snapshot.scene.ron)
@@ -33,7 +33,7 @@ impl Command for LiveSnapshot {
     }
 }
 
-/// 라이브 코딩 상태: 이번 실행이 스냅샷에서 복원됐는지(바뀐 컴포넌트 모양), 핫패치 수, dirty-schema.
+/// 라이브 코딩 상태: 스냅샷 복원 결과, 핫패치 수, dirty-schema.
 #[derive(Reflect, Default)]
 pub struct LiveStatus {}
 
@@ -59,7 +59,7 @@ impl Command for LiveStatus {
     }
 }
 
-/// 라이브 코딩 점검: 핫패치 가능 여부, 핫패치가 안 되는 시스템(캡처 클로저), 재시작 때 사라질 엔티티.
+/// 라이브 코딩 점검: 핫패치 가능 여부, 핫패치가 안 되는 시스템, 재시작 때 사라질 엔티티.
 #[derive(Reflect, Default)]
 pub struct LiveDoctor {}
 

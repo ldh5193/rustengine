@@ -1,4 +1,4 @@
-//! 합성 입력 명령: AI·테스트·저널 재생이 실제 입력과 같은 큐로 입력을 넣는다.
+//! 합성 입력 명령: 실제 입력과 같은 큐로 입력을 넣는다.
 
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
 use engine_ecs::World;
@@ -32,8 +32,7 @@ fn queue_of(world: &World) -> Result<InputQueue, CommandError> {
     })
 }
 
-/// 명령이 마우스 클릭을 합성한다: 커서를 `at`(창 물리 픽셀)으로 옮기고 다음 프레임에 누르고 그다음 프레임에 뗀다.
-/// `input.mouse {x, y, button}`과 같은 경로라 게임은 실제 클릭과 구분하지 못한다 (`ui.click`이 쓴다).
+/// 마우스 클릭을 합성한다: 커서를 `at`(창 물리 픽셀)으로 옮기고 다음 프레임에 누르고 그다음 프레임에 뗀다.
 ///
 /// # Errors
 /// `InputPlugin`이 없으면 `INTERNAL`.
@@ -66,7 +65,7 @@ fn push_press(
     let queue = queue_of(world)?;
     match mode {
         PressMode::Tap => {
-            // 이미 누른 채인 것(Press·실제 키)에 Tap하면 뗌을 예약하지 않는다 — 누름이 풀리면 안 된다.
+            // 이미 누른 채인 것에는 뗌을 예약하지 않는다.
             let held = match pressed {
                 InputEvent::Key { key, .. } => {
                     world.resource::<Keys>().is_some_and(|k| k.pressed(key))
@@ -87,7 +86,7 @@ fn push_press(
     Ok(())
 }
 
-/// 키 입력을 넣는다 — 창에서 온 실제 입력과 같은 경로라 게임은 구분하지 못한다. 기본은 한 프레임 누름(Tap).
+/// 키 입력을 넣는다 (실제 입력과 같은 경로). 기본은 한 프레임 누름(Tap).
 #[derive(Reflect, Default)]
 pub struct InputKey {
     /// 키 이름 (예: `Space`, `A`, `ArrowLeft`)

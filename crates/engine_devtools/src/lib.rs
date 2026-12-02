@@ -1,20 +1,5 @@
-//! 사람용 개발 도구 (egui): 월드 트리·인스펙터·콘솔·통계 오버레이. UE의 World Outliner + Details 패널 +
-//! 콘솔 + `stat unit` 오버레이를 한 화면에 모은 것.
-//!
-//! **AI와 같은 함수를 쓴다** (설계 §5.1): 이 도구는 엔진 내부를 직접 건드리지 않는다.
-//!
-//! | 사람이 하는 일 | 실제로 실행되는 명령 (AI의 MCP 도구와 같음) |
-//! |---|---|
-//! | 트리에서 엔티티 보기 | `world.tree` |
-//! | 인스펙터에서 값 보기 | `entity.get` |
-//! | 인스펙터에서 값 바꾸기 | `component.set` (명령 큐 → 저널에 기록 → 재생 가능) |
-//! | ⏸ / ▶ / ⏭ 버튼 | `time.pause` / `time.resume` / `time.step` |
-//! | 콘솔에 입력 | 입력한 명령 그대로 |
-//! | 통계 오버레이 | `stats.frame`, `stats.systems` |
-//!
-//! | 그래프 뷰(F4)의 실행 표시 | `bt.status` |
-//!
-//! 단축키: **F1** 개발 도구 열기·닫기, **F2** 통계 오버레이, **F4** 그래프 뷰, **백틱 키** 콘솔 입력으로 이동.
+//! 사람용 개발 도구 (egui): 월드 트리·인스펙터·콘솔·통계 오버레이·그래프 뷰. 모든 조작은 엔진 명령으로 한다.
+//! 단축키: F1 개발 도구, F2 통계, F4 그래프 뷰, 백틱 콘솔.
 
 mod editor;
 mod graph_view;
@@ -49,8 +34,7 @@ impl Plugin for DevtoolsPlugin {
     }
 }
 
-/// 사람의 개발 도구 화면에서 엔티티를 골라 보여 준다 (패널을 열고 인스펙터에 표시, 화면에 하늘색 테두리).
-/// AI가 찾은 것을 사람에게 가리킬 때 쓴다.
+/// 개발 도구 화면에서 엔티티를 골라 인스펙터에 보여 준다 (사람에게 가리킬 때).
 #[derive(Reflect, Default)]
 pub struct DevtoolsSelect {
     /// 이름, 씬 키, 또는 ID
@@ -73,8 +57,8 @@ impl Command for DevtoolsSelect {
     }
 }
 
-/// 그래프 뷰(F4)를 연다: 그래프 파일을 노드 에디터로 보여 주고, 엔티티의 실행 중 노드를 강조한다 (UE BT 디버거).
-/// AI가 헤드리스 `--offscreen`에서 연 뒤 `render.screenshot {"ui": true}`로 화면을 볼 수 있다.
+/// 그래프 뷰(F4)를 열고 엔티티의 실행 중 노드를 강조한다.
+/// 헤드리스 `--offscreen`에서는 `render.screenshot {"ui": true}`로 본다.
 #[derive(Reflect, Default)]
 pub struct DevtoolsGraph {
     /// 에셋 폴더 기준 그래프 파일 (`ai/guard.bt.ron`). 없으면 지금 열린 것 또는 첫 그래프
@@ -182,7 +166,7 @@ impl Outbox {
     }
 }
 
-/// 읽기 명령을 바로 실행한다 (조회는 프레임 상태를 바꾸지 않으므로 큐를 거치지 않는다).
+/// 읽기 명령을 큐 없이 바로 실행한다.
 fn read(world: &mut World, method: &str, params: &Json) -> Option<Json> {
     let registry = world.remove_resource::<CommandRegistry>()?;
     let result = registry.execute(world, Source::Local, method, params);
@@ -244,7 +228,6 @@ fn devtools_ui(world: &mut World) {
     let mut outbox = Outbox::default();
 
     if state.stats {
-        // 열려 있으면 왼쪽 월드 패널 옆, 닫혀 있으면 화면 왼쪽 위.
         let left = if state.open { 275.0 } else { 8.0 };
         stats_overlay(&ctx, world, &mut state, left);
     }
@@ -310,8 +293,6 @@ fn flush(world: &World, state: &DevtoolsState, outbox: Outbox) {
         });
     }
 }
-
-// ---------------------------------------------------------------- 왼쪽: 시간 + 월드 트리
 
 fn world_panel(
     ui: &mut egui::Ui,
@@ -408,8 +389,6 @@ fn tree_node(ui: &mut egui::Ui, node: &Json, needle: &str, selected: &mut Option
     }
 }
 
-// ---------------------------------------------------------------- 오른쪽: 인스펙터
-
 fn inspector_panel(
     ui: &mut egui::Ui,
     world: &mut World,
@@ -460,7 +439,7 @@ fn inspector_panel(
         });
 }
 
-/// 인스펙터에서 바뀐 칸을 `component.set` 명령으로 보낸다 — AI가 MCP로 보내는 것과 같은 명령.
+/// 인스펙터에서 바뀐 칸을 `component.set` 명령으로 보낸다.
 fn queue_edits(outbox: &mut Outbox, entity: &str, component: &str, edits: Vec<(String, Json)>) {
     for (path, value) in edits {
         outbox.send(
@@ -471,7 +450,7 @@ fn queue_edits(outbox: &mut Outbox, entity: &str, component: &str, edits: Vec<(S
     }
 }
 
-/// 선택한 엔티티를 화면에 하늘색 사각형으로 표시한다 (트리와 화면을 이어 준다).
+/// 선택한 엔티티를 화면에 하늘색 사각형으로 표시한다.
 fn highlight_selected(world: &mut World, state: &DevtoolsState) {
     let Some(entity) = state.selected.as_deref().and_then(Entity::parse) else {
         return;
@@ -497,8 +476,6 @@ fn highlight_selected(world: &mut World, state: &DevtoolsState) {
 fn glam_size(x: f64, y: f64) -> engine_transform::DVec2 {
     engine_transform::DVec2::new(x, y)
 }
-
-// ---------------------------------------------------------------- 아래: 콘솔
 
 fn console_panel(ui: &mut egui::Ui, state: &mut DevtoolsState, outbox: &mut Outbox) {
     egui::Panel::bottom("devtools_console")
@@ -625,8 +602,6 @@ fn submit(state: &mut DevtoolsState, outbox: &mut Outbox) {
     state.history_cursor = state.history.len();
     state.input.clear();
 }
-
-// ---------------------------------------------------------------- 통계 오버레이
 
 fn stats_overlay(ctx: &egui::Context, world: &mut World, state: &mut DevtoolsState, left: f32) {
     let Some(frame) = read(world, "stats.frame", &Json::Null) else {

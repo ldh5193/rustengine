@@ -1,13 +1,4 @@
-//! M3 완료 기준의 AI 쪽 절반을 자동화한 스모크 테스트:
-//! "보이지 않는 적이 플레이어를 때린다" — AI가 MCP로 원인을 찾아 고치고, 스크린숏으로 확인한다.
-//!
-//! ```text
-//! dodge --headless --offscreen --remote 0  ◄── engine_mcp ◄── 이 테스트 (= AI 에이전트)
-//!   ① Chaser를 가진 엔티티 찾기 → ② 각각 entity_get → ③ Sprite.color.a == 0 발견
-//!   ④ 고치기 전 스크린숏 → ⑤ component_set color.a = 1 → ⑥ 고친 뒤 스크린숏
-//!   ⑦ PNG를 직접 읽어 그 자리 픽셀이 배경색 → 슬라임 초록색으로 바뀌었는지 확인
-//! ```
-//! 사람 쪽 절반(인스펙터)은 `engine_devtools`의 테스트가 같은 명령 경로를 확인한다.
+//! M3 AI 스모크: 보이지 않는 슬라임을 MCP로 찾아 고치고 스크린숏 픽셀로 확인한다.
 
 use std::io::BufReader;
 use std::path::Path;
@@ -104,7 +95,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("dodge 종료 상태 {status}");
     }
 
-    // 카메라는 원점 → 화면 가운데. y는 화면에서 아래로 증가.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,

@@ -1,11 +1,4 @@
-//! 렌더 그래프 (UE RDG의 핵심만): 프레임마다 패스가 **읽고 쓰는 자원**을 선언하면
-//! ① 그릴 것이 없는 선택 패스를 빼고 ② 입력이 없어진 패스를 빼고 ③ 최종 출력까지 이어지지 않는 패스를 빼고
-//! ④ 자원마다 처음 쓰는 패스가 지우도록(clear) 정한다. 남은 패스는 선언 순서대로 실행한다.
-//!
-//! 선언 순서가 곧 의존 순서다 (먼저 선언한 패스의 결과만 읽을 수 있다) → 순환이 생길 수 없다.
-//! 그 대신 "읽기 전에 쓴 패스가 없음"을 검사해 선언 실수를 잡는다.
-//!
-//! 결과는 `render.graph` 명령으로 볼 수 있다 (실행 순서, 읽기·쓰기, 그리기 수, 빠진 패스와 이유).
+//! 렌더 그래프: 패스가 읽고 쓰는 자원을 선언하면 쓸모없는 패스를 빼고 자원을 처음 쓰는 패스가 지우도록 정한다.
 
 /// 패스 선언.
 #[derive(Debug, Clone)]
@@ -57,12 +50,11 @@ pub(crate) struct Schedule {
     pub order: Vec<usize>,
     /// 빠진 패스: (번호, 이유)
     pub culled: Vec<(usize, String)>,
-    /// (패스 번호, 자원): 이 패스가 이 자원을 처음 쓴다 → 지우고 시작
+    /// (패스 번호, 자원): 이 패스가 이 자원을 처음 써서 지우고 시작한다
     pub clears: Vec<(usize, &'static str)>,
 }
 
 impl Schedule {
-    /// 이 패스가 이 자원을 지우고 시작해야 하는지.
     pub(crate) fn clears(&self, index: usize, resource: &str) -> bool {
         self.clears
             .iter()
@@ -70,7 +62,7 @@ impl Schedule {
     }
 }
 
-/// 계획을 세운다. `external` = 그래프 밖에서 이미 있는 자원, `outputs` = 프레임의 결과 자원.
+/// 계획을 세운다. `external` = 그래프 밖 자원, `outputs` = 프레임의 결과 자원.
 pub(crate) fn schedule(passes: &[Pass], external: &[&str], outputs: &[&str]) -> Schedule {
     let mut alive: Vec<bool> = vec![true; passes.len()];
     let mut culled: Vec<(usize, String)> = Vec::new();
@@ -80,7 +72,6 @@ pub(crate) fn schedule(passes: &[Pass], external: &[&str], outputs: &[&str]) -> 
             culled.push((i, "그릴 것 없음".to_owned()));
         }
     }
-    // 입력이 없어진 패스: 앞에서 그 자원을 쓰는 살아 있는 패스가 없고 외부 자원도 아니면 뺀다 (연쇄)
     for i in 0..passes.len() {
         if !alive[i] {
             continue;
@@ -93,7 +84,6 @@ pub(crate) fn schedule(passes: &[Pass], external: &[&str], outputs: &[&str]) -> 
             culled.push((i, format!("입력 `{resource}`를 쓰는 패스가 없음")));
         }
     }
-    // 출력에서 거꾸로: 필요한 자원을 쓰는 패스만 남긴다
     let mut needed: Vec<&str> = outputs.to_vec();
     for i in (0..passes.len()).rev() {
         if !alive[i] {
@@ -129,7 +119,6 @@ pub(crate) fn schedule(passes: &[Pass], external: &[&str], outputs: &[&str]) -> 
 mod tests {
     use super::*;
 
-    /// 이 엔진의 프레임 모양.
     fn frame(objects: u32, sprites: u32, screenshot: bool) -> Vec<Pass> {
         vec![
             Pass::new("opaque3d")

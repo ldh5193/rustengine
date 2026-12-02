@@ -61,7 +61,7 @@ impl Command for AssetList {
     }
 }
 
-/// 에셋을 다시 불러온다 (파일을 고친 뒤 감시를 기다리지 않고 바로).
+/// 에셋을 다시 불러온다 (감시를 기다리지 않고 바로).
 #[derive(Reflect, Default)]
 pub struct AssetReload {
     /// UID 또는 경로 (예: `images/ship.png`)
@@ -101,7 +101,7 @@ impl Command for AssetReload {
     }
 }
 
-/// 에셋 폴더를 다시 색인한다 (파일을 옮기거나 새 PNG를 넣었을 때). 새 PNG에는 `.meta`가 만들어진다.
+/// 에셋 폴더를 다시 색인한다. 새 소스에는 `.meta`가 만들어진다.
 #[derive(Reflect, Default)]
 pub struct AssetRescan;
 

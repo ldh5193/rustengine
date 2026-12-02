@@ -1,22 +1,4 @@
-//! `engine_mcp`: MCP(Model Context Protocol) 서버 ↔ 엔진 원격 제어(JSON-RPC) 브리지.
-//!
-//! ```text
-//! Claude Code 등 MCP 클라이언트 ──(stdio, MCP)──► engine_mcp ──(TCP, JSON-RPC)──► 실행 중인 게임
-//!                                                  │
-//!                                                  └ 엔진의 cmd.list/cmd.describe를 읽어
-//!                                                    명령 하나 = MCP 도구 하나로 노출 (time.step → time_step)
-//! ```
-//!
-//! 엔진이 아직 안 떠 있어도 브리지는 시작된다. 그때는 `engine_status`·`engine_call` 도구만 보이고,
-//! 엔진에 연결되면 `notifications/tools/list_changed`로 명령 도구 목록을 알린다.
-//!
-//! ```text
-//! engine_mcp [--info <파일>] [--port <PORT>]
-//!   --info   엔진이 쓴 주소 파일 (기본 .engine/remote.json — 게임을 --remote 0으로 띄우면 생김)
-//!   --port   주소 파일 대신 포트를 직접 지정
-//! ```
-//!
-//! 표준 출력은 MCP 메시지 전용이다. 진단 메시지는 표준 에러로만 쓴다.
+//! `engine_mcp`: MCP 서버 ↔ 엔진 원격 제어(JSON-RPC) 브리지. 엔진 명령 하나 = MCP 도구 하나.
 
 mod engine;
 
@@ -89,7 +71,6 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<EngineTarget, String
     Ok(target)
 }
 
-/// 엔진 명령 하나 = MCP 도구 하나.
 struct ToolMap {
     tools: Vec<Json>,
     /// MCP 도구 이름 → 엔진 명령 이름.
@@ -98,11 +79,9 @@ struct ToolMap {
 
 struct Bridge {
     target: EngineTarget,
-    /// 연결·응답을 기다리는 최대 시간
     timeout: Duration,
     engine: Option<Engine>,
     tools: Option<ToolMap>,
-    /// 클라이언트가 이미 본 도구 목록에 엔진 명령이 들어 있었는지.
     listed_engine_tools: bool,
 }
 
@@ -117,7 +96,6 @@ impl Bridge {
         }
     }
 
-    /// 메시지 한 줄을 처리하고 내보낼 메시지(응답, 알림)를 돌려준다.
     fn handle(&mut self, line: &str) -> Vec<Json> {
         let message: Json = match serde_json::from_str(line) {
             Ok(message) => message,
@@ -134,7 +112,6 @@ impl Bridge {
             .and_then(Json::as_str)
             .unwrap_or_default();
         let Some(id) = message.get("id").cloned() else {
-            // 알림 (notifications/initialized 등): 응답하지 않는다.
             return Vec::new();
         };
         let params = message.get("params").cloned().unwrap_or(Json::Null);
@@ -153,7 +130,6 @@ impl Bridge {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err(error) => error,
         }];
-        // 연결된 뒤 처음으로 엔진 명령 목록을 알게 됐으면 클라이언트에게 다시 받아 가라고 알린다.
         if method == "tools/call" && self.tools.is_some() && !self.listed_engine_tools {
             out.push(json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }));
         }
@@ -163,7 +139,6 @@ impl Bridge {
     fn engine(&mut self) -> Result<&mut Engine, String> {
         if self.engine.is_none() {
             self.engine = Some(Engine::connect(&self.target, self.timeout)?);
-            // 다른 게임일 수 있다: 명령 목록을 다시 읽고, 클라이언트에게도 다시 받아 가라고 알린다
             self.tools = None;
             self.listed_engine_tools = false;
         }
@@ -172,13 +147,11 @@ impl Bridge {
             .ok_or_else(|| "엔진에 연결되지 않았습니다".to_owned())
     }
 
-    /// 엔진 명령을 보낸다. 요청이 엔진에 가지 않았으면 (연결이 끊겼음) 한 번 다시 연결해 보낸다.
-    /// 보낸 뒤의 실패(응답 시간 초과 등)는 다시 보내지 않는다 — 명령이 두 번 실행될 수 있다.
+    /// 요청이 엔진에 가지 않았을 때만 다시 연결해 한 번 더 보낸다 (두 번 실행 방지).
     fn send(&mut self, method: &str, params: &Json) -> Result<Result<Json, Json>, String> {
         match self.engine()?.call(method, params) {
             Ok(result) => return Ok(result),
             Err(CallError::Unknown(message)) => {
-                // 이 연결의 상태를 믿을 수 없다 → 다음 명령은 새 연결로
                 self.engine = None;
                 return Err(CallError::Unknown(message).to_string());
             }
@@ -384,8 +357,6 @@ mod tests {
 
     use super::*;
 
-    /// 가짜 엔진: 연결마다 `script(연결 번호, 메서드)`가 답을 정한다. 받은 (연결 번호, 메서드)를 `seen`으로 알린다.
-    /// 답이 `None`이면 답하지 않고, `Some(Json::String("close"))`이면 빈 결과로 답한 뒤 연결을 닫는다.
     fn fake_engine(
         connections: usize,
         script: fn(usize, &str) -> Option<Json>,
@@ -443,7 +414,6 @@ mod tests {
         std::iter::from_fn(|| rx.recv_timeout(Duration::from_millis(300)).ok()).collect()
     }
 
-    /// 응답 시간 초과는 다시 보내지 않는다 (명령이 이미 실행됐을 수 있다 → 두 번 실행).
     #[test]
     fn response_timeout_is_not_retried() {
         let (port, rx) = fake_engine(2, |_, method| (method != "time.step").then(|| json!({})));
@@ -454,7 +424,6 @@ mod tests {
         assert_eq!(seen, vec![(0, "time.step".to_owned())], "한 번만 보냈다");
     }
 
-    /// 보내기 전에 끊긴 연결(게임 재시작)은 다시 연결해서 보낸다.
     #[test]
     fn closed_connection_is_reconnected_before_sending() {
         let (port, rx) = fake_engine(2, |index, _| {
@@ -476,7 +445,6 @@ mod tests {
         );
     }
 
-    /// 다른 게임에 다시 연결하면 도구 목록이 바뀌었다고 알린다.
     #[test]
     fn reconnecting_announces_new_tool_list() {
         let script: fn(usize, &str) -> Option<Json> = |index, method| {
@@ -488,7 +456,6 @@ mod tests {
             Some(match method {
                 "cmd.list" => json!({ "commands": [{ "name": name }] }),
                 "cmd.describe" => json!({ "access": "read", "description": "", "params": {} }),
-                // 첫 게임은 engine.info에 답한 뒤 종료한다
                 "engine.info" if index == 0 => Json::String("close".to_owned()),
                 _ => json!({}),
             })
@@ -503,7 +470,7 @@ mod tests {
         let status = json!({ "name": "engine_status", "arguments": {} });
         let out = bridge.handle(&request(2, "tools/call", status.clone()));
         assert_eq!(out.len(), 1, "같은 게임: 알림 없음");
-        // 첫 게임이 닫혔다 → 다음 호출은 새 게임에 붙는다
+        // 첫 게임이 닫혔다.
         let _ = received(&rx);
         let out = bridge.handle(&request(3, "tools/call", status));
         assert!(

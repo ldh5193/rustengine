@@ -1,8 +1,4 @@
 //! 창과 OS 이벤트 루프 (winit).
-//!
-//! UE 대응: `FSlateApplication` + `SWindow`의 OS 메시지 펌프.
-//! [`WindowPlugin`]은 App의 러너를 winit 이벤트 루프로 바꾼다. 메인 스레드가 OS 이벤트를 담당한다
-//! (macOS·iOS 제약, 설계 §4.4).
 
 use std::sync::Arc;
 
@@ -42,7 +38,7 @@ impl Default for WindowSettings {
 #[derive(Debug, Clone)]
 pub struct PrimaryWindow(pub Arc<Window>);
 
-/// 주 창의 현재 크기(물리 픽셀). 크기 변경 이벤트마다 갱신된다.
+/// 주 창의 현재 크기(물리 픽셀).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowSize {
     /// 물리 픽셀 너비.
@@ -60,8 +56,7 @@ impl From<PhysicalSize<u32>> for WindowSize {
     }
 }
 
-/// 창 이벤트 훅: 게임 입력보다 먼저 이벤트를 받는다 (인스펙터 UI 등). `true`를 돌려주면
-/// 그 이벤트를 소비한 것으로 보고 게임 입력으로 넘기지 않는다 (UI 위에서 클릭해도 게임이 반응하지 않도록).
+/// 창 이벤트 훅. `true`를 돌려주면 이벤트를 소비해 게임 입력으로 넘기지 않는다.
 pub type WindowEventHook = Box<dyn FnMut(&mut World, &Window, &WindowEvent) -> bool + Send + Sync>;
 
 /// 등록된 창 이벤트 훅 목록 리소스.
@@ -98,7 +93,6 @@ impl WindowRunner {
 }
 
 impl WindowRunner {
-    /// 훅을 돌린다. 하나라도 소비하면 `true`.
     fn run_hooks(&mut self, event: &WindowEvent) -> bool {
         let Some(window) = self.window.clone() else {
             return false;
@@ -114,8 +108,6 @@ impl WindowRunner {
         consumed
     }
 
-    /// 입력 이벤트를 엔진 입력 큐로 (명령의 합성 입력과 같은 큐).
-    /// 훅(UI)이 소비한 이벤트(`consumed`)는 [`passes_when_consumed`]인 것(뗌·포커스 잃음)만 넘긴다.
     fn forward_input(&mut self, event: &WindowEvent, consumed: bool) {
         let Some(input) = to_input(event) else {
             return;
@@ -129,8 +121,7 @@ impl WindowRunner {
     }
 }
 
-/// UI가 이벤트를 소비해도 게임에 넘길 입력인가. 누름·휠·이동은 막고, 뗌·포커스 잃음·창 밖으로 나감은 넘긴다
-/// (게임 위에서 누르고 UI 위에서 떼면 키·버튼이 눌린 채로 남지 않게).
+/// UI가 소비해도 게임에 넘길 입력인가 (뗌·포커스 잃음은 넘겨 눌린 채 남지 않게 한다).
 fn passes_when_consumed(input: &InputEvent) -> bool {
     match input {
         InputEvent::Key { pressed, .. } | InputEvent::MouseButton { pressed, .. } => !pressed,
@@ -139,7 +130,6 @@ fn passes_when_consumed(input: &InputEvent) -> bool {
     }
 }
 
-/// winit 창 이벤트 → 엔진 입력 이벤트 (입력이 아니면 `None`).
 #[expect(
     clippy::cast_possible_truncation,
     reason = "커서 좌표·휠 픽셀(f64)은 f32로 충분하다"
@@ -211,7 +201,7 @@ impl ApplicationHandler for WindowRunner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        // 훅이 소비해도 창 자체의 일(닫기·크기·다시 그리기)은 한다. 소비는 게임 입력만 막는다.
+        // 소비는 게임 입력만 막고, 창 자체의 일은 한다.
         let consumed = self.run_hooks(&event);
         self.forward_input(&event, consumed);
         match event {
@@ -267,7 +257,6 @@ mod tests {
 
     use super::{passes_when_consumed, to_input};
 
-    /// UI 위에서 뗀 키·버튼, 포커스 잃음은 게임에 넘긴다 (눌린 채 남지 않게). 누름·휠·이동은 막는다.
     #[test]
     fn consumed_events_still_release() {
         let key = |pressed| InputEvent::Key {

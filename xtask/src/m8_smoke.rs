@@ -1,14 +1,4 @@
-//! M8 완료 기준의 AI 쪽 확인: 실제 UDP로 swarm 서버 1 + 클라이언트 2 (프로세스 3개)를 AI가 MCP로 조사한다.
-//!
-//! ```text
-//! swarm --headless --serve 0 --remote 0            ◄── engine_mcp ◄─┐
-//! swarm --headless --offscreen --connect … (A)     ◄── engine_mcp ◄─┼── 이 테스트 (= AI 에이전트)
-//! swarm --headless --offscreen --connect … (B)     ◄── engine_mcp ◄─┘
-//!   ① 서버 net_stats로 UDP 포트 → 클라이언트 둘 연결 → 서버에 클라이언트 2, 플레이어 2 (Owner = 각 클라이언트 번호)
-//!   ② A에서 D를 누른 채 1초 → 서버에서 A의 플레이어가 오른쪽으로, B 화면에서도 따라옴, A는 보정 0회
-//!   ③ 양쪽에 지연 50ms 조건기 → 서버가 잰 왕복 지연(RTT)이 늘어남
-//!   ④ 두 클라이언트 스크린숏
-//! ```
+//! M8 AI 스모크: 실제 UDP로 swarm 서버 1 + 클라이언트 2를 MCP로 조사한다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -51,7 +41,6 @@ fn launch(root: &Path, out: &Path, name: &str, net: &[&str]) -> Result<Game> {
     Ok(Game { process, mcp })
 }
 
-/// 조건이 맞을 때까지 (실시간으로 도는 게임을 기다린다).
 fn until(timeout: Duration, mut check: impl FnMut() -> Result<bool>) -> Result<()> {
     let start = Instant::now();
     while start.elapsed() < timeout {
@@ -63,7 +52,7 @@ fn until(timeout: Duration, mut check: impl FnMut() -> Result<bool>) -> Result<(
     bail!("{}초 안에 조건이 맞지 않음", timeout.as_secs())
 }
 
-/// 플레이어들: (이름, Owner.client, x).
+/// (이름, Owner.client, x).
 fn players(mcp: &mut Mcp) -> Result<Vec<(String, u64, f64)>> {
     let found = mcp.tool("world_query", &json!({ "with": ["Player", "Owner"] }))?;
     let mut out = Vec::new();
@@ -111,7 +100,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let mut a = launch(root, &out, "client-a", &offscreen)?;
     let mut b = launch(root, &out, "client-b", &offscreen)?;
 
-    // ① 연결과 배정
     until(Duration::from_secs(20), || {
         Ok(players(&mut server.mcp)?.len() == 2)
     })?;
@@ -131,7 +119,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         )
     })?;
 
-    // ② A가 오른쪽으로 1초
     let start = x_of(&mut server.mcp, &ship_a)?;
     a.mcp
         .tool("input_key", &json!({ "key": "D", "mode": "Press" }))?;
@@ -152,7 +139,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         .as_u64()
         .unwrap_or(u64::MAX);
 
-    // ③ 지연 50ms (보내는 쪽마다) → 왕복 100ms 이상
     let before = rtt(&mut server.mcp)?;
     for game in [&mut server, &mut a, &mut b] {
         game.mcp
@@ -164,7 +150,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         Ok(after > 80.0)
     })?;
 
-    // ④ 스크린숏
     for (name, game) in [("a", &mut a), ("b", &mut b)] {
         let shot = out.join(format!("client-{name}.png"));
         game.mcp

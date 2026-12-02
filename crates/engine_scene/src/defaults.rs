@@ -1,12 +1,4 @@
-//! 기본값 생략(저장)과 기본값 채우기(로드) — 설계 §4.7.5 "기본값과 같은 필드는 생략" (Godot 방식).
-//!
-//! ```text
-//! 기본값  (current: 100.0, max: 100.0)
-//! 실제값  (current: 50.0,  max: 100.0)
-//! 저장    (current: 50.0)                 ← strip_defaults
-//! 로드    (current: 50.0) + 기본값 → (current: 50.0, max: 100.0)   ← fill_defaults
-//! ```
-//! 덕분에 컴포넌트에 새 필드를 추가해도 옛 씬 파일이 그대로 읽힌다 (새 필드 = 기본값).
+//! 기본값 생략(저장)과 기본값 채우기(로드).
 
 use engine_reflect::Value;
 
@@ -40,7 +32,7 @@ pub fn strip_defaults(value: &Value, default: &Value) -> Value {
     }
 }
 
-/// 빠진 필드를 기본값으로 채운다. 기본값에 없는 필드는 `warnings`에 경로와 함께 기록하고 버린다.
+/// 빠진 필드를 기본값으로 채운다. 기본값에 없는 필드는 `warnings`에 기록하고 버린다.
 #[must_use]
 pub fn fill_defaults(
     default: &Value,

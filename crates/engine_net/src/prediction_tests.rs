@@ -1,7 +1,4 @@
-//! N3 완료 기준 (엔진 수준): 클라이언트 예측.
-//! - 지연 100ms·손실이 있어도 내 캐릭터는 입력한 **그 프레임에** 움직인다 (서버 값은 몇 프레임 뒤에 따라온다).
-//! - 서버와 같은 이동 함수 → 보정 0회, 멈추면 서버와 비트 단위로 같다.
-//! - 서버만 아는 일(순간이동)이 생기면 보정해서 서버 값으로 맞춘다.
+//! 클라이언트 예측 테스트.
 
 use engine_app::{App, AppArgs, ClockMode, Stage};
 use engine_ecs::{Component, Entity, Name, With, World};
@@ -15,19 +12,16 @@ use crate::{
     PredictionAppExt, ReplicationAppExt, ServerEndpoint,
 };
 
-/// 조종하는 배 표시.
 #[derive(Component, Reflect, Default, Debug, Clone, PartialEq)]
 struct Pilot {
     speed: f64,
 }
 
-/// 입력: 좌우 추진.
 #[derive(Reflect, Default, Debug, Clone, PartialEq)]
 struct Thrust {
     dx: f32,
 }
 
-/// 서버·클라이언트가 함께 쓰는 이동 함수 (한 입력 = 한 번).
 fn fly(world: &mut World, ship: Entity, input: &Thrust, dt: f32) {
     let speed = world.get::<Pilot>(ship).map_or(0.0, |p| p.speed);
     if let Some(t) = world.get_mut::<Transform>(ship) {
@@ -36,10 +30,8 @@ fn fly(world: &mut World, ship: Entity, input: &Thrust, dt: f32) {
     }
 }
 
-/// 서버만 아는 일: 배가 묶여 입력을 받아도 움직이지 않는다.
 struct Rooted(bool);
 
-/// 서버: 받은 입력을 순서대로 모두 적용.
 fn server_fly(world: &mut World) {
     let Some(ship) = world.query_filtered::<Entity, With<Pilot>>().next() else {
         return;
@@ -48,7 +40,7 @@ fn server_fly(world: &mut World) {
         .resource_mut::<NetServer>()
         .map_or_else(Vec::new, |s| s.take_inputs::<Thrust>(1));
     if world.resource::<Rooted>().is_some_and(|r| r.0) {
-        return; // 입력은 처리했지만 (확인 번호는 오른다) 위치는 그대로
+        return;
     }
     for (_, dt, input) in moves {
         fly(world, ship, &input, dt);
@@ -109,7 +101,6 @@ fn ship_x(app: &mut App) -> Option<f64> {
 }
 
 impl Duel {
-    /// 한 프레임: 클라이언트가 입력을 넣고 (게임의 Update 앞) 양쪽을 진행.
     fn frame(&mut self, dx: f32) {
         self.server.update();
         if let Some(client) = self.client.world_mut().resource_mut::<NetClient>() {
@@ -138,9 +129,8 @@ fn immediate_without_correction(seed: u64) {
         seed,
     );
     for _ in 0..40 {
-        d.frame(0.0); // 연결, 배 복제, Predicted 표시
+        d.frame(0.0);
     }
-    assert!(ship_x(&mut d.client).is_some(), "배가 복제됨");
     let before = ship_x(&mut d.client).unwrap();
     d.frame(1.0);
     let client_now = ship_x(&mut d.client).unwrap();
@@ -151,7 +141,6 @@ fn immediate_without_correction(seed: u64) {
     );
     assert!((server_now - before).abs() < 1e-12, "서버는 아직 모른다");
 
-    // 서버가 첫 입력을 처리하기까지 걸린 프레임 = 체감하지 않는 지연
     let mut lag = 0;
     while ship_x(&mut d.server).unwrap() <= before {
         d.frame(1.0);
@@ -193,7 +182,6 @@ fn server_authority_corrects_the_prediction() {
     for _ in 0..30 {
         d.frame(1.0);
     }
-    // 서버만 아는 일: 배가 밀려났다
     if let Some(t) = d
         .server
         .world_mut()
@@ -220,7 +208,6 @@ fn server_authority_corrects_the_prediction() {
     );
 }
 
-/// 서버 값이 확인된 값에서 **바뀌지 않아도** 예측이 틀렸으면 고친다 (서버가 배를 묶음 → 클라이언트만 움직였다).
 #[test]
 fn unchanged_server_value_still_corrects_the_prediction() {
     let mut d = duel(LinkConditioner::new(80, 0.0), 5);

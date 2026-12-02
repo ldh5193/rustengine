@@ -1,19 +1,4 @@
 //! 리플렉션: 실행 중에 타입의 모양(필드 이름·타입·문서)을 알고, 값을 범용 [`Value`] 트리로 오가게 한다.
-//!
-//! UE 대응: UHT가 생성하는 `UClass`/`FProperty` 메타데이터 + `FArchive` 직렬화.
-//! `#[derive(Reflect)]` 한 줄이 UHT 역할을 한다 (설계 §4.2).
-//!
-//! ```text
-//! #[derive(Reflect)] struct Health { current: f32, max: f32 }
-//!
-//!   Health::type_info()      → 이름 "Health", 필드 [current: f32, max: f32], 문서 주석
-//!   health.to_value()        → Value::Struct([("current", F32(100.0)), ("max", F32(100.0))])
-//!   ron::to_string(&value)   → "(current: 100.0, max: 100.0)"
-//!   Health::from_value(&v)   → Health { .. }
-//! ```
-//!
-//! 이 `Value` 트리 하나로 씬 저장(RON), 스키마 내보내기, 인스펙터, AI의 필드 수정(M2),
-//! Luau 바인딩(M5)을 모두 처리한다.
 
 mod error;
 mod glam_impls;
@@ -38,7 +23,7 @@ pub trait Reflect: Send + Sync + 'static {
     /// 값을 범용 값 트리로 바꾼다.
     fn to_value(&self) -> Value;
 
-    /// 값 트리에서 만든다. 필드가 빠졌거나 타입이 다르면 에러.
+    /// 값 트리에서 만든다.
     ///
     /// # Errors
     /// 값의 모양이 타입과 맞지 않으면 [`ReflectError`].
@@ -84,7 +69,6 @@ pub mod __private {
             Value::Enum { variant, data } if variant == type_name => {
                 return tuple_items(data, type_name, len);
             }
-            // 길이 1 튜플 구조체는 괄호 없이 값만 적어도 받아 준다: "Player" == ("Player")
             other if len == 1 => std::slice::from_ref(other),
             other => return Err(ReflectError::mismatch("튜플 (a, b, ..)", other)),
         };
@@ -137,7 +121,6 @@ pub mod __private {
     pub fn enum_parts(value: &Value) -> Result<(&str, &Value), ReflectError> {
         match value {
             Value::Enum { variant, data } => Ok((variant, data)),
-            // 데이터 없는 변형을 문자열로 적은 경우도 받아 준다: "Idle"
             Value::String(variant) => Ok((variant, &Value::Unit)),
             other => Err(ReflectError::mismatch(
                 "enum 변형 (Idle, Move(1.0) ..)",

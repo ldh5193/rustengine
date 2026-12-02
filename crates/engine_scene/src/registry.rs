@@ -1,7 +1,4 @@
 //! 타입 레지스트리: 씬 파일의 컴포넌트 이름(`"Health"`) → 읽기·쓰기 함수.
-//!
-//! UE 대응: `UClass` 레지스트리(`FindObject<UClass>`). 차이점: 등록은 명시적이다
-//! (`app.register_component::<Health>()`). 등록하지 않은 컴포넌트는 씬에 저장되지 않는다.
 
 use std::collections::BTreeMap;
 
@@ -39,13 +36,13 @@ impl ComponentRegistration {
         &self.info
     }
 
-    /// 타입 정보를 만드는 함수 (`T::type_info`). 핫패치 뒤 "지금 코드의" 타입 모양을 다시 얻을 때 쓴다.
+    /// 타입 정보를 만드는 함수 (`T::type_info`).
     #[must_use]
     pub fn info_fn(&self) -> fn() -> TypeInfo {
         self.info_fn
     }
 
-    /// `Default::default()`의 값 트리. 저장 시 기본값 생략, 로드 시 빠진 필드 채우기에 쓴다.
+    /// `Default::default()`의 값 트리.
     #[must_use]
     pub fn default_value(&self) -> &Value {
         &self.default
@@ -76,8 +73,7 @@ impl ComponentRegistration {
         (self.insert)(world, entity, value)
     }
 
-    /// 값을 타입에 한 번 통과시킨 모양 (`T::from_value → to_value`). 파일 값(`F64`, `Some` 생략형)과
-    /// 실행 중 값(`F32`, `Some(..)`)을 같은 모양으로 맞춰 비교할 때 쓴다 (프리팹 덮어쓰기 계산).
+    /// 값을 타입에 한 번 통과시킨 모양 (`T::from_value → to_value`). 숫자·`Some` 표기를 맞춰 비교할 때 쓴다.
     ///
     /// # Errors
     /// 값이 타입과 맞지 않으면 [`ReflectError`] (모든 필드가 채워진 값이어야 함).
@@ -91,7 +87,7 @@ impl ComponentRegistration {
     }
 }
 
-/// 씬에 저장·로드할 수 있는 컴포넌트 목록. 이름순으로 보관한다 (출력 순서 고정, 설계 §4.7.5).
+/// 씬에 저장·로드할 수 있는 컴포넌트 목록 (이름순).
 pub struct TypeRegistry {
     components: BTreeMap<&'static str, ComponentRegistration>,
 }

@@ -9,10 +9,10 @@ Rust로 만드는 AI 에이전트 친화적 2D/3D 게임 엔진 — 사람이 UI
 3. 매 프레임 경로에서 INFO 이상 로그 금지, 계측은 `profile_scope!`만.
 4. 엔진 코드에서 `unwrap`/`expect`/`panic!`/`println!` 금지 (lint가 막음). 로그는 `tracing`, 불변식은 `engine_check!`, 이상 상황은 `engine_ensure!`.
 5. `std::fs`, `std::thread::spawn`, 플랫폼 `cfg`는 `engine_platform`에서만. `wgpu`는 `engine_render`에서만 (`cargo xtask policy`가 검사).
-6. 공개 항목에는 문서 주석. 새 기능에는 테스트.
+6. 공개 항목에는 문서 주석. 새 기능에는 동작 계약을 확인하는 테스트 — 불안해서 쓰는 테스트(라이브러리 동작·뻔한 값·중복·일어날 수 없는 상황 확인)는 쓰지 않는다 (`docs/CODING_STANDARD.md` §7).
 7. 브랜치는 `main` 기준 `feat/…`·`fix/…`·`docs/…`, 커밋 메시지는 Conventional Commits.
 8. 모든 텍스트 파일(코드·문서·씬·설정)은 **BOM 없는 UTF-8**, 줄 끝 LF (`.editorconfig`, `cargo xtask policy`가 검사). PowerShell 5.1의 `-Encoding utf8`은 BOM을 붙이므로 쓰지 않는다.
-9. **주석·문서는 한국어, 식별자·커밋 메시지는 영어.** 주석에는 코드가 *무엇*을 하는지보다 *왜* 그렇게 하는지(제약·불변식·측정 근거)를 쓴다. UE에 대응 개념이 있으면 적는다 (`// UE의 ensure와 같다`). 자세한 것은 `docs/CODING_STANDARD.md` §6.
+9. **주석·문서는 한국어, 식별자·커밋 메시지는 영어.** 주석은 최소로: 타입·모듈의 목적과 공개 인터페이스 설명만 한 문장으로. 구현 설명·배경·UE 비교는 코드에 쓰지 않고 `docs/`에. 자세한 것은 `docs/CODING_STANDARD.md` §6.
 10. 커밋 메시지 첫 줄은 Conventional Commits (`feat(ecs): ...`, `fix: ...`) — `.githooks/commit-msg`가 거부한다. 훅을 건너뛰지 않는다 (`--no-verify` 금지).
 
 ## AI 에이전트 공통 규칙 (모델·도구 무관)

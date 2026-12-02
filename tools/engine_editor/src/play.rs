@@ -1,11 +1,4 @@
-//! Play / Stop: 편집 중인 문서로 게임을 새 창에서 실행한다 (UE PIE "New Editor Window").
-//!
-//! ```text
-//! Play  문서 → .engine/editor/play.scene.ron → cargo build -p <게임> (백그라운드)
-//!       → target/debug/<게임> --restore play.scene.ron --remote 0 --remote-info .engine/editor/play-remote.json
-//! Pause/Step  원격 제어 (time.pause / time.resume / time.step)
-//! Stop  프로세스 종료. 문서는 Play 전 그대로 (게임이 바꾼 것은 게임 프로세스에만 있었다)
-//! ```
+//! Play / Stop: 편집 중인 문서로 게임을 `--restore`로 새 창에서 실행한다.
 
 use std::io::{BufRead, BufReader, Write as _};
 use std::net::TcpStream;
@@ -134,7 +127,7 @@ struct Launch<'a> {
     game: &'a str,
     scene: &'a Path,
     info: &'a Path,
-    /// 에디터가 편집하는 에셋 폴더 — 게임도 같은 폴더를 읽어야 편집한 프리팹·씬이 그대로 보인다.
+    /// 에디터의 에셋 폴더 (게임도 같은 폴더를 읽는다).
     assets: &'a Path,
     headless: bool,
 }

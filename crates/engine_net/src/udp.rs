@@ -1,12 +1,4 @@
-//! 실제 네트워크: UDP + netcode 1.02 연결 (`renetcode`, M8 N4).
-//!
-//! ```text
-//! renet 패킷 ──► NetcodeClient (연결 요청·도전·응답, 시간 초과, 패킷 암호화) ──► UDP ──► NetcodeServer ──► renet
-//! ```
-//! 지금은 **비보안(Unsecure) 연결**: 아무 클라이언트나 붙는다 (개발·LAN용). 공개 서버에는 연결 토큰을 발급하는
-//! 인증 서버가 필요하다 (`ServerAuthentication::Secure`, 나중).
-//!
-//! 보내는 패킷에 링크 조건기를 걸 수 있다 (`net.conditioner`) → 실제 UDP에서도 지연·손실 실험.
+//! 실제 네트워크: UDP + netcode 연결 (`renetcode`, 비보안 연결 — 개발·LAN용).
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -43,7 +35,6 @@ pub enum UdpError {
     Netcode(String),
 }
 
-/// 보내는 패킷 대기열 (조건기 지연).
 #[derive(Debug)]
 struct Outbox {
     link: Link,
@@ -86,7 +77,7 @@ fn send(udp: &Udp, to: SocketAddr, bytes: &[u8]) {
     }
 }
 
-/// 게임 버전 구분 번호: 다른 번호끼리는 연결되지 않는다 (같은 게임·같은 프로토콜끼리만).
+/// 게임·엔진 버전 구분 번호. 다른 번호끼리는 연결되지 않는다.
 #[must_use]
 pub fn protocol_id(game: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -117,7 +108,7 @@ impl std::fmt::Debug for UdpServerSocket {
 }
 
 impl UdpServerSocket {
-    /// `addr`에 묶는다 (`0.0.0.0:5000`, 포트 0이면 자동 배정 → [`Socket::local_addr`]).
+    /// `addr`에 묶는다 (포트 0이면 자동 배정).
     ///
     /// # Errors
     /// 소켓을 묶지 못하면.
@@ -161,7 +152,6 @@ impl Socket for UdpServerSocket {
             let Some(packet) = buffer.get_mut(..len) else {
                 continue;
             };
-            // 결과가 netcode 안 버퍼를 빌리므로 복사해 두고 처리한다
             let result = owned(self.netcode.process_packet(addr, packet));
             self.handle_owned(now, result, out);
         }
@@ -178,7 +168,6 @@ impl Socket for UdpServerSocket {
     }
 
     fn disconnect(&mut self, now: Duration, peer: PeerId) {
-        // netcode 슬롯을 비우고 끊기 패킷을 보낸다 (안 하면 슬롯이 남아 MAX_CLIENTS를 갉아먹는다)
         let result = owned(self.netcode.disconnect(peer));
         self.handle_owned(now, result, &mut Vec::new());
         self.outbox.flush(&self.udp, now);
@@ -194,7 +183,7 @@ impl Socket for UdpServerSocket {
     }
 }
 
-/// [`ServerResult`]을 빌림 없이 (netcode 버퍼에서 복사).
+/// 빌림 없는 [`ServerResult`].
 enum Owned {
     None,
     Send(SocketAddr, Vec<u8>),
@@ -231,7 +220,7 @@ impl UdpServerSocket {
             Owned::Connected(client_id, addr, payload) => {
                 tracing::info!(client_id, %addr, "UDP 클라이언트 연결");
                 self.outbox.push(&self.udp, now, addr, &payload);
-                out.push((client_id, Vec::new())); // 인사 → ServerEndpoint가 renet 연결을 만든다
+                out.push((client_id, Vec::new())); // 빈 패킷 = 인사
             }
             Owned::Disconnected(client_id, addr, payload) => {
                 tracing::info!(client_id, %addr, "UDP 클라이언트 끊김");
@@ -264,7 +253,7 @@ impl std::fmt::Debug for UdpClientSocket {
 }
 
 impl UdpClientSocket {
-    /// 서버에 연결을 시작한다 (자기 쪽은 임의 포트). 클라이언트 번호는 무작위 (`seed`로 섞는다).
+    /// 서버에 연결을 시작한다. 클라이언트 번호는 무작위 (`seed`로 섞는다).
     ///
     /// # Errors
     /// 소켓을 묶지 못하거나 netcode 설정이 틀리면.
@@ -276,7 +265,6 @@ impl UdpClientSocket {
         };
         let udp = Udp::bind(any).map_err(|source| UdpError::Bind { addr: any, source })?;
         let now = engine_platform::clock::unix_time();
-        // 번호가 겹치면 서버가 거부한다 → 시각·포트·시드를 섞어 무작위로
         let port = udp.local_addr().map_or(0, |a| a.port());
         let mut rng =
             Rng::new(seed ^ u64::from(port).rotate_left(17) ^ u64::from(now.subsec_nanos()));

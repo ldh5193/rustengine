@@ -1,11 +1,4 @@
-//! M5 완료 기준 자동화: "실행 중 코드 수정이 즉시 반영, 월드 유지한 채 재시작".
-//!
-//! ```text
-//! ① Luau 리로드: dodge 실행 중 scripts/coin.luau를 "동전을 빨갛게"로 바꿔 저장 → 스크린숏의 동전 자리가 빨강
-//! ② 2단 재시작: rengine live dodge 실행 → 플레이어를 오른쪽으로 옮김 → 게임 소스 저장(수정 시각 갱신)
-//!    → 감독자가 빌드·스냅샷·재시작 → 새 프로세스에서 플레이어 위치가 그대로, MCP 브리지도 다시 붙음
-//! ```
-//! 1단(subsecond 핫패치)은 dx와 fat 빌드(첫 빌드 약 3분)가 필요해 수동 확인 (docs/spikes/subsecond.md).
+//! M5 AI 스모크: Luau 리로드와 `rengine live` 재시작 뒤 월드 유지를 확인한다.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -55,7 +48,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     live_restart(root, &out, &assets)
 }
 
-/// ① 실행 중 Luau 스크립트 수정 → 다음 프레임부터 새 코드.
 fn script_reload(root: &Path, out: &Path, assets: &Path) -> Result<()> {
     let info = out.join("remote-a.json");
     let game = Command::new(exe(root, "dodge"))
@@ -75,7 +67,6 @@ fn script_reload(root: &Path, out: &Path, assets: &Path) -> Result<()> {
     let mut mcp = start_bridge(root, &info)?;
     init(&mut mcp)?;
     mcp.tool("time_pause", &json!({}))?;
-    // 동전 3은 (0, 40) → 화면 (640, 240)
     let (x, y) = (640, 360 - 40 * 3);
     let before_shot = out.join("script-before.png");
     mcp.tool(
@@ -92,7 +83,7 @@ fn script_reload(root: &Path, out: &Path, assets: &Path) -> Result<()> {
         bail!("coin.luau의 on_update를 찾지 못함");
     }
     std::fs::write(&script, red)?;
-    std::thread::sleep(Duration::from_millis(1200)); // 감시 주기 0.3초 + 여유
+    std::thread::sleep(Duration::from_millis(1200));
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
     let after_shot = out.join("script-after.png");
     mcp.tool(
@@ -114,7 +105,7 @@ fn script_reload(root: &Path, out: &Path, assets: &Path) -> Result<()> {
     Ok(())
 }
 
-/// MCP 브리지는 끊긴 뒤 다음 호출에서 다시 붙는다 — 재시작 직후 한두 번은 실패할 수 있다.
+/// 재시작 직후 실패할 수 있어 몇 번 다시 부른다.
 fn retry(mcp: &mut Mcp, name: &str, args: &Json) -> Result<Json> {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -134,7 +125,6 @@ fn pid(info: &Path) -> Option<u64> {
     serde_json::from_str::<Json>(&text).ok()?["pid"].as_u64()
 }
 
-/// ② `rengine live`: 소스 저장 → 빌드 → 스냅샷 → 재시작 → 복원.
 fn live_restart(root: &Path, out: &Path, assets: &Path) -> Result<()> {
     let info = out.join("remote-b.json");
     let log = std::fs::File::create(out.join("live.log"))?;
@@ -162,7 +152,6 @@ fn live_restart(root: &Path, out: &Path, assets: &Path) -> Result<()> {
     let x = "return world.find('Player').Transform.translation.x";
     let before = eval(&mut mcp, x)?;
 
-    // 게임 소스를 "저장" (내용은 그대로, 수정 시각만) → cargo가 다시 빌드한다
     let source = std::fs::File::options()
         .write(true)
         .open(root.join("examples/dodge/src/lib.rs"))?;

@@ -1,7 +1,4 @@
-//! M3/M4 데모 게임 "dodge"의 게임 로직 (실행 파일 `main.rs`와 시나리오 테스트 `tests/`가 함께 쓴다).
-//!
-//! 일부러 심은 버그 (M3 완료 기준 시나리오): 씬의 슬라임 하나(`Ghost`)는 `Sprite.color.a`가 0이라
-//! **보이지 않는데 플레이어를 때린다.** 사람은 인스펙터로, AI는 MCP로 원인을 찾아 고친다.
+//! M3/M4 데모 게임 "dodge"의 게임 로직.
 
 use engine::prelude::*;
 use engine::scene::load_scene_file;
@@ -38,7 +35,6 @@ pub struct Chaser {
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
 pub struct Coin;
 
-/// 맞은 뒤 다시 맞을 수 있을 때까지 남은 시간 (연속 피격 방지).
 #[derive(Debug, Default)]
 struct HitCooldown(f32);
 
@@ -58,7 +54,6 @@ fn load(world: &mut World) {
     }
 }
 
-/// 입력 액션으로 우주선을 움직인다. 기울임은 좌우 입력에 따라.
 fn steer(time: Res<Time>, actions: Res<Actions>, mut ships: Query<(&Player, &mut Transform)>) {
     let dir =
         Vec2::new(actions.axis("left", "right"), actions.axis("down", "up")).normalize_or_zero();
@@ -69,7 +64,6 @@ fn steer(time: Res<Time>, actions: Res<Actions>, mut ships: Query<(&Player, &mut
     }
 }
 
-/// 슬라임이 플레이어 쪽으로 다가온다 (읽기 Query와 쓰기 Query를 함께 쓰는 예).
 fn chase(
     time: Res<Time>,
     players: Query<&GlobalTransform, With<Player>>,
@@ -87,7 +81,6 @@ fn chase(
     }
 }
 
-/// 동전 먹기와 피격.
 fn touch(
     time: Res<Time>,
     commands: &mut Commands,
@@ -120,7 +113,6 @@ fn touch(
     }
 }
 
-/// F3: 충돌 범위를 디버그 원으로 표시 (사람용 디버그 오버레이).
 fn show_touch_radius(
     keys: Res<Keys>,
     mut draw: ResMut<DebugDraw>,
@@ -140,10 +132,9 @@ fn show_touch_radius(
 #[derive(Debug, Default)]
 struct ShowRadius(bool);
 
-/// 우주선이 처음 놓인 자리 (`dodge.reset`이 되돌린다).
 const START: DVec3 = DVec3::new(0.0, -60.0, 2.0);
 
-/// 처음부터: 동전·피격 수를 0으로, 우주선을 처음 자리로 (HUD의 "처음부터" 버튼이 부른다).
+/// 처음부터: 동전·피격 수를 0으로, 우주선을 처음 자리로.
 #[derive(Reflect, Default)]
 pub struct DodgeReset;
 
@@ -164,7 +155,7 @@ impl Command for DodgeReset {
     }
 }
 
-/// dodge 게임: 컴포넌트 등록, 입력 매핑, 씬 로드, 시스템. `DefaultPlugins` 뒤에 넣는다.
+/// dodge 게임 플러그인. `DefaultPlugins` 뒤에 넣는다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DodgePlugin;
 

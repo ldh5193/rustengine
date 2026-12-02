@@ -1,12 +1,4 @@
-//! 프레임 통계와 프로파일 캡처 — 게임 루프가 직접 잰다 (시스템 코드에는 아무것도 적지 않는다).
-//!
-//! | UE | rustengine | 읽는 곳 |
-//! |---|---|---|
-//! | `stat unit` | [`FrameStats`] 리소스: 프레임·스테이지 CPU 시간, 고정 틱 횟수, 최근 120프레임 평균·최대 | `stats.frame` 명령 |
-//! | `stat game` (틱 함수별) | [`SystemStats`] 리소스: 시스템별 최근·평균·최대 시간 | `stats.systems` 명령 |
-//! | Insights `.utrace` | [`ProfileCapture`]: N프레임의 프레임·스테이지·시스템 구간 → Chrome Trace JSON | `profile.capture` 명령 → Perfetto·`chrome://tracing`에서 열기 |
-//!
-//! 측정 비용: 시스템이 있는 스테이지마다 `Instant::now()` (시스템 수 + 1)회. 빈 스테이지는 재지 않는다.
+//! 프레임·시스템 통계와 프로파일 캡처. 게임 루프가 직접 잰다.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -28,16 +20,15 @@ pub struct FrameStats {
     pub stage_ns: [u64; 8],
     /// 그 프레임에서 `FixedUpdate`가 돈 횟수.
     pub fixed_steps: u32,
-    /// 이전 프레임 시작 → 이번 프레임 시작 벽시계 시간 (ns). vsync·대기 포함, FPS의 기준.
+    /// 이전 프레임 시작 → 이번 프레임 시작 벽시계 시간 (ns, 대기 포함).
     pub wall_ns: u64,
     /// 그 프레임의 힙 할당 횟수 (`profiling` 빌드만, 아니면 `None`).
     pub allocations: Option<u64>,
-    /// 화면 표시(수직 동기화)를 기다린 시간 (ns). `cpu_ns`에 포함돼 있다 — 실제 작업 시간은 `cpu_ns - present_wait_ns`.
+    /// 화면 표시(수직 동기화)를 기다린 시간 (ns, `cpu_ns`에 포함).
     pub present_wait_ns: u64,
-    /// GPU가 그리는 데 걸린 시간 (ns). 렌더러가 타임스탬프를 지원할 때만, 몇 프레임 늦게 도착한 값.
+    /// GPU가 그린 시간 (ns). 타임스탬프 지원 시만, 몇 프레임 늦게 도착한다.
     pub gpu_ns: Option<u64>,
-    /// 렌더 스레드가 켜져 있을 때: 앞 프레임을 그리는 데 렌더 스레드가 쓴 시간 (ns, 화면 표시 대기 포함).
-    /// 이때 `present_wait_ns`는 메인 스레드가 렌더 스레드를 기다린 시간이다.
+    /// 렌더 스레드가 앞 프레임을 그린 시간 (ns, 렌더 스레드가 켜졌을 때만).
     pub render_thread_ns: Option<u64>,
     /// 렌더 스레드가 마지막으로 다 그린 게임 프레임 번호 (켜져 있으면 `frame - 1`쯤).
     pub rendered_frame: Option<u64>,
@@ -97,7 +88,7 @@ impl FrameStats {
         average(Self::recent(&self.cpu_history, self.len))
     }
 
-    /// 최근 프레임의 최대 CPU 시간 (ns). 스파이크(히치) 찾기용.
+    /// 최근 프레임의 최대 CPU 시간 (ns).
     #[must_use]
     pub fn max_cpu_ns(&self) -> u64 {
         Self::recent(&self.cpu_history, self.len)
@@ -110,7 +101,6 @@ impl FrameStats {
     /// 최근 프레임의 평균 벽시계 간격 (ns).
     #[must_use]
     pub fn avg_wall_ns(&self) -> u64 {
-        // 첫 프레임은 이전 프레임이 없어 0이므로 뺀다.
         let recent: Vec<u64> = Self::recent(&self.wall_history, self.len)
             .iter()
             .copied()
@@ -196,7 +186,7 @@ impl SystemTiming {
     }
 }
 
-/// 병렬 스케줄 리소스: 스테이지마다 배치 구성과 나뉜 이유 (`stats.schedule`). 시스템이 추가되면 갱신된다.
+/// 병렬 스케줄 리소스: 스테이지마다 배치 구성과 나뉜 이유.
 #[derive(Debug, Clone, Default)]
 pub struct ScheduleInfo {
     /// 병렬 실행에 쓰는 스레드 수 (1이면 순차).
@@ -219,7 +209,7 @@ pub struct StageBatches {
 pub struct BatchInfo {
     /// 함께 실행되는 시스템 (등록 순서).
     pub systems: Vec<&'static str>,
-    /// 앞 배치와 나뉜 이유 (첫 배치는 `None`). 예: "`Velocity` (이쪽이 읽고 저쪽이 씀) — `steer`와 겹침".
+    /// 앞 배치와 나뉜 이유 (첫 배치는 `None`).
     pub reason: Option<String>,
 }
 
@@ -247,11 +237,10 @@ pub struct TraceEvent {
     pub thread: u32,
 }
 
-/// 렌더 스레드(M13) 구간의 트랙 번호 (`TraceEvent::thread`). 캡처에서 `render` 줄로 보인다.
+/// 렌더 스레드 구간의 트랙 번호 (`TraceEvent::thread`).
 pub const RENDER_THREAD: u32 = 998;
 
-/// 진행 중인 프로파일 캡처 리소스. 넣으면 게임 루프가 다음 프레임부터 구간을 모은다.
-/// `profile.capture` 명령이 넣고, 다 모이면 파일로 쓰고 지운다.
+/// 진행 중인 프로파일 캡처 리소스. 넣으면 다음 프레임부터 구간을 모은다.
 #[derive(Debug)]
 pub struct ProfileCapture {
     /// 남은 프레임 수.
@@ -304,7 +293,7 @@ impl ProfileCapture {
         self.frames_left == 0
     }
 
-    /// Chrome Trace Event 형식 JSON. <https://ui.perfetto.dev> 또는 `chrome://tracing`에서 연다.
+    /// Chrome Trace Event 형식 JSON.
     #[must_use]
     pub fn to_chrome_json(&self) -> String {
         let mut out = String::with_capacity(self.events.len() * 120 + 128);
@@ -357,15 +346,13 @@ fn escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// 이번 프레임의 측정 상태 (App 안에서만 쓴다).
 pub(crate) struct Recorder {
-    /// 캡처 중이면 기준 시각.
     pub capture_origin: Option<Instant>,
     pub frame: u64,
     pub events: Vec<TraceEvent>,
     pub stage_ns: [u64; 8],
     pub fixed_steps: u32,
-    /// 워커 스레드에서 일어난 힙 할당 (메인 스레드 집계에 더한다).
+    /// 워커 스레드에서 일어난 힙 할당.
     pub worker_allocations: u64,
 }
 
@@ -411,12 +398,10 @@ impl Recorder {
     }
 }
 
-/// `Duration` → ns (u64로 584년까지).
 pub(crate) fn nanos(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// 스테이지 이름 (트레이스 표시용).
 pub(crate) fn stage_name(stage: Stage) -> &'static str {
     match stage {
         Stage::Commands => "Commands",

@@ -1,14 +1,7 @@
-//! M0 예제: 게임 루프를 돌리며 배경색을 시간에 따라 바꾸고, 1초마다 로그를 남긴다.
-//!
-//! ```text
-//! cargo run -p hello                                   # 창 모드
-//! cargo run -p hello -- --headless --frames 120        # 헤드리스 120프레임
-//! cargo run -p hello -- --headless --crash-at-frame 30 # 크래시 리포트 시연
-//! ```
+//! M0 예제: 배경색을 시간에 따라 바꾸고 1초마다 로그를 남긴다.
 
 use engine::prelude::*;
 
-/// 이 예제 전용 설정 (엔진이 모르는 인자에서 읽음).
 struct Demo {
     crash_at_frame: Option<u64>,
 }
@@ -34,7 +27,6 @@ fn setup(_world: &mut World) {
     info!("hello: 시작 시스템 실행");
 }
 
-/// 고정 틱(60Hz)마다 실행. 60틱 = 1초마다 로그.
 fn report_every_second(world: &mut World) {
     let Some(time) = world.resource::<Time>() else {
         return;

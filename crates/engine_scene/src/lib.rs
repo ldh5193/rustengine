@@ -1,7 +1,4 @@
-//! 씬: 월드를 텍스트(RON) 파일로 저장하고 다시 불러온다 (설계 §4.7).
-//!
-//! UE 대응: `.umap` 저장·로드. 차이점: 결과물이 사람이 읽고 git으로 비교할 수 있는 텍스트이고,
-//! 엔진을 켜지 않고도 스키마(`.engine/schema.json`)로 검증할 수 있다.
+//! 씬: 월드를 텍스트(RON) 파일로 저장하고 다시 불러온다.
 //!
 //! ```ignore
 //! app.add_plugins(ScenePlugin)
@@ -49,7 +46,7 @@ impl Plugin for ScenePlugin {
             .resource::<AppArgs>()
             .and_then(|a| a.export_schema.clone());
         if let Some(path) = export {
-            // 시작 시스템으로 실행: 게임이 build 단계에서 등록한 컴포넌트가 모두 들어간 뒤라야 한다.
+            // 게임이 build에서 등록을 마친 뒤에 실행돼야 한다.
             app.add_startup_system(move |world: &mut World| write_schema(world, &path));
         }
     }
@@ -101,9 +98,7 @@ fn missing_registry() -> SceneError {
     }
 }
 
-/// 이 리소스가 있으면 씬 저장을 막는다 (이유). 라이브 코딩에서 핫패치가 컴포넌트 모양을 바꿨는데
-/// 아직 재시작하지 않은 상태(dirty-schema)처럼, 저장하면 에셋이 망가질 수 있을 때 넣는다.
-/// UE Hot Reload가 블루프린트를 망가뜨리던 문제를 막는 장치 (설계 §4.8).
+/// 이 리소스가 있으면 씬 저장을 막는다 (값 = 이유, 예: 라이브 코딩 dirty-schema).
 #[derive(Debug, Clone)]
 pub struct SaveBlock(pub String);
 
@@ -148,7 +143,7 @@ pub fn save_scene_file(world: &World, path: &Path) -> Result<(), String> {
     engine_platform::fs::write_output_file(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
-/// 씬 파일을 읽어 월드에 엔티티를 만든다. (M4에서 에셋 시스템 경유로 바뀐다.)
+/// 씬 파일을 읽어 월드에 엔티티를 만든다.
 ///
 /// # Errors
 /// 파일을 읽을 수 없거나 씬이 잘못됐으면 에러 메시지.

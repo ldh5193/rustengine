@@ -1,4 +1,4 @@
-//! 3D 물리 (M11, 계획 `docs/plans/physics3d-audio.md`): `rapier3d`를 M7 2D 물리와 같은 모양의 컴포넌트로 감싼다.
+//! 3D 물리: `rapier3d`를 2D 물리와 같은 모양의 컴포넌트로 감싼다. 단위는 m·kg·초, 중력은 -Y.
 //!
 //! ```ignore
 //! world.spawn((Transform::from_xyz(0.0, 5.0, 0.0), Collider3d::cuboid(1.0, 1.0, 1.0), RigidBody3d::dynamic()));
@@ -8,21 +8,6 @@
 //!     for hit in &events.started { /* hit.a, hit.b, hit.impact_speed (m/s) */ }
 //! }
 //! ```
-//!
-//! | 이 엔진 | 2D (M7) | UE 대응 |
-//! |---|---|---|
-//! | [`Collider3d`] (`Ball`·`Cuboid`·`Capsule`·`Cylinder`, 오프셋) | `Collider` | Sphere/Box/Capsule Collision |
-//! | [`RigidBody3d`] (`Dynamic`·`Kinematic`·`Static`) | `RigidBody` | Simulate Physics, Mobility |
-//! | [`Velocity3d`] | `Velocity` | `GetPhysicsLinearVelocity` |
-//! | [`PhysicsMaterial3d`] | `PhysicsMaterial` | Physical Material |
-//! | `layers`·`mask` 비트 | 같음 | Collision 채널·프리셋 |
-//! | [`CollisionEvents3d`] `started`/`ended` | `CollisionEvents` | `OnComponentHit`·`OnBeginOverlap` / `EndOverlap` |
-//! | [`PhysicsWorld3d::raycast`] | `PhysicsWorld::raycast` | `LineTraceByChannel` |
-//! | `physics3d.debug {"colliders": true}` | `physics.debug` | `show collision` |
-//!
-//! 실행 위치: 고정 틱(`FixedUpdate`)마다 한 번. 이벤트는 프레임 시작(`First`)에 비운다.
-//! 단위는 m·kg·초, 중력은 -Y. rapier는 f32, `Transform`은 f64라 경계에서 바꾼다 (원점에서 수 km 안은 충분).
-//! 결정성: `enhanced-determinism`(libm 수학)이라 같은 입력이면 OS가 달라도 같은 결과. 물체는 엔티티 번호순으로 넣는다.
 
 mod commands;
 mod sim;
@@ -78,10 +63,7 @@ impl Default for Shape3d {
     }
 }
 
-/// 3D 충돌 모양. 같은 엔티티의 `Transform`을 따라간다.
-///
-/// 두 콜라이더는 `a.layers & b.mask != 0` **이고** `b.layers & a.mask != 0`일 때만 서로 본다 (2D와 같음).
-/// `RigidBody3d`가 없으면 움직이지 않는 물체(바닥·벽)다. 자식 엔티티의 콜라이더는 부모를 따라 움직이며 밀리지 않는다.
+/// 3D 충돌 모양. `RigidBody3d`가 없으면 움직이지 않는 물체다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct Collider3d {
     /// 모양
@@ -181,7 +163,7 @@ pub enum BodyKind3d {
     /// 힘·충돌로 움직인다
     #[default]
     Dynamic,
-    /// 게임이 정한 `Velocity3d`로만 움직이고, 밀리지 않는다 (움직이는 발판, 문)
+    /// 게임이 정한 `Velocity3d`로만 움직이고, 밀리지 않는다
     Kinematic,
     /// 움직이지 않는다 (`RigidBody3d` 없는 콜라이더와 같음)
     Static,
@@ -200,7 +182,7 @@ pub struct RigidBody3d {
     pub angular_damping: f32,
     /// 회전하지 않는다 (캐릭터)
     pub lock_rotation: bool,
-    /// 연속 충돌 검사: 빠른 물체가 얇은 벽을 뚫지 않는다 (총알, 던진 공)
+    /// 연속 충돌 검사 (빠른 물체가 얇은 벽을 뚫지 않는다)
     pub ccd: bool,
 }
 
@@ -250,7 +232,7 @@ impl RigidBody3d {
     }
 }
 
-/// 3D 속도. 동적 강체에 없으면 물리가 붙인다. 게임·AI가 값을 바꾸면 다음 틱에 그 속도로 바뀐다.
+/// 3D 속도. 게임·AI가 값을 바꾸면 다음 틱에 그 속도로 바뀐다.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Velocity3d {
     /// 선속도 (m/s)
@@ -295,7 +277,7 @@ pub struct Collision3d {
     pub depth: f32,
     /// 둘 중 하나라도 센서인지
     pub sensor: bool,
-    /// 닿기 시작할 때 법선 방향 상대 속도 (m/s, 충돌음 크기). 계속 닿아 있는 동안은 처음 값
+    /// 닿기 시작할 때 법선 방향 상대 속도 (m/s)
     pub impact_speed: f32,
 }
 
@@ -317,12 +299,12 @@ impl Collision3d {
     }
 }
 
-/// 이번 프레임의 3D 충돌 이벤트 (프레임 시작에 비운다). 고정 틱이 여러 번 돌았으면 모두 쌓인다.
+/// 이번 프레임의 3D 충돌 이벤트 (프레임 시작에 비운다).
 #[derive(Debug, Default)]
 pub struct CollisionEvents3d {
-    /// 닿기 시작한 쌍 (`OnComponentHit` / `OnBeginOverlap`)
+    /// 닿기 시작한 쌍
     pub started: Vec<Collision3d>,
-    /// 떨어진 쌍 (`OnEndOverlap`). 한쪽이 지워져도 온다
+    /// 떨어진 쌍 (한쪽이 지워져도 온다)
     pub ended: Vec<(Entity, Entity)>,
 }
 
@@ -343,7 +325,7 @@ impl CollisionEvents3d {
 pub struct PhysicsSettings3d {
     /// 중력 (m/s²)
     pub gravity: Vec3,
-    /// 솔버 반복 횟수 (높을수록 쌓기가 단단하다, rapier 기본 4)
+    /// 솔버 반복 횟수
     pub solver_iterations: u32,
     /// 콜라이더·접촉점을 디버그 선으로 그린다 (`physics3d.debug`)
     pub debug_colliders: bool,
@@ -359,13 +341,11 @@ impl Default for PhysicsSettings3d {
     }
 }
 
-/// `First`: 지난 프레임의 이벤트를 비운다.
 fn clear_events(mut events: ResMut<CollisionEvents3d>) {
     events.started.clear();
     events.ended.clear();
 }
 
-/// `PostUpdate`: 켜져 있으면 콜라이더(초록, 센서 하늘색, 잠든 강체 회색)와 접촉점·법선(빨강)을 그린다.
 fn draw_colliders(
     settings: Res<PhysicsSettings3d>,
     physics: Res<PhysicsWorld3d>,
@@ -395,7 +375,7 @@ fn draw_colliders(
     }
 }
 
-/// 3D 물리 기능: 컴포넌트 등록, 고정 틱 rapier 진행, 이벤트, `physics3d.*` 명령.
+/// 3D 물리 기능: 컴포넌트 등록, 고정 틱 진행, 이벤트, `physics3d.*` 명령.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Physics3dPlugin;
 

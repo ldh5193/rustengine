@@ -1,7 +1,4 @@
-//! 그래프 문서 → 실행용 트리 컴파일 (설계 §4.10 "로드 시 타입 지정 클로저열로 컴파일").
-//!
-//! 매개변수는 여기서 **한 번** 리플렉션으로 Rust 구조체가 되고, 실행 중에는 구조체 필드와 트레이트 호출만 쓴다.
-//! 노드 번호는 루트에서 깊이 우선 순서 = UE의 실행 인덱스(작을수록 우선순위 높음).
+//! 그래프 문서 → 실행용 트리 컴파일 (매개변수는 여기서 한 번 리플렉션으로 구조체가 된다).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -11,7 +8,6 @@ use engine_reflect::{Reflect, Value};
 
 use crate::nodes::{Abort, BtAction, Compare, Cooldown, IfBool, IfCompare, IfSet};
 
-/// 노드가 시작될 때마다 새 액션을 만드는 원형.
 pub(crate) trait ActionProto: Send + Sync {
     fn instantiate(&self) -> Box<dyn BtAction>;
 }
@@ -24,7 +20,6 @@ impl<T: BtAction + Clone> ActionProto for Proto<T> {
     }
 }
 
-/// 매개변수 → 원형.
 pub(crate) type ActionFactory = fn(&[(String, Value)]) -> Result<Arc<dyn ActionProto>, String>;
 
 pub(crate) fn factory<T: BtAction + Clone + Reflect + Default>(
@@ -58,7 +53,6 @@ pub fn build<T: Reflect + Default>(params: &[(String, Value)]) -> Result<T, Stri
     T::from_value(&value).map_err(|e| e.to_string())
 }
 
-/// 조건.
 #[derive(Debug, Clone)]
 pub(crate) enum Condition {
     IsSet {
@@ -76,7 +70,6 @@ pub(crate) enum Condition {
     },
 }
 
-/// 실행용 노드.
 pub(crate) enum CNode {
     Root {
         child: usize,
@@ -107,7 +100,7 @@ impl CNode {
     }
 }
 
-/// 컴파일된 트리. 같은 그래프를 쓰는 엔티티가 함께 쓴다 (`Arc`). 0번이 `Root`.
+/// 컴파일된 트리. 같은 그래프를 쓰는 엔티티가 함께 쓴다. 0번이 `Root`.
 pub struct CompiledTree {
     /// 에셋 경로.
     pub path: String,
@@ -146,7 +139,7 @@ struct Compiler<'a> {
     out: CompiledTree,
 }
 
-/// 그래프를 검사하고 컴파일한다. 오류가 하나라도 있으면 실행하지 않는다.
+/// 그래프를 검사하고 컴파일한다.
 ///
 /// # Errors
 /// 검사 오류·매개변수 변환 오류 목록 (경로: 내용).

@@ -1,8 +1,6 @@
-//! WGSL 셰이더. UE의 `.usf`에 해당한다 (wgpu가 플랫폼별 셰이더로 번역: DX12 HLSL, Vulkan SPIR-V, Metal MSL).
+//! WGSL 셰이더.
 
-/// 스프라이트: 인스턴스 하나 = 사각형 하나. 정점 버퍼 없이 정점 번호(0..6)로 모서리를 만든다.
-///
-/// 위치는 이미 카메라 기준 상대 좌표(f32)라 여기서는 배율만 곱한다 (설계 §4.13).
+/// 스프라이트: 인스턴스 하나 = 사각형 하나 (정점 버퍼 없음).
 pub const SPRITE: &str = r"
 struct Camera {
     // 월드 단위(카메라 기준) → 클립 좌표 배율: (2·zoom/너비, 2·zoom/높이)
@@ -134,10 +132,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 3D PBR (M9): 금속성·거칠기 워크플로, Cook-Torrance (GGX 분포 + 높이 상관 Smith 가시성 + Schlick 프레넬) + 램버트 확산.
-/// 식은 Filament 문서 "Physically Based Rendering in Filament" 4장과 같다. 위치는 카메라 기준 상대 좌표(카메라 = 원점).
-///
-/// 출력은 **노출을 곱한 선형 HDR** (톤매핑 전). unlit은 기본색 그대로.
+/// 3D PBR: 금속성·거칠기, Cook-Torrance + 램버트. 출력은 노출을 곱한 선형 HDR.
 pub const PBR: &str = r"
 const MAX_DIR: u32 = 4u;
 const MAX_POINT: u32 = 16u;
@@ -305,7 +300,7 @@ fn vs_main(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
 }
 ";
 
-/// 톤매핑: HDR(노출 적용됨) → ACES 근사(Narkowicz 2015) → sRGB 메인 텍스처에 알파 합성 (3D가 없는 곳은 투명 → 배경색).
+/// 톤매핑: HDR → ACES 근사 → sRGB 메인 텍스처에 알파 합성.
 pub const TONEMAP: &str = r"
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 

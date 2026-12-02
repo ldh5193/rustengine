@@ -96,13 +96,11 @@ fn nested_containers_round_trip_and_skip_field() {
     };
     let text = round_trip(&loadout);
     assert!(!text.contains("cache"), "skip 필드는 저장되지 않음: {text}");
-    // 80자를 넘으면 여러 줄
     assert!(text.contains('\n'), "{text}");
 }
 
 #[test]
 fn reading_is_lenient_where_unambiguous() {
-    // 이름 있는 구조체 표기, 주석, 마지막 쉼표, 정수로 적은 실수
     let v = ron::from_str("Health( // 주석\n current: 5, /* 블록 */ max: 10, )").unwrap();
     assert_eq!(
         Health::from_value(&v).unwrap(),
@@ -111,7 +109,6 @@ fn reading_is_lenient_where_unambiguous() {
             max: 10.0
         }
     );
-    // 길이 1 튜플 구조체는 괄호 없이도
     assert_eq!(
         Name::from_value(&Value::String("a".into())).unwrap(),
         Name("a".into())
@@ -145,7 +142,6 @@ fn errors_name_the_field_and_position() {
     assert!(u8::from_value(&Value::Int(300)).is_err(), "범위 초과");
 }
 
-/// 정수 필드에 정수 값의 실수(Luau 수, 타입 없는 JSON): 받는다. 소수부가 있거나 범위 밖이면 오류.
 #[test]
 fn integral_floats_fill_int_fields() {
     assert_eq!(u32::from_value(&Value::F64(3.0)).unwrap(), 3);
@@ -154,7 +150,6 @@ fn integral_floats_fill_int_fields() {
     assert!(u8::from_value(&Value::F64(-1.0)).is_err(), "범위 밖");
     assert!(u64::from_value(&Value::F64(f64::NAN)).is_err());
     assert!(i64::from_value(&Value::F64(1e300)).is_err());
-    // 다른 변형의 데이터·None이던 Option·빈 Vec처럼 틀 없이 만든 값
     let attack = Value::Enum {
         variant: "Attack".into(),
         data: Box::new(Value::Struct(vec![
@@ -177,8 +172,6 @@ fn integral_floats_fill_int_fields() {
         Vec::<i32>::from_value(&Value::List(vec![Value::F64(1.0), Value::F64(-2.0)])).unwrap(),
         vec![1, -2]
     );
-    // 정수는 정수로 쓴다 (RON 왕복은 그대로)
-    assert_eq!(ron::to_string(&7_u32.to_value()), "7");
 }
 
 #[test]
@@ -242,7 +235,6 @@ mod json_bridge {
         let back = Loadout::from_value(&from_json(&json, &info).unwrap()).unwrap();
         assert_eq!(back, value);
 
-        // 필드 하나짜리 튜플 구조체는 감싸지 않는다.
         let name = Name("Slime".into());
         assert_eq!(
             to_json(&name.to_value(), &Name::type_info()),

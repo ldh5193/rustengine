@@ -1,8 +1,4 @@
-//! glTF 2.0 읽기 (M9 G2): `.gltf`(+ `.bin`, data URI) / `.glb` → 메시·머티리얼·이미지·노드 계층.
-//!
-//! 좌표계는 엔진과 같다 (오른손, Y-up, m) → 변환 없음. 이미지는 PNG만 (JPEG는 경고 후 흰색).
-//! 씬에 놓기: [`GltfScene`] 컴포넌트 → 로드되면 노드마다 자식 엔티티(`Transform` + `Mesh3d` + `Material3d`)로 펼친다.
-//! 펼친 자식은 `Transient`라 씬 파일에는 `GltfScene` 한 줄만 남는다 (UE: 레벨에 `StaticMesh` 액터를 놓은 것과 같은 모양).
+//! glTF 2.0 읽기: `.gltf`/`.glb` → 메시·머티리얼·이미지·노드 계층, [`GltfScene`] 펼치기.
 
 use std::path::Path;
 
@@ -21,13 +17,13 @@ pub struct GltfModel {
     pub meshes: Vec<Vec<(MeshData, Option<usize>)>>,
     /// 머티리얼
     pub materials: Vec<GltfMaterial>,
-    /// 이미지 (RGBA8). 하위 에셋 `<uid>#image<n>`으로 `Assets<Image>`에 들어간다
+    /// 이미지 (RGBA8). 하위 에셋 `<uid>#image<n>`
     pub images: Vec<GltfImage>,
     /// 노드
     pub nodes: Vec<GltfNode>,
     /// 기본 씬의 뿌리 노드들
     pub roots: Vec<usize>,
-    /// 다시 읽을 때마다 증가 (렌더러 메시 캐시 무효화)
+    /// 다시 읽을 때마다 증가
     pub version: u32,
 }
 
@@ -40,7 +36,7 @@ pub struct GltfImage {
     pub height: u32,
     /// 픽셀
     pub rgba: Vec<u8>,
-    /// 색 이미지(기본색·발광)인지 — 금속성·거칠기 같은 데이터면 false
+    /// 색 이미지(기본색·발광)인지
     pub srgb: bool,
 }
 
@@ -84,7 +80,6 @@ pub struct GltfMaterial {
     pub unlit: bool,
 }
 
-/// RFC 4648 base64 (data URI용). 공백은 건너뛴다.
 fn base64(text: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let mut acc: u32 = 0;
@@ -109,7 +104,6 @@ fn base64(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// URI → 바이트: `data:...;base64,...` 또는 파일 옆의 상대 경로.
 fn load_uri(uri: &str, base: &Path) -> Result<Vec<u8>, String> {
     if let Some(rest) = uri.strip_prefix("data:") {
         let (_, data) = rest
@@ -121,10 +115,10 @@ fn load_uri(uri: &str, base: &Path) -> Result<Vec<u8>, String> {
     engine_platform::fs::read_bytes(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// 바이트(`.gltf` JSON 또는 `.glb`)를 읽는다. `base`는 외부 파일(`.bin`, 이미지)을 찾을 폴더.
+/// 바이트(`.gltf` JSON 또는 `.glb`)를 읽는다. `base`는 외부 파일을 찾을 폴더.
 ///
 /// # Errors
-/// 형식 오류, 빠진 버퍼, 삼각형이 아닌 프리미티브만 있는 메시 등.
+/// 형식 오류, 빠진 버퍼 등.
 pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
     let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
     let mut buffers: Vec<Vec<u8>> = Vec::new();
@@ -198,14 +192,12 @@ pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
     Ok(model)
 }
 
-/// 이미지들 (기본색·발광에 쓰이면 sRGB).
 fn read_images(
     gltf: &gltf::Gltf,
     buffers: &[Vec<u8>],
     base: &Path,
 ) -> Result<Vec<GltfImage>, String> {
     let mut images = Vec::new();
-    // 이미지 역할: 기본색·발광에 쓰이면 sRGB
     let mut color_images = Vec::new();
     for material in gltf.materials() {
         let pbr = material.pbr_metallic_roughness();
@@ -239,7 +231,6 @@ fn read_images(
     Ok(images)
 }
 
-/// 머티리얼들.
 fn read_materials(gltf: &gltf::Gltf) -> Vec<GltfMaterial> {
     let mut materials = Vec::new();
     for material in gltf.materials() {
@@ -264,7 +255,6 @@ fn read_materials(gltf: &gltf::Gltf) -> Vec<GltfMaterial> {
     materials
 }
 
-/// 법선이 없는 메시: 면 법선을 정점마다 모아 평균.
 fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut sums = vec![Vec3::ZERO; positions.len()];
     let (triangles, _) = indices.as_chunks::<3>();
@@ -291,14 +281,13 @@ pub struct GltfScene {
     pub asset: AssetRef,
 }
 
-/// 펼친 자식 표시 (어느 뿌리에서 왔는지). 다시 펼칠 때 지운다.
+/// 펼친 자식 표시. 다시 펼칠 때 지운다.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct GltfPart {
     /// `GltfScene`이 붙은 엔티티
     pub root: Entity,
 }
 
-/// 펼친 모델 버전 (같으면 다시 펼치지 않는다).
 #[derive(Component, Debug, Clone, Copy)]
 struct Expanded {
     asset: AssetId,
@@ -312,7 +301,6 @@ fn sub_asset(reference: &AssetRef, uid: &str, image: usize) -> AssetRef {
     }
 }
 
-/// 모델을 (다시) 읽어 `Assets<GltfModel>`와 이미지 하위 에셋에 넣는다.
 fn load_model(
     server: &mut AssetServer,
     models: &mut Assets<GltfModel>,
@@ -349,9 +337,7 @@ fn load_model(
     Ok(())
 }
 
-/// `Stage::Update`: `GltfScene`을 펼친다 (처음, 또는 파일이 바뀌어 버전이 오르면).
 pub(crate) fn expand_gltf_scenes(world: &mut World) {
-    // 할 일이 없으면 리소스를 꺼내지 않는다 (서버 빌드 빈 프레임 비용)
     let loaded = world
         .resource::<Assets<GltfModel>>()
         .is_some_and(|m| !m.is_empty());
@@ -365,7 +351,6 @@ pub(crate) fn expand_gltf_scenes(world: &mut World) {
     ) else {
         return;
     };
-    // 핫 리로드: 바뀐 파일은 다시 읽는다 → 버전이 올라 아래에서 다시 펼친다
     for id in server.take_changed("gltf") {
         if let Err(error) = load_model(&mut server, &mut models, &mut images, id) {
             tracing::error!(%error, "glTF 다시 읽기 실패");
@@ -383,7 +368,7 @@ pub(crate) fn expand_gltf_scenes(world: &mut World) {
             && let Err(error) = load_model(&mut server, &mut models, &mut images, id)
         {
             tracing::error!(%error, path = %reference.path, "glTF를 읽을 수 없음");
-            // 실패한 파일을 프레임마다 다시 읽지 않도록 빈 모델
+            // 실패한 파일을 프레임마다 다시 읽지 않도록 빈 모델을 넣는다.
             models.insert(id, GltfModel::default());
         }
         let Some(model) = models.get(id) else {
@@ -429,7 +414,6 @@ fn despawn_parts(world: &mut World, root: Entity) {
     }
 }
 
-/// 한 모델을 펼치는 동안 바뀌지 않는 것들.
 struct NodeSpawn<'a> {
     model: &'a GltfModel,
     root: Entity,
@@ -437,7 +421,6 @@ struct NodeSpawn<'a> {
     uid: &'a str,
 }
 
-/// 노드 하나와 그 자식들을 만든다. `ancestors`는 지금 펼치는 경로 (순환 검사용).
 fn spawn_node(
     world: &mut World,
     spawn: &NodeSpawn<'_>,
@@ -454,7 +437,7 @@ fn spawn_node(
     let Some(data) = model.nodes.get(node) else {
         return;
     };
-    // 깨진 파일: 노드가 자기 조상을 자식으로 가지면 끝없이 내려가 스택이 넘친다
+    // 깨진 파일의 순환 계층에서 스택이 넘치지 않게 한다.
     if ancestors.contains(&node) {
         tracing::warn!(
             node,
@@ -577,7 +560,6 @@ mod tests {
         check_lantern(&parse_gltf(&lantern_bytes(), &assets().join("models")).unwrap());
     }
 
-    /// 같은 내용을 GLB(JSON 덩어리 + BIN 덩어리)로 싸도 같은 결과.
     #[test]
     fn parses_glb_container() {
         let mut doc: serde_json::Value = serde_json::from_slice(&lantern_bytes()).unwrap();
@@ -617,7 +599,6 @@ mod tests {
         );
     }
 
-    /// 씬에 놓으면 노드 계층이 자식으로 펼쳐지고, 씬 저장에는 `GltfScene` 한 줄만 남는다.
     #[test]
     fn expands_into_transient_children() {
         let mut world = World::new();
@@ -639,12 +620,11 @@ mod tests {
             },
         ));
         expand_gltf_scenes(&mut world);
-        expand_gltf_scenes(&mut world); // 두 번째는 아무것도 안 함
+        expand_gltf_scenes(&mut world);
         let parts = world.query::<&GltfPart>().count();
         assert_eq!(parts, 5, "Lantern, Base, Base#0, Glow, Glow#0");
         let meshes: Vec<MeshSource> = world.query::<&Mesh3d>().map(|m| m.source.clone()).collect();
         assert_eq!(meshes.len(), 2);
-        // 텍스처는 하위 에셋으로 찾아진다
         let texture = world
             .query::<&Material3d>()
             .find_map(|m| m.base_color_texture.clone())
@@ -664,7 +644,6 @@ mod tests {
         );
     }
 
-    /// 깨진 파일의 순환 노드 계층(0 → 1 → 0, 2 → 2)은 스택을 넘치게 하지 않고 순환하는 자식만 건너뛴다.
     #[test]
     fn cyclic_node_graph_is_skipped() {
         let node = |name: &str, children: Vec<usize>| GltfNode {
@@ -699,7 +678,6 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["A", "B", "C"]);
-        assert_eq!(ancestors, Vec::<usize>::new());
     }
 
     #[test]

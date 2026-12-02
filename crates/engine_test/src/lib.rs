@@ -1,4 +1,4 @@
-//! 게임 시나리오 테스트 도구 (설계 §5.5). UE의 Functional Test·Automation Spec에 해당한다.
+//! 헤드리스·고정 시간 게임 시나리오 테스트 도구.
 //!
 //! ```ignore
 //! #[test]
@@ -9,11 +9,6 @@
 //!     assert_eq!(app.get::<Player>("Player").coins, 1);
 //! }
 //! ```
-//!
-//! - 헤드리스·고정 시간: 같은 테스트는 항상 같은 프레임에 같은 결과 (설계 P9)
-//! - 입력은 실제 키보드와 같은 경로(`input.key` 명령)로 들어간다
-//! - 엔티티는 이름·씬 키·ID로 찾는다 (AI가 MCP로 쓰는 것과 같은 규칙)
-//! - 전역 로깅·크래시 핸들러는 설치하지 않는다 (테스트 프레임워크가 패닉을 다룬다)
 
 mod port;
 
@@ -32,7 +27,6 @@ pub struct TestApp {
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// 테스트마다 겹치지 않는 임시 폴더 (저널·로그용).
 fn scratch() -> PathBuf {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("rustengine-test-{}-{n}", std::process::id()))
@@ -45,7 +39,7 @@ impl TestApp {
         Self::with_args(AppArgs::default(), setup)
     }
 
-    /// 인자를 바꿔서 (예: `assets` 폴더). `headless`·저널 폴더는 테스트용으로 덮어쓴다.
+    /// 인자를 바꿔서 만든다. `headless`·저널·로그 폴더는 테스트용으로 덮어쓴다.
     #[must_use]
     pub fn with_args(args: AppArgs, setup: impl FnOnce(&mut App)) -> Self {
         let dir = scratch();
@@ -76,7 +70,7 @@ impl TestApp {
         self.app.world().resource::<Time>().map_or(0, Time::frame)
     }
 
-    /// 명령을 바로 실행한다 (AI·콘솔과 같은 명령).
+    /// 명령을 바로 실행한다.
     ///
     /// # Errors
     /// 명령이 실패하면 그 에러 (코드·힌트 포함).
@@ -141,7 +135,7 @@ impl TestApp {
     /// 엔티티의 컴포넌트 사본. 엔티티나 컴포넌트가 없으면 테스트를 실패시킨다.
     ///
     /// # Panics
-    /// 엔티티를 찾지 못하거나 그 컴포넌트가 없을 때 (테스트 실패로 보고하려는 의도).
+    /// 엔티티를 찾지 못하거나 그 컴포넌트가 없을 때.
     #[must_use]
     #[expect(clippy::panic, reason = "테스트 도우미: 없는 엔티티는 테스트 실패")]
     pub fn get<T: Component + Clone>(&mut self, name: &str) -> T {

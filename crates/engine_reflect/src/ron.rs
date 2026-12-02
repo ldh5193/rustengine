@@ -1,10 +1,4 @@
-//! RON(Rust Object Notation) 읽기·쓰기 — 외부 크레이트 없이 직접 구현.
-//!
-//! 직접 만든 이유: `ron` 크레이트의 범용 값은 enum 변형 이름(`Idle`)을 잃어버린다.
-//! 또 에러 위치(줄·칸)를 우리 도구(`rengine asset check`)에 그대로 넘길 수 있다.
-//!
-//! 쓰기 규칙 (설계 §4.7.5): 실수는 왕복 가능한 최단 표현(`0.1`), 정수 값의 실수는 `1.0`,
-//! 한 줄 80자 이하면 한 줄, 넘으면 여러 줄 + 4칸 들여쓰기, 필드 순서는 값 트리 순서 그대로.
+//! RON 읽기·쓰기 (직접 구현).
 
 use std::fmt::Write as _;
 
@@ -18,7 +12,7 @@ pub fn to_string(value: &Value) -> String {
     to_string_at(value, 0)
 }
 
-/// 이미 `indent`칸 들여쓴 위치에 이어 쓸 값을 RON 텍스트로 쓴다 (80칸 규칙에 들여쓰기 포함).
+/// `indent`칸 들여쓴 위치에 이어 쓸 값을 RON 텍스트로 쓴다.
 #[must_use]
 pub fn to_string_at(value: &Value, indent: usize) -> String {
     let mut out = String::new();
@@ -133,7 +127,6 @@ fn float<T: std::fmt::Display>(v: T, nan: bool, inf: bool, negative: bool) -> St
     if inf {
         return if negative { "-inf" } else { "inf" }.to_owned();
     }
-    // Rust의 Display는 왕복 가능한 최단 10진 표현을 낸다 (0.1f32 → "0.1").
     let mut s = v.to_string();
     if !s.contains('.') {
         s.push_str(".0");
@@ -160,8 +153,6 @@ fn quote(s: &str) -> String {
     out.push('"');
     out
 }
-
-// ====================================================================== 읽기
 
 /// RON 파싱 에러. 위치는 1부터 센다.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -281,7 +272,6 @@ impl Parser<'_> {
         result
     }
 
-    /// `(...)`: 비어 있으면 Unit, `ident:`로 시작하면 구조체, 아니면 튜플.
     fn paren(&mut self) -> Result<Value, ParseError> {
         self.expect('(')?;
         self.skip_ws()?;
@@ -326,7 +316,6 @@ impl Parser<'_> {
         after.starts_with(':') && !after.starts_with("::")
     }
 
-    /// 쉼표 또는 닫는 괄호. 계속해야 하면 true, 닫혔으면 false.
     fn comma_or(&mut self, close: char) -> Result<bool, ParseError> {
         self.skip_ws()?;
         match self.peek() {
