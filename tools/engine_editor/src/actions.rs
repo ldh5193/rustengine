@@ -1044,25 +1044,33 @@ fn place_asset(
         place_prefab(world, path, uid, at);
         return;
     }
-    let (component, value) = match importer {
+    let zero = Value::Struct(vec![
+        ("x".to_owned(), Value::F64(0.0)),
+        ("y".to_owned(), Value::F64(0.0)),
+    ]);
+    let placed: Vec<(String, Value)> = match importer {
         "image" => {
-            // 크기 0 = 이미지 크기 그대로.
-            let zero = Value::Struct(vec![
-                ("x".to_owned(), Value::F64(0.0)),
-                ("y".to_owned(), Value::F64(0.0)),
-            ]);
             let partial =
                 Value::Struct(vec![("image".to_owned(), asset), ("size".to_owned(), zero)]);
-            ("Sprite", schema.stored("Sprite", &partial))
+            vec![("Sprite".to_owned(), schema.stored("Sprite", &partial))]
         }
-        "gltf" => (
-            "GltfScene",
+        "gltf" => vec![(
+            "GltfScene".to_owned(),
             Value::Struct(vec![("asset".to_owned(), asset)]),
-        ),
+        )],
+        "sheet" => match sheet_components(world, schema, uid, asset, zero) {
+            Ok(components) => components,
+            Err(error) => {
+                if let Some(s) = world.resource_mut::<EditorState>() {
+                    s.log(format!("`{path}` 놓기 실패: {error}"));
+                }
+                return;
+            }
+        },
         other => {
             if let Some(s) = world.resource_mut::<EditorState>() {
                 s.log(format!(
-                    "`{path}` ({other})는 장면에 놓을 수 없습니다 (이미지·glTF만)"
+                    "`{path}` ({other})는 장면에 놓을 수 없습니다 (이미지·시트·glTF만)"
                 ));
             }
             return;
@@ -1087,9 +1095,9 @@ fn place_asset(
         components: {
             let mut c = vec![
                 ("Name".to_owned(), name_value(&stem)),
-                (component.to_owned(), value),
                 ("Transform".to_owned(), transform_value(schema, at)),
             ];
+            c.extend(placed);
             c.sort_by(|a, b| a.0.cmp(&b.0));
             c
         },
@@ -1101,6 +1109,53 @@ fn place_asset(
         EditOp::InsertEntity { index, entity },
     );
     apply_one(world, Action::Select(Some(key)));
+}
+
+/// 시트를 놓을 때의 컴포넌트: 첫 클립을 재생하는 `SpriteAnimator` + 첫 프레임 `Sprite`.
+fn sheet_components(
+    world: &mut World,
+    schema: &EditorSchema,
+    uid: &str,
+    asset: Value,
+    zero: Value,
+) -> Result<Vec<(String, Value)>, String> {
+    let server = world
+        .resource_mut::<engine_asset::AssetServer>()
+        .ok_or("AssetServer가 없습니다")?;
+    let text = server.read_text(engine_asset::AssetId::from_uid(uid))?;
+    let sheet = engine::anim::SpriteSheet::parse(&text)?;
+    let clip = sheet
+        .clips
+        .first()
+        .map_or_else(String::new, |c| c.name.clone());
+    let first = sheet
+        .clip(&clip)
+        .and_then(|c| sheet.frames().get(c.frames[0] as usize))
+        .copied()
+        .unwrap_or_default();
+    let image = sheet.image.to_value();
+    let rect = Value::Struct(vec![
+        ("x".to_owned(), Value::F64(f64::from(first.x))),
+        ("y".to_owned(), Value::F64(f64::from(first.y))),
+        ("w".to_owned(), Value::F64(f64::from(first.w))),
+        ("h".to_owned(), Value::F64(f64::from(first.h))),
+    ]);
+    let sprite = Value::Struct(vec![
+        ("image".to_owned(), image),
+        ("size".to_owned(), zero),
+        ("rect".to_owned(), rect),
+    ]);
+    let animator = Value::Struct(vec![
+        ("sheet".to_owned(), asset),
+        ("clip".to_owned(), Value::String(clip)),
+    ]);
+    Ok(vec![
+        ("Sprite".to_owned(), schema.stored("Sprite", &sprite)),
+        (
+            "SpriteAnimator".to_owned(),
+            schema.stored("SpriteAnimator", &animator),
+        ),
+    ])
 }
 
 /// 프리팹 인스턴스를 놓는다: 위치만 덮어쓴다 (2D는 x·y만).

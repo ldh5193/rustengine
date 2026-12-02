@@ -110,3 +110,39 @@ fn hud_binds_player_values_and_reset_button_runs_command() {
     let tree = app.command("ui.tree", json!({})).unwrap();
     assert_eq!(tree["last_command"], "hud/reset → dodge.reset: ok");
 }
+
+#[test]
+fn ship_flipbook_switches_between_idle_and_thrust() {
+    let mut app = game();
+    app.step(1);
+    let frame = |app: &mut TestApp| {
+        let s = app
+            .command("anim.status", json!({ "entity": "Player" }))
+            .unwrap_or_default();
+        (
+            s["clip"].as_str().unwrap_or_default().to_owned(),
+            s["frame"].as_u64(),
+        )
+    };
+    assert_eq!(frame(&mut app), ("idle".to_owned(), Some(0)));
+    app.step(16);
+    assert_eq!(
+        frame(&mut app),
+        ("idle".to_owned(), Some(1)),
+        "4fps: 15프레임마다"
+    );
+    assert_eq!(
+        app.get::<Sprite>("Player").rect,
+        ImageRect::new(16.0, 0.0, 16.0, 16.0)
+    );
+    app.hold(KeyCode::W).step(1);
+    assert_eq!(
+        frame(&mut app),
+        ("thrust".to_owned(), Some(2)),
+        "바꾸면 처음부터"
+    );
+    app.step(6);
+    assert_eq!(frame(&mut app), ("thrust".to_owned(), Some(3)));
+    app.release(KeyCode::W).step(1);
+    assert_eq!(frame(&mut app), ("idle".to_owned(), Some(0)));
+}

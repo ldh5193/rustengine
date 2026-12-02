@@ -293,6 +293,9 @@ fn sprite_size(world: &mut World, sprite: &Sprite) -> glam::Vec2 {
     if sprite.size != glam::Vec2::ZERO {
         return sprite.size;
     }
+    if !sprite.rect.is_full() {
+        return glam::Vec2::new(sprite.rect.w, sprite.rect.h);
+    }
     let Some(reference) = &sprite.image else {
         return glam::Vec2::splat(32.0);
     };

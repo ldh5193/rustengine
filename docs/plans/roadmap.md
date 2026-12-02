@@ -13,7 +13,7 @@
 | 단계 | 내용 | UE 대응 | 선행 |
 |---|---|---|---|
 | **2D** | | | |
-| M19 | 스프라이트 애니메이션 + 아틀라스 | Paper2D Flipbook, Sprite Sheet | — |
+| M19 ✅ | 스프라이트 애니메이션 + 아틀라스 (`sprite-animation.md`) | Paper2D Flipbook, Sprite Sheet | — |
 | M20 | 타일맵 + 타일 충돌 | Paper2D Tile Map | M19 (타일셋 = 아틀라스) |
 | M21 | 파티클 (2D) | Niagara (스프라이트 렌더러) | M19 (애니메이션 입자) |
 | M22 | 씬 전환 + 게임 흐름 | OpenLevel, GameMode, GameInstance | — |

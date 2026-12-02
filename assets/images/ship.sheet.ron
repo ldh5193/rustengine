@@ -1,0 +1,9 @@
+// 우주선 플립북: 대기(배기 깜박임), 추진(긴 불꽃).
+(
+    image: (uid: "img_1246db78", path: "images/ship.png"),
+    grid: (cell: (x: 16.0, y: 16.0), columns: 4, rows: 1),
+    clips: [
+        (name: "idle", frames: [0, 1], fps: 4.0),
+        (name: "thrust", frames: [2, 3], fps: 12.0),
+    ],
+)

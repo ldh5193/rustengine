@@ -124,9 +124,30 @@ fn read_doc(path: &str) -> Result<SceneDoc> {
     SceneDoc::parse(&text).map_err(|e| anyhow::anyhow!("{path}: {e}"))
 }
 
+/// 씬·프리팹 파일. 파일을 직접 주면 시트가 아닌 한 씬으로 본다.
 fn scene_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     if root.is_file() {
-        out.push(root.to_path_buf());
+        if !root.to_string_lossy().ends_with(engine_asset::SHEET_SUFFIX) {
+            out.push(root.to_path_buf());
+        }
+        return Ok(());
+    }
+    files_ending(
+        root,
+        &[".scene.ron", engine_scene::prefab::PREFAB_SUFFIX],
+        out,
+    )
+}
+
+fn sheet_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    files_ending(root, &[engine_asset::SHEET_SUFFIX], out)
+}
+
+fn files_ending(root: &Path, suffixes: &[&str], out: &mut Vec<PathBuf>) -> Result<()> {
+    if root.is_file() {
+        if suffixes.iter().any(|s| root.to_string_lossy().ends_with(s)) {
+            out.push(root.to_path_buf());
+        }
         return Ok(());
     }
     let mut entries: Vec<PathBuf> = std::fs::read_dir(root)
@@ -136,12 +157,8 @@ fn scene_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            scene_files(&path, out)?;
-        } else if path.to_string_lossy().ends_with(".scene.ron")
-            || path
-                .to_string_lossy()
-                .ends_with(engine_scene::prefab::PREFAB_SUFFIX)
-        {
+            files_ending(&path, suffixes, out)?;
+        } else if suffixes.iter().any(|s| path.to_string_lossy().ends_with(s)) {
             out.push(path);
         }
     }
@@ -161,6 +178,7 @@ fn move_cmd(options: &Options) -> Result<bool> {
     };
     let mut scenes = Vec::new();
     scene_files(&options.assets, &mut scenes)?;
+    sheet_files(&options.assets, &mut scenes)?;
     let report = assets::move_asset(&options.assets, from, to, &scenes, options.dry_run)?;
     if options.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -201,10 +219,15 @@ fn check(options: &Options) -> Result<bool> {
         .transpose()
         .map_err(anyhow::Error::msg)?;
     let mut files = Vec::new();
+    let mut sheets = Vec::new();
     for root in check_roots(options) {
         scene_files(&root, &mut files)?;
+        sheet_files(&root, &mut sheets)?;
     }
     let mut issues = Vec::new();
+    for file in &sheets {
+        check_sheet(file, index.as_ref(), &mut issues)?;
+    }
     for file in &files {
         let name = file.display().to_string();
         let text = std::fs::read_to_string(file).with_context(|| format!("{name} 읽기 실패"))?;
@@ -230,6 +253,7 @@ fn check(options: &Options) -> Result<bool> {
             )?,
         }
     }
+    files.extend(sheets);
     if let Some(index) = &index {
         let root = options.assets.display().to_string();
         issues.extend(index.issues.iter().map(|i| CheckIssue {
@@ -273,6 +297,37 @@ fn check(options: &Options) -> Result<bool> {
         }
     }
     Ok(unfixed == 0)
+}
+
+fn check_sheet(
+    file: &Path,
+    index: Option<&engine_asset::AssetIndex>,
+    issues: &mut Vec<CheckIssue>,
+) -> Result<()> {
+    let name = file.display().to_string();
+    let text = std::fs::read_to_string(file).with_context(|| format!("{name} 읽기 실패"))?;
+    match engine_anim::SpriteSheet::parse(&text) {
+        Err(message) => issues.push(CheckIssue {
+            file: name,
+            path: String::new(),
+            message,
+        }),
+        Ok(sheet) => {
+            let image = &sheet.image;
+            let found = index.is_none_or(|index| {
+                image.uid.as_ref().and_then(|u| index.by_uid(u)).is_some()
+                    || index.by_path(&image.path).is_some()
+            });
+            if !found {
+                issues.push(CheckIssue {
+                    file: name,
+                    path: "image".to_owned(),
+                    message: format!("이미지 {}를 찾을 수 없습니다", image.path),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_doc(

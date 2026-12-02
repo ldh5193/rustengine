@@ -112,6 +112,33 @@ impl Default for ClearColor {
     }
 }
 
+/// 이미지 안의 사각형 영역 (픽셀, 왼쪽 위 기준). 크기가 0이면 이미지 전체.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct ImageRect {
+    /// 왼쪽 (픽셀)
+    pub x: f32,
+    /// 위 (픽셀)
+    pub y: f32,
+    /// 너비 (픽셀)
+    pub w: f32,
+    /// 높이 (픽셀)
+    pub h: f32,
+}
+
+impl ImageRect {
+    /// 영역.
+    #[must_use]
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    /// 이미지 전체를 뜻하는지 (크기 0).
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.w <= 0.0 || self.h <= 0.0
+    }
+}
+
 /// 2D 스프라이트: 사각형 하나를 색 또는 이미지로 그린다. `Transform.translation.z`가 클수록 앞.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct Sprite {
@@ -125,6 +152,8 @@ pub struct Sprite {
     pub flip_x: bool,
     /// 기준점 (0,0 = 왼쪽 아래, 0.5,0.5 = 가운데)
     pub anchor: Vec2,
+    /// 그릴 이미지 영역 (아틀라스 프레임). 크기 0 = 이미지 전체
+    pub rect: ImageRect,
 }
 
 impl Default for Sprite {
@@ -135,6 +164,7 @@ impl Default for Sprite {
             image: None,
             flip_x: false,
             anchor: Vec2::splat(0.5),
+            rect: ImageRect::default(),
         }
     }
 }

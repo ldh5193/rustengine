@@ -1,0 +1,33 @@
+[package]
+name = "engine_anim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 애니메이션 (M19): 스프라이트 시트(`*.sheet.ron`)와 `SpriteAnimator`, anim.* 명령.
+[dependencies]
+engine_app.workspace = true
+engine_asset.workspace = true
+engine_command.workspace = true
+engine_diag.workspace = true
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_script = { workspace = true, optional = true }
+engine_time.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[features]
+# Luau 연결: on_animation_event 콜백
+script = ["dep:engine_script"]
+
+[dev-dependencies]
+engine_platform.workspace = true
+
+[lints]
+workspace = true

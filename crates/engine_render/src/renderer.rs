@@ -76,6 +76,7 @@ struct GpuTexture {
     bind_group: wgpu::BindGroup,
     width: u32,
     height: u32,
+    linear: bool,
 }
 
 /// GPU 시간 측정 (타임스탬프 쿼리, 결과는 몇 프레임 늦게 도착한다).
@@ -300,7 +301,7 @@ impl Renderer {
                 Filter::Nearest => &self.sampler,
                 Filter::Linear => &self.linear_sampler,
             };
-            let texture = upload_texture(
+            let mut texture = upload_texture(
                 &self.device,
                 &self.queue,
                 &self.texture_layout,
@@ -309,6 +310,7 @@ impl Renderer {
                 image.settings.srgb,
                 &image.rgba,
             );
+            texture.linear = image.settings.filter == Filter::Linear;
             self.textures.insert(key, (texture, image.version));
         }
         self.textures.get(&key).map(|(t, _)| t)
@@ -463,16 +465,18 @@ impl Renderer {
             } else {
                 self.texture_for(sprite.image, images)
             };
-            let (texture_key, size, color) = match found {
+            let (texture_key, size, color, uv) = match found {
                 Some(texture) => {
                     #[expect(clippy::cast_precision_loss, reason = "이미지 크기는 f32로 정확")]
                     let image_size = [texture.width as f32, texture.height as f32];
+                    let linear = texture.linear;
+                    let (region, uv) = sprite_uv(sprite.rect, image_size, linear);
                     let size = if sprite.size == [0.0, 0.0] {
-                        image_size
+                        region
                     } else {
                         sprite.size
                     };
-                    (sprite.image, size, sprite.color)
+                    (sprite.image, size, sprite.color, uv)
                 }
                 None => (
                     0,
@@ -482,13 +486,14 @@ impl Renderer {
                         sprite.size
                     },
                     [1.0, 0.0, 1.0, 1.0],
+                    [0.0, 0.0, 1.0, 1.0],
                 ),
             };
             let size = [size[0] * sprite.scale[0], size[1] * sprite.scale[1]];
             let (u0, u1) = if sprite.flip_x {
-                (1.0, 0.0)
+                (uv[2], uv[0])
             } else {
-                (0.0, 1.0)
+                (uv[0], uv[2])
             };
             self.instance_data.extend_from_slice(&[
                 sprite.center[0],
@@ -504,9 +509,9 @@ impl Renderer {
                 color[2],
                 color[3],
                 u0,
-                0.0,
+                uv[1],
                 u1,
-                1.0,
+                uv[3],
             ]);
             let index = u32::try_from(index).unwrap_or(u32::MAX);
             match self.batches.last_mut() {
@@ -1470,7 +1475,26 @@ fn upload_texture(
         bind_group,
         width,
         height,
+        linear: false,
     }
+}
+
+/// 영역의 크기와 UV `[u0, v0, u1, v1]`. 선형 필터는 이웃 프레임이 번지지 않게 반 텍셀 안쪽으로.
+fn sprite_uv(rect: [f32; 4], image: [f32; 2], linear: bool) -> ([f32; 2], [f32; 4]) {
+    let [x, y, w, h] = rect;
+    if w <= 0.0 || h <= 0.0 {
+        return (image, [0.0, 0.0, 1.0, 1.0]);
+    }
+    let inset = if linear { 0.5 } else { 0.0 };
+    (
+        [w, h],
+        [
+            (x + inset) / image[0],
+            (y + inset) / image[1],
+            (x + w - inset) / image[0],
+            (y + h - inset) / image[1],
+        ],
+    )
 }
 
 fn device_linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {

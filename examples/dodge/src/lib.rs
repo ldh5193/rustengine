@@ -54,13 +54,18 @@ fn load(world: &mut World) {
     }
 }
 
-fn steer(time: Res<Time>, actions: Res<Actions>, mut ships: Query<(&Player, &mut Transform)>) {
+fn steer(
+    time: Res<Time>,
+    actions: Res<Actions>,
+    mut ships: Query<(&Player, &mut Transform, &mut SpriteAnimator)>,
+) {
     let dir =
         Vec2::new(actions.axis("left", "right"), actions.axis("down", "up")).normalize_or_zero();
-    for (player, transform) in &mut ships {
+    for (player, transform, animator) in &mut ships {
         let step = dir * player.speed * time.delta_secs();
         transform.translation += DVec3::new(f64::from(step.x), f64::from(step.y), 0.0);
         transform.rotation = Quat::from_rotation_z(-dir.x * 0.35);
+        animator.play(if dir == Vec2::ZERO { "idle" } else { "thrust" });
     }
 }
 

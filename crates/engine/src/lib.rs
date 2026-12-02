@@ -13,6 +13,8 @@
 
 #[cfg(feature = "ai")]
 pub use engine_ai as ai;
+#[cfg(feature = "anim")]
+pub use engine_anim as anim;
 pub use engine_app as app;
 pub use engine_asset as asset;
 #[cfg(feature = "audio")]
@@ -64,6 +66,8 @@ pub mod prelude {
     pub use crate::DefaultPlugins;
     #[cfg(feature = "ai")]
     pub use engine_ai::{BbValue, BehaviorTree, Blackboard, BtAction, BtAppExt, BtContext, Status};
+    #[cfg(feature = "anim")]
+    pub use engine_anim::{AnimationEvents, PlayMode, SpriteAnimator, SpriteSheet};
     pub use engine_app::{App, AppArgs, AppExit, JobSettings, Plugin, Rng, Stage, request_exit};
     pub use engine_asset::{AssetRef, AssetServer};
     #[cfg(feature = "audio")]
@@ -79,7 +83,7 @@ pub mod prelude {
     pub use engine_graph::{KeyAny, KeyBool, KeyEntity, KeyFloat, KeyInt, KeyVec2};
     pub use engine_graphics::{
         AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
-        Material3d, Mesh3d, PointLight, Sprite,
+        ImageRect, Material3d, Mesh3d, PointLight, Sprite,
     };
     pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
     #[cfg(feature = "physics")]
@@ -195,6 +199,8 @@ impl Plugin for DefaultPlugins {
             .add_plugins(engine_graph::GraphPlugin);
         #[cfg(feature = "ai")]
         app.add_plugins(engine_ai::AiPlugin);
+        #[cfg(feature = "anim")]
+        app.add_plugins(engine_anim::AnimPlugin);
         #[cfg(feature = "physics")]
         app.add_plugins(engine_physics_2d::PhysicsPlugin);
         #[cfg(feature = "physics3d")]

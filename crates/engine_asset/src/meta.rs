@@ -67,6 +67,14 @@ impl MetaFile {
                 settings: ImageSettings::default(),
             };
         }
+        if path.ends_with(crate::index::SHEET_SUFFIX) {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("sht", path),
+                importer: "sheet".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
         if path.ends_with(crate::index::PREFAB_SUFFIX) {
             return Self {
                 format: META_FORMAT,

@@ -20,7 +20,8 @@ use engine_reflect::{FieldInfo, Reflect, ReflectError, TypeInfo, TypeKind, Value
 pub use commands::{AssetList, AssetReload, AssetRescan};
 pub use image::{Image, decode_png};
 pub use index::{
-    AssetIndex, GRAPH_SUFFIXES, IndexEntry, IndexIssue, PREFAB_SUFFIX, meta_path, relative,
+    AssetIndex, GRAPH_SUFFIXES, IndexEntry, IndexIssue, PREFAB_SUFFIX, SHEET_SUFFIX, meta_path,
+    relative,
 };
 pub use meta::{Filter, ImageSettings, META_FORMAT, MetaFile, new_uid};
 

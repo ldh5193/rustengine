@@ -50,6 +50,7 @@ fn icon(importer: &str) -> &'static str {
         "graph" => "[그래프]",
         "scene" => "[씬]",
         "prefab" => "[프리팹]",
+        "sheet" => "[시트]",
         _ => "[파일]",
     }
 }

@@ -23,6 +23,8 @@ pub(crate) struct SpriteData {
     pub color: [f32; 4],
     pub flip_x: bool,
     pub z: f32,
+    /// 이미지 영역 (x, y, w, h 픽셀). w·h가 0이면 전체.
+    pub rect: [f32; 4],
     /// 이미지 번호 (`AssetId`). 0 = 단색.
     pub image: u64,
     /// 이미지를 찾거나 읽지 못함 (자홍색으로 그린다).
@@ -174,6 +176,7 @@ pub(crate) fn extract(
             color: sprite.color.to_array(),
             flip_x: sprite.flip_x,
             z,
+            rect: [sprite.rect.x, sprite.rect.y, sprite.rect.w, sprite.rect.h],
             image,
             missing,
         });

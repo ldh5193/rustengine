@@ -947,6 +947,7 @@ name = "engine"
 version = "0.1.0"
 dependencies = [
  "engine_ai",
+ "engine_anim",
  "engine_app",
  "engine_asset",
  "engine_audio",
@@ -990,6 +991,26 @@ dependencies = [
  "engine_scene",
  "engine_time",
  "engine_transform",
+ "glam 0.34.3",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "engine_anim"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_asset",
+ "engine_command",
+ "engine_diag",
+ "engine_ecs",
+ "engine_graphics",
+ "engine_platform",
+ "engine_reflect",
+ "engine_scene",
+ "engine_script",
+ "engine_time",
  "glam 0.34.3",
  "serde_json",
  "tracing",
@@ -1047,6 +1068,7 @@ name = "engine_cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "engine_anim",
  "engine_asset",
  "engine_graph",
  "engine_reflect",
