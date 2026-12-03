@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{CHUNK, EMPTY, Grid, TileLayer, TileLegend, Tilemap};
+use crate::{CHUNK, EMPTY, Grid, TileFrames, TileLayer, TileLegend, Tilemap, cell_frame};
 
 fn map(rows: &[&str]) -> Tilemap {
     Tilemap {
@@ -8,10 +8,12 @@ fn map(rows: &[&str]) -> Tilemap {
             TileLegend {
                 symbol: "#".into(),
                 frame: 0,
+                ..TileLegend::default()
             },
             TileLegend {
                 symbol: "=".into(),
                 frame: 1,
+                ..TileLegend::default()
             },
         ],
         layers: vec![TileLayer {
@@ -89,6 +91,7 @@ fn unknown_symbols_and_bad_legend_are_reported() {
     m.legend.push(TileLegend {
         symbol: "ab".into(),
         frame: 2,
+        ..TileLegend::default()
     });
     let state = m.decode();
     assert_eq!(state.layers[0].grid.get(1, 0), EMPTY);
@@ -99,4 +102,38 @@ fn unknown_symbols_and_bad_legend_are_reported() {
             "층 `ground` (1, 0): 범례에 없는 글자 `x`"
         ]
     );
+}
+
+#[test]
+fn auto_tiles_pick_frames_by_same_neighbors_and_animated_tiles_cycle() {
+    let auto = TileFrames::of(&TileLegend {
+        auto: (100..116).collect(),
+        ..TileLegend::default()
+    });
+    let water = TileFrames::of(&TileLegend {
+        frames: vec![5, 6, 7],
+        fps: 4.0,
+        ..TileLegend::default()
+    });
+    let g = grid(&["##=", "#.="]);
+    let tiles = [auto, water.clone()];
+    let ticks = [0, water.tick(0.3)];
+    let frame = |x, y| cell_frame(&tiles, &ticks, &g, (x, y), g.get(x, y));
+    assert_eq!(frame(0, 0), Some((100 + 2 + 4, false)), "오른쪽 + 아래");
+    assert_eq!(
+        frame(1, 0),
+        Some((100 + 8, false)),
+        "왼쪽만 (오른쪽은 다른 글자)"
+    );
+    assert_eq!(
+        frame(0, 1),
+        Some((100 + 1, false)),
+        "위만 (맵 밖은 다른 칸)"
+    );
+    assert_eq!(
+        frame(2, 0),
+        Some((6, true)),
+        "0.3초 × 4fps = 두 번째 프레임"
+    );
+    assert_eq!(water.tick(0.8), 3);
 }

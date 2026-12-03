@@ -1,0 +1,6 @@
+// 자동 타일 지형 16칸 (이웃 마스크 = 프레임 번호: 위 1, 오른쪽 2, 아래 4, 왼쪽 8) + 물 애니메이션 3칸 (16~18).
+(
+    image: (uid: "img_2da84715", path: "images/terrain.png"),
+    grid: (cell: (x: 16.0, y: 16.0), columns: 4, rows: 5),
+    clips: [(name: "water", frames: [16, 17, 18], fps: 4.0)],
+)

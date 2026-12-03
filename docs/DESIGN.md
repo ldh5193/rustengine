@@ -737,7 +737,8 @@ rustengine/
 | M28 ✅ 트윈 | (`docs/plans/tween.md`) `engine_tween`: `Tween`·`TweenTrack`(필드 경로·이징 11종·반복·왕복·지연·상대값), 끝 이벤트, `tween.*`·Luau `tween.to`, dodge 피격 깜박임 | AI가 프레임별 값으로 곡선 확인 (`smoke-m28`) |
 | M29 ✅ 9-슬라이스·2D 조명 | (`docs/plans/sprite-render.md`) `Sprite.slice`(조각 인스턴스로 펼침), `Lighting2d`+`Light2d`(조명 텍스처 → 곱하기 패스, 렌더 그래프 `lights2d`·`light2d_apply`), tiles 밤 모드 | 스크린숏 픽셀로 테두리 두께·밝기 확인 (`smoke-m29`) |
 | M30 ✅ 애니메이션 상태 머신 | (`docs/plans/anim-state.md`) 시트 `machine`(매개변수·트리거·상태·전이·`on_end`·`*`), `animator.set`·`trigger`, `anim.set`·Luau, dodge 우주선 | AI가 입력·명령·Luau로 전이 확인 (`smoke-m30`) |
-| M31~M32 계획 2D 기본기 보충 | (`docs/plans/roadmap.md`) 게임패드 → 2D 카메라 → 캐릭터 물리 → 트윈 → 9-슬라이스·2D 조명 → 애니메이션 상태 머신 → 자동 타일 → UI 내비게이션 | 키보드 게임이 패드로, 플랫포머 이동·연출을 엔진 기능만으로 |
+| M31 ✅ 자동·애니메이션 타일 | (`docs/plans/tilemap.md` M31 절) 범례 `auto`(이웃 4방향 16칸)·`frames`/`fps`, 이웃 청크 갱신, 애니메이션 청크만 다시 그림, `tilemap.pick` 프레임, tiles 섬 | AI가 칠하기 전후 이웃 프레임·물 프레임 순환 확인 (`smoke-m31`) |
+| M32 계획 2D 기본기 보충 | (`docs/plans/roadmap.md`) 게임패드 → 2D 카메라 → 캐릭터 물리 → 트윈 → 9-슬라이스·2D 조명 → 애니메이션 상태 머신 → 자동 타일 → UI 내비게이션 | 키보드 게임이 패드로, 플랫포머 이동·연출을 엔진 기능만으로 |
 | M33 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M34~M39 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

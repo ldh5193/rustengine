@@ -24,14 +24,105 @@ use glam::{DVec2, Vec2};
 pub use commands::{TilemapFill, TilemapGet, TilemapPick, TilemapSet};
 pub use grid::{CHUNK, EMPTY, Grid, is_blank};
 
-/// 범례 한 줄: 글자 → 타일셋 프레임.
-#[derive(Reflect, Debug, Clone, PartialEq, Default)]
+/// 범례 한 줄: 글자 → 타일셋 프레임 (하나, 애니메이션, 또는 자동 타일).
+#[derive(Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
 pub struct TileLegend {
     /// 글자 한 개 (`.`·공백은 빈 칸)
     pub symbol: String,
     /// 타일셋 시트의 프레임 번호
     pub frame: u32,
+    /// 애니메이션 프레임 (둘 이상이면 `fps`로 돈다)
+    pub frames: Vec<u32>,
+    /// 애니메이션 초당 프레임
+    pub fps: f32,
+    /// 자동 타일 프레임 16개: 같은 글자 이웃(위 1, 오른쪽 2, 아래 4, 왼쪽 8)의 합이 번호
+    pub auto: Vec<u32>,
+}
+
+impl Default for TileLegend {
+    fn default() -> Self {
+        Self {
+            symbol: String::new(),
+            frame: 0,
+            frames: Vec::new(),
+            fps: 4.0,
+            auto: Vec::new(),
+        }
+    }
+}
+
+/// 칸 하나의 프레임 고르기.
+#[derive(Debug, Clone, Default)]
+struct TileFrames {
+    frames: Vec<u32>,
+    fps: f32,
+    auto: Vec<u32>,
+}
+
+impl TileFrames {
+    fn of(legend: &TileLegend) -> Self {
+        Self {
+            frames: if legend.frames.is_empty() {
+                vec![legend.frame]
+            } else {
+                legend.frames.clone()
+            },
+            fps: legend.fps,
+            auto: legend.auto.clone(),
+        }
+    }
+
+    fn animated(&self) -> bool {
+        self.auto.is_empty() && self.frames.len() > 1 && self.fps > 0.0
+    }
+
+    /// `elapsed`초 시점의 애니메이션 순번.
+    fn tick(&self, elapsed: f64) -> u64 {
+        if !self.animated() {
+            return 0;
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "0 이상 순번"
+        )]
+        let tick = (elapsed * f64::from(self.fps)).max(0.0) as u64;
+        tick
+    }
+}
+
+/// 같은 글자 이웃 마스크 (위 1, 오른쪽 2, 아래 4, 왼쪽 8). 맵 밖은 다른 칸.
+fn neighbor_mask(grid: &Grid, x: usize, y: usize, cell: u16) -> usize {
+    let same = |nx: Option<usize>, ny: Option<usize>| match (nx, ny) {
+        (Some(nx), Some(ny)) if nx < grid.width && ny < grid.height => grid.get(nx, ny) == cell,
+        _ => false,
+    };
+    usize::from(same(Some(x), y.checked_sub(1)))
+        | usize::from(same(x.checked_add(1), Some(y))) << 1
+        | usize::from(same(Some(x), y.checked_add(1))) << 2
+        | usize::from(same(x.checked_sub(1), Some(y))) << 3
+}
+
+/// 칸의 프레임과 애니메이션 여부.
+fn cell_frame(
+    tiles: &[TileFrames],
+    ticks: &[u64],
+    grid: &Grid,
+    (x, y): (usize, usize),
+    cell: u16,
+) -> Option<(u32, bool)> {
+    let tile = tiles.get(usize::from(cell))?;
+    if !tile.auto.is_empty() {
+        return tile
+            .auto
+            .get(neighbor_mask(grid, x, y, cell))
+            .map(|f| (*f, false));
+    }
+    let tick = ticks.get(usize::from(cell)).copied().unwrap_or(0);
+    let len = tile.frames.len().max(1) as u64;
+    let index = usize::try_from(tick % len).unwrap_or(0);
+    tile.frames.get(index).map(|f| (*f, tile.animated()))
 }
 
 /// 타일 층.
@@ -106,7 +197,8 @@ impl PartialEq for TilemapCache {
 #[derive(Debug, Clone)]
 struct MapState {
     revision: u64,
-    frames: Vec<u32>,
+    tiles: Vec<TileFrames>,
+    ticks: Vec<u64>,
     sheet_generation: u64,
     layers: Vec<LayerState>,
     errors: Vec<String>,
@@ -117,6 +209,8 @@ struct LayerState {
     grid: Grid,
     chunks: HashMap<(usize, usize), ChunkState>,
     dirty: HashSet<(usize, usize)>,
+    /// 애니메이션 프레임만 바뀐 청크 (충돌은 그대로)
+    retint: HashSet<(usize, usize)>,
     /// 마지막으로 내보낸 조각 목록 (청크가 바뀌면 다시 만든다)
     published: Option<Arc<[BatchChunk]>>,
 }
@@ -124,6 +218,7 @@ struct LayerState {
 #[derive(Debug, Clone)]
 struct ChunkState {
     revision: u64,
+    animated: bool,
     sprites: Arc<[BatchSprite]>,
     bounds: [Vec2; 2],
     colliders: Vec<Entity>,
@@ -212,6 +307,10 @@ impl Tilemap {
             for yy in y..y + h {
                 for xx in x..x + w {
                     l.grid.set(xx, yy, tile);
+                }
+            }
+            for yy in y.saturating_sub(1)..=y + h {
+                for xx in x.saturating_sub(1)..=x + w {
                     l.dirty.insert((xx / CHUNK, yy / CHUNK));
                 }
             }
@@ -289,6 +388,18 @@ impl Tilemap {
         (x >= 0.0 && y >= 0.0).then_some((x as usize, y as usize))
     }
 
+    /// 칸이 지금 그리는 시트 프레임 (자동 타일·애니메이션 반영, 처음 그리기 전이나 빈 칸이면 `None`).
+    #[must_use]
+    pub fn frame_at(&self, layer: usize, x: usize, y: usize) -> Option<u32> {
+        let state = self.cache.0.as_deref()?;
+        let grid = &state.layers.get(layer)?.grid;
+        let cell = grid.get(x, y);
+        if cell == EMPTY {
+            return None;
+        }
+        cell_frame(&state.tiles, &state.ticks, grid, (x, y), cell).map(|(f, _)| f)
+    }
+
     fn decode(&self) -> MapState {
         let mut symbols = HashMap::new();
         let mut errors = Vec::new();
@@ -297,6 +408,12 @@ impl Tilemap {
             match (chars.next(), chars.next()) {
                 (Some(c), None) if !is_blank(c) => {
                     symbols.insert(c, u16::try_from(i).unwrap_or(EMPTY - 1));
+                    if !entry.auto.is_empty() && entry.auto.len() != 16 {
+                        errors.push(format!(
+                            "legend[{i}] `{c}`: auto는 프레임 16개여야 합니다 ({}개)",
+                            entry.auto.len()
+                        ));
+                    }
                 }
                 _ => errors.push(format!(
                     "legend[{i}]: 글자 하나여야 합니다 (`{}`)",
@@ -321,13 +438,15 @@ impl Tilemap {
                     dirty: (0..ch)
                         .flat_map(|cy| (0..cw).map(move |cx| (cx, cy)))
                         .collect(),
+                    retint: HashSet::new(),
                     published: None,
                 }
             })
             .collect();
         MapState {
             revision: REVISION.fetch_add(1, Ordering::Relaxed),
-            frames: self.legend.iter().map(|l| l.frame).collect(),
+            tiles: self.legend.iter().map(TileFrames::of).collect(),
+            ticks: vec![0; self.legend.len()],
             sheet_generation: u64::MAX,
             layers,
             errors,
@@ -371,6 +490,9 @@ fn update_tilemaps(world: &mut World) {
         let generation = world
             .resource::<SpriteSheets>()
             .map_or(0, SpriteSheets::generation);
+        let elapsed = world
+            .resource::<engine_time::Time>()
+            .map_or(0.0, engine_time::Time::elapsed_secs);
         let fresh = world
             .get::<Tilemap>(entity)
             .is_some_and(|m| m.cache.0.is_none());
@@ -394,7 +516,7 @@ fn update_tilemaps(world: &mut World) {
             continue;
         };
         let jobs = sheet.as_ref().map_or_else(Vec::new, |sheet| {
-            rebuild_dirty(state, sheet, generation, &meta, (tile, scale))
+            rebuild_dirty(state, sheet, (generation, elapsed), &meta, (tile, scale))
         });
         let image = sheet.as_ref().map(|s| s.image.clone());
         let batches = publish(entity, state, &meta, &global, image.as_ref());
@@ -437,11 +559,30 @@ fn update_tilemaps(world: &mut World) {
 fn rebuild_dirty(
     state: &mut MapState,
     sheet: &SpriteSheet,
-    generation: u64,
+    (generation, elapsed): (u64, f64),
     meta: &[(f32, Color, bool)],
     (tile, scale): (Vec2, Vec2),
 ) -> Vec<ColliderJob> {
     let mut jobs: Vec<ColliderJob> = Vec::new();
+    let mut ticked = false;
+    for (tile, last) in state.tiles.iter().zip(&mut state.ticks) {
+        let now = tile.tick(elapsed);
+        if now != *last {
+            *last = now;
+            ticked = true;
+        }
+    }
+    if ticked {
+        for l in &mut state.layers {
+            let animated: Vec<_> = l
+                .chunks
+                .iter()
+                .filter(|(_, c)| c.animated)
+                .map(|(k, _)| *k)
+                .collect();
+            l.retint.extend(animated);
+        }
+    }
     if state.sheet_generation != generation {
         state.sheet_generation = generation;
         for l in &mut state.layers {
@@ -457,22 +598,34 @@ fn rebuild_dirty(
             .unwrap_or((0.0, Color::WHITE, false));
         let mut dirty: Vec<_> = layer.dirty.drain().collect();
         dirty.sort_unstable();
-        if !dirty.is_empty() {
+        let mut retint: Vec<_> = layer
+            .retint
+            .drain()
+            .filter(|c| !dirty.contains(c))
+            .collect();
+        retint.sort_unstable();
+        if !dirty.is_empty() || !retint.is_empty() {
             layer.published = None;
+        }
+        let frames = (state.tiles.as_slice(), state.ticks.as_slice());
+        for chunk in retint {
+            let colliders = layer
+                .chunks
+                .remove(&chunk)
+                .map_or_else(Vec::new, |c| c.colliders);
+            if let Some(mut built) =
+                build_chunk(&layer.grid, chunk, frames, sheet, (tile, scale), color)
+            {
+                built.colliders = colliders;
+                layer.chunks.insert(chunk, built);
+            }
         }
         for chunk in dirty {
             let old = layer
                 .chunks
                 .remove(&chunk)
                 .map_or_else(Vec::new, |c| c.colliders);
-            let built = build_chunk(
-                &layer.grid,
-                chunk,
-                &state.frames,
-                sheet,
-                (tile, scale),
-                color,
-            );
+            let built = build_chunk(&layer.grid, chunk, frames, sheet, (tile, scale), color);
             if collision || !old.is_empty() {
                 let rects = if collision {
                     layer.grid.solid_rects(chunk.0, chunk.1)
@@ -547,7 +700,7 @@ fn batch_key(entity: Entity, layer: usize, cx: usize, cy: usize) -> u64 {
 fn build_chunk(
     grid: &Grid,
     (cx, cy): (usize, usize),
-    frames: &[u32],
+    (tiles, ticks): (&[TileFrames], &[u64]),
     sheet: &SpriteSheet,
     (tile, scale): (Vec2, Vec2),
     color: Color,
@@ -555,18 +708,20 @@ fn build_chunk(
     let size = tile * scale;
     let rects = sheet.frames();
     let mut sprites = Vec::new();
+    let mut animated = false;
     for y in cy * CHUNK..((cy + 1) * CHUNK).min(grid.height) {
         for x in cx * CHUNK..((cx + 1) * CHUNK).min(grid.width) {
             let cell = grid.get(x, y);
             if cell == EMPTY {
                 continue;
             }
-            let Some(rect) = frames
-                .get(usize::from(cell))
-                .and_then(|f| rects.get(*f as usize))
-            else {
+            let Some((frame, moving)) = cell_frame(tiles, ticks, grid, (x, y), cell) else {
                 continue;
             };
+            let Some(rect) = rects.get(frame as usize) else {
+                continue;
+            };
+            animated |= moving;
             #[expect(clippy::cast_precision_loss, reason = "칸 좌표")]
             let (fx, fy) = (x as f32, y as f32);
             sprites.push(BatchSprite {
@@ -584,6 +739,7 @@ fn build_chunk(
     let (x0, y0, span) = ((cx * CHUNK) as f32, (cy * CHUNK) as f32, CHUNK as f32);
     Some(ChunkState {
         revision: REVISION.fetch_add(1, Ordering::Relaxed),
+        animated,
         sprites: sprites.into(),
         bounds: [
             Vec2::new(x0 * size.x, -(y0 + span) * size.y),

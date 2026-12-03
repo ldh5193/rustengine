@@ -147,6 +147,7 @@ return Spin
 | 플립북 애니메이션 | 시트 `images/x.sheet.ron` (격자·클립) + `"SpriteAnimator": (sheet: (path: ..), clip: "walk")` |
 | 애니메이션 상태 머신 | 시트에 `machine: (params, triggers, states, transitions)`, 게임은 `animator.set("speed", v)`·`animator.trigger("jump")` |
 | 타일 레벨 | `"Tilemap": (tileset: .., legend: [(symbol: "#", frame: 3)], layers: [(collision: true, rows: ["#..#"])])` |
+| 자동·애니메이션 타일 | 범례 `(symbol: "#", auto: [16개])`·`(symbol: "~", frames: [..], fps: 4.0)` |
 | 이펙트 | `effects/x.particle.ron` + Rust `ParticleEmitter::once(..)` / Luau `particles.spawn(..)` |
 | HUD·메뉴 | 씬 위젯 `UiNode`·`UiText`(`{Player:Player.coins}` 바인딩)·`UiButton`(명령 실행) |
 | 화면 흐름·저장 | `SceneFlow::load/add`, `GameState::set("play")`, `"Saved": ()` + `save.write` |

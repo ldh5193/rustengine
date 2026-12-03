@@ -225,7 +225,9 @@ impl Command for TilemapPick {
             .layers
             .iter()
             .enumerate()
-            .map(|(i, l)| json!({ "layer": l.name, "tile": map.tile(i, cx, cy).to_string() }))
+            .map(|(i, l)| {
+                json!({ "layer": l.name, "tile": map.tile(i, cx, cy).to_string(), "frame": map.frame_at(i, cx, cy) })
+            })
             .collect();
         Ok(json!({ "cell": [cx, cy], "tiles": tiles }))
     }

@@ -19,6 +19,7 @@ engine_physics_2d = { workspace = true, optional = true }
 engine_reflect.workspace = true
 engine_scene.workspace = true
 engine_script = { workspace = true, optional = true }
+engine_time.workspace = true
 engine_transform.workspace = true
 glam.workspace = true
 serde_json.workspace = true
