@@ -25,7 +25,7 @@
 | M27 ✅ | 2D 캐릭터 물리: 캡슐·한쪽 발판·캐릭터 컨트롤러 (`character2d.md`) | CharacterMovement / CharacterController2D·PlatformEffector2D | M20 |
 | M28 ✅ | 트윈·연출 (`tween.md`) | Timeline·Curve / DOTween | — |
 | M29 ✅ | 스프라이트 그리기 확장: 9-슬라이스·2D 조명 (`sprite-render.md`) | Paper2D 머티리얼 / URP 2D Light·9-slice | — |
-| M30 | 스프라이트 애니메이션 상태 머신 (`anim-state.md`) | Anim Blueprint 상태 머신 / Animator | M19 |
+| M30 ✅ | 스프라이트 애니메이션 상태 머신 (`anim-state.md`) | Anim Blueprint 상태 머신 / Animator | M19 |
 | M31 | 타일맵 확장: 자동 타일·애니메이션 타일 (`tilemap.md` 확장 절) | Rule Tile·Animated Tile | M20 |
 | M32 | 게임 UI 확장: 포커스 내비게이션·글자 입력·스크롤 (`game-ui.md` 확장 절) | UMG 내비게이션·EditableText·ScrollBox | M25 |
 | M33 | 2D 검증 게임 | — | M19~M32 |
@@ -108,7 +108,7 @@
 - 완료: 스크린숏 픽셀로 늘린 테두리 두께 유지·조명 밝기 확인, 비용 예산 안.
 
 ### M30 스프라이트 애니메이션 상태 머신
-- `*.animstate.ron`: 상태(클립)·전이(조건 = 매개변수 비교·클립 끝)·매개변수. `SpriteAnimator`가 상태 머신을 따름.
+- 시트 파일의 `machine`: 상태(클립)·전이(조건 = 매개변수 비교·클립 끝)·매개변수. `SpriteAnimator`가 상태 머신을 따름.
 - 명령: `anim.set {"entity", "param", "value"}`, `anim.status`에 상태·전이.
 - 완료: 매개변수만 바꿔 대기 → 달리기 → 점프 전이를 AI가 확인.
 

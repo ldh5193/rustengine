@@ -112,7 +112,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let names: Vec<&str> = clips.as_array().map_or_else(Vec::new, |c| {
         c.iter().filter_map(|c| c["name"].as_str()).collect()
     });
-    if names != ["idle", "thrust"] {
+    if names != ["idle", "thrust", "hit"] {
         bail!("시트 클립이 다름: {clips}");
     }
 

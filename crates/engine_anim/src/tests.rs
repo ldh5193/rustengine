@@ -25,6 +25,7 @@ fn run(clip: &str, seconds: f32) -> (Playhead, Vec<String>) {
         step: 0,
         time: 0.0,
         playing: true,
+        cycled: false,
     };
     let mut events = Vec::new();
     let mut left = seconds;
@@ -106,4 +107,23 @@ fn ping_pong_returns_without_repeating_ends() {
         0,
         "4.5프레임 = 한 바퀴(4) 뒤 첫 프레임"
     );
+}
+
+#[test]
+fn machine_errors_name_the_missing_piece() {
+    let error = SpriteSheet::parse(
+        r#"(image: (path: "a.png"), grid: (cell: (x: 8.0, y: 8.0), columns: 2, rows: 1),
+            clips: [(name: "idle", frames: [0])],
+            machine: (params: [(name: "speed")], states: [(name: "idle", clip: "idle"), (name: "run", clip: "run")],
+                      transitions: [(from: "idle", to: "fly", when: [(param: "sped", value: 1.0)], trigger: "jump")]))"#,
+    )
+    .unwrap_err();
+    for needle in [
+        "클립 `run`",
+        "to 상태 `fly`",
+        "매개변수 `sped`",
+        "트리거 `jump`",
+    ] {
+        assert!(error.contains(needle), "{needle}: {error}");
+    }
 }

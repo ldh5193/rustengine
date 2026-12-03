@@ -145,6 +145,7 @@ return Spin
 | 하고 싶은 것 | 방법 |
 |---|---|
 | 플립북 애니메이션 | 시트 `images/x.sheet.ron` (격자·클립) + `"SpriteAnimator": (sheet: (path: ..), clip: "walk")` |
+| 애니메이션 상태 머신 | 시트에 `machine: (params, triggers, states, transitions)`, 게임은 `animator.set("speed", v)`·`animator.trigger("jump")` |
 | 타일 레벨 | `"Tilemap": (tileset: .., legend: [(symbol: "#", frame: 3)], layers: [(collision: true, rows: ["#..#"])])` |
 | 이펙트 | `effects/x.particle.ron` + Rust `ParticleEmitter::once(..)` / Luau `particles.spawn(..)` |
 | HUD·메뉴 | 씬 위젯 `UiNode`·`UiText`(`{Player:Player.coins}` 바인딩)·`UiButton`(명령 실행) |

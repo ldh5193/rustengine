@@ -1,6 +1,7 @@
 //! 애니메이션: 스프라이트 시트 플립북 (`SpriteAnimator` + `*.sheet.ron`).
 
 mod commands;
+mod machine;
 #[cfg(feature = "script")]
 mod script;
 mod sheet;
@@ -17,7 +18,8 @@ use engine_reflect::Reflect;
 use engine_scene::SceneAppExt;
 use engine_time::Time;
 
-pub use commands::{AnimPlay, AnimStatus};
+pub use commands::{AnimPlay, AnimSet, AnimStatus};
+pub use machine::{AnimMachine, AnimParam, AnimState, AnimTransition, Compare, Condition};
 pub use sheet::{ClipEvent, PlayMode, SheetCache, SheetClip, SheetGrid, SpriteSheet};
 
 /// 스프라이트 시트의 클립을 재생해 같은 엔티티의 `Sprite` 이미지·영역을 바꾼다.
@@ -35,6 +37,10 @@ pub struct SpriteAnimator {
     pub step: u32,
     /// 지금 프레임에서 흐른 시간 (초)
     pub time: f32,
+    /// 상태 머신의 지금 상태 (시트에 머신이 있을 때, 비우면 처음 상태)
+    pub state: String,
+    /// 상태 머신 매개변수 값 (없는 것은 시트 기본값)
+    pub params: Vec<AnimParam>,
     /// 실행 중 캐시 (저장하지 않음, `..Default::default()`로 채운다)
     #[reflect(skip)]
     pub cache: AnimatorCache,
@@ -42,7 +48,12 @@ pub struct SpriteAnimator {
 
 /// `SpriteAnimator`의 실행 중 캐시. 내용은 엔진만 쓴다.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct AnimatorCache(Option<Bound>);
+pub struct AnimatorCache {
+    bound: Option<Bound>,
+    triggers: Vec<String>,
+    cycled: bool,
+    last: Option<(String, String)>,
+}
 
 /// 마지막으로 맞춘 시트·클립. 매 프레임 해시 찾기 없이 재생하려고 둔다.
 #[derive(Debug, Clone)]
@@ -69,6 +80,8 @@ impl Default for SpriteAnimator {
             playing: true,
             step: 0,
             time: 0.0,
+            state: String::new(),
+            params: Vec::new(),
             cache: AnimatorCache::default(),
         }
     }
@@ -91,6 +104,43 @@ impl SpriteAnimator {
             clip.clone_into(&mut self.clip);
         }
         self.playing = true;
+    }
+
+    /// 상태 머신 매개변수를 정한다 (참·거짓은 1·0).
+    pub fn set(&mut self, param: &str, value: f32) {
+        if let Some(p) = self.params.iter_mut().find(|p| p.name == param) {
+            p.value = value;
+        } else {
+            self.params.push(AnimParam {
+                name: param.to_owned(),
+                value,
+            });
+        }
+    }
+
+    /// 상태 머신 트리거를 켠다 (그 트리거를 쓰는 전이가 일어나면 꺼진다).
+    pub fn trigger(&mut self, name: &str) {
+        if !self.cache.triggers.iter().any(|t| t == name) {
+            self.cache.triggers.push(name.to_owned());
+        }
+    }
+
+    /// 켜져 있는 트리거.
+    #[must_use]
+    pub fn triggers(&self) -> &[String] {
+        &self.cache.triggers
+    }
+
+    /// 마지막 전이 (출발, 도착).
+    #[must_use]
+    pub fn last_transition(&self) -> Option<&(String, String)> {
+        self.cache.last.as_ref()
+    }
+
+    /// 매개변수 값 (지정 안 했으면 `None`).
+    #[must_use]
+    pub fn param(&self, name: &str) -> Option<f32> {
+        self.params.iter().find(|p| p.name == name).map(|p| p.value)
     }
 
     /// 지금 클립을 처음부터 다시.
@@ -181,6 +231,7 @@ impl Plugin for AnimPlugin {
             .insert_resource(SpriteSheets::default())
             .insert_resource(AnimationEvents::default())
             .register_command::<AnimPlay>()
+            .register_command::<AnimSet>()
             .register_command::<AnimStatus>()
             .add_systems(Stage::PostUpdate, add_missing_sprites)
             .add_systems(Stage::PostUpdate, animate);
@@ -224,8 +275,17 @@ fn animate(
         if !bind(animator, &mut sheets, &mut server) {
             continue;
         }
+        let scale = run_machine(entity, animator, &mut events.events);
+        if !bind(animator, &mut sheets, &mut server) {
+            continue;
+        }
         let SpriteAnimator {
-            cache: AnimatorCache(Some(bound)),
+            cache:
+                AnimatorCache {
+                    bound: Some(bound),
+                    cycled,
+                    ..
+                },
             step,
             time,
             playing,
@@ -243,9 +303,15 @@ fn animate(
             step: *step,
             time: *time,
             playing: *playing,
+            cycled: *cycled,
         };
-        head.advance(entity, clip, dt * speed.max(0.0), &mut events.events);
-        (*step, *time, *playing) = (head.step, head.time, head.playing);
+        head.advance(
+            entity,
+            clip,
+            dt * speed.max(0.0) * scale,
+            &mut events.events,
+        );
+        (*step, *time, *playing, *cycled) = (head.step, head.time, head.playing, head.cycled);
         let frame = clip.frames[clip.frame_at(*step as usize)] as usize;
         let rect = bound.data.frames().get(frame).copied().unwrap_or_default();
         apply(sprite, &bound.data.image, rect);
@@ -258,7 +324,7 @@ fn bind(
     sheets: &mut SpriteSheets,
     server: &mut AssetServer,
 ) -> bool {
-    if let Some(b) = &animator.cache.0
+    if let Some(b) = &animator.cache.bound
         && b.generation == sheets.generation
         && b.sheet == animator.sheet
         && b.clip == animator.clip
@@ -273,15 +339,16 @@ fn bind(
     };
     let changed = animator
         .cache
-        .0
+        .bound
         .as_ref()
         .is_some_and(|b| b.sheet != animator.sheet || b.clip != animator.clip);
     if changed {
         animator.step = 0;
         animator.time = 0.0;
         animator.playing = true;
+        animator.cache.cycled = false;
     }
-    animator.cache.0 = Some(Bound {
+    animator.cache.bound = Some(Bound {
         sheet: animator.sheet.clone(),
         clip: animator.clip.clone(),
         generation: sheets.generation,
@@ -295,6 +362,59 @@ struct Playhead {
     step: u32,
     time: f32,
     playing: bool,
+    cycled: bool,
+}
+
+/// 상태 머신을 한 번 판정해 클립을 바꾼다. 지금 상태의 재생 속도 배율을 돌려준다.
+fn run_machine(
+    entity: Entity,
+    animator: &mut SpriteAnimator,
+    events: &mut Vec<(Entity, String, String)>,
+) -> f32 {
+    let Some(data) = animator.cache.bound.as_ref().map(|b| Arc::clone(&b.data)) else {
+        return 1.0;
+    };
+    let machine = &data.machine;
+    if !machine.is_on() {
+        return 1.0;
+    }
+    let value = |a: &SpriteAnimator, name: &str| {
+        a.param(name)
+            .or_else(|| machine.default_param(name))
+            .unwrap_or(0.0)
+    };
+    if machine.state(&animator.state).is_none()
+        && let Some(start) = machine.start_state()
+    {
+        animator.state.clone_from(&start.name);
+        animator.play(&start.clip);
+        return 1.0;
+    }
+    let clip_done = animator.cache.cycled;
+    let next = machine.next(
+        &animator.state,
+        |p| value(animator, p),
+        |t| animator.cache.triggers.iter().any(|x| x == t),
+        clip_done,
+    );
+    if let Some(transition) = next
+        && let Some(state) = machine.state(&transition.to)
+    {
+        if !transition.trigger.is_empty() {
+            animator.cache.triggers.retain(|t| *t != transition.trigger);
+        }
+        let from = std::mem::replace(&mut animator.state, state.name.clone());
+        events.push((entity, state.clip.clone(), format!("enter:{}", state.name)));
+        animator.cache.last = Some((from, state.name.clone()));
+        animator.clip.clone_from(&state.clip);
+        animator.restart();
+        animator.cache.cycled = false;
+        animator.cache.bound = None;
+    }
+    machine
+        .state(&animator.state)
+        .filter(|s| !s.speed_param.is_empty())
+        .map_or(1.0, |s| value(animator, &s.speed_param).max(0.0))
 }
 
 impl Playhead {
@@ -319,11 +439,15 @@ impl Playhead {
             if clip.mode == PlayMode::Once && step + 1 >= steps {
                 self.time = length;
                 self.playing = false;
+                self.cycled = true;
                 events.push((entity, clip.name.clone(), "end".to_owned()));
                 return;
             }
             self.time -= length;
             let next = (step + 1) % steps;
+            if next == 0 {
+                self.cycled = true;
+            }
             self.step = u32::try_from(next).unwrap_or(0);
             let frame = clip.frame_at(next);
             for event in clip.events.iter().filter(|e| e.frame as usize == frame) {

@@ -3,6 +3,8 @@
 use engine_asset::AssetRef;
 use engine_graphics::ImageRect;
 use engine_reflect::{Reflect, ron};
+
+use crate::machine::AnimMachine;
 use glam::Vec2;
 
 /// 격자 자르기. `columns`·`rows`가 0이면 격자 없음.
@@ -116,6 +118,8 @@ pub struct SpriteSheet {
     pub rects: Vec<ImageRect>,
     /// 클립
     pub clips: Vec<SheetClip>,
+    /// 상태 머신 (선택)
+    pub machine: AnimMachine,
     /// 프레임 영역 캐시 (저장하지 않음, `..Default::default()`로 채운다)
     #[reflect(skip)]
     pub cache: SheetCache,
@@ -224,6 +228,13 @@ impl SpriteSheet {
                 }
             }
         }
+        let names: Vec<&str> = self.clips.iter().map(|c| c.name.as_str()).collect();
+        problems.extend(
+            self.machine
+                .check(&names)
+                .into_iter()
+                .map(|p| format!("machine: {p}")),
+        );
         problems
     }
 }

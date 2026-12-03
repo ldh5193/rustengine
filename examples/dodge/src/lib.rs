@@ -137,7 +137,7 @@ fn steer(
         let step = dir * player.speed * time.delta_secs();
         transform.translation += DVec3::new(f64::from(step.x), f64::from(step.y), 0.0);
         transform.rotation = Quat::from_rotation_z(-dir.x * 0.35);
-        animator.play(if dir == Vec2::ZERO { "idle" } else { "thrust" });
+        animator.set("speed", dir.length());
     }
 }
 
@@ -167,7 +167,7 @@ fn touch(
     state: Res<GameState>,
     commands: &mut Commands,
     mut cooldown: ResMut<HitCooldown>,
-    mut players: Query<(Entity, &mut Player, &GlobalTransform)>,
+    mut players: Query<(Entity, &mut Player, &GlobalTransform, &mut SpriteAnimator)>,
     coins: Query<(Entity, &GlobalTransform, &Name), With<Coin>>,
     chasers: Query<(&GlobalTransform, &Name), With<Chaser>>,
 ) {
@@ -175,7 +175,7 @@ fn touch(
         return;
     }
     cooldown.0 = (cooldown.0 - time.delta_secs()).max(0.0);
-    let Some((ship, player, at)) = players.single_mut() else {
+    let Some((ship, player, at, animator)) = players.single_mut() else {
         return;
     };
     for (coin, position, name) in &coins {
@@ -194,6 +194,7 @@ fn touch(
             cooldown.0 = 1.0;
             warn!(by = name.as_str(), hits = player.hits, "플레이어 피격");
             commands.insert(ship, hit_flash());
+            animator.trigger("hit");
             break;
         }
     }

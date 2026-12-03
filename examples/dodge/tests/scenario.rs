@@ -147,6 +147,34 @@ fn ship_flipbook_switches_between_idle_and_thrust() {
     assert_eq!(frame(&mut app), ("idle".to_owned(), Some(0)));
 }
 
+#[test]
+fn ship_state_machine_plays_hit_once_then_returns() {
+    let mut app = game();
+    app.step(1);
+    let machine = |app: &mut TestApp| {
+        app.command("anim.status", json!({ "entity": "Player" }))
+            .unwrap_or_default()["machine"]
+            .clone()
+    };
+    app.hold(KeyCode::W).step(2);
+    assert_eq!(machine(&mut app)["state"], "thrust", "speed 1 > 0.1");
+    app.command("anim.set", json!({ "entity": "Player", "param": "hit" }))
+        .unwrap_or_default();
+    app.step(1);
+    let hit = machine(&mut app);
+    assert_eq!(hit["state"], "hit");
+    assert_eq!(hit["last_transition"], json!(["thrust", "hit"]));
+    assert_eq!(hit["triggers"], json!([]), "트리거는 전이하며 꺼진다");
+    app.release(KeyCode::W).step(14);
+    assert_eq!(
+        machine(&mut app)["state"],
+        "hit",
+        "4프레임 16fps = 0.25초 동안"
+    );
+    app.step(3);
+    assert_eq!(machine(&mut app)["state"], "idle", "클립이 끝나면 돌아온다");
+}
+
 fn titled() -> TestApp {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     TestApp::with_args(

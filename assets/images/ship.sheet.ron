@@ -1,9 +1,27 @@
-// 우주선 플립북: 대기(배기 깜박임), 추진(긴 불꽃).
+// 우주선 플립북: 대기(배기 깜박임), 추진(긴 불꽃), 피격(깜박임 한 번).
+// 상태 머신: 게임은 speed(이동 세기)와 트리거 hit만 정한다.
 (
     image: (uid: "img_1246db78", path: "images/ship.png"),
     grid: (cell: (x: 16.0, y: 16.0), columns: 4, rows: 1),
     clips: [
         (name: "idle", frames: [0, 1], fps: 4.0),
         (name: "thrust", frames: [2, 3], fps: 12.0),
+        (name: "hit", frames: [1, 3, 1, 3], fps: 16.0, mode: Once),
     ],
+    machine: (
+        params: [(name: "speed", value: 0.0)],
+        triggers: ["hit"],
+        start: "idle",
+        states: [
+            (name: "idle", clip: "idle"),
+            (name: "thrust", clip: "thrust", speed_param: "speed"),
+            (name: "hit", clip: "hit"),
+        ],
+        transitions: [
+            (from: "*", to: "hit", trigger: "hit"),
+            (from: "hit", to: "idle", on_end: true),
+            (from: "idle", to: "thrust", when: [(param: "speed", op: Greater, value: 0.1)]),
+            (from: "thrust", to: "idle", when: [(param: "speed", op: Less, value: 0.1)]),
+        ],
+    ),
 )

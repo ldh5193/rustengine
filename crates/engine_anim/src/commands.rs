@@ -64,7 +64,36 @@ impl Command for AnimPlay {
     }
 }
 
-/// 스프라이트 애니메이션 상태: 클립, 프레임, 시간, 시트의 클립 목록. `entity`를 빼면 전체 목록.
+/// 상태 머신 매개변수를 정하거나 트리거를 켠다.
+#[derive(Reflect, Default)]
+pub struct AnimSet {
+    /// 이름, 씬 키, 또는 ID
+    pub entity: String,
+    /// 매개변수 또는 트리거 이름
+    pub param: String,
+    /// 값 (참·거짓은 1·0). 빼면 트리거로 켠다
+    pub value: Option<f32>,
+}
+
+impl Command for AnimSet {
+    const NAME: &'static str = "anim.set";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.entity)?;
+        let a = ctx
+            .world
+            .get_mut::<SpriteAnimator>(entity)
+            .ok_or_else(|| missing(&self.entity))?;
+        match self.value {
+            Some(value) => a.set(&self.param, value),
+            None => a.trigger(&self.param),
+        }
+        Ok(json!({ "entity": entity.to_string(), "state": a.state, "triggers": a.triggers() }))
+    }
+}
+
+/// 스프라이트 애니메이션 상태: 클립, 프레임, 시간, 시트의 클립 목록, 상태 머신(상태·매개변수·트리거·마지막 전이). `entity`를 빼면 전체 목록.
 #[derive(Reflect, Default)]
 pub struct AnimStatus {
     /// 이름, 씬 키, 또는 ID
@@ -131,6 +160,21 @@ impl Command for AnimStatus {
                     out["finished"] = json!(!a.playing && clip.mode == crate::PlayMode::Once);
                 } else {
                     out["error"] = json!(format!("클립 `{}`이 시트에 없습니다", a.clip));
+                }
+                if sheet.machine.is_on() {
+                    let params: serde_json::Map<String, Json> = sheet
+                        .machine
+                        .params
+                        .iter()
+                        .map(|p| (p.name.clone(), json!(a.param(&p.name).unwrap_or(p.value))))
+                        .collect();
+                    out["machine"] = json!({
+                        "state": a.state,
+                        "states": sheet.machine.states.iter().map(|s| &s.name).collect::<Vec<_>>(),
+                        "params": params,
+                        "triggers": a.triggers(),
+                        "last_transition": a.last_transition(),
+                    });
                 }
             }
         }
