@@ -25,7 +25,7 @@
         "over/again": (
             parent: "over",
             components: {
-                "UiButton": (command: "state.set", args: "{\"name\": \"play\"}"),
+                "UiButton": (command: "state.set", args: "{\"name\": \"play\"}", focusable: true),
                 "UiNode": (order: 2, padding: (left: 18.0, top: 8.0, right: 18.0, bottom: 8.0)),
                 "UiPanel": (color: (r: 0.15, g: 0.25, b: 0.6, a: 1.0), radius: 6.0),
                 "UiText": (align: Center, size: 18.0, text: "다시"),

@@ -27,7 +27,7 @@
 | M29 ✅ | 스프라이트 그리기 확장: 9-슬라이스·2D 조명 (`sprite-render.md`) | Paper2D 머티리얼 / URP 2D Light·9-slice | — |
 | M30 ✅ | 스프라이트 애니메이션 상태 머신 (`anim-state.md`) | Anim Blueprint 상태 머신 / Animator | M19 |
 | M31 ✅ | 타일맵 확장: 자동 타일·애니메이션 타일 (`tilemap.md` 확장 절) | Rule Tile·Animated Tile | M20 |
-| M32 | 게임 UI 확장: 포커스 내비게이션·글자 입력·스크롤 (`game-ui.md` 확장 절) | UMG 내비게이션·EditableText·ScrollBox | M25 |
+| M32 ✅ | 게임 UI 확장: 포커스 내비게이션·글자 입력·스크롤 (`game-ui.md` 확장 절) | UMG 내비게이션·EditableText·ScrollBox | M25 |
 | M33 | 2D 검증 게임 | — | M19~M32 |
 | **3D** | | | |
 | M34 | 스켈레탈 애니메이션 | Skeletal Mesh, Anim Sequence, Anim Blueprint 상태 머신 | — |

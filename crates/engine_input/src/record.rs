@@ -23,6 +23,7 @@ pub(crate) fn to_json(event: InputEvent) -> Json {
         InputEvent::PadAxis { pad, axis, value } => {
             json!({ "pad": pad, "axis": axis.name(), "value": value })
         }
+        InputEvent::Text(c) => json!({ "text": c.to_string() }),
         InputEvent::PadConnected { pad, connected } => {
             json!({ "pad": pad, "connected": connected })
         }
@@ -60,6 +61,9 @@ pub(crate) fn from_json(value: &Json) -> Option<InputEvent> {
         return Some(InputEvent::MouseMoved(
             coord(0).zip(coord(1)).map(|(x, y)| Vec2::new(x, y)),
         ));
+    }
+    if let Some(text) = value.get("text").and_then(Json::as_str) {
+        return text.chars().next().map(InputEvent::Text);
     }
     if let Some(wheel) = value.get("wheel").and_then(Json::as_f64) {
         #[expect(clippy::cast_possible_truncation, reason = "위와 같음")]

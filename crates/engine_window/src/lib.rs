@@ -11,7 +11,7 @@ use engine_ecs::World;
 use engine_input::{InputEvent, InputQueue, Vec2};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
@@ -113,6 +113,9 @@ impl WindowRunner {
     }
 
     fn forward_input(&mut self, event: &WindowEvent, consumed: bool) {
+        if !consumed {
+            self.forward_text(event);
+        }
         let Some(input) = to_input(event) else {
             return;
         };
@@ -125,6 +128,24 @@ impl WindowRunner {
     }
 }
 
+impl WindowRunner {
+    fn forward_text(&mut self, event: &WindowEvent) {
+        let text: Option<&str> = match event {
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                event.text.as_deref()
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => Some(text.as_str()),
+            _ => None,
+        };
+        let (Some(text), Some(queue)) = (text, self.world().resource::<InputQueue>()) else {
+            return;
+        };
+        for c in text.chars().filter(|c| !c.is_control()) {
+            queue.push(InputEvent::Text(c));
+        }
+    }
+}
+
 /// UI가 소비해도 게임에 넘길 입력인가 (뗌·포커스 잃음은 넘겨 눌린 채 남지 않게 한다).
 fn passes_when_consumed(input: &InputEvent) -> bool {
     match input {
@@ -133,7 +154,8 @@ fn passes_when_consumed(input: &InputEvent) -> bool {
         | InputEvent::MouseMoved(None)
         | InputEvent::PadButton { .. }
         | InputEvent::PadAxis { .. }
-        | InputEvent::PadConnected { .. } => true,
+        | InputEvent::PadConnected { .. }
+        | InputEvent::Text(_) => true,
         InputEvent::MouseMoved(Some(_)) | InputEvent::Wheel(_) => false,
     }
 }
@@ -187,6 +209,7 @@ impl ApplicationHandler for WindowRunner {
             .with_inner_size(LogicalSize::new(settings.width, settings.height));
         match event_loop.create_window(attributes) {
             Ok(window) => {
+                window.set_ime_allowed(true);
                 let window = Arc::new(window);
                 let size = WindowSize::from(window.inner_size());
                 tracing::info!(

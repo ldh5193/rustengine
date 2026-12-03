@@ -305,6 +305,7 @@ fn pad_events_survive_the_journal() {
             pad: 2,
             connected: false,
         },
+        InputEvent::Text('한'),
     ];
     for event in events {
         assert_eq!(

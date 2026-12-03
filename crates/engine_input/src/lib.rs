@@ -26,7 +26,10 @@ use engine_ecs::{Res, ResMut, World};
 use engine_time::Time;
 pub use glam::Vec2;
 
-pub use commands::{InputGamepad, InputKey, InputMouse, InputState, synthesize_click};
+pub use commands::{
+    InputGamepad, InputKey, InputMouse, InputState, InputText, synthesize_click, synthesize_tap,
+    synthesize_text,
+};
 pub use keys::{GamepadAxis, GamepadButton, KeyCode, MouseButton};
 
 /// 누름 상태 집합: 지금 눌린 것, 이번 프레임에 눌린 것, 이번 프레임에 떼어진 것.
@@ -226,6 +229,8 @@ pub enum InputEvent {
         /// 값
         value: f32,
     },
+    /// 입력한 글자 하나 (키보드 배열·IME 반영, 제어 문자 제외).
+    Text(char),
     /// 게임패드 연결·끊김.
     PadConnected {
         /// 패드 번호
@@ -233,6 +238,13 @@ pub enum InputEvent {
         /// 연결됐으면 `true`
         connected: bool,
     },
+}
+
+/// 이번 프레임에 입력한 글자들 리소스 (UI 글자 입력 칸이 읽는다).
+#[derive(Debug, Clone, Default)]
+pub struct TextInput {
+    /// 입력 순서대로
+    pub chars: Vec<char>,
 }
 
 /// 입력 이벤트 큐 리소스. 창과 명령이 넣고 `First`에서 상태에 반영된다.
@@ -463,6 +475,7 @@ impl Plugin for InputPlugin {
             .insert_resource(MouseButtons::default())
             .insert_resource(Mouse::default())
             .insert_resource(Gamepads::default())
+            .insert_resource(TextInput::default())
             .insert_resource(InputQueue::default())
             .insert_resource(PendingRelease::default())
             .insert_resource(Actions::default())
@@ -476,6 +489,7 @@ impl Plugin for InputPlugin {
             .register_command::<InputKey>()
             .register_command::<InputMouse>()
             .register_command::<InputGamepad>()
+            .register_command::<InputText>()
             .register_command::<InputState>();
     }
 }
@@ -484,6 +498,7 @@ impl Plugin for InputPlugin {
 struct Scratch(Vec<(InputEvent, Origin)>);
 
 struct InputMut<'a> {
+    text: &'a mut TextInput,
     keys: &'a mut Keys,
     buttons: &'a mut MouseButtons,
     mouse: &'a mut Mouse,
@@ -492,6 +507,7 @@ struct InputMut<'a> {
 
 fn apply(event: InputEvent, input: &mut InputMut<'_>) {
     let InputMut {
+        text,
         keys,
         buttons,
         mouse,
@@ -534,6 +550,7 @@ fn apply(event: InputEvent, input: &mut InputMut<'_>) {
                 buttons.release(button);
             }
         }
+        InputEvent::Text(c) => text.chars.push(c),
         InputEvent::PadAxis { pad, axis, value } => {
             pads.pad(pad).axes[axis_slot(axis)] = value.clamp(-1.0, 1.0);
         }
@@ -600,7 +617,9 @@ fn update_input(
     mut buttons: ResMut<MouseButtons>,
     mut mouse: ResMut<Mouse>,
     mut pads: ResMut<Gamepads>,
+    mut text: ResMut<TextInput>,
 ) {
+    text.chars.clear();
     keys.clear_just();
     buttons.clear_just();
     for pad in pads.pads.values_mut() {
@@ -609,6 +628,7 @@ fn update_input(
     mouse.delta = Vec2::ZERO;
     mouse.wheel = 0.0;
     let mut input = InputMut {
+        text: &mut text,
         keys: &mut keys,
         buttons: &mut buttons,
         mouse: &mut mouse,

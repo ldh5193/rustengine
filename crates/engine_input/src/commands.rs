@@ -56,6 +56,36 @@ pub fn synthesize_click(
     )
 }
 
+/// 글자 입력을 합성한다 (제어 문자 제외). 넣은 글자 수를 돌려준다.
+///
+/// # Errors
+/// `InputPlugin`이 없으면 `INTERNAL`.
+pub fn synthesize_text(world: &World, text: &str) -> Result<usize, CommandError> {
+    let queue = queue_of(world)?;
+    let mut count = 0;
+    for c in text.chars().filter(|c| !c.is_control()) {
+        queue.push_synthetic(InputEvent::Text(c));
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// 키를 한 프레임 누른다 (다음 프레임에 뗌).
+///
+/// # Errors
+/// `InputPlugin`이 없으면 `INTERNAL`.
+pub fn synthesize_tap(world: &mut World, key: KeyCode) -> Result<(), CommandError> {
+    push_press(
+        world,
+        InputEvent::Key { key, pressed: true },
+        InputEvent::Key {
+            key,
+            pressed: false,
+        },
+        PressMode::Tap,
+    )
+}
+
 fn push_press(
     world: &mut World,
     pressed: InputEvent,
@@ -221,6 +251,23 @@ impl Command for InputGamepad {
             )?;
         }
         Ok(json!({ "pad": pad, "queued": true }))
+    }
+}
+
+/// 글자를 입력한다 (키보드로 친 것과 같은 경로, 포커스된 UI 글자 칸이 받는다).
+#[derive(Reflect, Default)]
+pub struct InputText {
+    /// 입력할 글자들
+    text: String,
+}
+
+impl Command for InputText {
+    const NAME: &'static str = "input.text";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let count = synthesize_text(ctx.world, &self.text)?;
+        Ok(json!({ "chars": count }))
     }
 }
 

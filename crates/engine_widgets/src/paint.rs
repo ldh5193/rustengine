@@ -12,7 +12,10 @@ use engine_window::WindowSize;
 use glam::Vec2;
 
 use crate::layout::{LayoutNode, Rect, layout_in};
-use crate::{DrawnNode, Gathered, UiAlign, UiButton, UiImage, UiPanel, UiState, label_of};
+use crate::{
+    DrawnNode, Gathered, UiAlign, UiButton, UiImage, UiPanel, UiScroll, UiState, UiTextInput,
+    label_of,
+};
 
 /// 화면이 없을 때(헤드리스) 배치에 쓰는 화면 크기.
 const DEFAULT_SCREEN: Vec2 = Vec2::new(1280.0, 720.0);
@@ -104,7 +107,8 @@ pub(crate) fn layout_and_paint(
 
     let visuals: Vec<Visual> = gathered.iter().map(|g| visual(world, &mut ui, g)).collect();
     let (nodes, roots) = tree(gathered, &visuals);
-    let rects = layout_in(&nodes, &roots, area);
+    let mut rects = layout_in(&nodes, &roots, area);
+    let clips = scroll_and_clip(world, gathered, &nodes, &roots, &mut rects);
 
     let mut order = Vec::with_capacity(nodes.len());
     let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
@@ -112,9 +116,9 @@ pub(crate) fn layout_and_paint(
         order.push(i);
         stack.extend(nodes[i].children.iter().rev());
     }
-    let (hovered, pressed) = world
+    let (hovered, pressed, focused) = world
         .resource::<UiState>()
-        .map_or((None, None), |s| (s.hovered, s.pressed));
+        .map_or((None, None, None), |s| (s.hovered, s.pressed, s.focused));
     let painter = ui.ctx.layer_painter(LayerId::background());
     let mut drawn = Vec::with_capacity(order.len());
     for &i in &order {
@@ -130,10 +134,21 @@ pub(crate) fn layout_and_paint(
                 ))
             .max(Vec2::ZERO),
         );
-        let enabled_button = world.get::<UiButton>(g.entity).is_some_and(|b| !b.disabled);
+        let button = world.get::<UiButton>(g.entity);
+        let enabled_button = button.is_some_and(|b| !b.disabled);
+        let focusable = (enabled_button && button.is_some_and(|b| b.focusable))
+            || world.has::<UiTextInput>(g.entity);
         if paint {
-            let state = (hovered == Some(g.entity), pressed == Some(g.entity));
+            let painter =
+                clips[i].map_or_else(|| painter.clone(), |c| painter.with_clip_rect(erect(c)));
+            let state = (
+                hovered == Some(g.entity) || focused == Some(g.entity),
+                pressed == Some(g.entity),
+            );
             paint_node(world, &painter, g, &visuals[i], rect, content, state);
+            if focused == Some(g.entity) {
+                focus_ring(&painter, rect);
+            }
         }
         drawn.push(DrawnNode {
             entity: g.entity,
@@ -143,6 +158,8 @@ pub(crate) fn layout_and_paint(
             text: g.text.as_ref().map(|(filled, _)| filled.clone()),
             progress: g.progress,
             button: enabled_button,
+            focusable,
+            clip: clips[i],
         });
     }
 
@@ -165,6 +182,68 @@ pub(crate) fn layout_and_paint(
 }
 
 /// 노드 하나를 그린다. `(hovered, pressed)`는 버튼 상태.
+fn focus_ring(painter: &egui::Painter, rect: Rect) {
+    painter.rect_stroke(
+        erect(rect),
+        4.0,
+        Stroke::new(2.0, Color32::from_rgb(255, 210, 90)),
+        StrokeKind::Outside,
+    );
+}
+
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let min = a.min.max(b.min);
+    let max = a.max().min(b.max());
+    Rect::new(min, (max - min).max(Vec2::ZERO))
+}
+
+/// 스크롤 영역의 자식을 내린 만큼 옮기고 (범위 안으로 맞춰 컴포넌트에 되씀), 노드마다 잘라 그릴 사각형을 돌려준다.
+fn scroll_and_clip(
+    world: &mut World,
+    gathered: &[Gathered],
+    nodes: &[LayoutNode],
+    roots: &[usize],
+    rects: &mut [Rect],
+) -> Vec<Option<Rect>> {
+    fn bottom(nodes: &[LayoutNode], rects: &[Rect], i: usize) -> f32 {
+        nodes[i]
+            .children
+            .iter()
+            .map(|&c| rects[c].max().y.max(bottom(nodes, rects, c)))
+            .fold(f32::MIN, f32::max)
+    }
+    fn shift(nodes: &[LayoutNode], rects: &mut [Rect], i: usize, dy: f32) {
+        for &c in &nodes[i].children {
+            rects[c].min.y += dy;
+            shift(nodes, rects, c, dy);
+        }
+    }
+    let mut clips = vec![None; nodes.len()];
+    let mut stack: Vec<(usize, Option<Rect>)> = roots.iter().map(|&r| (r, None)).collect();
+    while let Some((i, clip)) = stack.pop() {
+        clips[i] = clip;
+        let mut inner = clip;
+        if let Some(scroll) = world.get::<UiScroll>(gathered[i].entity).cloned() {
+            let p = &nodes[i].style.padding;
+            let view = Rect::new(
+                rects[i].min + Vec2::new(p.left, p.top),
+                (rects[i].size - Vec2::new(p.left + p.right, p.top + p.bottom)).max(Vec2::ZERO),
+            );
+            let overflow = (bottom(nodes, rects, i) - view.max().y).max(0.0);
+            let offset = scroll.offset.clamp(0.0, overflow);
+            if (offset - scroll.offset).abs() > f32::EPSILON
+                && let Some(s) = world.get_mut::<UiScroll>(gathered[i].entity)
+            {
+                s.offset = offset;
+            }
+            shift(nodes, rects, i, -offset);
+            inner = Some(clip.map_or(view, |c| intersect(c, view)));
+        }
+        stack.extend(nodes[i].children.iter().map(|&c| (c, inner)));
+    }
+    clips
+}
+
 fn paint_node(
     world: &World,
     painter: &egui::Painter,

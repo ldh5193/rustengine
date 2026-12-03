@@ -1,4 +1,4 @@
-// dodge 타이틀: 가운데 제목과 시작 버튼 (버튼 = state.set play).
+// dodge 타이틀: 제목, 이름 입력 칸, 인사(바인딩), 시작 버튼(state.set play, 키보드·패드로도), 스크롤 도움말.
 (
     format: 1,
     entities: {
@@ -22,14 +22,42 @@
                 "UiText": (color: (r: 1.0, g: 0.85, b: 0.2, a: 1.0), size: 40.0, text: "DODGE"),
             },
         ),
+        "title/name_input": (
+            parent: "title",
+            components: {
+                "UiNode": (order: 1, width: Px(220.0), padding: (left: 10.0, top: 6.0, right: 10.0, bottom: 6.0)),
+                "UiPanel": (border: 1.0, border_color: (r: 0.5, g: 0.55, b: 0.8, a: 1.0), color: (r: 0.06, g: 0.07, b: 0.14, a: 1.0), radius: 4.0),
+                "UiTextInput": (placeholder: "이름 (클릭하고 입력)", max_len: 12),
+            },
+        ),
+        "title/hello": (
+            parent: "title",
+            components: {
+                "UiNode": (order: 2),
+                "UiText": (color: (r: 0.7, g: 0.8, b: 1.0, a: 1.0), size: 16.0, text: "어서 와요, {title/name_input:UiTextInput.text}"),
+            },
+        ),
         "title/start": (
             parent: "title",
             components: {
-                "UiButton": (command: "state.set", args: "{\"name\": \"play\"}"),
-                "UiNode": (order: 1, padding: (left: 18.0, top: 8.0, right: 18.0, bottom: 8.0)),
+                "UiButton": (command: "state.set", args: "{\"name\": \"play\"}", focusable: true),
+                "UiNode": (order: 3, padding: (left: 18.0, top: 8.0, right: 18.0, bottom: 8.0)),
                 "UiPanel": (color: (r: 0.15, g: 0.25, b: 0.6, a: 1.0), radius: 6.0),
                 "UiText": (align: Center, size: 20.0, text: "시작"),
             },
         ),
+        "title/help": (
+            parent: "title",
+            components: {
+                "UiNode": (order: 4, width: Px(260.0), height: Px(70.0), gap: 4.0, padding: (left: 8.0, top: 6.0, right: 8.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.0, g: 0.0, b: 0.0, a: 0.35), radius: 4.0),
+                "UiScroll": (),
+            },
+        ),
+        "title/help/1": (parent: "title/help", components: {"UiNode": (order: 0), "UiText": (size: 14.0, text: "WASD·방향키·왼쪽 스틱: 이동")}),
+        "title/help/2": (parent: "title/help", components: {"UiNode": (order: 1), "UiText": (size: 14.0, text: "동전을 모으고 추격자를 피한다")}),
+        "title/help/3": (parent: "title/help", components: {"UiNode": (order: 2), "UiText": (size: 14.0, text: "10번 맞으면 게임 오버")}),
+        "title/help/4": (parent: "title/help", components: {"UiNode": (order: 3), "UiText": (size: 14.0, text: "F1 개발 도구, F2 통계")}),
+        "title/help/5": (parent: "title/help", components: {"UiNode": (order: 4), "UiText": (size: 14.0, text: "휠로 이 도움말을 내린다")}),
     },
 )

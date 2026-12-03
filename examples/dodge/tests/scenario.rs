@@ -265,3 +265,57 @@ fn save_slot_round_trips_player_values() {
     let slots = app.command("save.list", json!({})).unwrap_or_default();
     assert!(slots["slots"].to_string().contains("t1"));
 }
+
+fn ui_tree(app: &mut TestApp) -> Json {
+    app.command("ui.tree", json!({})).unwrap_or_default()
+}
+
+#[test]
+fn title_menu_works_with_keys_text_input_and_scroll() {
+    let mut app = titled();
+    app.step(3);
+    assert_eq!(
+        ui_tree(&mut app)["focused"],
+        "title/start",
+        "첫 버튼에 포커스"
+    );
+
+    app.command(
+        "ui.type",
+        json!({ "node": "title/name_input", "text": "로봇", "submit": true }),
+    )
+    .unwrap_or_default();
+    app.step(3);
+    assert_eq!(
+        ui_node(&ui_tree(&mut app), "title/hello")["text"],
+        "어서 와요, 로봇"
+    );
+
+    let help = ui_node(&ui_tree(&mut app), "title/help");
+    let first = |app: &mut TestApp| ui_node(&ui_tree(app), "title/help/1")["rect"][1].as_f64();
+    let top = first(&mut app);
+    let rect = &help["rect"];
+    let center = |i: usize| {
+        rect[i].as_f64().unwrap_or_default() + rect[i + 2].as_f64().unwrap_or_default() / 2.0
+    };
+    app.command(
+        "input.mouse",
+        json!({ "x": center(0), "y": center(1), "wheel": -1.0 }),
+    )
+    .unwrap_or_default();
+    app.step(2);
+    let scrolled = first(&mut app);
+    assert!(
+        scrolled < top && ui_node(&ui_tree(&mut app), "title/help/1")["clip"].is_array(),
+        "휠로 내려가고 잘린다: {top:?} → {scrolled:?}"
+    );
+
+    app.tap(KeyCode::ArrowDown).step(1);
+    assert_eq!(
+        ui_tree(&mut app)["focused"],
+        "title/start",
+        "글자 칸에서 아래 = 시작"
+    );
+    app.tap(KeyCode::Enter).step(3);
+    assert_eq!(state(&mut app), "play", "Enter = 포커스 버튼 누름");
+}

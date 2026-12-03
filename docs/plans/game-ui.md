@@ -79,3 +79,21 @@
 - 버튼 명령 오류는 `errors`(매 배치 새로 씀)가 아니라 `last_command`에 남긴다.
 
 남은 것: 키보드·게임패드 포커스, 글자 입력·스크롤·줄바꿈, 애니메이션, 9-슬라이스, 현지화·게임 글꼴 에셋, UI 위 클릭을 게임 입력에서 빼기, 고해상도 화면 자동 배율(`UiScale`은 지금 손으로).
+
+## M32 확장: 포커스 내비게이션·글자 입력·스크롤 (2026-12-03)
+
+| UE / Unity | rustengine |
+|---|---|
+| UMG 내비게이션 (방향·Tab), Focus / EventSystem + Selectable Navigation | `UiButton.focusable: true`, `UiState.focused`, `ui.focus` |
+| EditableText / InputField | `UiTextInput { text, placeholder, max_len, command, args("{text}") }`, `ui.type` |
+| ScrollBox / ScrollRect | `UiScroll { offset, speed }` (자식을 잘라 그림, 휠) |
+
+- 포커스: 포커스를 받는 노드(`focusable` 버튼·글자 칸)가 그려져 있으면 켜진다 (없는 게임은 그대로). 처음에는 첫 버튼. 방향키·십자·왼쪽 스틱(한 번 기울일 때 한 칸) = 그 방향에서 가장 가까운 노드 (옆으로 벗어난 거리는 두 배), Tab·Shift+Tab = 순서대로, Enter·Space·패드 South = 누름. 마우스로 누르면 그 노드로. 포커스 노드는 노란 테두리.
+- 글자 입력: 창의 글자 이벤트(키보드 배열·IME 확정 글자)가 새 입력 이벤트 `Text(char)` → `Res<TextInput>`, 저널에 녹화. 포커스된 칸이 받고 Backspace로 지우고 Enter로 확정 → `UiState.submitted`, `command`가 있으면 `args`의 `{text}`를 바꿔 실행. 포커스 중에는 커서 `|`, 비면 흐린 안내. 값은 바인딩으로 읽는다 (`{title/name_input:UiTextInput.text}`).
+- 스크롤: 배치 뒤 자식들을 `offset`만큼 올리고 노드 안쪽으로 잘라 그린다. 히트 테스트도 잘린 영역 밖은 무시. 휠은 커서 아래에서 가장 가까운 스크롤 조상을 움직이고, 배치가 넘친 만큼 안으로 맞춘다.
+- 명령: `ui.focus {"node"?}`, `ui.type {"node", "text", "submit"?}`(합성 글자 + Enter), `input.text {"text"}`, `ui.tree`의 `focused`·`submitted`·노드별 `focused`·`clip`.
+- dodge 타이틀: 이름 입력 칸 + 인사 바인딩 + 포커스 가능한 시작 버튼 + 스크롤 도움말, 게임 오버 버튼도 포커스 가능.
+- 테스트: 타이틀에서 첫 버튼 포커스 → `ui.type` 이름 → 바인딩 글자 → 휠로 도움말이 올라가고 잘림 → ↓로 시작 → Enter = play. 글자 이벤트 저널 왕복.
+- `smoke-m32` 통과: 포커스 title/start → 패드 위 name_input → '에이아이' + Enter → "어서 와요, 에이아이" → 휠 도움말 y 355 → 317 → 패드 아래 start → South → 상태 play. 스크린숏으로 테두리·커서·잘림 확인.
+
+하지 않은 것: 글자 칸 안 커서 이동·선택·복사, IME 조합 중 글자 표시(확정된 것만), 여러 줄 입력, 스크롤 막대·끌어서 스크롤·패드로 스크롤, 포커스 그룹·명시적 이웃 지정, 슬라이더·체크박스·드롭다운.

@@ -44,6 +44,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m16");
     let info = out.join("remote.json");
+    let _ = std::fs::remove_file(&info);
     let shot = out.join("hud.png");
     let game = Command::new(exe(root, "dodge"))
         .args(["--headless", "--offscreen"])

@@ -2,6 +2,7 @@
 
 mod bind;
 mod commands;
+mod focus;
 pub mod layout;
 mod paint;
 
@@ -18,7 +19,7 @@ use engine_scene::{SceneAppExt, SceneKey};
 use glam::Vec2;
 
 pub use bind::{Binding, Part, parse as parse_template, parse_binding};
-pub use commands::{UiClick, UiHit, UiTree};
+pub use commands::{UiClick, UiFocus, UiHit, UiTree, UiType};
 pub use layout::Rect;
 
 /// 자식을 어떻게 놓을지.
@@ -229,6 +230,8 @@ pub struct UiButton {
     pub press: f32,
     /// 끄면 누를 수 없고 흐리게 보인다
     pub disabled: bool,
+    /// 키보드(방향키·Tab·Enter)·게임패드(십자·스틱·South)로 포커스를 옮겨 누를 수 있다
+    pub focusable: bool,
 }
 
 impl Default for UiButton {
@@ -239,6 +242,58 @@ impl Default for UiButton {
             hover: 0.15,
             press: 0.25,
             disabled: false,
+            focusable: false,
+        }
+    }
+}
+
+/// 글자 입력 칸. 클릭이나 포커스 이동으로 포커스를 받으면 입력한 글자를 받고, Enter로 확정한다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+pub struct UiTextInput {
+    /// 입력된 글자
+    pub text: String,
+    /// 비었을 때 흐리게 보일 안내
+    pub placeholder: String,
+    /// 최대 글자 수 (0 = 제한 없음)
+    pub max_len: u32,
+    /// Enter로 확정하면 실행할 엔진 명령 (비면 실행하지 않음)
+    pub command: String,
+    /// 명령 인자 (JSON 글자, `{text}`가 입력된 글자로 바뀐다)
+    pub args: String,
+    /// 글자 크기
+    pub size: f32,
+    /// 글자 색
+    pub color: Color,
+}
+
+impl Default for UiTextInput {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            placeholder: String::new(),
+            max_len: 0,
+            command: String::new(),
+            args: String::new(),
+            size: 18.0,
+            color: Color::WHITE,
+        }
+    }
+}
+
+/// 스크롤 영역: 자식이 넘치면 이 노드 안으로 잘라 그리고, 마우스 휠로 내린다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+pub struct UiScroll {
+    /// 내린 양 (UI 픽셀, 배치가 범위 안으로 맞춘다)
+    pub offset: f32,
+    /// 휠 한 칸에 움직일 픽셀
+    pub speed: f32,
+}
+
+impl Default for UiScroll {
+    fn default() -> Self {
+        Self {
+            offset: 0.0,
+            speed: 40.0,
         }
     }
 }
@@ -321,6 +376,18 @@ pub struct DrawnNode {
     pub progress: Option<f32>,
     /// 누를 수 있는지 (`UiButton`, 꺼지지 않음).
     pub button: bool,
+    /// 포커스를 받을 수 있는지 (`focusable` 버튼, 글자 입력 칸).
+    pub focusable: bool,
+    /// 이 사각형 밖은 잘려 보이지 않는다 (스크롤 영역 안).
+    pub clip: Option<Rect>,
+}
+
+impl DrawnNode {
+    /// 점이 보이는 영역 안에 있는지.
+    #[must_use]
+    pub fn shows(&self, point: Vec2) -> bool {
+        self.rect.contains(point) && self.clip.is_none_or(|c| c.contains(point))
+    }
 }
 
 /// UI 상태 리소스: 지난 배치 결과와 입력 상태. 게임 코드는 `clicked`를 읽는다.
@@ -340,6 +407,12 @@ pub struct UiState {
     pub errors: Vec<String>,
     /// 마지막 버튼 명령 결과 (`"hud/reset → dodge.reset: ok"` 또는 오류).
     pub last_command: Option<String>,
+    /// 키보드·게임패드 포커스.
+    pub focused: Option<Entity>,
+    /// 이번 프레임에 Enter로 확정한 글자 입력 칸과 글자.
+    pub submitted: Vec<(Entity, String)>,
+    /// 지난 프레임 스틱 방향 (한 번 기울일 때 한 칸).
+    nav_stick: Vec2,
 }
 
 impl UiState {
@@ -355,7 +428,7 @@ impl UiState {
         self.nodes
             .iter()
             .rev()
-            .find(|n| (!button_only || n.button) && n.rect.contains(point))
+            .find(|n| (!button_only || n.button || n.focusable) && n.shows(point))
     }
 
     /// 엔티티의 노드.
@@ -377,6 +450,10 @@ impl Plugin for WidgetsPlugin {
             .register_component::<UiImage>()
             .register_component::<UiButton>()
             .register_component::<UiProgress>()
+            .register_component::<UiTextInput>()
+            .register_component::<UiScroll>()
+            .register_command::<UiFocus>()
+            .register_command::<UiType>()
             .register_command::<UiTree>()
             .register_command::<UiHit>()
             .register_command::<UiClick>()
@@ -410,34 +487,45 @@ pub fn ui_interact(world: &mut World) {
         return;
     };
     state.clicked.clear();
+    state.submitted.clear();
     if state.nodes.is_empty() || !interactive {
         state.hovered = None;
         state.pressed = None;
         return;
     }
-    let hit = cursor.and_then(|p| state.hit(p, true)).map(|n| n.entity);
-    state.hovered = hit;
+    let hit = cursor
+        .and_then(|p| state.hit(p, true))
+        .map(|n| (n.entity, n.focusable));
+    state.hovered = hit.map(|(e, _)| e);
     if down {
-        state.pressed = hit;
+        state.pressed = state.hovered;
+        match hit {
+            Some((e, true)) => state.focused = Some(e),
+            _ => state.focused = None,
+        }
     }
     let mut clicked = None;
     if up {
-        if state.pressed.is_some() && state.pressed == hit {
-            clicked = hit;
+        if state.pressed.is_some() && state.pressed == state.hovered {
+            clicked = state.hovered;
         }
         state.pressed = None;
     }
-    let Some(entity) = clicked else {
+    focus::scroll(world, cursor);
+    let confirmed = focus::navigate(world);
+    let Some(entity) = clicked.or(confirmed) else {
         return;
     };
-    state.clicked.push(entity);
+    if let Some(state) = world.resource_mut::<UiState>() {
+        state.clicked.push(entity);
+    }
     let Some(button) = world.get::<UiButton>(entity).cloned() else {
         return;
     };
     if button.command.is_empty() {
         return;
     }
-    let result = run_button_command(world, &button);
+    let result = run_command(world, &button.command, &button.args);
     let label = label_of(world, entity);
     let summary = match result {
         Ok(_) => {
@@ -454,19 +542,20 @@ pub fn ui_interact(world: &mut World) {
     }
 }
 
-fn run_button_command(
+fn run_command(
     world: &mut World,
-    button: &UiButton,
+    command: &str,
+    args: &str,
 ) -> Result<engine_command::Json, String> {
-    let args = if button.args.trim().is_empty() {
+    let args = if args.trim().is_empty() {
         engine_command::json!({})
     } else {
-        serde_json::from_str(&button.args).map_err(|e| format!("args JSON: {e}"))?
+        serde_json::from_str(args).map_err(|e| format!("args JSON: {e}"))?
     };
     let registry = world
         .remove_resource::<CommandRegistry>()
         .ok_or_else(|| "CommandRegistry 없음".to_owned())?;
-    let result = registry.execute(world, Source::Local, &button.command, &args);
+    let result = registry.execute(world, Source::Local, command, &args);
     world.insert_resource(registry);
     result.map_err(|e| format!("{} ({})", e.message, e.code))
 }
@@ -517,16 +606,43 @@ pub fn ui_layout(world: &mut World) {
             .and_then(|c| index.get(&c.parent()).copied());
         let file_order = world.get::<SceneKey>(entity).map_or(u32::MAX, |k| k.order);
         let sort = (style.layer, style.order, file_order, entity);
-        let text = world.get::<UiText>(entity).cloned().map(|t| {
-            let filled = match bind::parse(&t.text) {
-                Ok(_) if design => t.text.clone(),
-                Ok(parts) => bind::render(world, &parts, &mut errors),
-                Err(e) => {
-                    errors.push(format!("{}: {e}", label_of(world, entity)));
-                    t.text.clone()
-                }
+        let typed = world.get::<UiTextInput>(entity).cloned().map(|input| {
+            let focused = world
+                .resource::<UiState>()
+                .is_some_and(|s| s.focused == Some(entity));
+            let empty = input.text.is_empty();
+            let shown = match (empty, focused) {
+                (true, false) => input.placeholder.clone(),
+                (_, true) => format!("{}|", input.text),
+                (false, false) => input.text.clone(),
             };
-            (filled, t)
+            let color = if empty && !focused {
+                input.color.with_alpha(input.color.a * 0.45)
+            } else {
+                input.color
+            };
+            (
+                shown,
+                UiText {
+                    text: String::new(),
+                    size: input.size,
+                    color,
+                    align: UiAlign::Start,
+                },
+            )
+        });
+        let text = typed.or_else(|| {
+            world.get::<UiText>(entity).cloned().map(|t| {
+                let filled = match bind::parse(&t.text) {
+                    Ok(_) if design => t.text.clone(),
+                    Ok(parts) => bind::render(world, &parts, &mut errors),
+                    Err(e) => {
+                        errors.push(format!("{}: {e}", label_of(world, entity)));
+                        t.text.clone()
+                    }
+                };
+                (filled, t)
+            })
         });
         let progress = world.get::<UiProgress>(entity).cloned().map(|p| {
             if design {

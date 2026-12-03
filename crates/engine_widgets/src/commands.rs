@@ -34,7 +34,83 @@ fn node_json(state: &UiState, n: &DrawnNode) -> Json {
             "pressed": state.pressed == Some(n.entity),
         });
     }
+    if n.focusable {
+        out["focused"] = json!(state.focused == Some(n.entity));
+    }
+    if let Some(c) = n.clip {
+        out["clip"] = json!([c.min.x, c.min.y, c.size.x, c.size.y]);
+    }
     out
+}
+
+/// 키보드·게임패드 포커스를 옮긴다 (`node`를 빼면 포커스를 푼다).
+#[derive(Reflect, Default)]
+pub struct UiFocus {
+    /// 포커스를 줄 노드 (이름·씬 키·ID, `focusable` 버튼이나 글자 입력 칸)
+    node: Option<String>,
+}
+
+impl Command for UiFocus {
+    const NAME: &'static str = "ui.focus";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = match &self.node {
+            Some(text) => Some(ctx.resolve_entity(text)?),
+            None => None,
+        };
+        let state = ctx
+            .world
+            .resource_mut::<UiState>()
+            .ok_or_else(|| CommandError::new(codes::INTERNAL, "UiState가 없습니다"))?;
+        if let Some(e) = entity
+            && !state.node(e).is_some_and(|n| n.focusable)
+        {
+            return Err(CommandError::new(
+                codes::INVALID_ARGS,
+                "포커스를 받을 수 없는 노드입니다",
+            )
+            .hint("UiButton.focusable: true 또는 UiTextInput이 있고 이번 프레임에 그려진 노드여야 합니다"));
+        }
+        state.focused = entity;
+        Ok(json!({ "focused": self.node }))
+    }
+}
+
+/// 글자 입력 칸에 포커스를 주고 글자를 입력한다 (실제 키 입력과 같은 경로, 다음 프레임에 들어감). `submit`이면 Enter도.
+#[derive(Reflect, Default)]
+pub struct UiType {
+    /// 글자 입력 칸 (이름·씬 키·ID)
+    node: String,
+    /// 입력할 글자
+    text: String,
+    /// 입력 뒤 Enter로 확정 (한 프레임 뒤)
+    submit: Option<bool>,
+}
+
+impl Command for UiType {
+    const NAME: &'static str = "ui.type";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.node)?;
+        if !ctx.world.has::<crate::UiTextInput>(entity) {
+            return Err(CommandError::new(
+                codes::COMPONENT_MISSING,
+                format!("{}에 UiTextInput이 없습니다", self.node),
+            ));
+        }
+        if let Some(state) = ctx.world.resource_mut::<UiState>() {
+            state.focused = Some(entity);
+        }
+        let chars = engine_input::synthesize_text(ctx.world, &self.text)?;
+        if self.submit == Some(true) {
+            engine_input::synthesize_tap(ctx.world, engine_input::KeyCode::Enter)?;
+        }
+        Ok(
+            json!({ "node": self.node, "chars": chars, "submit": self.submit == Some(true), "note": "글자는 다음 프레임에 들어간다 (time_step 1~2)" }),
+        )
+    }
 }
 
 /// 게임 UI 트리: 노드 키·사각형 `[x, y, w, h]`(UI 픽셀)·글자·진행 비율·버튼 상태, 바인딩 오류, 마지막 버튼 명령 결과.
@@ -79,6 +155,8 @@ impl Command for UiTree {
             "scale": scale,
             "nodes": nodes,
             "hovered": state.hovered.and_then(|e| state.node(e)).map(|n| n.label.clone()),
+            "focused": state.focused.and_then(|e| state.node(e)).map(|n| n.label.clone()),
+            "submitted": state.submitted.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>(),
             "errors": state.errors,
             "last_command": state.last_command,
         }))
@@ -105,7 +183,7 @@ impl Command for UiHit {
             .nodes
             .iter()
             .rev()
-            .filter(|n| n.rect.contains(point))
+            .filter(|n| n.shows(point))
             .map(|n| node_json(&state, n))
             .collect();
         Ok(json!({
