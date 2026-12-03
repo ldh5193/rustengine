@@ -3,6 +3,7 @@
 mod batches;
 mod extract;
 mod graph;
+mod light2d;
 mod pipeline;
 mod render3d;
 mod renderer;
@@ -72,6 +73,7 @@ impl Plugin for RenderPlugin {
             .add_systems(Stage::First, sync_viewport)
             .add_systems(Stage::Extract, extract::extract)
             .add_systems(Stage::Extract, extract::extract_batches)
+            .add_systems(Stage::Extract, extract::extract_lights)
             .add_systems(Stage::Extract, extract::extract_3d)
             .add_systems(Stage::Render, render_frame);
     }

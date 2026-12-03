@@ -6,8 +6,8 @@ use engine_asset::{AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
     AmbientLight, BatchSprite, Camera3d, CameraView2d, ClearColor, Color, DebugDraw,
-    DirectionalLight, GltfModel, Material3d, Mesh3d, MeshData, MeshSource, PointLight, Sprite,
-    SpriteBatches,
+    DirectionalLight, GltfModel, Light2d, Lighting2d, Material3d, Mesh3d, MeshData, MeshSource,
+    PointLight, Sprite, SpriteBatches,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
@@ -32,6 +32,17 @@ pub(crate) struct SpriteData {
     pub image: u64,
     /// 이미지를 찾거나 읽지 못함 (자홍색으로 그린다).
     pub missing: bool,
+    /// 9-슬라이스 테두리 (왼쪽, 오른쪽, 위, 아래 픽셀). 모두 0이면 끔.
+    pub slice: [f32; 4],
+}
+
+/// 2D 점광원 (카메라 기준).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Light2dData {
+    pub center: [f32; 2],
+    pub radius: f32,
+    /// 선형 색 × 세기
+    pub color: [f32; 4],
 }
 
 /// 렌더 스레드로 넘길 스프라이트 묶음 하나 (원점은 카메라 기준).
@@ -134,6 +145,9 @@ pub(crate) struct ExtractedFrame {
     pub batches: Vec<BatchData>,
     /// (시작, 끝, 색) — 카메라 기준.
     pub lines: Vec<([f32; 2], [f32; 2], [f32; 4])>,
+    /// 2D 조명 환경광 (`Lighting2d`가 없으면 `None` = 조명 끔).
+    pub ambient2d: Option<[f32; 4]>,
+    pub lights2d: Vec<Light2dData>,
 }
 
 #[expect(
@@ -192,6 +206,12 @@ pub(crate) fn extract(
             rect: [sprite.rect.x, sprite.rect.y, sprite.rect.w, sprite.rect.h],
             image,
             missing,
+            slice: [
+                sprite.slice.left,
+                sprite.slice.right,
+                sprite.slice.top,
+                sprite.slice.bottom,
+            ],
         });
     }
     // z가 작은 것부터, 같은 z면 이미지끼리 모아 그리기 호출을 줄인다.
@@ -205,6 +225,29 @@ pub(crate) fn extract(
         let rel = |p: glam::DVec2| relative((p - camera_2d).extend(0.0), DVec3::ZERO);
         frame.lines.push((rel(from), rel(to), color.to_array()));
     });
+}
+
+pub(crate) fn extract_lights(
+    lighting: Query<&Lighting2d>,
+    lights: Query<(&Light2d, &GlobalTransform)>,
+    view: Res<CameraView2d>,
+    mut frame: ResMut<ExtractedFrame>,
+) {
+    let frame = &mut *frame;
+    frame.lights2d.clear();
+    frame.ambient2d = lighting.iter().next().map(|l| l.ambient.to_array());
+    if frame.ambient2d.is_none() {
+        return;
+    }
+    for (light, global) in &lights {
+        let c = light.color.to_array();
+        let k = light.intensity;
+        frame.lights2d.push(Light2dData {
+            center: relative(global.translation, view.position),
+            radius: light.radius.max(0.0),
+            color: [c[0] * k, c[1] * k, c[2] * k, 1.0],
+        });
+    }
 }
 
 pub(crate) fn extract_batches(

@@ -154,6 +154,7 @@ return Spin
 | 게임패드 | `ActionMap::default().bind("left", GamepadAxis::LeftStickX.negative())` + `actions.vector("left", "right", "down", "up")` |
 | 플랫포머 캐릭터 | `"Collider": (shape: Capsule(half_height: 7.0, radius: 5.0))` + `"CharacterController2d": ()`, Rust `c.velocity.x = ..`·`c.jump(420.0)`, 한쪽 발판 `"Collider": (.., one_way: true)` |
 | 트윈 (연출) | `Tween::new(TweenTrack::to("Sprite.color.a", [0.0], 0.3))`, 씬 `"Tween": (tracks: [(path: "Transform.scale", to: [1.2], yoyo: true, repeat: -1)])`, Luau `tween.to(self, "Transform.angle", 360, 1.0)` |
+| 9-슬라이스·2D 조명 | `"Sprite": (.., slice: (left: 6.0, right: 6.0, top: 6.0, bottom: 6.0))`, `"Lighting2d": (ambient: ..)` + `"Light2d": (radius: 80.0)` |
 | 물리 | `"Collider": (shape: Circle(radius: 6.0))`, `"RigidBody": (kind: Dynamic)` |
 
 ## 6. AI와 함께 만들기

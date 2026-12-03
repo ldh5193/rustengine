@@ -144,6 +144,74 @@ impl ImageRect {
     }
 }
 
+/// 9-슬라이스 테두리 (이미지 픽셀). 테두리는 늘리지 않고 가운데만 늘린다. 모두 0이면 끔.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct NineSlice {
+    /// 왼쪽
+    pub left: f32,
+    /// 오른쪽
+    pub right: f32,
+    /// 위
+    pub top: f32,
+    /// 아래
+    pub bottom: f32,
+}
+
+impl NineSlice {
+    /// 네 변이 같은 테두리.
+    #[must_use]
+    pub const fn uniform(border: f32) -> Self {
+        Self {
+            left: border,
+            right: border,
+            top: border,
+            bottom: border,
+        }
+    }
+
+    /// 켜져 있는지.
+    #[must_use]
+    pub fn is_on(&self) -> bool {
+        self.left > 0.0 || self.right > 0.0 || self.top > 0.0 || self.bottom > 0.0
+    }
+}
+
+/// 2D 점광원: 반지름 안을 부드럽게 밝힌다. 장면에 `Lighting2d`가 있을 때만 쓰인다.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct Light2d {
+    /// 색 (선형)
+    pub color: Color,
+    /// 세기 (1 = 가운데가 색 그대로)
+    pub intensity: f32,
+    /// 반지름 (월드 단위)
+    pub radius: f32,
+}
+
+impl Default for Light2d {
+    fn default() -> Self {
+        Self {
+            color: Color::WHITE,
+            intensity: 1.0,
+            radius: 120.0,
+        }
+    }
+}
+
+/// 2D 조명 켜기: 화면(스프라이트·타일·배경)에 `ambient` + 모든 `Light2d`의 빛을 곱한다. 게임 UI는 그대로.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct Lighting2d {
+    /// 환경광 (빛이 닿지 않는 곳의 밝기)
+    pub ambient: Color,
+}
+
+impl Default for Lighting2d {
+    fn default() -> Self {
+        Self {
+            ambient: Color::rgba(0.15, 0.15, 0.2, 1.0),
+        }
+    }
+}
+
 /// 2D 스프라이트: 사각형 하나를 색 또는 이미지로 그린다. `Transform.translation.z`가 클수록 앞.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 pub struct Sprite {
@@ -159,6 +227,8 @@ pub struct Sprite {
     pub anchor: Vec2,
     /// 그릴 이미지 영역 (아틀라스 프레임). 크기 0 = 이미지 전체
     pub rect: ImageRect,
+    /// 9-슬라이스 테두리 (패널·버튼 배경을 늘릴 때)
+    pub slice: NineSlice,
 }
 
 impl Default for Sprite {
@@ -170,6 +240,7 @@ impl Default for Sprite {
             flip_x: false,
             anchor: Vec2::splat(0.5),
             rect: ImageRect::default(),
+            slice: NineSlice::default(),
         }
     }
 }
@@ -282,6 +353,8 @@ impl Plugin for GraphicsPlugin {
             .add_systems(Stage::First, clear_batches)
             .register_component::<Sprite>()
             .register_component::<Camera2d>()
+            .register_component::<Light2d>()
+            .register_component::<Lighting2d>()
             .register_component::<Camera3d>()
             .register_component::<Mesh3d>()
             .register_component::<Material3d>()

@@ -13,7 +13,7 @@ use engine_asset::{AssetId, Assets, Filter, Image};
 use engine_graphics::{PassReport, RenderGraphReport};
 
 use crate::batches::{self, BatchCache};
-use crate::extract::{BatchData, ExtractedFrame};
+use crate::extract::{BatchData, ExtractedFrame, SpriteData};
 use crate::graph::{Pass, schedule};
 use crate::render3d::{Renderer3d, frame_uniform};
 use crate::shaders;
@@ -33,7 +33,7 @@ pub(crate) struct UiFrames {
 }
 
 /// 게임 화면 텍스처 형식 (sRGB).
-const MAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+pub(crate) const MAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 /// 스프라이트 인스턴스 하나의 f32 개수.
 pub(crate) const INSTANCE_FLOATS: usize = 16;
 /// 선 정점 하나의 f32 개수.
@@ -132,6 +132,7 @@ pub(crate) struct Renderer {
     #[cfg(feature = "ui")]
     game_ui: Option<egui_wgpu::Renderer>,
     three: Renderer3d,
+    lights2d: crate::light2d::Lights2d,
     /// 마지막 프레임의 렌더 그래프.
     pub report: RenderGraphReport,
     /// 어댑터 이름·백엔드.
@@ -205,6 +206,7 @@ impl Renderer {
         let main = MainTexture::new(&device, width, height);
         let timer = timestamps.then(|| GpuTimer::new(&device, &queue));
         let three = Renderer3d::new(&device, &texture_layout);
+        let lights2d = crate::light2d::Lights2d::new(&device, &camera_layout, &texture_layout);
 
         let mut renderer = Self {
             instances: buffer(
@@ -239,6 +241,7 @@ impl Renderer {
             #[cfg(feature = "ui")]
             game_ui: None,
             three,
+            lights2d,
             report: RenderGraphReport::default(),
             adapter: adapter_name,
         };
@@ -348,6 +351,13 @@ impl Renderer {
 
         self.build_instances(frame, images, [scale[0], scale[1]]);
         self.build_lines(frame);
+        self.lights2d.prepare(
+            &self.device,
+            &self.queue,
+            frame,
+            (width, height),
+            (&self.texture_layout, &self.linear_sampler),
+        );
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
         let aspect = width as f32 / height.max(1) as f32;
         let uniform = frame_uniform(&frame.three, aspect);
@@ -477,7 +487,7 @@ impl Renderer {
             .iter()
             .filter(|b| batches::visible(b, half))
             .peekable();
-        for (index, sprite) in frame.sprites.iter().enumerate() {
+        for sprite in &frame.sprites {
             while let Some(batch) = pending.next_if(|b| b.z <= sprite.z) {
                 self.prepare_batch(batch, images, scale);
             }
@@ -486,6 +496,7 @@ impl Renderer {
             } else {
                 self.texture_for(sprite.image, images)
             };
+            let mut sliced = None;
             let (texture_key, size, color, uv) = match found {
                 Some(texture) => {
                     #[expect(clippy::cast_precision_loss, reason = "이미지 크기는 f32로 정확")]
@@ -497,6 +508,14 @@ impl Renderer {
                     } else {
                         sprite.size
                     };
+                    if sprite.slice.iter().any(|b| *b > 0.0) {
+                        let rect = if sprite.rect[2] > 0.0 && sprite.rect[3] > 0.0 {
+                            sprite.rect
+                        } else {
+                            [0.0, 0.0, image_size[0], image_size[1]]
+                        };
+                        sliced = Some((rect, image_size, linear));
+                    }
                     (sprite.image, size, sprite.color, uv)
                 }
                 None => (
@@ -511,35 +530,28 @@ impl Renderer {
                 ),
             };
             let size = [size[0] * sprite.scale[0], size[1] * sprite.scale[1]];
-            let (u0, u1) = if sprite.flip_x {
-                (uv[2], uv[0])
-            } else {
-                (uv[0], uv[2])
-            };
-            self.instance_data.extend_from_slice(&[
-                sprite.center[0],
-                sprite.center[1],
-                size[0],
-                size[1],
-                sprite.axis[0],
-                sprite.axis[1],
-                sprite.anchor[0],
-                sprite.anchor[1],
-                color[0],
-                color[1],
-                color[2],
-                color[3],
-                u0,
-                uv[1],
-                u1,
-                uv[3],
-            ]);
-            let index = u32::try_from(index).unwrap_or(u32::MAX);
+            let start =
+                u32::try_from(self.instance_data.len() / INSTANCE_FLOATS).unwrap_or(u32::MAX);
+            match sliced {
+                Some((rect, image, linear)) => {
+                    for piece in nine_slice(sprite, size, rect, image, linear) {
+                        self.instance_data.extend_from_slice(&piece);
+                    }
+                }
+                None => self.instance_data.extend_from_slice(&instance(
+                    sprite,
+                    size,
+                    color,
+                    uv,
+                    sprite.anchor,
+                )),
+            }
+            let end = u32::try_from(self.instance_data.len() / INSTANCE_FLOATS).unwrap_or(u32::MAX);
             match self.draws.last_mut() {
-                Some(Draw::Sprites(key, _, end)) if *key == texture_key => *end = index + 1,
-                _ => self
-                    .draws
-                    .push(Draw::Sprites(texture_key, index, index + 1)),
+                Some(Draw::Sprites(key, _, last)) if *key == texture_key && *last == start => {
+                    *last = end;
+                }
+                _ => self.draws.push(Draw::Sprites(texture_key, start, end)),
             }
         }
         for batch in pending {
@@ -644,6 +656,14 @@ impl Renderer {
                     plan.clears(index, "main").then_some(clear),
                     stamp(index, !has_blit),
                 ),
+                "lights2d" => {
+                    self.lights2d
+                        .draw_lights(encoder, &self.camera_group, stamp(index, false));
+                }
+                "light2d_apply" => {
+                    self.lights2d
+                        .draw_apply(encoder, &self.main.view, stamp(index, false));
+                }
                 "ui_game" => self.draw_game_ui(encoder, game_ui),
                 "screenshot" => readback = Some(self.copy_main(encoder)),
                 _ => {}
@@ -689,6 +709,15 @@ impl Renderer {
                 })
                 .optional(),
             Pass::new("main2d").writes(&["main"]).draws(draws_2d),
+            Pass::new("lights2d")
+                .writes(&["light2d"])
+                .draws(self.lights2d.draws())
+                .optional(),
+            Pass::new("light2d_apply")
+                .reads(&["main", "light2d"])
+                .writes(&["main"])
+                .draws(u32::from(self.lights2d.draws() > 0))
+                .optional(),
             Pass::new("ui_game")
                 .reads(&["main"])
                 .writes(&["main"])
@@ -1332,14 +1361,14 @@ fn camera_resources(
     (camera, camera_layout, camera_group)
 }
 
-fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
+pub(crate) fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     })
 }
 
-fn buffer(
+pub(crate) fn buffer(
     device: &wgpu::Device,
     label: &str,
     size: u64,
@@ -1353,7 +1382,7 @@ fn buffer(
     })
 }
 
-fn ensure_capacity(
+pub(crate) fn ensure_capacity(
     device: &wgpu::Device,
     buf: &mut wgpu::Buffer,
     needed: usize,
@@ -1549,6 +1578,95 @@ fn upload_texture(
 }
 
 /// 영역의 크기와 UV `[u0, v0, u1, v1]`. 선형 필터는 이웃 프레임이 번지지 않게 반 텍셀 안쪽으로.
+/// 인스턴스 한 줄 (`INSTANCE_FLOATS`개).
+fn instance(
+    sprite: &SpriteData,
+    size: [f32; 2],
+    color: [f32; 4],
+    uv: [f32; 4],
+    anchor: [f32; 2],
+) -> [f32; INSTANCE_FLOATS] {
+    let (u0, u1) = if sprite.flip_x {
+        (uv[2], uv[0])
+    } else {
+        (uv[0], uv[2])
+    };
+    [
+        sprite.center[0],
+        sprite.center[1],
+        size[0],
+        size[1],
+        sprite.axis[0],
+        sprite.axis[1],
+        anchor[0],
+        anchor[1],
+        color[0],
+        color[1],
+        color[2],
+        color[3],
+        u0,
+        uv[1],
+        u1,
+        uv[3],
+    ]
+}
+
+/// 9-슬라이스: 테두리는 이미지 픽셀 크기(× 스케일) 그대로, 가운데만 늘린 조각 최대 9개.
+fn nine_slice(
+    sprite: &SpriteData,
+    size: [f32; 2],
+    rect: [f32; 4],
+    image: [f32; 2],
+    linear: bool,
+) -> Vec<[f32; INSTANCE_FLOATS]> {
+    let [left, right, top, bottom] = sprite.slice;
+    let [rx, ry, rw, rh] = rect;
+    let (sx, sy) = (sprite.scale[0], sprite.scale[1]);
+    let fit = |a: f32, b: f32, total: f32| {
+        let k = if a + b > total && a + b > 0.0 {
+            total / (a + b)
+        } else {
+            1.0
+        };
+        (a * k, b * k)
+    };
+    let (wl, wr) = fit(left * sx, right * sx, size[0]);
+    let (hb, ht) = fit(bottom * sy, top * sy, size[1]);
+    let widths = [wl, size[0] - wl - wr, wr];
+    let heights = [hb, size[1] - hb - ht, ht];
+    let px_cols = [
+        (rx, left),
+        (rx + left, rw - left - right),
+        (rx + rw - right, right),
+    ];
+    let px_rows = [
+        (ry + rh - bottom, bottom),
+        (ry + top, rh - top - bottom),
+        (ry, top),
+    ];
+    let mut out = Vec::with_capacity(9);
+    let mut y0 = 0.0;
+    for (row, &h) in heights.iter().enumerate() {
+        let mut x0 = 0.0;
+        for (col, &w) in widths.iter().enumerate() {
+            let src = if sprite.flip_x { 2 - col } else { col };
+            let (px, pw) = px_cols[src];
+            let (py, ph) = px_rows[row];
+            if w > 0.0 && h > 0.0 && pw > 0.0 && ph > 0.0 {
+                let (_, uv) = sprite_uv([px, py, pw, ph], image, linear);
+                let anchor = [
+                    (sprite.anchor[0] * size[0] - x0) / w,
+                    (sprite.anchor[1] * size[1] - y0) / h,
+                ];
+                out.push(instance(sprite, [w, h], sprite.color, uv, anchor));
+            }
+            x0 += w;
+        }
+        y0 += h;
+    }
+    out
+}
+
 pub(crate) fn sprite_uv(rect: [f32; 4], image: [f32; 2], linear: bool) -> ([f32; 2], [f32; 4]) {
     let [x, y, w, h] = rect;
     if w <= 0.0 || h <= 0.0 {

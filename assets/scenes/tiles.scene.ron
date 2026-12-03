@@ -69,6 +69,7 @@
         "ball": (
             components: {
                 "Collider": (shape: Circle(radius: 6.0)),
+                "Light2d": (color: (r: 1.0, g: 0.8, b: 0.45, a: 1.0), intensity: 1.6, radius: 70.0),
                 "Name": ("Ball"),
                 "RigidBody": (kind: Dynamic),
                 "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
@@ -77,6 +78,7 @@
         ),
         "seeker": (
             components: {
+                "Light2d": (color: (r: 0.4, g: 1.0, b: 0.5, a: 1.0), intensity: 1.2, radius: 40.0),
                 "Name": ("Seeker"),
                 "NavAgent": (target: Some((x: 60.0, y: -46.0)), speed: 50.0),
                 "Sprite": (color: (r: 0.4, g: 1.0, b: 0.5, a: 1.0), size: (x: 8.0, y: 8.0)),
@@ -86,6 +88,7 @@
         "roller": (
             components: {
                 "Collider": (shape: Circle(radius: 6.0)),
+                "Light2d": (color: (r: 0.5, g: 0.7, b: 1.0, a: 1.0), intensity: 1.4, radius: 60.0),
                 "Name": ("Roller"),
                 "RigidBody": (kind: Dynamic),
                 "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),

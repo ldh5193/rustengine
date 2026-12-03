@@ -108,6 +108,72 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
+/// 2D 점광원: 인스턴스 하나 = 빛 하나, 반지름 안에서 (1 - d²)²로 줄어드는 빛을 더한다.
+pub const LIGHT2D: &str = r"
+struct Camera {
+    scale: vec2<f32>,
+    offset: vec2<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+
+struct Light {
+    @location(0) center: vec2<f32>,
+    @location(1) radius: f32,
+    @location(2) color: vec4<f32>,
+};
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32, light: Light) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+        vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0),
+    );
+    let corner = corners[index];
+    var out: VsOut;
+    out.position = vec4((light.center + corner * light.radius) * camera.scale, 0.0, 1.0);
+    out.local = corner;
+    out.color = light.color;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let f = clamp(1.0 - dot(in.local, in.local), 0.0, 1.0);
+    return vec4(in.color.rgb * f * f, 1.0);
+}
+";
+
+/// 조명 텍스처를 메인 텍스처에 곱한다 (화면 전체 삼각형, 블렌드 = 대상 × 원본).
+pub const LIGHT2D_APPLY: &str = r"
+@group(0) @binding(0) var light: texture_2d<f32>;
+@group(0) @binding(1) var light_sampler: sampler;
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    var out: VsOut;
+    out.position = vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4(textureSample(light, light_sampler, in.uv).rgb, 1.0);
+}
+";
+
 /// 메인 텍스처 → 창 서피스 복사 (화면 전체 삼각형 하나).
 pub const BLIT: &str = r"
 @group(0) @binding(0) var source: texture_2d<f32>;
