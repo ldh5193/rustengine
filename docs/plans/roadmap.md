@@ -21,7 +21,7 @@
 | M23 ✅ | 길찾기 (2D 격자) (`navigation.md`) | NavMesh + AI MoveTo | M20 (타일에서 격자) |
 | M24 ✅ | 패키징·배포 + 시작하기 문서 (`packaging.md`) | Package Project | M22 (시작 씬) |
 | M25 ✅ | 게임패드 + 아날로그 액션 (`gamepad.md`) | Enhanced Input (게임패드·축) | — |
-| M26 | 2D 카메라: 따라가기·경계·흔들림·픽셀 스냅 (`camera2d.md`) | Spring Arm·Camera Shake / Cinemachine | — |
+| M26 ✅ | 2D 카메라: 따라가기·경계·흔들림·픽셀 스냅 (`camera2d.md`) | Spring Arm·Camera Shake / Cinemachine | — |
 | M27 | 2D 캐릭터 물리: 캡슐·한쪽 발판·캐릭터 컨트롤러 (`character2d.md`) | CharacterMovement / CharacterController2D·PlatformEffector2D | M20 |
 | M28 | 트윈·연출 (`tween.md`) | Timeline·Curve / DOTween | — |
 | M29 | 스프라이트 그리기 확장: 9-슬라이스·2D 조명 (`sprite-render.md`) | Paper2D 머티리얼 / URP 2D Light·9-slice | — |

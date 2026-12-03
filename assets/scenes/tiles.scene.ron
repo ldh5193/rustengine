@@ -4,7 +4,13 @@
     entities: {
         "camera": (
             components: {
-                "Camera2d": (zoom: 3.0),
+                "Camera2d": (zoom: 3.0, pixel_snap: true),
+                "CameraFollow": (
+                    target: "Roller",
+                    deadzone: (x: 24.0, y: 16.0),
+                    bounds_min: (x: -160.0, y: -90.0),
+                    bounds_max: (x: 160.0, y: 90.0),
+                ),
                 "Name": ("Camera"),
                 "Transform": (),
             },

@@ -1,5 +1,6 @@
 //! 그리기 데이터: 스프라이트, 카메라, 색, 디버그 그리기 (GPU 코드 없음, 그리는 일은 `engine_render`).
 
+mod camera;
 mod commands;
 mod debug_draw;
 mod gltf;
@@ -14,6 +15,10 @@ use engine_scene::SceneAppExt;
 use engine_time::Time;
 pub use glam::Vec2;
 
+pub use camera::{
+    CameraFollow, CameraShake, CameraShakeCommand, CameraStatus, CameraView2d, FollowCache,
+    Viewport,
+};
 pub use commands::{
     DebugDrawCommand, DebugDrawShape, PassReport, RenderGraph, RenderGraphReport, RenderPipeline,
     RenderPipelineCommand, RenderScreenshot, RendererAvailable, ScreenshotRequest,
@@ -242,6 +247,8 @@ pub struct Camera2d {
     pub zoom: f32,
     /// 여러 카메라 중 우선순위 (큰 것이 화면을 그림)
     pub order: i32,
+    /// 화면 중심을 월드 `1/zoom` 단위로 맞춰 확대한 픽셀 아트가 떨리지 않게 한다
+    pub pixel_snap: bool,
 }
 
 impl Default for Camera2d {
@@ -249,6 +256,7 @@ impl Default for Camera2d {
         Self {
             zoom: 1.0,
             order: 0,
+            pixel_snap: false,
         }
     }
 }
@@ -262,6 +270,15 @@ impl Plugin for GraphicsPlugin {
         app.insert_resource(ClearColor::default())
             .insert_resource(DebugDraw::default())
             .insert_resource(SpriteBatches::default())
+            .insert_resource(Viewport::default())
+            .insert_resource(CameraView2d::default())
+            .register_component::<CameraFollow>()
+            .register_component::<CameraShake>()
+            .register_command::<CameraStatus>()
+            .register_command::<CameraShakeCommand>()
+            .add_systems(Stage::PostUpdate, camera::follow_cameras)
+            .add_systems(Stage::PostUpdate, camera::shake_cameras)
+            .add_systems(Stage::PostUpdate, camera::update_view)
             .add_systems(Stage::First, clear_batches)
             .register_component::<Sprite>()
             .register_component::<Camera2d>()

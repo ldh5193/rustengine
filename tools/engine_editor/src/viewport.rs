@@ -110,8 +110,8 @@ pub fn drive_camera(world: &mut World) {
         } else {
             world.spawn((
                 Camera2d {
-                    zoom: 1.0,
                     order: i32::MAX,
+                    ..Camera2d::default()
                 },
                 Transform::default(),
                 Transient,

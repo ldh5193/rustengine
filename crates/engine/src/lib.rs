@@ -92,8 +92,9 @@ pub mod prelude {
     pub use engine_flow::{GameState, Persistent, Saved, SceneFlow};
     pub use engine_graph::{KeyAny, KeyBool, KeyEntity, KeyFloat, KeyInt, KeyVec2};
     pub use engine_graphics::{
-        AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
-        ImageRect, Material3d, Mesh3d, PointLight, Sprite,
+        AmbientLight, Camera2d, Camera3d, CameraFollow, CameraShake, CameraView2d, ClearColor,
+        Color, DebugDraw, DirectionalLight, ImageRect, Material3d, Mesh3d, PointLight, Sprite,
+        Viewport,
     };
     pub use engine_input::{
         ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, KeyCode, Keys, Mouse,

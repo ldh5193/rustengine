@@ -69,10 +69,23 @@ impl Plugin for RenderPlugin {
         app.insert_resource(ExtractedFrame::default())
             .insert_resource(RendererAvailable)
             .insert_resource(self.target)
+            .add_systems(Stage::First, sync_viewport)
             .add_systems(Stage::Extract, extract::extract)
             .add_systems(Stage::Extract, extract::extract_batches)
             .add_systems(Stage::Extract, extract::extract_3d)
             .add_systems(Stage::Render, render_frame);
+    }
+}
+
+fn sync_viewport(world: &mut World) {
+    let size = match world.resource::<RenderTarget>().copied() {
+        Some(RenderTarget::Offscreen { width, height }) => Some((width, height)),
+        _ => world.resource::<WindowSize>().map(|s| (s.width, s.height)),
+    };
+    if let (Some((width, height)), Some(viewport)) =
+        (size, world.resource_mut::<engine_graphics::Viewport>())
+    {
+        *viewport = engine_graphics::Viewport { width, height };
     }
 }
 

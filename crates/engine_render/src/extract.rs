@@ -5,8 +5,9 @@ use std::sync::Arc;
 use engine_asset::{AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
-    AmbientLight, BatchSprite, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
-    GltfModel, Material3d, Mesh3d, MeshData, MeshSource, PointLight, Sprite, SpriteBatches,
+    AmbientLight, BatchSprite, Camera3d, CameraView2d, ClearColor, Color, DebugDraw,
+    DirectionalLight, GltfModel, Material3d, Mesh3d, MeshData, MeshSource, PointLight, Sprite,
+    SpriteBatches,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
@@ -146,19 +147,14 @@ fn relative(position: DVec3, camera: DVec3) -> [f32; 2] {
 
 pub(crate) fn extract(
     sprites: Query<(&Sprite, &GlobalTransform)>,
-    cameras: Query<(&Camera2d, &GlobalTransform)>,
+    view: Res<CameraView2d>,
     debug: Res<DebugDraw>,
     clear: Res<ClearColor>,
     mut server: ResMut<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut frame: ResMut<ExtractedFrame>,
 ) {
-    let (zoom, camera) = cameras
-        .iter()
-        .max_by_key(|(c, _)| c.order)
-        .map_or((1.0, DVec3::ZERO), |(c, t)| {
-            (c.zoom.max(1e-4), t.translation)
-        });
+    let (zoom, camera) = (view.zoom, view.position);
     let frame = &mut *frame;
     frame.zoom = zoom;
     frame.clear = clear.0;
@@ -211,21 +207,14 @@ pub(crate) fn extract(
     });
 }
 
-fn camera_2d(cameras: &Query<(&Camera2d, &GlobalTransform)>) -> DVec3 {
-    cameras
-        .iter()
-        .max_by_key(|(c, _)| c.order)
-        .map_or(DVec3::ZERO, |(_, t)| t.translation)
-}
-
 pub(crate) fn extract_batches(
     sprite_batches: Res<SpriteBatches>,
-    cameras: Query<(&Camera2d, &GlobalTransform)>,
+    view: Res<CameraView2d>,
     mut server: ResMut<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut frame: ResMut<ExtractedFrame>,
 ) {
-    let camera = camera_2d(&cameras);
+    let camera = view.position;
     frame.batches.clear();
     for batch in &sprite_batches.batches {
         let image = match &batch.image {

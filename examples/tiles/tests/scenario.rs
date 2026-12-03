@@ -145,3 +145,58 @@ fn walling_off_the_goal_blocks_and_reopening_resumes() {
         "직선(120)보다 길다: {path}"
     );
 }
+
+fn view(app: &mut TestApp) -> (CameraView2d, [DVec2; 2]) {
+    let world = app.world();
+    let view = world
+        .resource::<CameraView2d>()
+        .copied()
+        .unwrap_or_default();
+    let viewport = world.resource::<Viewport>().copied().unwrap_or_default();
+    (view, view.visible(viewport))
+}
+
+#[test]
+fn camera_follows_the_roller_inside_the_map_and_shake_fades() {
+    let mut app = game();
+    app.step(1);
+    let camera = app.entity("Camera").unwrap();
+    app.world().get_mut::<Camera2d>(camera).unwrap().zoom = 6.0;
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        app.step(30);
+        let (x, _) = pos(&mut app, "Roller");
+        let (view, [lo, hi]) = view(&mut app);
+        assert!(
+            lo.x >= -160.0 && hi.x <= 160.0 && lo.y >= -90.0 && hi.y <= 90.0,
+            "맵 밖을 보이지 않는다: {lo} ~ {hi}"
+        );
+        assert!(
+            (view.position.x - x).abs() <= 40.0 || hi.x >= 159.9 || lo.x <= -159.9,
+            "데드존 24 + 지연(속도 80 × 0.15초) 안에서 따라간다, 경계에 닿으면 멈춤: 카메라 {} 공 {x}",
+            view.position.x
+        );
+        seen.push(view.position.x);
+    }
+    assert!(
+        seen.last().unwrap() - seen[0] > 50.0,
+        "굴러가는 쪽으로 움직였다: {seen:?}"
+    );
+
+    app.command("camera.shake", json!({ "trauma": 1.0 }))
+        .unwrap();
+    app.step(1);
+    let still = app.get::<Transform>("Camera").translation;
+    let (shaken, _) = view(&mut app);
+    assert!(
+        (shaken.position - still).truncate().length() > 0.5,
+        "흔들림은 화면에만"
+    );
+    app.step(60);
+    let (calm, _) = view(&mut app);
+    let still = app.get::<Transform>("Camera").translation;
+    assert!(
+        (calm.position - still).truncate().length() < 0.2,
+        "트라우마가 1초 안에 사라진다"
+    );
+}
