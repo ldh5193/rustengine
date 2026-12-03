@@ -733,7 +733,8 @@ rustengine/
 | M24 ✅ 패키징·배포 | (`docs/plans/packaging.md`) `rengine package`(빌드·에셋·안내문·헤드리스 검사·zip), 실행 파일 옆 에셋 찾기, `cargo xtask dist`, 시작하기 문서 `docs/guide` | zip을 깨끗한 폴더에 풀어 다른 작업 폴더에서 실행, 오류 0 (`smoke-m24`) |
 | M25 ✅ 게임패드 | (`docs/plans/gamepad.md`) gilrs 장치 읽기(창 모드), `Gamepads`, 패드 버튼·축 바인딩, 액션 세기·데드존·`vector`, `input.gamepad`, 저널 녹화 | AI가 합성 스틱으로 세기만큼 이동을 확인 (`smoke-m25`) |
 | M26 ✅ 2D 카메라 | (`docs/plans/camera2d.md`) `CameraFollow`(데드존·지수 감쇠·경계), `CameraShake`(트라우마·결정적 잡음), `Camera2d.pixel_snap`, `CameraView2d`(화면↔월드), `Viewport`, `camera.*` | AI가 따라가기·경계·좌표 변환(스크린숏 픽셀)·흔들림 확인 (`smoke-m26`) |
-| M27~M32 계획 2D 기본기 보충 | (`docs/plans/roadmap.md`) 게임패드 → 2D 카메라 → 캐릭터 물리 → 트윈 → 9-슬라이스·2D 조명 → 애니메이션 상태 머신 → 자동 타일 → UI 내비게이션 | 키보드 게임이 패드로, 플랫포머 이동·연출을 엔진 기능만으로 |
+| M27 ✅ 2D 캐릭터 물리 | (`docs/plans/character2d.md`) 캡슐 콜라이더, 한쪽 방향 발판(콜라이더·타일 층), `CharacterController2d`(미끄러지기·경사 한계·바닥 붙기·발판 태우기), `physics.character` | AI가 합성 입력으로 발판을 뚫고 올라서 경사를 오름 (`smoke-m27`) |
+| M28~M32 계획 2D 기본기 보충 | (`docs/plans/roadmap.md`) 게임패드 → 2D 카메라 → 캐릭터 물리 → 트윈 → 9-슬라이스·2D 조명 → 애니메이션 상태 머신 → 자동 타일 → UI 내비게이션 | 키보드 게임이 패드로, 플랫포머 이동·연출을 엔진 기능만으로 |
 | M33 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M34~M39 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

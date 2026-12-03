@@ -152,6 +152,7 @@ return Spin
 | 길찾기 | `"NavAgent": (target: Some((x: .., y: ..)))` (타일맵 충돌 층을 돌아감) |
 | 카메라 따라가기·흔들림 | 카메라에 `"CameraFollow": (target: "Hero", deadzone: (x: 24.0, y: 16.0), bounds_min: .., bounds_max: ..)`, 흔들기 `CameraShake::add_trauma(0.5)` |
 | 게임패드 | `ActionMap::default().bind("left", GamepadAxis::LeftStickX.negative())` + `actions.vector("left", "right", "down", "up")` |
+| 플랫포머 캐릭터 | `"Collider": (shape: Capsule(half_height: 7.0, radius: 5.0))` + `"CharacterController2d": ()`, Rust `c.velocity.x = ..`·`c.jump(420.0)`, 한쪽 발판 `"Collider": (.., one_way: true)` |
 | 물리 | `"Collider": (shape: Circle(radius: 6.0))`, `"RigidBody": (kind: Dynamic)` |
 
 ## 6. AI와 함께 만들기

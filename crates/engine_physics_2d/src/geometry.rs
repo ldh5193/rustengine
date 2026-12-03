@@ -22,6 +22,58 @@ pub enum WorldShape {
         /// 반 크기
         half: DVec2,
     },
+    /// 캡슐 (선분 + 반지름)
+    Capsule {
+        /// 선분 한쪽 끝
+        a: DVec2,
+        /// 선분 다른 끝
+        b: DVec2,
+        /// 반지름
+        radius: f64,
+    },
+}
+
+/// 선분 위에서 점에 가장 가까운 점.
+#[must_use]
+pub fn closest_on_segment(a: DVec2, b: DVec2, point: DVec2) -> DVec2 {
+    let ab = b - a;
+    let len2 = ab.length_squared();
+    if len2 <= 1e-24 {
+        return a;
+    }
+    a + ab * ((point - a).dot(ab) / len2).clamp(0.0, 1.0)
+}
+
+/// 볼록 함수 `f`의 [0, 1] 최솟값 위치 (황금 분할, 결정적).
+fn minimize(f: impl Fn(f64) -> f64) -> f64 {
+    const R: f64 = 0.618_033_988_749_894_8;
+    let (mut lo, mut hi) = (0.0, 1.0);
+    let mut x1 = hi - R * (hi - lo);
+    let mut x2 = lo + R * (hi - lo);
+    let (mut f1, mut f2) = (f(x1), f(x2));
+    for _ in 0..48 {
+        if f1 <= f2 {
+            hi = x2;
+            x2 = x1;
+            f2 = f1;
+            x1 = hi - R * (hi - lo);
+            f1 = f(x1);
+        } else {
+            lo = x1;
+            x1 = x2;
+            f1 = f2;
+            x2 = lo + R * (hi - lo);
+            f2 = f(x2);
+        }
+    }
+    let mid = f64::midpoint(lo, hi);
+    [0.0, mid, 1.0]
+        .into_iter()
+        .fold((mid, f64::INFINITY), |(bt, bv), t| {
+            let v = f(t);
+            if v < bv { (t, v) } else { (bt, bv) }
+        })
+        .0
 }
 
 /// 축 정렬 경계 상자.
@@ -54,6 +106,7 @@ impl WorldShape {
     pub fn center(&self) -> DVec2 {
         match *self {
             Self::Circle { center, .. } | Self::Box { center, .. } => center,
+            Self::Capsule { a, b, .. } => (a + b) * 0.5,
         }
     }
 
@@ -76,6 +129,10 @@ impl WorldShape {
                     max: center + extent,
                 }
             }
+            Self::Capsule { a, b, radius } => Aabb {
+                min: a.min(b) - DVec2::splat(radius),
+                max: a.max(b) + DVec2::splat(radius),
+            },
         }
     }
 
@@ -88,6 +145,21 @@ impl WorldShape {
                 let d = point - center;
                 d.dot(axis).abs() <= half.x && d.dot(perp(axis)).abs() <= half.y
             }
+            Self::Capsule { a, b, radius } => {
+                (point - closest_on_segment(a, b, point)).length_squared() <= radius * radius
+            }
+        }
+    }
+
+    /// 캡슐의 몸통 상자 (양 끝 원을 뺀 부분).
+    fn capsule_body(a: DVec2, b: DVec2, radius: f64) -> Self {
+        let d = b - a;
+        let len = d.length();
+        let along = if len > 1e-12 { d / len } else { DVec2::Y };
+        Self::Box {
+            center: (a + b) * 0.5,
+            axis: DVec2::new(along.y, -along.x),
+            half: DVec2::new(radius, len * 0.5),
         }
     }
 
@@ -95,7 +167,7 @@ impl WorldShape {
     #[must_use]
     pub fn corners(&self) -> Option<[DVec2; 4]> {
         match *self {
-            Self::Circle { .. } => None,
+            Self::Circle { .. } | Self::Capsule { .. } => None,
             Self::Box { center, axis, half } => {
                 let x = axis * half.x;
                 let y = perp(axis) * half.y;
@@ -188,7 +260,62 @@ pub fn collide(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
             box_circle(a, center, radius)
         }
         (WorldShape::Box { .. }, WorldShape::Box { .. }) => box_box(a, b),
+        (WorldShape::Capsule { a: p, b: q, radius }, WorldShape::Circle { center, radius: rc }) => {
+            circle_circle(closest_on_segment(p, q, center), radius, center, rc)
+        }
+        (WorldShape::Circle { center, radius: rc }, WorldShape::Capsule { a: p, b: q, radius }) => {
+            circle_circle(center, rc, closest_on_segment(p, q, center), radius)
+        }
+        (WorldShape::Box { .. }, WorldShape::Capsule { a: p, b: q, radius }) => {
+            box_capsule(a, p, q, radius)
+        }
+        (WorldShape::Capsule { a: p, b: q, radius }, WorldShape::Box { .. }) => {
+            box_capsule(b, p, q, radius).map(Manifold::flipped)
+        }
+        (
+            WorldShape::Capsule {
+                a: p0,
+                b: p1,
+                radius: ra,
+            },
+            WorldShape::Capsule {
+                a: q0,
+                b: q1,
+                radius: rb,
+            },
+        ) => {
+            let at = |t: f64| p0.lerp(p1, t);
+            let t = minimize(|t| (at(t) - closest_on_segment(q0, q1, at(t))).length_squared());
+            let p = at(t);
+            circle_circle(p, ra, closest_on_segment(q0, q1, p), rb)
+        }
     }
+}
+
+/// 상자 안쪽이면 음수인 거리.
+fn box_signed_distance(shape: &WorldShape, point: DVec2) -> f64 {
+    let WorldShape::Box { center, axis, half } = *shape else {
+        return 0.0;
+    };
+    let d = point - center;
+    let local = DVec2::new(d.dot(axis), d.dot(perp(axis))).abs() - half;
+    let outside = local.max(DVec2::ZERO).length();
+    outside + local.x.max(local.y).min(0.0)
+}
+
+/// 상자-캡슐: 선분에서 상자에 가장 가까운 점을 원으로 보고, 두 끝이 같은 면에 닿으면 접촉점 둘.
+fn box_capsule(shape: &WorldShape, p: DVec2, q: DVec2, radius: f64) -> Option<Manifold> {
+    let t = minimize(|t| box_signed_distance(shape, p.lerp(q, t)));
+    let mut best = box_circle(shape, p.lerp(q, t), radius)?;
+    let ends = [box_circle(shape, p, radius), box_circle(shape, q, radius)];
+    if let [Some(e0), Some(e1)] = ends
+        && e0.normal.dot(e1.normal) > 0.999
+        && e0.normal.dot(best.normal) > 0.999
+    {
+        best.points = [e0.points[0], e1.points[0]];
+        best.count = 2;
+    }
+    Some(best)
 }
 
 fn circle_circle(ca: DVec2, ra: f64, cb: DVec2, rb: f64) -> Option<Manifold> {
@@ -463,6 +590,14 @@ pub fn raycast(shape: &WorldShape, origin: DVec2, dir: DVec2, max: f64) -> Optio
             }
             hit(enter, normal)
         }
+        WorldShape::Capsule { a, b, radius } => [
+            WorldShape::Circle { center: a, radius },
+            WorldShape::Circle { center: b, radius },
+            WorldShape::capsule_body(a, b, radius),
+        ]
+        .iter()
+        .filter_map(|part| raycast(part, origin, dir, max))
+        .min_by(|x, y| x.distance.total_cmp(&y.distance)),
     }
 }
 
@@ -559,5 +694,44 @@ mod tests {
         assert!(close(hit.normal, -DVec2::Y));
         let inside = raycast(&square(0.0, 0.0, 1.0), DVec2::ZERO, DVec2::Y, 100.0).unwrap();
         assert!(inside.distance.abs() < 1e-12);
+    }
+
+    #[test]
+    fn capsule_against_every_shape() {
+        let pill = WorldShape::Capsule {
+            a: DVec2::new(0.0, -1.0),
+            b: DVec2::new(0.0, 1.0),
+            radius: 0.5,
+        };
+        let side = collide(&pill, &circle(1.0, 0.5, 1.0)).unwrap();
+        assert!(
+            close(side.normal, DVec2::X) && (side.depth() - 0.5).abs() < 1e-9,
+            "{side:?}"
+        );
+        let floor = square(0.0, -11.4, 10.0);
+        let rest = collide(&floor, &pill).unwrap();
+        assert!(
+            close(rest.normal, DVec2::Y) && (rest.depth() - 0.1).abs() < 1e-6,
+            "{rest:?}"
+        );
+        let lying = WorldShape::Capsule {
+            a: DVec2::new(-1.0, -1.0),
+            b: DVec2::new(1.0, -1.0),
+            radius: 0.5,
+        };
+        let flat = collide(&square(0.0, -11.4, 10.0), &lying).unwrap();
+        assert_eq!(flat.count, 2, "누운 캡슐은 두 점으로 선다: {flat:?}");
+        let other = WorldShape::Capsule {
+            a: DVec2::new(0.8, -1.0),
+            b: DVec2::new(0.8, 1.0),
+            radius: 0.5,
+        };
+        let pair = collide(&pill, &other).unwrap();
+        assert!(
+            close(pair.normal, DVec2::X) && (pair.depth() - 0.2).abs() < 1e-6,
+            "{pair:?}"
+        );
+        let hit = raycast(&pill, DVec2::new(-5.0, 0.0), DVec2::X, 100.0).unwrap();
+        assert!((hit.distance - 4.5).abs() < 1e-9, "{hit:?}");
     }
 }

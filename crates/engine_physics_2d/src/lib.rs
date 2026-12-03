@@ -13,6 +13,9 @@
 //! ```
 
 mod broad;
+mod character;
+#[cfg(test)]
+mod character_tests;
 mod commands;
 #[cfg(test)]
 mod determinism_tests;
@@ -32,6 +35,7 @@ use engine_scene::SceneAppExt;
 use engine_transform::{GlobalTransform, Transform};
 use glam::{DVec2, DVec3, Quat, Vec3};
 
+pub use character::{CharacterController2d, CharacterState, PhysicsCharacter};
 pub use commands::{
     PhysicsContacts, PhysicsDebug, PhysicsOverlap, PhysicsRaycast, PhysicsRestore, PhysicsSnapshot,
     SavedStates,
@@ -55,6 +59,13 @@ pub enum Shape {
         /// 반 크기 (가로 반, 세로 반)
         half: DVec2,
     },
+    /// 세로 캡슐 (캐릭터용): 가운데 선분 반 길이 + 반지름. 전체 높이 = 2 × (`half_height` + `radius`)
+    Capsule {
+        /// 선분 반 길이
+        half_height: f64,
+        /// 반지름
+        radius: f64,
+    },
 }
 
 impl Default for Shape {
@@ -76,6 +87,8 @@ pub struct Collider {
     pub mask: u32,
     /// 센서: 겹침만 알리고 밀어내지 않는다
     pub sensor: bool,
+    /// 한쪽 방향 발판: 위(로컬 +y)에서 내려오는 것만 막는다
+    pub one_way: bool,
 }
 
 impl Default for Collider {
@@ -86,6 +99,7 @@ impl Default for Collider {
             layers: 1,
             mask: u32::MAX,
             sensor: false,
+            one_way: false,
         }
     }
 }
@@ -109,6 +123,26 @@ impl Collider {
             },
             ..Self::default()
         }
+    }
+
+    /// 세로 캡슐 콜라이더 (전체 너비·높이, 높이 ≥ 너비).
+    #[must_use]
+    pub fn capsule(width: f64, height: f64) -> Self {
+        let radius = width * 0.5;
+        Self {
+            shape: Shape::Capsule {
+                half_height: (height * 0.5 - radius).max(0.0),
+                radius,
+            },
+            ..Self::default()
+        }
+    }
+
+    /// 한쪽 방향 발판으로 만든다.
+    #[must_use]
+    pub fn one_way(mut self) -> Self {
+        self.one_way = true;
+        self
     }
 
     /// 레이어와 상대 레이어를 정한다.
@@ -161,6 +195,17 @@ impl Collider {
                 axis,
                 half: half * s.abs(),
             },
+            Shape::Capsule {
+                half_height,
+                radius,
+            } => {
+                let up = DVec2::new(-axis.y, axis.x) * half_height * s.y.abs();
+                WorldShape::Capsule {
+                    a: center - up,
+                    b: center + up,
+                    radius: radius * s.x.abs(),
+                }
+            }
         }
     }
 }
@@ -252,6 +297,25 @@ pub struct Body {
     pub mask: u32,
     /// 센서인지
     pub sensor: bool,
+    /// 한쪽 방향 발판인지
+    pub one_way: bool,
+}
+
+impl Body {
+    /// 한쪽 방향 발판이 막는 방향 (발판 로컬 +y).
+    #[must_use]
+    pub fn up(&self) -> DVec2 {
+        match self.shape {
+            WorldShape::Box { axis, .. } => DVec2::new(-axis.y, axis.x),
+            _ => DVec2::Y,
+        }
+    }
+}
+
+/// 한쪽 방향 발판이 `normal`(발판 → 상대) 방향으로 닿은 상대를 막는지.
+#[must_use]
+pub fn one_way_blocks(platform: &Body, normal: DVec2) -> bool {
+    normal.dot(platform.up()) > 0.7
 }
 
 /// 되감기용 물리 내부 상태 (월드 컴포넌트는 `engine_scene::capture_state`가 따로 저장).
@@ -261,6 +325,7 @@ pub struct PhysicsState {
     contacts: Vec<Collision>,
     solver: Vec<SolverContact>,
     settled: Vec<(u64, WorldShape)>,
+    passing: Vec<(u64, u64)>,
     steps: u64,
 }
 
@@ -276,6 +341,9 @@ pub struct PhysicsWorld {
     previous: Vec<Collision>,
     manifolds: Vec<(usize, usize, Manifold, (u64, u64))>,
     nested: Vec<bool>,
+    /// 한쪽 방향 발판을 아래·옆에서 지나는 중인 쌍 (엔티티 번호, 정렬)
+    passing: Vec<(u64, u64)>,
+    passing_next: Vec<(u64, u64)>,
     disturbed: Vec<bool>,
     carried: Vec<Option<bool>>,
     /// 지난 틱이 끝났을 때의 도형 (다르면 밖에서 옮긴 것)
@@ -293,6 +361,7 @@ impl PhysicsWorld {
             contacts: self.contacts.clone(),
             solver: self.solver.saved_contacts(),
             settled: self.settled.clone(),
+            passing: self.passing.clone(),
             steps: self.steps,
         }
     }
@@ -303,6 +372,7 @@ impl PhysicsWorld {
         self.contacts.clone_from(&state.contacts);
         self.solver.restore_contacts(&state.solver);
         self.settled.clone_from(&state.settled);
+        self.passing.clone_from(&state.passing);
         self.steps = state.steps;
     }
 
@@ -402,6 +472,7 @@ impl PhysicsWorld {
                 layers: collider.layers,
                 mask: collider.mask,
                 sensor: collider.sensor,
+                one_way: collider.one_way,
             });
         }
         for body in &mut self.bodies {
@@ -496,6 +567,7 @@ impl PhysicsWorld {
         self.contacts.clear();
         self.manifolds.clear();
         let mut lost = Vec::new();
+        self.passing_next.clear();
         for &(i, j) in &self.pairs {
             let (Some(a), Some(b)) = (self.bodies.get(i as usize), self.bodies.get(j as usize))
             else {
@@ -508,6 +580,18 @@ impl PhysicsWorld {
                 continue;
             }
             if let Some(manifold) = geometry::collide(&a.shape, &b.shape) {
+                if a.one_way != b.one_way && !a.sensor && !b.sensor {
+                    let key = (a.entity.to_bits(), b.entity.to_bits());
+                    let blocks = if a.one_way {
+                        one_way_blocks(a, manifold.normal)
+                    } else {
+                        one_way_blocks(b, -manifold.normal)
+                    };
+                    if !blocks || self.passing.binary_search(&key).is_ok() {
+                        self.passing_next.push(key);
+                        continue;
+                    }
+                }
                 if !a.sensor && !b.sensor {
                     self.manifolds.push((
                         i as usize,
@@ -553,6 +637,8 @@ impl PhysicsWorld {
                 (None, None) => break,
             }
         }
+        self.passing_next.sort_unstable();
+        std::mem::swap(&mut self.passing, &mut self.passing_next);
         self.wake_lost(&lost);
         self.steps += 1;
     }
@@ -680,6 +766,13 @@ fn draw_colliders(
         };
         match body.shape {
             WorldShape::Circle { center, radius } => draw.circle(center, radius, color),
+            WorldShape::Capsule { a, b, radius } => {
+                draw.circle(a, radius, color);
+                draw.circle(b, radius, color);
+                let side = (b - a).normalize_or(DVec2::Y).perp() * radius;
+                draw.line(a + side, b + side, color);
+                draw.line(a - side, b - side, color);
+            }
             WorldShape::Box { .. } => {
                 if let Some(corners) = body.shape.corners() {
                     for i in 0..4 {
@@ -711,7 +804,10 @@ impl Plugin for PhysicsPlugin {
             .insert_resource(PhysicsWorld::default())
             .insert_resource(CollisionEvents::default())
             .add_systems(Stage::First, clear_events)
+            .register_component::<CharacterController2d>()
+            .register_command::<PhysicsCharacter>()
             .add_systems(Stage::FixedUpdate, physics_step)
+            .add_systems(Stage::FixedUpdate, character::move_characters)
             .add_systems(Stage::PostUpdate, draw_colliders)
             .register_command::<PhysicsRaycast>()
             .register_command::<PhysicsOverlap>()

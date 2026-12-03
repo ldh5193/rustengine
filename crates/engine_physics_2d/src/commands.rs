@@ -146,6 +146,9 @@ impl Command for PhysicsContacts {
                     WorldShape::Box { center, axis, half } => {
                         json!({ "box": { "center": vec(center), "axis": vec(axis), "half": vec(half) } })
                     }
+                    WorldShape::Capsule { a, b, radius } => {
+                        json!({ "capsule": { "a": vec(a), "b": vec(b), "radius": radius } })
+                    }
                 };
                 json!({ "shape": shape, "layers": b.layers, "mask": b.mask, "sensor": b.sensor })
             });

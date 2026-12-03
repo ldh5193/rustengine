@@ -1,6 +1,8 @@
-//! M7 2D 물리 샌드박스: 상자 쌓기, 피라미드, 공, 경사면, 움직이는 발판.
+//! M7 2D 물리 샌드박스: 상자 쌓기, 피라미드, 공, 경사면, 움직이는 발판, 캐릭터(M27).
 
-use engine::physics::{PhysicsMaterial, PhysicsSettings, RigidBody, Velocity};
+use engine::physics::{
+    CharacterController2d, PhysicsMaterial, PhysicsSettings, RigidBody, Velocity,
+};
 use engine::prelude::*;
 
 /// 샌드박스 기능. `bench`가 있으면 그 수만큼 강체를 쏟아붓는다.
@@ -155,6 +157,35 @@ fn level(world: &mut World) {
         0.35,
     );
     spawn_ball(world, "Ball", 520.0, FLOOR_Y + 260.0);
+    world.spawn((
+        Name::new("Ledge"),
+        SandboxItem,
+        Transform::from_xyz(250.0, FLOOR_Y + 80.0, 0.0),
+        Collider::rect(100.0, 8.0).one_way(),
+        Sprite::color(Color::rgba(0.75, 0.6, 0.35, 1.0), Vec2::new(100.0, 8.0)),
+    ));
+    world.spawn((
+        Name::new("Hero"),
+        SandboxItem,
+        Transform::from_xyz(250.0, FLOOR_Y + 12.0, 0.0),
+        Collider::capsule(10.0, 24.0),
+        CharacterController2d::default(),
+        Sprite::color(Color::rgba(1.0, 0.85, 0.3, 1.0), Vec2::new(10.0, 24.0)),
+    ));
+}
+
+/// 캐릭터 이동 속도 (초당).
+pub const HERO_SPEED: f64 = 160.0;
+/// 점프 속도 (초당).
+pub const HERO_JUMP: f64 = 420.0;
+
+fn hero(actions: Res<Actions>, mut q: Query<&mut CharacterController2d>) {
+    for c in &mut q {
+        c.velocity.x = f64::from(actions.axis("left", "right")) * HERO_SPEED;
+        if actions.just_pressed("jump") && c.grounded() {
+            c.jump(HERO_JUMP);
+        }
+    }
 }
 
 fn bench(world: &mut World, n: u32) {
@@ -227,13 +258,23 @@ impl Plugin for SandboxPlugin {
                 .bind("drop_box", KeyCode::Space)
                 .bind("drop_ball", KeyCode::B)
                 .bind("debug", KeyCode::F3)
-                .bind("reset", KeyCode::R),
+                .bind("reset", KeyCode::R)
+                .bind("left", KeyCode::A)
+                .bind("left", KeyCode::ArrowLeft)
+                .bind("left", GamepadAxis::LeftStickX.negative())
+                .bind("right", KeyCode::D)
+                .bind("right", KeyCode::ArrowRight)
+                .bind("right", GamepadAxis::LeftStickX.positive())
+                .bind("jump", KeyCode::W)
+                .bind("jump", KeyCode::ArrowUp)
+                .bind("jump", GamepadButton::South),
         )
         .add_startup_system(move |world: &mut World| match n {
             Some(n) => bench(world, n),
             None => level(world),
         })
         .add_systems(Stage::Update, elevators)
+        .add_systems(Stage::Update, hero)
         .add_systems(Stage::Update, controls);
     }
 }

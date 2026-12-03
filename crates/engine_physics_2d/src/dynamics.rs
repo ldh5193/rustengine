@@ -230,6 +230,13 @@ fn area_and_inertia(shape: &WorldShape, origin: DVec2) -> (f64, f64) {
             4.0 * half.x * half.y,
             (half.x * half.x + half.y * half.y) / 3.0 + offset2,
         ),
+        WorldShape::Capsule { a, b, radius } => {
+            let half = DVec2::new(radius, (b - a).length() * 0.5 + radius);
+            (
+                4.0 * half.x * half.y,
+                (half.x * half.x + half.y * half.y) / 3.0 + offset2,
+            )
+        }
     }
 }
 

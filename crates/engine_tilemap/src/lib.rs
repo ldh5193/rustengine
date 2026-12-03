@@ -46,6 +46,8 @@ pub struct TileLayer {
     pub color: Color,
     /// 채워진 칸이 정적 콜라이더가 된다
     pub collision: bool,
+    /// 충돌 칸이 한쪽 방향 발판 (위에서 내려오는 것만 막음)
+    pub one_way: bool,
     /// 위에서 아래로 한 줄씩. 범례 글자, `.`·공백 = 빈 칸
     pub rows: Vec<String>,
 }
@@ -57,6 +59,7 @@ impl Default for TileLayer {
             z: 0.0,
             color: Color::WHITE,
             collision: false,
+            one_way: false,
             rows: Vec::new(),
         }
     }
@@ -399,7 +402,19 @@ fn update_tilemaps(world: &mut World) {
             out.batches.extend(batches);
         }
         for (layer, chunk, old, rects) in jobs {
-            let made = rebuild_colliders(world, entity, &global, tile, old, &rects);
+            let one_way = world
+                .get::<Tilemap>(entity)
+                .and_then(|m| m.layers.get(layer))
+                .is_some_and(|l| l.one_way);
+            let rects = if one_way {
+                rects
+                    .iter()
+                    .flat_map(|&(x, y, w, h)| (y..y + h).map(move |row| (x, row, w, 1)))
+                    .collect()
+            } else {
+                rects
+            };
+            let made = rebuild_colliders(world, entity, &global, tile, old, &rects, one_way);
             if let Some(state) = world
                 .get_mut::<Tilemap>(entity)
                 .and_then(|m| m.cache.0.as_deref_mut())
@@ -598,6 +613,7 @@ fn rebuild_colliders(
     tile: Vec2,
     old: Vec<Entity>,
     rects: &[(usize, usize, usize, usize)],
+    one_way: bool,
 ) -> Vec<Entity> {
     use engine_physics_2d::{Collider, RigidBody};
     use engine_scene::Transient;
@@ -623,7 +639,10 @@ fn rebuild_colliders(
             let collider = world.spawn((
                 local,
                 placed,
-                Collider::rect(width * tw, height * th),
+                Collider {
+                    one_way,
+                    ..Collider::rect(width * tw, height * th)
+                },
                 RigidBody::fixed(),
                 Transient,
                 TileCollider,
@@ -643,6 +662,7 @@ fn rebuild_colliders(
     _tile: Vec2,
     old: Vec<Entity>,
     _rects: &[(usize, usize, usize, usize)],
+    _one_way: bool,
 ) -> Vec<Entity> {
     for e in old {
         world.despawn_recursive(e);
