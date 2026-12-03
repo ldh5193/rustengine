@@ -29,7 +29,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-# 필요한 기능만 켠다 (가벼움): render·gamepad·devtools·script·physics·anim·tilemap·particles·flow·nav·audio·ai ..
+# 필요한 기능만 켠다 (가벼움): render·gamepad·devtools·script·tween·physics·anim·tilemap·particles·flow·nav·audio·ai ..
 engine = { workspace = true, features = ["render", "devtools", "script", "physics", "anim"] }
 
 [lints]
@@ -153,6 +153,7 @@ return Spin
 | 카메라 따라가기·흔들림 | 카메라에 `"CameraFollow": (target: "Hero", deadzone: (x: 24.0, y: 16.0), bounds_min: .., bounds_max: ..)`, 흔들기 `CameraShake::add_trauma(0.5)` |
 | 게임패드 | `ActionMap::default().bind("left", GamepadAxis::LeftStickX.negative())` + `actions.vector("left", "right", "down", "up")` |
 | 플랫포머 캐릭터 | `"Collider": (shape: Capsule(half_height: 7.0, radius: 5.0))` + `"CharacterController2d": ()`, Rust `c.velocity.x = ..`·`c.jump(420.0)`, 한쪽 발판 `"Collider": (.., one_way: true)` |
+| 트윈 (연출) | `Tween::new(TweenTrack::to("Sprite.color.a", [0.0], 0.3))`, 씬 `"Tween": (tracks: [(path: "Transform.scale", to: [1.2], yoyo: true, repeat: -1)])`, Luau `tween.to(self, "Transform.angle", 360, 1.0)` |
 | 물리 | `"Collider": (shape: Circle(radius: 6.0))`, `"RigidBody": (kind: Dynamic)` |
 
 ## 6. AI와 함께 만들기

@@ -167,7 +167,7 @@ fn touch(
     state: Res<GameState>,
     commands: &mut Commands,
     mut cooldown: ResMut<HitCooldown>,
-    mut players: Query<(&mut Player, &GlobalTransform)>,
+    mut players: Query<(Entity, &mut Player, &GlobalTransform)>,
     coins: Query<(Entity, &GlobalTransform, &Name), With<Coin>>,
     chasers: Query<(&GlobalTransform, &Name), With<Chaser>>,
 ) {
@@ -175,7 +175,7 @@ fn touch(
         return;
     }
     cooldown.0 = (cooldown.0 - time.delta_secs()).max(0.0);
-    let Some((player, at)) = players.single_mut() else {
+    let Some((ship, player, at)) = players.single_mut() else {
         return;
     };
     for (coin, position, name) in &coins {
@@ -193,9 +193,22 @@ fn touch(
             player.hits += 1;
             cooldown.0 = 1.0;
             warn!(by = name.as_str(), hits = player.hits, "플레이어 피격");
+            commands.insert(ship, hit_flash());
             break;
         }
     }
+}
+
+/// 피격 깜박임: 빨갛게 됐다가 돌아온다 (두 번).
+fn hit_flash() -> Tween {
+    Tween::new(
+        TweenTrack::to("Sprite.color", [1.0, 0.25, 0.25, 1.0], 0.08)
+            .from([1.0, 1.0, 1.0, 1.0])
+            .ease(Ease::Linear)
+            .yoyo()
+            .repeat(3)
+            .named("hit"),
+    )
 }
 
 fn show_touch_radius(

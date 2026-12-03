@@ -52,6 +52,8 @@ pub use engine_script as script;
 pub use engine_tilemap as tilemap;
 pub use engine_time as time;
 pub use engine_transform as transform;
+#[cfg(feature = "tween")]
+pub use engine_tween as tween;
 #[cfg(feature = "ui")]
 pub use engine_ui as ui;
 #[cfg(feature = "ui")]
@@ -121,6 +123,8 @@ pub mod prelude {
     pub use engine_tilemap::{TileLayer, TileLegend, Tilemap};
     pub use engine_time::Time;
     pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
+    #[cfg(feature = "tween")]
+    pub use engine_tween::{Ease, Tween, TweenEvents, TweenTrack};
     #[cfg(feature = "ui")]
     pub use engine_ui::{UiContext, egui};
     #[cfg(feature = "ui")]
@@ -227,6 +231,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_tilemap::TilemapPlugin);
         #[cfg(feature = "particles")]
         app.add_plugins(engine_particles::ParticlesPlugin);
+        #[cfg(feature = "tween")]
+        app.add_plugins(engine_tween::TweenPlugin);
         #[cfg(feature = "flow")]
         app.add_plugins(engine_flow::FlowPlugin);
         #[cfg(feature = "nav")]

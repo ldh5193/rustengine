@@ -1,0 +1,31 @@
+[package]
+name = "engine_tween"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 트윈 (M28): 컴포넌트 필드를 이징 곡선으로, tween.* 명령.
+[dependencies]
+engine_app.workspace = true
+engine_command.workspace = true
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_script = { workspace = true, optional = true }
+engine_time.workspace = true
+engine_transform.workspace = true
+glam.workspace = true
+tracing.workspace = true
+
+[features]
+# Luau 연결: tween.to, on_tween_done 콜백
+script = ["dep:engine_script"]
+
+[dev-dependencies]
+engine_platform.workspace = true
+
+[lints]
+workspace = true

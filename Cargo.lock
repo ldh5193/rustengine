@@ -974,6 +974,7 @@ dependencies = [
  "engine_tilemap",
  "engine_time",
  "engine_transform",
+ "engine_tween",
  "engine_ui",
  "engine_widgets",
  "engine_window",
@@ -1503,6 +1504,24 @@ dependencies = [
  "engine_reflect",
  "engine_scene",
  "glam 0.34.3",
+]
+
+[[package]]
+name = "engine_tween"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_command",
+ "engine_ecs",
+ "engine_graphics",
+ "engine_platform",
+ "engine_reflect",
+ "engine_scene",
+ "engine_script",
+ "engine_time",
+ "engine_transform",
+ "glam 0.34.3",
+ "tracing",
 ]
 
 [[package]]
