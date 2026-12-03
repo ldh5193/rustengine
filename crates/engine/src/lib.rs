@@ -95,7 +95,10 @@ pub mod prelude {
         AmbientLight, Camera2d, Camera3d, ClearColor, Color, DebugDraw, DirectionalLight,
         ImageRect, Material3d, Mesh3d, PointLight, Sprite,
     };
-    pub use engine_input::{ActionMap, Actions, KeyCode, Keys, Mouse, MouseButton, MouseButtons};
+    pub use engine_input::{
+        ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, KeyCode, Keys, Mouse,
+        MouseButton, MouseButtons,
+    };
     #[cfg(feature = "nav")]
     pub use engine_nav::{NavAgent, NavGrids};
     #[cfg(feature = "particles")]

@@ -3,7 +3,7 @@
 use engine_command::{Json, json};
 use glam::Vec2;
 
-use crate::{InputEvent, KeyCode, MouseButton};
+use crate::{GamepadAxis, GamepadButton, InputEvent, KeyCode, MouseButton};
 
 pub(crate) fn to_json(event: InputEvent) -> Json {
     match event {
@@ -15,12 +15,30 @@ pub(crate) fn to_json(event: InputEvent) -> Json {
         InputEvent::MouseMoved(None) => json!({ "mouse": null }),
         InputEvent::Wheel(amount) => json!({ "wheel": amount }),
         InputEvent::FocusLost => json!({ "focus_lost": true }),
+        InputEvent::PadButton {
+            pad,
+            button,
+            pressed,
+        } => json!({ "pad": pad, "pad_button": button.name(), "down": pressed }),
+        InputEvent::PadAxis { pad, axis, value } => {
+            json!({ "pad": pad, "axis": axis.name(), "value": value })
+        }
+        InputEvent::PadConnected { pad, connected } => {
+            json!({ "pad": pad, "connected": connected })
+        }
     }
 }
 
 /// JSON 한 칸 → 이벤트. 모르는 모양이면 `None`.
 pub(crate) fn from_json(value: &Json) -> Option<InputEvent> {
     let down = value.get("down").and_then(Json::as_bool).unwrap_or(false);
+    if let Some(pad) = value
+        .get("pad")
+        .and_then(Json::as_u64)
+        .and_then(|p| u8::try_from(p).ok())
+    {
+        return pad_from_json(pad, value, down);
+    }
     if let Some(key) = value.get("key").and_then(Json::as_str) {
         return Some(InputEvent::Key {
             key: KeyCode::from_name(key)?,
@@ -51,4 +69,25 @@ pub(crate) fn from_json(value: &Json) -> Option<InputEvent> {
         .get("focus_lost")
         .is_some()
         .then_some(InputEvent::FocusLost)
+}
+
+fn pad_from_json(pad: u8, value: &Json, down: bool) -> Option<InputEvent> {
+    if let Some(button) = value.get("pad_button").and_then(Json::as_str) {
+        return Some(InputEvent::PadButton {
+            pad,
+            button: GamepadButton::from_name(button)?,
+            pressed: down,
+        });
+    }
+    if let Some(axis) = value.get("axis").and_then(Json::as_str) {
+        #[expect(clippy::cast_possible_truncation, reason = "녹화한 값이 f32였다")]
+        let v = value.get("value").and_then(Json::as_f64)? as f32;
+        return Some(InputEvent::PadAxis {
+            pad,
+            axis: GamepadAxis::from_name(axis)?,
+            value: v,
+        });
+    }
+    let connected = value.get("connected").and_then(Json::as_bool)?;
+    Some(InputEvent::PadConnected { pad, connected })
 }

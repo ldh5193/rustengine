@@ -1,4 +1,4 @@
-//! 입력: 키보드·마우스 상태와 이름 붙은 액션. 실제 입력과 합성 입력이 같은 큐를 거친다.
+//! 입력: 키보드·마우스·게임패드 상태와 이름 붙은 액션. 실제 입력과 합성 입력이 같은 큐를 거친다.
 //!
 //! ```ignore
 //! app.insert_resource(ActionMap::default()
@@ -26,8 +26,8 @@ use engine_ecs::{Res, ResMut, World};
 use engine_time::Time;
 pub use glam::Vec2;
 
-pub use commands::{InputKey, InputMouse, InputState, synthesize_click};
-pub use keys::{KeyCode, MouseButton};
+pub use commands::{InputGamepad, InputKey, InputMouse, InputState, synthesize_click};
+pub use keys::{GamepadAxis, GamepadButton, KeyCode, MouseButton};
 
 /// 누름 상태 집합: 지금 눌린 것, 이번 프레임에 눌린 것, 이번 프레임에 떼어진 것.
 #[derive(Debug, Clone)]
@@ -114,6 +114,77 @@ pub struct Mouse {
     pub wheel: f32,
 }
 
+/// 게임패드 하나의 상태.
+#[derive(Debug, Clone, Default)]
+pub struct Gamepad {
+    /// 버튼.
+    pub buttons: ButtonInput<GamepadButton>,
+    axes: [f32; 6],
+}
+
+fn axis_slot(axis: GamepadAxis) -> usize {
+    match axis {
+        GamepadAxis::LeftStickX => 0,
+        GamepadAxis::LeftStickY => 1,
+        GamepadAxis::RightStickX => 2,
+        GamepadAxis::RightStickY => 3,
+        GamepadAxis::LeftTrigger => 4,
+        GamepadAxis::RightTrigger => 5,
+    }
+}
+
+impl Gamepad {
+    /// 축 값 (데드존 적용 전).
+    #[must_use]
+    pub fn axis(&self, axis: GamepadAxis) -> f32 {
+        self.axes[axis_slot(axis)]
+    }
+}
+
+/// 연결된 게임패드 리소스 (패드 번호 → 상태).
+#[derive(Debug, Clone, Default)]
+pub struct Gamepads {
+    pads: BTreeMap<u8, Gamepad>,
+}
+
+impl Gamepads {
+    /// 패드 하나.
+    #[must_use]
+    pub fn get(&self, pad: u8) -> Option<&Gamepad> {
+        self.pads.get(&pad)
+    }
+
+    /// 연결된 패드들.
+    pub fn iter(&self) -> impl Iterator<Item = (u8, &Gamepad)> {
+        self.pads.iter().map(|(&k, v)| (k, v))
+    }
+
+    /// 어느 패드든 눌려 있는지.
+    #[must_use]
+    pub fn pressed(&self, button: GamepadButton) -> bool {
+        self.pads.values().any(|p| p.buttons.pressed(button))
+    }
+
+    /// 어느 패드든 이번 프레임에 눌렸는지.
+    #[must_use]
+    pub fn just_pressed(&self, button: GamepadButton) -> bool {
+        self.pads.values().any(|p| p.buttons.just_pressed(button))
+    }
+
+    /// 모든 패드 중 절댓값이 가장 큰 축 값.
+    #[must_use]
+    pub fn axis(&self, axis: GamepadAxis) -> f32 {
+        self.pads
+            .values()
+            .map(|p| p.axis(axis))
+            .fold(0.0, |best, v| if v.abs() > best.abs() { v } else { best })
+    }
+
+    fn pad(&mut self, pad: u8) -> &mut Gamepad {
+        self.pads.entry(pad).or_default()
+    }
+}
+
 /// 입력 이벤트 하나.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InputEvent {
@@ -137,6 +208,31 @@ pub enum InputEvent {
     Wheel(f32),
     /// 창이 포커스를 잃음 → 눌린 것 모두 뗌.
     FocusLost,
+    /// 게임패드 버튼 누름·뗌.
+    PadButton {
+        /// 패드 번호
+        pad: u8,
+        /// 버튼
+        button: GamepadButton,
+        /// 눌렀으면 `true`
+        pressed: bool,
+    },
+    /// 게임패드 축 값.
+    PadAxis {
+        /// 패드 번호
+        pad: u8,
+        /// 축
+        axis: GamepadAxis,
+        /// 값
+        value: f32,
+    },
+    /// 게임패드 연결·끊김.
+    PadConnected {
+        /// 패드 번호
+        pad: u8,
+        /// 연결됐으면 `true`
+        connected: bool,
+    },
 }
 
 /// 입력 이벤트 큐 리소스. 창과 명령이 넣고 `First`에서 상태에 반영된다.
@@ -187,6 +283,30 @@ pub enum Binding {
     Key(KeyCode),
     /// 마우스 버튼.
     Mouse(MouseButton),
+    /// 게임패드 버튼 (어느 패드든).
+    Pad(GamepadButton),
+    /// 게임패드 축의 한쪽 방향 (`true` = + 방향).
+    Axis(GamepadAxis, bool),
+}
+
+impl From<GamepadButton> for Binding {
+    fn from(button: GamepadButton) -> Self {
+        Self::Pad(button)
+    }
+}
+
+impl GamepadAxis {
+    /// 이 축의 + 방향 바인딩 (스틱 오른쪽·위, 트리거 당김).
+    #[must_use]
+    pub fn positive(self) -> Binding {
+        Binding::Axis(self, true)
+    }
+
+    /// 이 축의 - 방향 바인딩 (스틱 왼쪽·아래).
+    #[must_use]
+    pub fn negative(self) -> Binding {
+        Binding::Axis(self, false)
+    }
 }
 
 impl From<KeyCode> for Binding {
@@ -202,12 +322,44 @@ impl From<MouseButton> for Binding {
 }
 
 /// 액션 이름 → 입력 목록 (하나라도 눌리면 액션이 눌린 것).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ActionMap {
     bindings: BTreeMap<String, Vec<Binding>>,
+    deadzone: f32,
+}
+
+impl Default for ActionMap {
+    fn default() -> Self {
+        Self {
+            bindings: BTreeMap::new(),
+            deadzone: 0.2,
+        }
+    }
 }
 
 impl ActionMap {
+    /// 축 데드존 (기본 0.2): 이 값 아래는 0, 위는 0~1로 다시 늘린다.
+    #[must_use]
+    pub fn deadzone(mut self, deadzone: f32) -> Self {
+        self.deadzone = deadzone.clamp(0.0, 0.95);
+        self
+    }
+
+    /// 묶은 입력 하나의 세기 (0~1).
+    fn strength(&self, binding: Binding, input: &InputView<'_>) -> f32 {
+        let on = |b: bool| if b { 1.0 } else { 0.0 };
+        match binding {
+            Binding::Key(k) => on(input.keys.pressed(k)),
+            Binding::Mouse(m) => on(input.buttons.pressed(m)),
+            Binding::Pad(b) => on(input.pads.pressed(b)),
+            Binding::Axis(axis, positive) => {
+                let raw = input.pads.axis(axis);
+                let along = if positive { raw } else { -raw };
+                ((along - self.deadzone) / (1.0 - self.deadzone)).clamp(0.0, 1.0)
+            }
+        }
+    }
+
     /// 입력을 액션에 묶는다. 같은 액션에 여러 입력을 묶을 수 있다.
     #[must_use]
     pub fn bind(mut self, action: &str, input: impl Into<Binding>) -> Self {
@@ -226,48 +378,79 @@ impl ActionMap {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct ActionState {
+    pressed: bool,
+    just_pressed: bool,
+    just_released: bool,
+    value: f32,
+}
+
 /// 액션 상태 리소스.
 #[derive(Debug, Clone, Default)]
 pub struct Actions {
-    state: BTreeMap<String, (bool, bool, bool)>,
+    state: BTreeMap<String, ActionState>,
 }
 
 impl Actions {
-    fn get(&self, action: &str) -> (bool, bool, bool) {
+    fn get(&self, action: &str) -> ActionState {
         self.state.get(action).copied().unwrap_or_default()
     }
 
-    /// 눌려 있는지.
+    /// 눌려 있는지 (축은 세기 0.5 이상).
     #[must_use]
     pub fn pressed(&self, action: &str) -> bool {
-        self.get(action).0
+        self.get(action).pressed
     }
 
     /// 이번 프레임에 눌렸는지.
     #[must_use]
     pub fn just_pressed(&self, action: &str) -> bool {
-        self.get(action).1
+        self.get(action).just_pressed
     }
 
     /// 이번 프레임에 떼어졌는지.
     #[must_use]
     pub fn just_released(&self, action: &str) -> bool {
-        self.get(action).2
+        self.get(action).just_released
     }
 
-    /// 두 액션으로 만드는 축: `negative`만 눌리면 -1, `positive`만 눌리면 +1, 둘 다·없음이면 0.
+    /// 세기 0~1: 키·버튼은 0 또는 1, 축은 데드존 뒤 아날로그 값.
+    #[must_use]
+    pub fn value(&self, action: &str) -> f32 {
+        self.get(action).value
+    }
+
+    /// 두 액션으로 만드는 축 -1~1 (`positive` 세기 - `negative` 세기). 키는 -1·0·1, 스틱은 아날로그.
     #[must_use]
     pub fn axis(&self, negative: &str, positive: &str) -> f32 {
-        f32::from(i8::from(self.pressed(positive)) - i8::from(self.pressed(negative)))
+        self.value(positive) - self.value(negative)
+    }
+
+    /// 네 액션으로 만드는 2D 방향 (길이 ≤ 1, 키 대각선도 1).
+    #[must_use]
+    pub fn vector(&self, left: &str, right: &str, down: &str, up: &str) -> Vec2 {
+        let v = Vec2::new(self.axis(left, right), self.axis(down, up));
+        if v.length_squared() > 1.0 {
+            v.normalize()
+        } else {
+            v
+        }
     }
 
     /// 눌린 액션 이름들.
     pub fn iter_pressed(&self) -> impl Iterator<Item = &str> {
         self.state
             .iter()
-            .filter(|(_, s)| s.0)
+            .filter(|(_, s)| s.pressed)
             .map(|(k, _)| k.as_str())
     }
+}
+
+struct InputView<'a> {
+    keys: &'a Keys,
+    buttons: &'a MouseButtons,
+    pads: &'a Gamepads,
 }
 
 /// 입력 기능: 리소스와 `input.*` 명령을 등록하고 `First`에서 큐를 상태에 반영한다.
@@ -279,6 +462,7 @@ impl Plugin for InputPlugin {
         app.insert_resource(Keys::default())
             .insert_resource(MouseButtons::default())
             .insert_resource(Mouse::default())
+            .insert_resource(Gamepads::default())
             .insert_resource(InputQueue::default())
             .insert_resource(PendingRelease::default())
             .insert_resource(Actions::default())
@@ -291,6 +475,7 @@ impl Plugin for InputPlugin {
             .add_systems(Stage::First, update_actions)
             .register_command::<InputKey>()
             .register_command::<InputMouse>()
+            .register_command::<InputGamepad>()
             .register_command::<InputState>();
     }
 }
@@ -298,7 +483,20 @@ impl Plugin for InputPlugin {
 #[derive(Debug, Default)]
 struct Scratch(Vec<(InputEvent, Origin)>);
 
-fn apply(event: InputEvent, keys: &mut Keys, buttons: &mut MouseButtons, mouse: &mut Mouse) {
+struct InputMut<'a> {
+    keys: &'a mut Keys,
+    buttons: &'a mut MouseButtons,
+    mouse: &'a mut Mouse,
+    pads: &'a mut Gamepads,
+}
+
+fn apply(event: InputEvent, input: &mut InputMut<'_>) {
+    let InputMut {
+        keys,
+        buttons,
+        mouse,
+        pads,
+    } = input;
     match event {
         InputEvent::Key { key, pressed: true } => keys.press(key),
         InputEvent::Key {
@@ -323,6 +521,33 @@ fn apply(event: InputEvent, keys: &mut Keys, buttons: &mut MouseButtons, mouse: 
         InputEvent::FocusLost => {
             keys.release_all();
             buttons.release_all();
+        }
+        InputEvent::PadButton {
+            pad,
+            button,
+            pressed,
+        } => {
+            let buttons = &mut pads.pad(pad).buttons;
+            if pressed {
+                buttons.press(button);
+            } else {
+                buttons.release(button);
+            }
+        }
+        InputEvent::PadAxis { pad, axis, value } => {
+            pads.pad(pad).axes[axis_slot(axis)] = value.clamp(-1.0, 1.0);
+        }
+        InputEvent::PadConnected {
+            pad,
+            connected: true,
+        } => {
+            pads.pad(pad);
+        }
+        InputEvent::PadConnected {
+            pad,
+            connected: false,
+        } => {
+            pads.pads.remove(&pad);
         }
     }
 }
@@ -374,16 +599,26 @@ fn update_input(
     mut keys: ResMut<Keys>,
     mut buttons: ResMut<MouseButtons>,
     mut mouse: ResMut<Mouse>,
+    mut pads: ResMut<Gamepads>,
 ) {
     keys.clear_just();
     buttons.clear_just();
+    for pad in pads.pads.values_mut() {
+        pad.buttons.clear_just();
+    }
     mouse.delta = Vec2::ZERO;
     mouse.wheel = 0.0;
+    let mut input = InputMut {
+        keys: &mut keys,
+        buttons: &mut buttons,
+        mouse: &mut mouse,
+        pads: &mut pads,
+    };
     for event in pending.next.drain(..) {
-        apply(event, &mut keys, &mut buttons, &mut mouse);
+        apply(event, &mut input);
     }
     for &(event, _) in &scratch.0 {
-        apply(event, &mut keys, &mut buttons, &mut mouse);
+        apply(event, &mut input);
     }
     let PendingRelease { next, requested } = &mut *pending;
     std::mem::swap(next, requested);
@@ -393,28 +628,39 @@ fn update_actions(
     map: Res<ActionMap>,
     keys: Res<Keys>,
     buttons: Res<MouseButtons>,
+    pads: Res<Gamepads>,
     mut actions: ResMut<Actions>,
 ) {
-    let any = |bindings: &[Binding], f: &dyn Fn(Binding) -> bool| bindings.iter().any(|&b| f(b));
+    let view = InputView {
+        keys: &keys,
+        buttons: &buttons,
+        pads: &pads,
+    };
     for (name, bindings) in map.iter() {
-        let pressed = any(bindings, &|b| match b {
-            Binding::Key(k) => keys.pressed(k),
-            Binding::Mouse(m) => buttons.pressed(m),
-        });
-        let any_just_pressed = any(bindings, &|b| match b {
+        let value = bindings
+            .iter()
+            .map(|&b| map.strength(b, &view))
+            .fold(0.0_f32, f32::max);
+        let pressed = value >= 0.5;
+        let any_just_pressed = bindings.iter().any(|&b| match b {
             Binding::Key(k) => keys.just_pressed(k),
             Binding::Mouse(m) => buttons.just_pressed(m),
+            Binding::Pad(p) => pads.just_pressed(p),
+            Binding::Axis(..) => false,
         });
         // 이미 눌린 액션에 묶인 다른 입력을 눌러도 다시 눌린 것이 아니다.
-        let was_pressed = actions.get(name).0;
+        let was_pressed = actions.get(name).pressed;
         let just_pressed = !was_pressed && (pressed || any_just_pressed);
-        let just_released = !pressed && (was_pressed || just_pressed);
+        let state = ActionState {
+            pressed,
+            just_pressed,
+            just_released: !pressed && (was_pressed || just_pressed),
+            value,
+        };
         if let Some(slot) = actions.state.get_mut(name) {
-            *slot = (pressed, just_pressed, just_released);
+            *slot = state;
         } else {
-            actions
-                .state
-                .insert(name.to_owned(), (pressed, just_pressed, just_released));
+            actions.state.insert(name.to_owned(), state);
         }
     }
 }

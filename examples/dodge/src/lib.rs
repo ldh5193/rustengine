@@ -132,8 +132,7 @@ fn steer(
     if !playing(&state) {
         return;
     }
-    let dir =
-        Vec2::new(actions.axis("left", "right"), actions.axis("down", "up")).normalize_or_zero();
+    let dir = actions.vector("left", "right", "down", "up");
     for (player, transform, animator) in &mut ships {
         let step = dir * player.speed * time.delta_secs();
         transform.translation += DVec3::new(f64::from(step.x), f64::from(step.y), 0.0);
@@ -263,7 +262,15 @@ impl Plugin for DodgePlugin {
                     .bind("up", KeyCode::W)
                     .bind("up", KeyCode::ArrowUp)
                     .bind("down", KeyCode::S)
-                    .bind("down", KeyCode::ArrowDown),
+                    .bind("down", KeyCode::ArrowDown)
+                    .bind("left", GamepadAxis::LeftStickX.negative())
+                    .bind("right", GamepadAxis::LeftStickX.positive())
+                    .bind("down", GamepadAxis::LeftStickY.negative())
+                    .bind("up", GamepadAxis::LeftStickY.positive())
+                    .bind("left", GamepadButton::DPadLeft)
+                    .bind("right", GamepadButton::DPadRight)
+                    .bind("down", GamepadButton::DPadDown)
+                    .bind("up", GamepadButton::DPadUp),
             )
             .register_command::<DodgeReset>()
             .insert_resource(HitCooldown::default())

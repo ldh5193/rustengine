@@ -97,6 +97,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
 # 예외: winit·wgpu는 플랫폼 백엔드가 기본 기능에 묶여 있어 기본 기능을 유지한다.
 wgpu = "30"
 winit = "0.30"
+# 게임패드 (M25): 플랫폼 백엔드(Windows WGI·XInput, Linux evdev, macOS IOKit)가 기본 기능에 묶여 있다.
+gilrs = "0.11"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

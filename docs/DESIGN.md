@@ -731,8 +731,10 @@ rustengine/
 | M22 ✅ 게임 흐름 | (`docs/plans/game-flow.md`) `SceneFlow`(바꾸기·덧붙이기, `Persistent`), `GameState`(문자열 상태), 저장 슬롯(`Saved`), `scene`·`state`·`save.*`·Luau, dodge `--title` 흐름 | AI가 버튼으로 타이틀 → 게임 → 게임 오버 → 다시, 슬롯 왕복 (`smoke-m22`) |
 | M23 ✅ 길찾기 | (`docs/plans/navigation.md`) 타일맵 충돌 층 → 격자 A*(가중·작업 배열 재사용·이분 다듬기), `NavAgent`, `nav.*`·Luau, BT `MoveToPath` | AI가 길·디버그 선·도착을 확인 (`smoke-m23`), 1000×1000 빈 곳 0.076 ms |
 | M24 ✅ 패키징·배포 | (`docs/plans/packaging.md`) `rengine package`(빌드·에셋·안내문·헤드리스 검사·zip), 실행 파일 옆 에셋 찾기, `cargo xtask dist`, 시작하기 문서 `docs/guide` | zip을 깨끗한 폴더에 풀어 다른 작업 폴더에서 실행, 오류 0 (`smoke-m24`) |
-| M25 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) 스프라이트 애니메이션·아틀라스 → 타일맵 → 파티클 → 씬 전환·게임 흐름 → 2D 길찾기 → 패키징·시작하기 문서 → 2D 검증 게임 | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
-| M26~M31 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
+| M25 ✅ 게임패드 | (`docs/plans/gamepad.md`) gilrs 장치 읽기(창 모드), `Gamepads`, 패드 버튼·축 바인딩, 액션 세기·데드존·`vector`, `input.gamepad`, 저널 녹화 | AI가 합성 스틱으로 세기만큼 이동을 확인 (`smoke-m25`) |
+| M26~M32 계획 2D 기본기 보충 | (`docs/plans/roadmap.md`) 게임패드 → 2D 카메라 → 캐릭터 물리 → 트윈 → 9-슬라이스·2D 조명 → 애니메이션 상태 머신 → 자동 타일 → UI 내비게이션 | 키보드 게임이 패드로, 플랫포머 이동·연출을 엔진 기능만으로 |
+| M33 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
+| M34~M39 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
 
 > 위험 완화: subsecond의 Win11 + MSVC 동작 여부는 M0 직후 1일 스파이크로 확인 — **완료 (2026-11-24, 동작 확인)**, `docs/spikes/subsecond.md`.

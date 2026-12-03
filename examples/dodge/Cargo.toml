@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-engine = { workspace = true, features = ["render", "remote", "devtools", "script", "anim", "flow"] }
+engine = { workspace = true, features = ["render", "gamepad", "remote", "devtools", "script", "anim", "flow"] }
 
 [features]
 # `dx serve --hot-patch -p dodge --features hotpatch` (라이브 코딩 1단)

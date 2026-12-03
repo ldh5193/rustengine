@@ -118,8 +118,7 @@ impl SwarmInput {
     #[must_use]
     pub fn from_actions(actions: &Actions) -> Self {
         Self {
-            movement: Vec2::new(actions.axis("left", "right"), actions.axis("down", "up"))
-                .normalize_or_zero(),
+            movement: actions.vector("left", "right", "down", "up"),
             aim: Vec2::new(
                 actions.axis("aim_left", "aim_right"),
                 actions.axis("aim_down", "aim_up"),
@@ -535,6 +534,15 @@ fn swarm_actions() -> ActionMap {
         .bind("aim_up", KeyCode::ArrowUp)
         .bind("aim_down", KeyCode::ArrowDown)
         .bind("restart", KeyCode::R)
+        .bind("left", GamepadAxis::LeftStickX.negative())
+        .bind("right", GamepadAxis::LeftStickX.positive())
+        .bind("down", GamepadAxis::LeftStickY.negative())
+        .bind("up", GamepadAxis::LeftStickY.positive())
+        .bind("aim_left", GamepadAxis::RightStickX.negative())
+        .bind("aim_right", GamepadAxis::RightStickX.positive())
+        .bind("aim_down", GamepadAxis::RightStickY.negative())
+        .bind("aim_up", GamepadAxis::RightStickY.positive())
+        .bind("restart", GamepadButton::Start)
 }
 
 fn register(app: &mut App) {

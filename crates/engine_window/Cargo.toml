@@ -13,6 +13,11 @@ engine_ecs.workspace = true
 engine_input.workspace = true
 tracing.workspace = true
 winit.workspace = true
+gilrs = { workspace = true, optional = true }
+
+[features]
+# 게임패드 입력 (gilrs). 창 모드에서만 읽는다.
+gamepad = ["dep:gilrs"]
 
 [lints]
 workspace = true

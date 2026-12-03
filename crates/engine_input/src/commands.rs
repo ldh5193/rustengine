@@ -6,8 +6,8 @@ use engine_reflect::Reflect;
 use glam::Vec2;
 
 use crate::{
-    ActionMap, Actions, Binding, InputEvent, InputQueue, KeyCode, Keys, Mouse, MouseButton,
-    MouseButtons, PendingRelease,
+    ActionMap, Actions, Binding, GamepadAxis, GamepadButton, Gamepads, InputEvent, InputQueue,
+    KeyCode, Keys, Mouse, MouseButton, MouseButtons, PendingRelease,
 };
 
 /// 누름 방식.
@@ -73,6 +73,10 @@ fn push_press(
                 InputEvent::MouseButton { button, .. } => world
                     .resource::<MouseButtons>()
                     .is_some_and(|b| b.pressed(button)),
+                InputEvent::PadButton { pad, button, .. } => world
+                    .resource::<Gamepads>()
+                    .and_then(|p| p.get(pad))
+                    .is_some_and(|p| p.buttons.pressed(button)),
                 _ => false,
             };
             queue.push_synthetic(pressed);
@@ -166,7 +170,72 @@ impl Command for InputMouse {
     }
 }
 
-/// 현재 입력 상태: 눌린 키·버튼, 커서, 눌린 액션, 액션 매핑.
+/// 게임패드 입력을 넣는다: 버튼(`button`, `mode`) 또는 축(`axis`, `value` — 바꿀 때까지 유지). 없는 패드 번호면 연결된 것으로 만든다.
+#[derive(Reflect, Default)]
+pub struct InputGamepad {
+    /// 패드 번호 (기본 0)
+    pad: Option<u8>,
+    /// 버튼 (`South`·`East`·`Start`·`DPadUp` ..)
+    button: Option<GamepadButton>,
+    /// 버튼 누름 방식 (기본 `Tap`)
+    mode: Option<PressMode>,
+    /// 축 (`LeftStickX`·`LeftStickY`·`RightStickX`·`RightStickY`·`LeftTrigger`·`RightTrigger`)
+    axis: Option<GamepadAxis>,
+    /// 축 값 (스틱 -1~1, 오른쪽·위가 +, 트리거 0~1)
+    value: Option<f32>,
+    /// `false`면 연결을 끊는다
+    connected: Option<bool>,
+}
+
+impl Command for InputGamepad {
+    const NAME: &'static str = "input.gamepad";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let pad = self.pad.unwrap_or(0);
+        let queue = queue(ctx)?;
+        queue.push_synthetic(InputEvent::PadConnected {
+            pad,
+            connected: self.connected.unwrap_or(true),
+        });
+        if let Some(axis) = self.axis {
+            let value = self.value.ok_or_else(|| {
+                CommandError::new(codes::INVALID_ARGS, "axis에는 value가 필요합니다")
+            })?;
+            queue.push_synthetic(InputEvent::PadAxis { pad, axis, value });
+        }
+        if let Some(button) = self.button {
+            push_press(
+                ctx.world,
+                InputEvent::PadButton {
+                    pad,
+                    button,
+                    pressed: true,
+                },
+                InputEvent::PadButton {
+                    pad,
+                    button,
+                    pressed: false,
+                },
+                self.mode.unwrap_or_default(),
+            )?;
+        }
+        Ok(json!({ "pad": pad, "queued": true }))
+    }
+}
+
+fn binding_name(binding: Binding) -> String {
+    match binding {
+        Binding::Key(k) => k.name().to_owned(),
+        Binding::Mouse(m) => format!("Mouse{m:?}"),
+        Binding::Pad(b) => format!("Pad{}", b.name()),
+        Binding::Axis(a, positive) => {
+            format!("Pad{}{}", a.name(), if positive { "+" } else { "-" })
+        }
+    }
+}
+
+/// 현재 입력 상태: 눌린 키·버튼, 커서, 게임패드, 액션 세기, 액션 매핑.
 #[derive(Reflect, Default)]
 pub struct InputState;
 
@@ -187,19 +256,41 @@ impl Command for InputState {
         let actions: Vec<&str> = world
             .resource::<Actions>()
             .map_or_else(Vec::new, |a| a.iter_pressed().collect());
+        let values: engine_command::JsonMap =
+            match (world.resource::<ActionMap>(), world.resource::<Actions>()) {
+                (Some(map), Some(a)) => map
+                    .iter()
+                    .map(|(name, _)| (name.to_owned(), json!(a.value(name))))
+                    .filter(|(_, v)| v.as_f64().is_some_and(|v| v > 0.0))
+                    .collect(),
+                _ => engine_command::JsonMap::new(),
+            };
+        let pads: Vec<Json> = world.resource::<Gamepads>().map_or_else(Vec::new, |p| {
+            p.iter()
+                .map(|(index, pad)| {
+                    let mut buttons: Vec<&str> = pad
+                        .buttons
+                        .iter_pressed()
+                        .map(GamepadButton::name)
+                        .collect();
+                    buttons.sort_unstable();
+                    let axes: engine_command::JsonMap = GamepadAxis::ALL
+                        .iter()
+                        .filter(|&&a| pad.axis(a) != 0.0)
+                        .map(|&a| (a.name().to_owned(), json!(pad.axis(a))))
+                        .collect();
+                    json!({ "pad": index, "buttons": buttons, "axes": axes })
+                })
+                .collect()
+        });
         let bindings: engine_command::JsonMap =
             world
                 .resource::<ActionMap>()
                 .map_or_else(engine_command::JsonMap::new, |m| {
                     m.iter()
                         .map(|(name, inputs)| {
-                            let inputs: Vec<String> = inputs
-                                .iter()
-                                .map(|b| match b {
-                                    Binding::Key(k) => k.name().to_owned(),
-                                    Binding::Mouse(m) => format!("Mouse{m:?}"),
-                                })
-                                .collect();
+                            let inputs: Vec<String> =
+                                inputs.iter().map(|&b| binding_name(b)).collect();
                             (name.to_owned(), json!(inputs))
                         })
                         .collect()
@@ -209,6 +300,8 @@ impl Command for InputState {
             "mouse_buttons": buttons,
             "mouse": { "position": mouse.position.map(|p| [p.x, p.y]), "wheel": mouse.wheel },
             "actions_pressed": actions,
+            "action_values": values,
+            "gamepads": pads,
             "bindings": bindings,
         }))
     }

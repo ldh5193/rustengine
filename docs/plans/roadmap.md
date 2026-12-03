@@ -1,6 +1,7 @@
-# 로드맵: 게임 제작에 빠진 것 (M19~M31)
+# 로드맵: 게임 제작에 빠진 것 (M19~M39)
 
 2026-12-02 점검 결과, 2D는 작은 게임이 가능하고 3D는 데모 수준이다. 아래는 빠진 기능을 순서대로 채우는 계획이다.
+2026-12-03 M24 뒤 다시 점검: UE·Unity 2D와 비교해 액션 게임의 기본기(게임패드·카메라·캐릭터 물리·트윈·조명·상태 머신·자동 타일·UI 내비게이션)가 빠져 M25~M32로 넣고, 검증 게임과 3D를 M33~M39로 미뤘다.
 앞 단계의 결과를 뒤 단계가 쓰도록 순서를 정했고, 2D를 먼저 끝내 검증 게임으로 확인한 뒤 3D로 간다.
 
 모든 마일스톤의 공통 완료 조건 (AGENTS.md):
@@ -19,14 +20,22 @@
 | M22 ✅ | 씬 전환 + 게임 흐름 (`game-flow.md`) | OpenLevel, GameMode, GameInstance | — |
 | M23 ✅ | 길찾기 (2D 격자) (`navigation.md`) | NavMesh + AI MoveTo | M20 (타일에서 격자) |
 | M24 ✅ | 패키징·배포 + 시작하기 문서 (`packaging.md`) | Package Project | M22 (시작 씬) |
-| M25 | 2D 검증 게임 | — | M19~M24 |
+| M25 ✅ | 게임패드 + 아날로그 액션 (`gamepad.md`) | Enhanced Input (게임패드·축) | — |
+| M26 | 2D 카메라: 따라가기·경계·흔들림·픽셀 스냅 (`camera2d.md`) | Spring Arm·Camera Shake / Cinemachine | — |
+| M27 | 2D 캐릭터 물리: 캡슐·한쪽 발판·캐릭터 컨트롤러 (`character2d.md`) | CharacterMovement / CharacterController2D·PlatformEffector2D | M20 |
+| M28 | 트윈·연출 (`tween.md`) | Timeline·Curve / DOTween | — |
+| M29 | 스프라이트 그리기 확장: 9-슬라이스·2D 조명 (`sprite-render.md`) | Paper2D 머티리얼 / URP 2D Light·9-slice | — |
+| M30 | 스프라이트 애니메이션 상태 머신 (`anim-state.md`) | Anim Blueprint 상태 머신 / Animator | M19 |
+| M31 | 타일맵 확장: 자동 타일·애니메이션 타일 (`tilemap.md` 확장 절) | Rule Tile·Animated Tile | M20 |
+| M32 | 게임 UI 확장: 포커스 내비게이션·글자 입력·스크롤 (`game-ui.md` 확장 절) | UMG 내비게이션·EditableText·ScrollBox | M25 |
+| M33 | 2D 검증 게임 | — | M19~M32 |
 | **3D** | | | |
-| M26 | 스켈레탈 애니메이션 | Skeletal Mesh, Anim Sequence, Anim Blueprint 상태 머신 | — |
-| M27 | 캐릭터 컨트롤러 + 메시 콜라이더 | CharacterMovementComponent, Complex Collision | — |
-| M28 | 3D 렌더 확장 | Sky Atmosphere·IBL, 머티리얼 텍스처, Post Process Volume | M21 (파티클 공유) |
-| M29 | 3D 에디터 다듬기 | 뷰포트 피킹, 기즈모 | — |
-| M30 | 3D 내비메시 | Recast NavMesh | M27 |
-| M31 | 3D 검증 게임 | — | M26~M30 |
+| M34 | 스켈레탈 애니메이션 | Skeletal Mesh, Anim Sequence, Anim Blueprint 상태 머신 | — |
+| M35 | 캐릭터 컨트롤러 + 메시 콜라이더 | CharacterMovementComponent, Complex Collision | — |
+| M36 | 3D 렌더 확장 | Sky Atmosphere·IBL, 머티리얼 텍스처, Post Process Volume | M21 (파티클 공유) |
+| M37 | 3D 에디터 다듬기 | 뷰포트 피킹, 기즈모 | — |
+| M38 | 3D 내비메시 | Recast NavMesh | M35 |
+| M39 | 3D 검증 게임 | — | M34~M38 |
 
 ## 2D
 
@@ -74,45 +83,83 @@
 - 문서 `docs/guide/`: 설치 → 새 게임 만들기 → 에디터 → 스크립트 → 패키징 (사람용 튜토리얼).
 - 완료: 깨끗한 폴더에서 zip만 풀어 dodge 실행, 패키지 검사 통과.
 
-### M25 2D 검증 게임
-- 새 게임(플랫포머 또는 탑다운 액션)을 M19~M24만으로 처음부터 만든다. 엔진 코드를 고치지 않고 만드는 것이 목표.
-- 엔진 수정이 필요했던 곳 = 부족한 점 → `docs/notes/M25-gaps.md` (M6 방식).
+### M25 게임패드 + 아날로그 액션
+- `gilrs`로 게임패드 연결·버튼·축 (창 모드에서 입력 스레드, 헤드리스는 끔). 실제·합성 입력이 같은 큐, 저널 녹화·재생.
+- `ActionMap`에 패드 버튼·축 방향 묶기, 액션 세기 `Actions::value` (축은 데드존 뒤 0~1), `axis(neg, pos)`가 스틱이면 아날로그.
+- 명령: `input.gamepad {"button"|"axis", "value", "mode"}`, `input.state`에 패드 상태.
+- 완료: 키보드 게임이 코드 수정 없이 패드로 움직임, AI가 합성 스틱 입력으로 위치 확인.
+
+### M26 2D 카메라
+- `CameraFollow { target, offset, deadzone, smoothing, bounds }`, `CameraShake`(트라우마 방식, 엔진 시드로 결정적), `Camera2d.pixel_snap`.
+- 명령: `camera.status`, `camera.shake`.
+- 완료: 카메라가 대상을 따라가며 맵 밖을 보이지 않음 (스크린숏·카메라 위치 숫자).
+
+### M27 2D 캐릭터 물리
+- 캡슐 콜라이더, 한쪽 방향 발판, `CharacterController2d`(키네마틱 미끄러지기 이동, 바닥·벽·천장 판정, 경사 한계, 바닥 붙기, 움직이는 발판 따라가기).
+- 명령: `physics.character {"entity"}`.
+- 완료: 경사·발판이 있는 맵을 AI가 합성 입력으로 이동, 바닥 판정을 숫자로 확인.
+
+### M28 트윈·연출
+- `Tween` 컴포넌트: 리플렉션 필드 경로(`Transform.translation.x`, `Sprite.color`)를 이징 곡선으로, 반복·핑퐁·지연·순서 묶음, 끝 이벤트. Rust·Luau·명령으로 시작.
+- 완료: AI가 프레임별 값으로 곡선 확인.
+
+### M29 스프라이트 그리기 확장
+- 9-슬라이스(`Sprite.slice`), 2D 조명(`Light2d` 점광원 + 환경광, 조명 텍스처를 곱하는 패스).
+- 완료: 스크린숏 픽셀로 늘린 테두리 두께 유지·조명 밝기 확인, 비용 예산 안.
+
+### M30 스프라이트 애니메이션 상태 머신
+- `*.animstate.ron`: 상태(클립)·전이(조건 = 매개변수 비교·클립 끝)·매개변수. `SpriteAnimator`가 상태 머신을 따름.
+- 명령: `anim.set {"entity", "param", "value"}`, `anim.status`에 상태·전이.
+- 완료: 매개변수만 바꿔 대기 → 달리기 → 점프 전이를 AI가 확인.
+
+### M31 타일맵 확장
+- 자동 타일(이웃 규칙 → 프레임), 애니메이션 타일(범례 프레임 목록·fps).
+- 완료: 글자 하나로 칠한 지형이 테두리·모서리 프레임으로 그려짐 (스크린숏).
+
+### M32 게임 UI 확장
+- 키보드·게임패드 포커스 이동(방향·Tab), 포커스 표시, `UiTextInput`, `UiScroll`.
+- 명령: `ui.focus`, `ui.type`.
+- 완료: 메뉴를 패드만으로 조작, 이름 입력을 AI가 합성 입력으로.
+
+### M33 2D 검증 게임
+- 새 게임(플랫포머 또는 탑다운 액션)을 M19~M32만으로 처음부터 만든다. 엔진 코드를 고치지 않고 만드는 것이 목표.
+- 엔진 수정이 필요했던 곳 = 부족한 점 → `docs/notes/M33-gaps.md` (M6 방식).
 - 완료: 패키지로 실행되는 한 판짜리 게임, AI 플레이 스모크, 부족한 점 목록.
 
 ## 3D
 
-### M26 스켈레탈 애니메이션
+### M34 스켈레탈 애니메이션
 - glTF 스킨·뼈·애니메이션 읽기, GPU 스키닝(정점 셰이더), 그림자 패스 포함.
 - `Animator` 컴포넌트: 클립 재생·블렌드(가중치), 루트 모션 선택.
 - 애니메이션 상태 머신: `engine_graph`의 새 도메인(상태·전이·조건 = 블랙보드 값), 그래프 뷰에서 편집·실행 중 강조 (M10 남은 것 "상태 머신 도메인"을 여기서).
 - 명령: `anim3d.status`(상태·클립·시간·가중치), `anim3d.set {"entity", "param", "value"}`.
 - 완료: 걷기·뛰기·대기 캐릭터, AI가 매개변수를 바꿔 상태 전이와 뼈 위치를 숫자로 확인.
 
-### M27 캐릭터 컨트롤러 + 메시 콜라이더
+### M35 캐릭터 컨트롤러 + 메시 콜라이더
 - `CharacterController3d`: 캡슐, 키네마틱 이동, 경사 한계, 계단 오르기, 바닥 붙기, 점프·중력, 움직이는 발판 따라가기.
 - 메시 콜라이더: glTF에서 삼각형 메시(정적)·볼록 껍질(동적), 자식 콜라이더 묶음(복합 모양).
 - 명령: `physics3d.character {"entity"}`(바닥·경사·속도).
 - 완료: 경사·계단·발판이 있는 테스트 맵을 AI가 합성 입력으로 끝까지 이동.
 
-### M28 3D 렌더 확장
+### M36 3D 렌더 확장
 - 하늘: 스카이박스·HDR 환경 맵, IBL(확산·반사).
 - 재질: glTF 텍스처 전부(베이스·노멀·금속/거칠기·발광·차폐), 알파 블렌드·컷아웃.
 - 포스트 프로세스: 블룸, 자동 노출, 색 보정 — 볼륨 컴포넌트로 영역별.
 - 3D 파티클: M21 시뮬레이션 공유 + 빌보드 렌더러.
 - 완료: 스크린숏 비교로 각 기능 켜고 끔 차이 확인, 프레임 비용 예산 안.
 
-### M29 3D 에디터 다듬기
+### M37 3D 에디터 다듬기
 - 정밀 피킹: GPU ID 버퍼(엔티티 번호를 그린 텍스처) — glTF 실제 모양으로 선택.
 - 회전 기즈모 고리 가림 처리, 표면 스냅(놓을 때 바닥에 붙이기).
 - 에디터 안 PIE(같은 뷰포트에서 실행).
 - 완료: AI가 화면 좌표로 glTF 모델을 정확히 선택, PIE 시작·정지 후 문서 그대로.
 
-### M30 3D 내비메시
-- 정적 지오메트리(M27 메시 콜라이더)에서 내비메시 굽기(복셀화 → 영역 → 폴리곤), 경로 찾기·경로 따라가기, 장애물 회피.
+### M38 3D 내비메시
+- 정적 지오메트리(M35 메시 콜라이더)에서 내비메시 굽기(복셀화 → 영역 → 폴리곤), 경로 찾기·경로 따라가기, 장애물 회피.
 - 구현은 직접 또는 크레이트(Recast 포팅 등) 조사 후 결정 — 의존성 추가 시 이유 기록.
 - 명령: `nav3d.bake`, `nav3d.path`, `nav3d.debug`.
 - 완료: 계단·경사가 있는 맵에서 AI 캐릭터가 목표까지, 굽기 결과 결정적.
 
-### M31 3D 검증 게임
-- 작은 3인칭 액션 게임을 M26~M30만으로. 부족한 점 → `docs/notes/M31-gaps.md`.
+### M39 3D 검증 게임
+- 작은 3인칭 액션 게임을 M34~M38만으로. 부족한 점 → `docs/notes/M39-gaps.md`.
 - 완료: 패키지로 실행, AI 플레이 스모크.

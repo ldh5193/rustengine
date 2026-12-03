@@ -199,3 +199,92 @@ impl MouseButton {
             .find(|b| b.name() == name)
     }
 }
+
+macro_rules! named_enum {
+    ($(#[$meta:meta])* $name:ident { $($(#[$doc:meta])* $variant:ident),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+        pub enum $name {
+            $($(#[$doc])* $variant,)+
+        }
+
+        impl $name {
+            /// 모든 값.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+
+            /// 이름 (`"South"`).
+            #[must_use]
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => stringify!($variant),)+
+                }
+            }
+
+            /// 이름으로 찾는다.
+            #[must_use]
+            pub fn from_name(name: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|v| v.name() == name)
+            }
+        }
+    };
+}
+
+named_enum!(
+    /// 게임패드 버튼 (Xbox 배치 기준 위치 이름: South = A, East = B).
+    GamepadButton {
+        /// 아래 (Xbox A, PS ×)
+        #[default]
+        South,
+        /// 오른쪽 (Xbox B, PS ○)
+        East,
+        /// 위 (Xbox Y, PS △)
+        North,
+        /// 왼쪽 (Xbox X, PS □)
+        West,
+        /// 왼쪽 범퍼 (LB, L1)
+        LeftBumper,
+        /// 오른쪽 범퍼 (RB, R1)
+        RightBumper,
+        /// 왼쪽 트리거 (LT, L2)
+        LeftTrigger,
+        /// 오른쪽 트리거 (RT, R2)
+        RightTrigger,
+        /// 선택 (View, Share)
+        Select,
+        /// 시작 (Menu, Options)
+        Start,
+        /// 가운데 (Xbox, PS)
+        Mode,
+        /// 왼쪽 스틱 누름
+        LeftStick,
+        /// 오른쪽 스틱 누름
+        RightStick,
+        /// 십자 위
+        DPadUp,
+        /// 십자 아래
+        DPadDown,
+        /// 십자 왼쪽
+        DPadLeft,
+        /// 십자 오른쪽
+        DPadRight,
+    }
+);
+
+named_enum!(
+    /// 게임패드 축. 스틱은 -1~1 (오른쪽·위가 +), 트리거는 0~1.
+    GamepadAxis {
+        /// 왼쪽 스틱 가로
+        #[default]
+        LeftStickX,
+        /// 왼쪽 스틱 세로
+        LeftStickY,
+        /// 오른쪽 스틱 가로
+        RightStickX,
+        /// 오른쪽 스틱 세로
+        RightStickY,
+        /// 왼쪽 트리거
+        LeftTrigger,
+        /// 오른쪽 트리거
+        RightTrigger,
+    }
+);

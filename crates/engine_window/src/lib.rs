@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "gamepad")]
+mod gamepad;
 mod keymap;
 
 use engine_app::{App, AppExit, Plugin};
@@ -84,6 +86,8 @@ struct WindowRunner {
     app: App,
     window: Option<Arc<Window>>,
     exit: Option<AppExit>,
+    #[cfg(feature = "gamepad")]
+    pads: Option<gamepad::GamepadReader>,
 }
 
 impl WindowRunner {
@@ -125,7 +129,11 @@ impl WindowRunner {
 fn passes_when_consumed(input: &InputEvent) -> bool {
     match input {
         InputEvent::Key { pressed, .. } | InputEvent::MouseButton { pressed, .. } => !pressed,
-        InputEvent::FocusLost | InputEvent::MouseMoved(None) => true,
+        InputEvent::FocusLost
+        | InputEvent::MouseMoved(None)
+        | InputEvent::PadButton { .. }
+        | InputEvent::PadAxis { .. }
+        | InputEvent::PadConnected { .. } => true,
         InputEvent::MouseMoved(Some(_)) | InputEvent::Wheel(_) => false,
     }
 }
@@ -214,6 +222,12 @@ impl ApplicationHandler for WindowRunner {
                 self.world().insert_resource(WindowSize::from(size));
             }
             WindowEvent::RedrawRequested => {
+                #[cfg(feature = "gamepad")]
+                if let (Some(pads), Some(queue)) =
+                    (&mut self.pads, self.app.world().resource::<InputQueue>())
+                {
+                    pads.poll(queue);
+                }
                 self.app.update();
                 if let Some(exit) = self.app.exit_status() {
                     tracing::info!(?exit, frame = engine_diag::frame(), "종료");
@@ -238,10 +252,14 @@ pub fn run_windowed(app: App) -> AppExit {
         }
     };
     event_loop.set_control_flow(ControlFlow::Poll);
+    #[cfg(feature = "gamepad")]
+    let pads = gamepad::GamepadReader::open(app.world().resource::<InputQueue>());
     let mut runner = WindowRunner {
         app,
         window: None,
         exit: None,
+        #[cfg(feature = "gamepad")]
+        pads,
     };
     if let Err(error) = event_loop.run_app(&mut runner) {
         tracing::error!(%error, "이벤트 루프 오류");

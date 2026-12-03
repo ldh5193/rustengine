@@ -4,7 +4,10 @@ use engine_ecs::{Res, ResMut};
 use engine_scene::ScenePlugin;
 use engine_time::Time;
 
-use crate::{ActionMap, Actions, InputEvent, InputPlugin, InputQueue, KeyCode, Keys};
+use crate::{
+    ActionMap, Actions, GamepadAxis, GamepadButton, InputEvent, InputPlugin, InputQueue, KeyCode,
+    Keys,
+};
 
 #[derive(Default)]
 struct Log(Vec<(u64, bool, bool, f32)>);
@@ -29,7 +32,10 @@ fn app() -> App {
             .bind("jump", KeyCode::Space)
             .bind("left", KeyCode::A)
             .bind("right", KeyCode::D)
-            .bind("right", KeyCode::ArrowRight),
+            .bind("right", KeyCode::ArrowRight)
+            .bind("jump", GamepadButton::South)
+            .bind("left", GamepadAxis::LeftStickX.negative())
+            .bind("right", GamepadAxis::LeftStickX.positive()),
     )
     .insert_resource(Log::default())
     .set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP))
@@ -251,4 +257,59 @@ fn real_session_replays_bit_for_bit() {
         text.contains(r#"{"frame":5,"input":[{"down":true,"key":"D"}]}"#),
         "{text}"
     );
+}
+
+#[test]
+fn stick_is_analog_past_the_deadzone_and_pad_buttons_tap() {
+    let mut app = app();
+    let stick = |app: &App, value: f32| {
+        send(
+            app,
+            "input.gamepad",
+            json!({"axis": "LeftStickX", "value": value}),
+        );
+    };
+    stick(&app, 0.6);
+    send(&app, "input.gamepad", json!({"button": "South"}));
+    app.update();
+    stick(&app, 0.1);
+    app.update();
+    stick(&app, -1.0);
+    app.update();
+    let log = &app.world().resource::<Log>().unwrap().0;
+    assert_eq!(
+        log.iter()
+            .map(|&(_, p, j, a)| (p, j, (a * 1000.0).round() / 1000.0))
+            .collect::<Vec<_>>(),
+        [(true, true, 0.5), (false, false, 0.0), (false, false, -1.0)],
+        "데드존 0.2: 0.6 → 0.5, 0.1 → 0, South 탭은 한 프레임"
+    );
+    let actions = app.world().resource::<Actions>().unwrap();
+    assert!(actions.pressed("left"), "세기 1 ≥ 0.5 = 눌림");
+}
+
+#[test]
+fn pad_events_survive_the_journal() {
+    let events = [
+        InputEvent::PadButton {
+            pad: 1,
+            button: GamepadButton::DPadLeft,
+            pressed: true,
+        },
+        InputEvent::PadAxis {
+            pad: 0,
+            axis: GamepadAxis::RightTrigger,
+            value: 0.75,
+        },
+        InputEvent::PadConnected {
+            pad: 2,
+            connected: false,
+        },
+    ];
+    for event in events {
+        assert_eq!(
+            crate::record::from_json(&crate::record::to_json(event)),
+            Some(event)
+        );
+    }
 }

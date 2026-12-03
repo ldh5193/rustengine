@@ -29,7 +29,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-# 필요한 기능만 켠다 (가벼움): render·devtools·script·physics·anim·tilemap·particles·flow·nav·audio·ai ..
+# 필요한 기능만 켠다 (가벼움): render·gamepad·devtools·script·physics·anim·tilemap·particles·flow·nav·audio·ai ..
 engine = { workspace = true, features = ["render", "devtools", "script", "physics", "anim"] }
 
 [lints]
