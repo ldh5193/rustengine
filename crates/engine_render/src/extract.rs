@@ -7,7 +7,7 @@ use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
     AmbientLight, BatchSprite, Camera3d, CameraView2d, ClearColor, Color, DebugDraw,
     DirectionalLight, GltfModel, Light2d, Lighting2d, Material3d, Mesh3d, MeshData, MeshSource,
-    PointLight, Sprite, SpriteBatches,
+    PointLight, SortKey, SortingLayers, Sprite, SpriteBatches,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
@@ -25,7 +25,7 @@ pub(crate) struct SpriteData {
     pub anchor: [f32; 2],
     pub color: [f32; 4],
     pub flip_x: bool,
-    pub z: f32,
+    pub sort: SortKey,
     /// 이미지 영역 (x, y, w, h 픽셀). w·h가 0이면 전체.
     pub rect: [f32; 4],
     /// 이미지 번호 (`AssetId`). 0 = 단색.
@@ -51,7 +51,7 @@ pub(crate) struct BatchData {
     pub key: u64,
     pub revision: u64,
     pub origin: [f32; 2],
-    pub z: f32,
+    pub sort: SortKey,
     /// 이미지 번호 (`AssetId`). 0 = 단색.
     pub image: u64,
     pub sprites: Arc<[BatchSprite]>,
@@ -159,9 +159,14 @@ fn relative(position: DVec3, camera: DVec3) -> [f32; 2] {
     [d.x as f32, d.y as f32]
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "시스템 매개변수 (리소스마다 하나)"
+)]
 pub(crate) fn extract(
     sprites: Query<(&Sprite, &GlobalTransform)>,
     view: Res<CameraView2d>,
+    layers: Res<SortingLayers>,
     debug: Res<DebugDraw>,
     clear: Res<ClearColor>,
     mut server: ResMut<AssetServer>,
@@ -192,17 +197,20 @@ pub(crate) fn extract(
         };
         let x_axis = global.rotation * Vec3::X;
         let axis = glam::Vec2::new(x_axis.x, x_axis.y).normalize_or(glam::Vec2::X);
-        #[expect(clippy::cast_possible_truncation, reason = "z는 그리기 순서용")]
-        let z = global.translation.z as f32;
+        let mut position = global.translation;
+        if view.pixel_perfect {
+            position.x = position.x.round();
+            position.y = position.y.round();
+        }
         frame.sprites.push(SpriteData {
-            center: relative(global.translation, camera),
+            center: relative(position, camera),
             size: sprite.size.to_array(),
             scale: [global.scale.x, global.scale.y],
             axis: axis.to_array(),
             anchor: sprite.anchor.to_array(),
             color: sprite.color.to_array(),
             flip_x: sprite.flip_x,
-            z,
+            sort: layers.key(&sprite.layer, sprite.order, global.translation),
             rect: [sprite.rect.x, sprite.rect.y, sprite.rect.w, sprite.rect.h],
             image,
             missing,
@@ -217,7 +225,7 @@ pub(crate) fn extract(
     // z가 작은 것부터, 같은 z면 이미지끼리 모아 그리기 호출을 줄인다.
     frame
         .sprites
-        .sort_by(|a, b| a.z.total_cmp(&b.z).then(a.image.cmp(&b.image)));
+        .sort_by(|a, b| a.sort.draw_cmp(&b.sort).then(a.image.cmp(&b.image)));
 
     frame.lines.clear();
     let camera_2d = camera.truncate();
@@ -253,6 +261,7 @@ pub(crate) fn extract_lights(
 pub(crate) fn extract_batches(
     sprite_batches: Res<SpriteBatches>,
     view: Res<CameraView2d>,
+    layers: Res<SortingLayers>,
     mut server: ResMut<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut frame: ResMut<ExtractedFrame>,
@@ -273,8 +282,7 @@ pub(crate) fn extract_batches(
                 None => continue,
             },
         };
-        #[expect(clippy::cast_possible_truncation, reason = "z는 그리기 순서용")]
-        let z = batch.origin.z as f32;
+        let sort = layers.key(&batch.layer, batch.order, batch.origin);
         let origin = relative(batch.origin, camera);
         for chunk in batch.chunks.iter() {
             let [lo, hi] = chunk.bounds;
@@ -282,14 +290,14 @@ pub(crate) fn extract_batches(
                 key: chunk.key,
                 revision: chunk.revision,
                 origin,
-                z,
+                sort,
                 image,
                 sprites: Arc::clone(&chunk.sprites),
                 bounds: [lo.x, lo.y, hi.x, hi.y],
             });
         }
     }
-    frame.batches.sort_by(|a, b| a.z.total_cmp(&b.z));
+    frame.batches.sort_by(|a, b| a.sort.draw_cmp(&b.sort));
 }
 
 fn image_id(

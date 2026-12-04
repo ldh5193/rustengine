@@ -96,7 +96,7 @@ pub mod prelude {
     pub use engine_graphics::{
         AmbientLight, Camera2d, Camera3d, CameraFollow, CameraShake, CameraView2d, ClearColor,
         Color, DebugDraw, DirectionalLight, ImageRect, Light2d, Lighting2d, Material3d, Mesh3d,
-        NineSlice, PointLight, Sprite, Viewport,
+        NineSlice, PointLight, SortingLayer, SortingLayers, Sprite, Viewport,
     };
     pub use engine_input::{
         ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, KeyCode, Keys, Mouse,
@@ -122,7 +122,9 @@ pub mod prelude {
     #[cfg(feature = "tilemap")]
     pub use engine_tilemap::{TileLayer, TileLegend, Tilemap};
     pub use engine_time::Time;
-    pub use engine_transform::{DVec2, DVec3, GlobalTransform, Quat, Transform, Vec2, Vec3};
+    pub use engine_transform::{
+        DVec2, DVec3, GlobalTransform, Interpolate, Quat, Transform, Vec2, Vec3,
+    };
     #[cfg(feature = "tween")]
     pub use engine_tween::{Ease, Tween, TweenEvents, TweenTrack};
     #[cfg(feature = "ui")]

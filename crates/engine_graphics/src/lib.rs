@@ -20,8 +20,9 @@ pub use camera::{
     Viewport,
 };
 pub use commands::{
-    DebugDrawCommand, DebugDrawShape, PassReport, RenderGraph, RenderGraphReport, RenderPipeline,
-    RenderPipelineCommand, RenderScreenshot, RendererAvailable, ScreenshotRequest,
+    DebugDrawCommand, DebugDrawShape, PassReport, RenderGraph, RenderGraphReport,
+    RenderInterpolation, RenderLayers, RenderPipeline, RenderPipelineCommand, RenderScreenshot,
+    RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
 pub use gltf::{GltfImage, GltfMaterial, GltfModel, GltfNode, GltfPart, GltfScene, parse_gltf};
@@ -229,6 +230,10 @@ pub struct Sprite {
     pub rect: ImageRect,
     /// 9-슬라이스 테두리 (패널·버튼 배경을 늘릴 때)
     pub slice: NineSlice,
+    /// 정렬 레이어 이름 (`SortingLayers`, 비면 "default")
+    pub layer: String,
+    /// 같은 레이어 안 순서 (큰 것이 앞, 그다음 y 정렬·z)
+    pub order: i32,
 }
 
 impl Default for Sprite {
@@ -241,6 +246,8 @@ impl Default for Sprite {
             anchor: Vec2::splat(0.5),
             rect: ImageRect::default(),
             slice: NineSlice::default(),
+            layer: String::new(),
+            order: 0,
         }
     }
 }
@@ -302,6 +309,117 @@ pub struct SpriteBatch {
     pub image: Option<AssetRef>,
     /// 조각들
     pub chunks: std::sync::Arc<[BatchChunk]>,
+    /// 정렬 레이어 이름 (비면 "default")
+    pub layer: String,
+    /// 레이어 안 순서
+    pub order: i32,
+}
+
+/// 정렬 레이어 하나: 이름과 y 정렬 여부.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SortingLayer {
+    /// 이름
+    pub name: String,
+    /// 이 레이어 안에서는 아래(y가 작은) 것을 앞에 그린다
+    pub y_sort: bool,
+}
+
+/// 정렬 레이어 목록 (앞의 것부터 그린다). 스프라이트는 레이어 → `order` → y 정렬 → z 순.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SortingLayers {
+    /// 그리는 순서대로
+    pub layers: Vec<SortingLayer>,
+}
+
+impl Default for SortingLayers {
+    fn default() -> Self {
+        Self::new(["background", "default", "foreground"])
+    }
+}
+
+impl SortingLayers {
+    /// 이름 목록으로 (y 정렬 없음).
+    #[must_use]
+    pub fn new<I: IntoIterator<Item = S>, S: Into<String>>(names: I) -> Self {
+        Self {
+            layers: names
+                .into_iter()
+                .map(|n| SortingLayer {
+                    name: n.into(),
+                    y_sort: false,
+                })
+                .collect(),
+        }
+    }
+
+    /// 레이어를 `before` 앞에 넣는다 (`before`가 없으면 맨 뒤).
+    #[must_use]
+    pub fn with(mut self, name: &str, y_sort: bool, before: Option<&str>) -> Self {
+        self.layers.retain(|l| l.name != name);
+        let at = before
+            .and_then(|b| self.layers.iter().position(|l| l.name == b))
+            .unwrap_or(self.layers.len());
+        self.layers.insert(
+            at,
+            SortingLayer {
+                name: name.to_owned(),
+                y_sort,
+            },
+        );
+        self
+    }
+
+    /// 이름의 그리기 순번과 y 정렬 여부. 비었거나 모르는 이름은 "default".
+    #[must_use]
+    pub fn find(&self, name: &str) -> Option<(usize, bool)> {
+        let name = if name.is_empty() { "default" } else { name };
+        self.layers
+            .iter()
+            .position(|l| l.name == name)
+            .map(|i| (i, self.layers[i].y_sort))
+    }
+
+    /// 스프라이트의 정렬 열쇠.
+    #[must_use]
+    pub fn key(&self, layer: &str, order: i32, position: glam::DVec3) -> SortKey {
+        let (index, y_sort) = self
+            .find(layer)
+            .or_else(|| self.find("default"))
+            .unwrap_or((0, false));
+        #[expect(clippy::cast_possible_truncation, reason = "그리기 순서용")]
+        let (y, z) = (position.y as f32, position.z as f32);
+        SortKey {
+            layer: u16::try_from(index).unwrap_or(u16::MAX),
+            order,
+            y: if y_sort { -y } else { 0.0 },
+            z,
+        }
+    }
+}
+
+/// 그리기 순서 (작은 것부터 그린다): 레이어 → order → y 정렬 → z.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SortKey {
+    /// 레이어 순번
+    pub layer: u16,
+    /// 레이어 안 순서
+    pub order: i32,
+    /// y 정렬 레이어면 -y, 아니면 0
+    pub y: f32,
+    /// 깊이
+    pub z: f32,
+}
+
+impl SortKey {
+    /// 전체 순서 비교.
+    #[must_use]
+    pub fn draw_cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.layer
+            .cmp(&other.layer)
+            .then(self.order.cmp(&other.order))
+            .then(self.y.total_cmp(&other.y))
+            .then(self.z.total_cmp(&other.z))
+    }
 }
 
 /// 이번 프레임에 그릴 스프라이트 묶음 (매 프레임 `First`에서 비운다).
@@ -320,6 +438,21 @@ pub struct Camera2d {
     pub order: i32,
     /// 화면 중심을 월드 `1/zoom` 단위로 맞춰 확대한 픽셀 아트가 떨리지 않게 한다
     pub pixel_snap: bool,
+    /// 픽셀 퍼펙트 기준 해상도 (0 = 끔): 화면에 들어가는 가장 큰 정수 배율을 쓰고 위치를 월드 1단위에 맞춘다
+    pub resolution: Vec2,
+}
+
+impl Camera2d {
+    /// 실제로 쓰는 배율 (픽셀 퍼펙트면 정수).
+    #[must_use]
+    pub fn effective_zoom(&self, viewport: Viewport) -> f32 {
+        if self.resolution.x > 0.0 && self.resolution.y > 0.0 {
+            let fit = (viewport.size() / self.resolution).min_element().floor();
+            fit.max(1.0)
+        } else {
+            self.zoom.max(1e-4)
+        }
+    }
 }
 
 impl Default for Camera2d {
@@ -328,6 +461,7 @@ impl Default for Camera2d {
             zoom: 1.0,
             order: 0,
             pixel_snap: false,
+            resolution: Vec2::ZERO,
         }
     }
 }
@@ -343,6 +477,9 @@ impl Plugin for GraphicsPlugin {
             .insert_resource(SpriteBatches::default())
             .insert_resource(Viewport::default())
             .insert_resource(CameraView2d::default())
+            .insert_resource(SortingLayers::default())
+            .register_command::<RenderLayers>()
+            .register_command::<RenderInterpolation>()
             .register_component::<CameraFollow>()
             .register_component::<CameraShake>()
             .register_command::<CameraStatus>()
@@ -378,4 +515,40 @@ fn clear_batches(mut batches: ResMut<SpriteBatches>) {
 
 fn age_debug_shapes(time: Res<Time>, mut draw: ResMut<DebugDraw>) {
     draw.age(time.delta_secs());
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{DVec3, Vec2};
+
+    use crate::{Camera2d, SortingLayers, Viewport};
+
+    #[test]
+    fn sorting_goes_layer_then_order_then_lower_y_in_front_on_y_sort_layers() {
+        let layers = SortingLayers::default().with("actors", true, Some("foreground"));
+        let key = |layer: &str, order, y| layers.key(layer, order, DVec3::new(0.0, y, 0.0));
+        let behind = key("actors", 0, 50.0);
+        let front = key("actors", 0, -50.0);
+        assert!(behind.draw_cmp(&front).is_lt());
+        assert!(key("foreground", -5, 0.0).draw_cmp(&front).is_gt());
+        assert!(key("default", 9, -999.0).draw_cmp(&behind).is_lt());
+        assert!(
+            key("default", 1, 0.0)
+                .draw_cmp(&key("default", 0, 0.0))
+                .is_gt()
+        );
+        assert_eq!(key("nope", 0, 0.0), key("", 0, 0.0));
+    }
+
+    #[test]
+    fn pixel_perfect_zoom_is_largest_integer_that_fits() {
+        let camera = Camera2d {
+            resolution: Vec2::new(320.0, 180.0),
+            ..Camera2d::default()
+        };
+        let zoom = |width, height| camera.effective_zoom(Viewport { width, height });
+        assert!((zoom(1280, 720) - 4.0).abs() < f32::EPSILON);
+        assert!((zoom(1300, 700) - 3.0).abs() < f32::EPSILON);
+        assert!((zoom(200, 100) - 1.0).abs() < f32::EPSILON);
+    }
 }

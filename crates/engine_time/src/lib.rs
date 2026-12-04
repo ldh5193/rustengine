@@ -113,6 +113,17 @@ impl Time {
         self.fixed_step_nanos as f64 / 1e9
     }
 
+    /// 마지막 고정 틱 뒤 남은 시간의 틱 비율 (0~1, 렌더 보간 계수).
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        reason = "틱 간격 안의 나노초 비율 (0~1)"
+    )]
+    pub fn fixed_overstep(&self) -> f32 {
+        (self.fixed_accum_nanos as f64 / self.fixed_step_nanos.max(1) as f64).clamp(0.0, 1.0) as f32
+    }
+
     /// 지금까지 실행된 고정 틱 수.
     #[must_use]
     pub fn fixed_tick(&self) -> u64 {

@@ -8,7 +8,7 @@ use engine_command::{
 use engine_reflect::Reflect;
 use glam::DVec2;
 
-use crate::{Color, DebugDraw, DebugShape};
+use crate::{Color, DebugDraw, DebugShape, SortingLayers};
 
 /// 디버그 도형 종류.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Default)]
@@ -241,5 +241,80 @@ impl Command for RenderGraph {
         Ok(
             json!({ "rendered_frame": report.frame, "passes": passes, "culled": culled, "resources": resources }),
         )
+    }
+}
+
+/// 정렬 레이어 목록을 보거나, `name`을 주면 레이어를 넣고 바꾼다 (`before` 앞에, 없으면 맨 뒤).
+#[derive(Reflect, Default)]
+pub struct RenderLayers {
+    /// 넣거나 바꿀 레이어 이름
+    name: Option<String>,
+    /// 이 레이어 안에서 y 정렬 (기본 false)
+    y_sort: Option<bool>,
+    /// 이 레이어 앞에 넣는다
+    before: Option<String>,
+}
+
+impl Command for RenderLayers {
+    const NAME: &'static str = "render.layers";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let layers = ctx
+            .world
+            .resource_mut::<SortingLayers>()
+            .ok_or_else(|| CommandError::new(codes::INTERNAL, "SortingLayers가 없습니다"))?;
+        if let Some(name) = &self.name {
+            let keep_place = self.before.is_none() && layers.find(name).is_some();
+            if keep_place {
+                if let Some(l) = layers.layers.iter_mut().find(|l| &l.name == name) {
+                    l.y_sort = self.y_sort.unwrap_or(l.y_sort);
+                }
+            } else {
+                *layers = std::mem::take(layers).with(
+                    name,
+                    self.y_sort.unwrap_or(false),
+                    self.before.as_deref(),
+                );
+            }
+        }
+        let list: Vec<Json> = layers
+            .layers
+            .iter()
+            .map(|l| json!({ "name": l.name, "y_sort": l.y_sort }))
+            .collect();
+        Ok(json!({ "layers": list }))
+    }
+}
+
+/// 렌더 보간 상태: 지난 틱·이번 틱 위치, 화면에 그린 위치, 보간 계수 (`Interpolate`가 붙은 루트 엔티티).
+#[derive(Reflect, Default)]
+pub struct RenderInterpolation {
+    /// 이름·씬 키·ID
+    entity: String,
+}
+
+impl Command for RenderInterpolation {
+    const NAME: &'static str = "render.interpolation";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        use engine_transform::{GlobalTransform, Interpolate, Transform};
+        let entity = ctx.resolve_entity(&self.entity)?;
+        let world = &*ctx.world;
+        let interpolate = world.get::<Interpolate>(entity).ok_or_else(|| {
+            CommandError::new(
+                codes::COMPONENT_MISSING,
+                format!("{}에 Interpolate가 없습니다", self.entity),
+            )
+        })?;
+        let xy = |v: glam::DVec3| [v.x, v.y];
+        Ok(json!({
+            "alpha": world.resource::<engine_time::Time>().map(engine_time::Time::fixed_overstep),
+            "previous": interpolate.previous.map(|t| xy(t.translation)),
+            "current": world.get::<Transform>(entity).map(|t| xy(t.translation)),
+            "drawn": world.get::<GlobalTransform>(entity).map(|g| xy(g.translation)),
+            "applied": interpolate.applied,
+        }))
     }
 }

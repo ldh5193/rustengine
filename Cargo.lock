@@ -1504,6 +1504,7 @@ dependencies = [
  "engine_ecs",
  "engine_reflect",
  "engine_scene",
+ "engine_time",
  "glam 0.34.3",
 ]
 

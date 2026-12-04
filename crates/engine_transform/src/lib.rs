@@ -138,6 +138,89 @@ impl GlobalTransform {
     }
 }
 
+/// 고정 틱으로 움직이는 루트 엔티티를 화면에서 두 틱 사이로 보간한다 (`GlobalTransform`만 바뀌고 `Transform`은 그대로).
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct Interpolate {
+    /// 지난 고정 틱 시작의 트랜스폼 (저장하지 않음)
+    #[reflect(skip)]
+    pub previous: Option<Transform>,
+    /// 이번 프레임에 보간된 `GlobalTransform`을 썼다 (저장하지 않음)
+    #[reflect(skip)]
+    pub applied: bool,
+}
+
+impl Interpolate {
+    /// 다음 틱까지 보간하지 않는다 (순간 이동 뒤에 부른다).
+    pub fn teleport(&mut self) {
+        self.previous = None;
+    }
+}
+
+fn subtree(world: &mut World, root: Entity, global: GlobalTransform) {
+    let mut stack = vec![(root, global)];
+    while let Some((parent, parent_global)) = stack.pop() {
+        for index in 0..world.children(parent).len() {
+            let child = world.children(parent)[index];
+            let Some(local) = world.get::<Transform>(child).copied() else {
+                continue;
+            };
+            let global = parent_global.mul_transform(&local);
+            if let Some(slot) = world.get_mut::<GlobalTransform>(child) {
+                *slot = global;
+            }
+            stack.push((child, global));
+        }
+    }
+}
+
+fn set_global(world: &mut World, entity: Entity, global: GlobalTransform) {
+    if let Some(slot) = world.get_mut::<GlobalTransform>(entity) {
+        *slot = global;
+    }
+    if !world.children(entity).is_empty() {
+        subtree(world, entity, global);
+    }
+}
+
+/// 고정 틱 시작: 지난 상태를 기록하고, 보간으로 바꾼 전역 트랜스폼을 실제 값으로 되돌린다.
+fn interpolation_snapshot(world: &mut World) {
+    let roots: Vec<(Entity, Transform, bool)> = world
+        .query_filtered::<(Entity, &Transform, &Interpolate), Without<ChildOf>>()
+        .map(|(e, t, i)| (e, *t, i.applied))
+        .collect();
+    for (entity, transform, applied) in roots {
+        if let Some(i) = world.get_mut::<Interpolate>(entity) {
+            i.previous = Some(transform);
+            i.applied = false;
+        }
+        if applied {
+            set_global(world, entity, GlobalTransform::from(transform));
+        }
+    }
+}
+
+/// 전파 뒤: 지난 틱과 이번 틱 사이를 남은 시간 비율만큼 섞어 전역 트랜스폼에 쓴다.
+fn interpolation_apply(world: &mut World) {
+    let alpha = world
+        .resource::<engine_time::Time>()
+        .map_or(1.0, engine_time::Time::fixed_overstep);
+    let roots: Vec<(Entity, Transform, Transform)> = world
+        .query_filtered::<(Entity, &Transform, &Interpolate), Without<ChildOf>>()
+        .filter_map(|(e, t, i)| i.previous.map(|p| (e, p, *t)))
+        .collect();
+    for (entity, from, to) in roots {
+        let global = GlobalTransform {
+            translation: from.translation.lerp(to.translation, f64::from(alpha)),
+            rotation: from.rotation.slerp(to.rotation, alpha),
+            scale: from.scale.lerp(to.scale, alpha),
+        };
+        set_global(world, entity, global);
+        if let Some(i) = world.get_mut::<Interpolate>(entity) {
+            i.applied = true;
+        }
+    }
+}
+
 /// 트랜스폼 기능: `Transform`을 씬 저장 대상으로 등록하고, `PostUpdate`에서 전역 트랜스폼을 계산한다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TransformPlugin;
@@ -145,8 +228,11 @@ pub struct TransformPlugin;
 impl Plugin for TransformPlugin {
     fn build(&self, app: &mut App) {
         app.register_component::<Transform>()
+            .register_component::<Interpolate>()
             .insert_resource(PropagateStack::default())
-            .add_systems(Stage::PostUpdate, propagate_system);
+            .add_systems(Stage::FixedUpdate, interpolation_snapshot)
+            .add_systems(Stage::PostUpdate, propagate_system)
+            .add_systems(Stage::PostUpdate, interpolation_apply);
     }
 }
 
@@ -244,6 +330,43 @@ mod tests {
             g.translation
         );
         assert_eq!(g.scale, Vec3::splat(2.0));
+    }
+
+    #[test]
+    fn interpolation_draws_between_last_two_ticks_and_keeps_simulation_state() {
+        use engine_app::{App, ClockMode, Stage};
+        use engine_time::Time;
+
+        use super::{Interpolate, TransformPlugin};
+
+        #[derive(engine_ecs::Component)]
+        struct Mover;
+        let mut app = App::new();
+        app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP * 3 / 2))
+            .add_plugins(TransformPlugin)
+            .add_systems(Stage::FixedUpdate, |w: &mut World| {
+                let movers: Vec<_> = w
+                    .query_filtered::<engine_ecs::Entity, engine_ecs::With<Mover>>()
+                    .collect();
+                for e in movers {
+                    w.get_mut::<Transform>(e).unwrap().translation.x += 10.0;
+                }
+            });
+        let root = app
+            .world_mut()
+            .spawn((Transform::default(), Interpolate::default(), Mover));
+        let child = app.world_mut().spawn(Transform::from_xyz(1.0, 0.0, 0.0));
+        app.world_mut().set_parent(child, root).unwrap();
+        let x = |app: &App, e| app.world().get::<GlobalTransform>(e).unwrap().translation.x;
+
+        app.update();
+        assert!((x(&app, root) - 5.0).abs() < 1e-3, "{}", x(&app, root));
+        assert!((x(&app, child) - 6.0).abs() < 1e-3);
+        app.update();
+        assert!((x(&app, root) - 20.0).abs() < 1e-3, "{}", x(&app, root));
+        assert!((x(&app, child) - 21.0).abs() < 1e-3);
+        let actual = app.world().get::<Transform>(root).unwrap().translation.x;
+        assert!((actual - 30.0).abs() < 1e-9);
     }
 
     #[test]

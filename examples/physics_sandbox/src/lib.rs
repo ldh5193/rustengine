@@ -170,6 +170,7 @@ fn level(world: &mut World) {
         Transform::from_xyz(250.0, FLOOR_Y + 12.0, 0.0),
         Collider::capsule(10.0, 24.0),
         CharacterController2d::default(),
+        Interpolate::default(),
         Sprite::color(Color::rgba(1.0, 0.85, 0.3, 1.0), Vec2::new(10.0, 24.0)),
     ));
 }

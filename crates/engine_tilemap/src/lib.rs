@@ -141,6 +141,10 @@ pub struct TileLayer {
     pub one_way: bool,
     /// 위에서 아래로 한 줄씩. 범례 글자, `.`·공백 = 빈 칸
     pub rows: Vec<String>,
+    /// 정렬 레이어 이름 (`SortingLayers`, 비면 "default")
+    pub sort_layer: String,
+    /// 정렬 레이어 안 순서
+    pub order: i32,
 }
 
 impl Default for TileLayer {
@@ -152,6 +156,8 @@ impl Default for TileLayer {
             collision: false,
             one_way: false,
             rows: Vec::new(),
+            sort_layer: String::new(),
+            order: 0,
         }
     }
 }
@@ -512,6 +518,11 @@ fn update_tilemaps(world: &mut World) {
             .iter()
             .map(|l| (l.z, l.color, l.collision))
             .collect();
+        let sorts: Vec<(String, i32)> = map
+            .layers
+            .iter()
+            .map(|l| (l.sort_layer.clone(), l.order))
+            .collect();
         let Some(state) = map.cache.0.as_deref_mut() else {
             continue;
         };
@@ -519,7 +530,7 @@ fn update_tilemaps(world: &mut World) {
             rebuild_dirty(state, sheet, (generation, elapsed), &meta, (tile, scale))
         });
         let image = sheet.as_ref().map(|s| s.image.clone());
-        let batches = publish(entity, state, &meta, &global, image.as_ref());
+        let batches = publish(entity, state, &meta, &sorts, &global, image.as_ref());
         if let Some(out) = world.resource_mut::<SpriteBatches>() {
             out.batches.extend(batches);
         }
@@ -647,6 +658,7 @@ fn publish(
     entity: Entity,
     state: &mut MapState,
     meta: &[(f32, Color, bool)],
+    sorts: &[(String, i32)],
     global: &GlobalTransform,
     image: Option<&AssetRef>,
 ) -> Vec<SpriteBatch> {
@@ -677,6 +689,8 @@ fn publish(
             origin: global.translation + glam::DVec3::new(0.0, 0.0, f64::from(z)),
             image: image.cloned(),
             chunks,
+            layer: sorts.get(index).map_or_else(String::new, |s| s.0.clone()),
+            order: sorts.get(index).map_or(0, |s| s.1),
         });
     }
     batches

@@ -138,6 +138,8 @@ pub struct CameraView2d {
     pub position: DVec3,
     /// 확대 배율
     pub zoom: f32,
+    /// 픽셀 퍼펙트: 스프라이트 위치를 월드 1단위에 맞춘다
+    pub pixel_perfect: bool,
 }
 
 impl Default for CameraView2d {
@@ -146,6 +148,7 @@ impl Default for CameraView2d {
             entity: None,
             position: DVec3::ZERO,
             zoom: 1.0,
+            pixel_perfect: false,
         }
     }
 }
@@ -226,7 +229,7 @@ pub(crate) fn follow_cameras(
             current + pull * (1.0 - (-dt / f64::from(follow.smoothing)).exp())
         };
         follow.cache.started = true;
-        let half = (viewport.size() * 0.5 / camera.zoom.max(1e-4)).as_dvec2();
+        let half = (viewport.size() * 0.5 / camera.effective_zoom(*viewport)).as_dvec2();
         next.x = clamp_axis(next.x, half.x, follow.bounds_min.x, follow.bounds_max.x);
         next.y = clamp_axis(next.y, half.y, follow.bounds_min.y, follow.bounds_max.y);
         transform.translation.x = next.x;
@@ -278,6 +281,7 @@ pub(crate) fn shake_cameras(time: Res<Time>, mut shakes: Query<(Entity, &mut Cam
 pub(crate) fn update_view(
     mut cameras: Query<(Entity, &Camera2d, &GlobalTransform)>,
     mut shakes: Query<&CameraShake>,
+    viewport: Res<Viewport>,
     mut view: ResMut<CameraView2d>,
 ) {
     let top = cameras
@@ -291,9 +295,14 @@ pub(crate) fn update_view(
     if let Some(shake) = shakes.get_mut(entity) {
         position += shake.offset.as_dvec2().extend(0.0);
     }
-    let zoom = camera.zoom.max(1e-4);
-    if camera.pixel_snap {
-        let step = 1.0 / f64::from(zoom);
+    let zoom = camera.effective_zoom(*viewport);
+    let pixel_perfect = camera.resolution.x > 0.0 && camera.resolution.y > 0.0;
+    let step = if pixel_perfect {
+        1.0
+    } else {
+        1.0 / f64::from(zoom)
+    };
+    if camera.pixel_snap || pixel_perfect {
         position.x = (position.x / step).round() * step;
         position.y = (position.y / step).round() * step;
     }
@@ -301,6 +310,7 @@ pub(crate) fn update_view(
         entity: Some(entity),
         position,
         zoom,
+        pixel_perfect,
     };
 }
 
@@ -348,6 +358,7 @@ impl Command for CameraStatus {
             "entity": view.entity.map(|e| e.to_string()),
             "position": [view.position.x, view.position.y],
             "zoom": view.zoom,
+            "pixel_perfect": view.pixel_perfect,
             "viewport": [viewport.width, viewport.height],
             "visible": { "min": [lo.x, lo.y], "max": [hi.x, hi.y] },
             "follow": follow,

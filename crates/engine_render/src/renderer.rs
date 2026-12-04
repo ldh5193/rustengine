@@ -488,7 +488,7 @@ impl Renderer {
             .filter(|b| batches::visible(b, half))
             .peekable();
         for sprite in &frame.sprites {
-            while let Some(batch) = pending.next_if(|b| b.z <= sprite.z) {
+            while let Some(batch) = pending.next_if(|b| b.sort.draw_cmp(&sprite.sort).is_le()) {
                 self.prepare_batch(batch, images, scale);
             }
             let found = if sprite.missing {

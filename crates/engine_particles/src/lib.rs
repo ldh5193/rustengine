@@ -35,6 +35,10 @@ pub struct ParticleEmitter {
     pub despawn_when_done: bool,
     /// 뿜기 시작한 뒤 흐른 시간 (초)
     pub time: f32,
+    /// 정렬 레이어 이름 (`SortingLayers`, 비면 "default")
+    pub layer: String,
+    /// 정렬 레이어 안 순서
+    pub order: i32,
     /// 입자 상태 (저장하지 않음, `..Default::default()`로 채운다)
     #[reflect(skip)]
     pub cache: EmitterCache,
@@ -47,6 +51,8 @@ impl Default for ParticleEmitter {
             playing: true,
             despawn_when_done: false,
             time: 0.0,
+            layer: String::new(),
+            order: 0,
             cache: EmitterCache::default(),
         }
     }
@@ -314,6 +320,9 @@ fn batch_key(entity: Entity) -> u64 {
     h.finish()
 }
 
+/// 이미터 하나: 엔티티, 효과, 위치, 처음인지, 정렬 (레이어, 순서).
+type EmitterRow = (Entity, AssetRef, GlobalTransform, bool, (String, i32));
+
 fn update_particles(world: &mut World) {
     engine_diag::profile_scope!("particles");
     let started = std::time::Instant::now();
@@ -324,14 +333,22 @@ fn update_particles(world: &mut World) {
     if let Some(server) = world.resource_mut::<AssetServer>() {
         effects.reload(server);
     }
-    let emitters: Vec<(Entity, AssetRef, GlobalTransform, bool)> = world
+    let emitters: Vec<EmitterRow> = world
         .query::<(Entity, &ParticleEmitter, &GlobalTransform)>()
-        .map(|(e, p, g)| (e, p.effect.clone(), *g, p.cache.0.is_none()))
+        .map(|(e, p, g)| {
+            (
+                e,
+                p.effect.clone(),
+                *g,
+                p.cache.0.is_none(),
+                (p.layer.clone(), p.order),
+            )
+        })
         .collect();
     let mut batches = Vec::new();
     let mut finished = Vec::new();
     let mut alive = 0;
-    for (entity, reference, global, fresh) in emitters {
+    for (entity, reference, global, fresh, (layer, order)) in emitters {
         let Some(effect) = world
             .resource_mut::<AssetServer>()
             .and_then(|server| effects.load(server, &reference))
@@ -389,6 +406,8 @@ fn update_particles(world: &mut World) {
                 sprites: sprites.into(),
                 bounds,
             }]),
+            layer,
+            order,
         });
     }
     let count = batches.len();
