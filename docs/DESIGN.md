@@ -741,7 +741,8 @@ rustengine/
 | M32 ✅ 게임 UI 확장 | (`docs/plans/game-ui.md` M32 절) 포커스 내비게이션(방향·Tab·패드), `UiTextInput`(글자 이벤트·IME·확정 명령), `UiScroll`(잘라 그리기·휠), `ui.focus`·`ui.type`·`input.text`, dodge 타이틀 | AI가 패드·글자 입력·휠만으로 메뉴 조작 (`smoke-m32`) |
 | M25~M32 ✅ 2D 기본기 보충 | (`docs/plans/roadmap.md`) 게임패드 → 2D 카메라 → 캐릭터 물리 → 트윈 → 9-슬라이스·2D 조명 → 애니메이션 상태 머신 → 자동 타일 → UI 내비게이션 | 키보드 게임이 패드로, 플랫포머 이동·연출을 엔진 기능만으로 |
 | M33 ✅ 그리기 순서·렌더 보간 | (`docs/plans/render-order.md`) `SortingLayers`(레이어별 y 정렬)·`Sprite.layer`/`order`(타일 층·파티클 포함), `Interpolate`(고정 틱 사이 보간, `GlobalTransform`만), `Camera2d.resolution` 픽셀 퍼펙트, `render.layers`·`render.interpolation` | AI가 겹친 스프라이트 앞뒤를 픽셀로, 보간 계수·그린 위치 확인 (`smoke-m33`) |
-| M34~M43 계획 2D 완성 | (`docs/plans/roadmap.md`) UI 완성 → 오디오 믹서 → 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
+| M34 ✅ 게임 UI 완성 | (`docs/plans/game-ui.md` M34 절) `InputCapture`(UI 위 마우스·글자 칸 키를 액션에서 뺌), `UiText.wrap`, `UiSlider`·`UiToggle`·`UiDropdown`(바인딩 양방향·명령), `UiImage.slice`, 스크롤 막대·스틱·포커스 따라 내리기, `ui.set` | AI가 dodge 설정 메뉴를 명령·마우스·키로 조작, 게임 값·소리 크기 확인 (`smoke-m34`) |
+| M35~M43 계획 2D 완성 | (`docs/plans/roadmap.md`) 오디오 믹서 → 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

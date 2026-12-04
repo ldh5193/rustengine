@@ -5,8 +5,8 @@ use engine_scene::ScenePlugin;
 use engine_time::Time;
 
 use crate::{
-    ActionMap, Actions, GamepadAxis, GamepadButton, InputEvent, InputPlugin, InputQueue, KeyCode,
-    Keys,
+    ActionMap, Actions, GamepadAxis, GamepadButton, InputCapture, InputEvent, InputPlugin,
+    InputQueue, KeyCode, Keys,
 };
 
 #[derive(Default)]
@@ -313,4 +313,34 @@ fn pad_events_survive_the_journal() {
             Some(event)
         );
     }
+}
+
+#[test]
+fn captured_keyboard_keeps_keys_out_of_actions_but_not_pads() {
+    let mut app = app();
+    app.insert_resource(InputCapture {
+        pointer: false,
+        keyboard: true,
+    });
+    send(&app, "input.key", json!({"key": "Space", "mode": "Press"}));
+    app.update();
+    send(
+        &app,
+        "input.gamepad",
+        json!({"button": "South", "mode": "Press"}),
+    );
+    app.update();
+    let log = &app.world().resource::<Log>().unwrap().0;
+    assert_eq!(
+        log.iter().map(|&(_, p, _, _)| p).collect::<Vec<_>>(),
+        [false, true],
+        "글자 칸에 포커스: 키는 액션에 안 들어가고 패드는 들어간다"
+    );
+    assert!(
+        app.world()
+            .resource::<Keys>()
+            .unwrap()
+            .pressed(KeyCode::Space),
+        "키 상태 자체는 남는다"
+    );
 }

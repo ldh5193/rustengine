@@ -240,6 +240,15 @@ pub enum InputEvent {
     },
 }
 
+/// 게임 UI가 가져간 입력 리소스 (게임 UI가 매 프레임 정한다). 가져간 입력은 액션에 들어가지 않는다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InputCapture {
+    /// 커서가 UI 위에 있거나 UI를 끄는 중: 마우스 버튼 액션을 막는다
+    pub pointer: bool,
+    /// 글자 입력 칸에 포커스: 키보드 액션을 막는다
+    pub keyboard: bool,
+}
+
 /// 이번 프레임에 입력한 글자들 리소스 (UI 글자 입력 칸이 읽는다).
 #[derive(Debug, Clone, Default)]
 pub struct TextInput {
@@ -361,8 +370,8 @@ impl ActionMap {
     fn strength(&self, binding: Binding, input: &InputView<'_>) -> f32 {
         let on = |b: bool| if b { 1.0 } else { 0.0 };
         match binding {
-            Binding::Key(k) => on(input.keys.pressed(k)),
-            Binding::Mouse(m) => on(input.buttons.pressed(m)),
+            Binding::Key(k) => on(!input.capture.keyboard && input.keys.pressed(k)),
+            Binding::Mouse(m) => on(!input.capture.pointer && input.buttons.pressed(m)),
             Binding::Pad(b) => on(input.pads.pressed(b)),
             Binding::Axis(axis, positive) => {
                 let raw = input.pads.axis(axis);
@@ -463,6 +472,7 @@ struct InputView<'a> {
     keys: &'a Keys,
     buttons: &'a MouseButtons,
     pads: &'a Gamepads,
+    capture: InputCapture,
 }
 
 /// 입력 기능: 리소스와 `input.*` 명령을 등록하고 `First`에서 큐를 상태에 반영한다.
@@ -476,6 +486,7 @@ impl Plugin for InputPlugin {
             .insert_resource(Mouse::default())
             .insert_resource(Gamepads::default())
             .insert_resource(TextInput::default())
+            .insert_resource(InputCapture::default())
             .insert_resource(InputQueue::default())
             .insert_resource(PendingRelease::default())
             .insert_resource(Actions::default())
@@ -649,12 +660,14 @@ fn update_actions(
     keys: Res<Keys>,
     buttons: Res<MouseButtons>,
     pads: Res<Gamepads>,
+    capture: Res<InputCapture>,
     mut actions: ResMut<Actions>,
 ) {
     let view = InputView {
         keys: &keys,
         buttons: &buttons,
         pads: &pads,
+        capture: *capture,
     };
     for (name, bindings) in map.iter() {
         let value = bindings
@@ -663,8 +676,8 @@ fn update_actions(
             .fold(0.0_f32, f32::max);
         let pressed = value >= 0.5;
         let any_just_pressed = bindings.iter().any(|&b| match b {
-            Binding::Key(k) => keys.just_pressed(k),
-            Binding::Mouse(m) => buttons.just_pressed(m),
+            Binding::Key(k) => !capture.keyboard && keys.just_pressed(k),
+            Binding::Mouse(m) => !capture.pointer && buttons.just_pressed(m),
             Binding::Pad(p) => pads.just_pressed(p),
             Binding::Axis(..) => false,
         });

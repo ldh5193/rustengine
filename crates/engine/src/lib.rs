@@ -99,8 +99,8 @@ pub mod prelude {
         NineSlice, PointLight, SortingLayer, SortingLayers, Sprite, Viewport,
     };
     pub use engine_input::{
-        ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, KeyCode, Keys, Mouse,
-        MouseButton, MouseButtons,
+        ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, InputCapture, KeyCode, Keys,
+        Mouse, MouseButton, MouseButtons,
     };
     #[cfg(feature = "nav")]
     pub use engine_nav::{NavAgent, NavGrids};
@@ -131,8 +131,8 @@ pub mod prelude {
     pub use engine_ui::{UiContext, egui};
     #[cfg(feature = "ui")]
     pub use engine_widgets::{
-        UiAlign, UiButton, UiEdges, UiImage, UiLayout, UiNode, UiPanel, UiProgress, UiScale,
-        UiSettings, UiSize, UiState, UiText,
+        UiAlign, UiButton, UiDropdown, UiEdges, UiImage, UiLayout, UiNode, UiPanel, UiProgress,
+        UiScale, UiScroll, UiSettings, UiSize, UiSlider, UiState, UiText, UiTextInput, UiToggle,
     };
     pub use tracing::{debug, error, info, trace, warn};
 }

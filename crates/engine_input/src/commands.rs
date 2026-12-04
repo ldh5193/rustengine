@@ -350,6 +350,7 @@ impl Command for InputState {
             "action_values": values,
             "gamepads": pads,
             "bindings": bindings,
+            "capture": world.resource::<crate::InputCapture>().map(|c| json!({ "pointer": c.pointer, "keyboard": c.keyboard })),
         }))
     }
 }

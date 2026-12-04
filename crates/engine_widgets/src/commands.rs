@@ -5,6 +5,9 @@ use engine_input::MouseButton;
 use engine_reflect::Reflect;
 use glam::Vec2;
 
+use engine_ecs::World;
+
+use crate::controls::{ControlValue, UiDropdown};
 use crate::{DrawnNode, UiScale, UiState};
 
 fn state(ctx: &CommandContext<'_>) -> Result<UiState, CommandError> {
@@ -13,7 +16,7 @@ fn state(ctx: &CommandContext<'_>) -> Result<UiState, CommandError> {
     })
 }
 
-fn node_json(state: &UiState, n: &DrawnNode) -> Json {
+fn node_json(world: &World, state: &UiState, n: &DrawnNode) -> Json {
     let mut out = json!({
         "entity": n.entity.to_string(),
         "key": n.label,
@@ -39,6 +42,12 @@ fn node_json(state: &UiState, n: &DrawnNode) -> Json {
     }
     if let Some(c) = n.clip {
         out["clip"] = json!([c.min.x, c.min.y, c.size.x, c.size.y]);
+    }
+    if let Some(v) = crate::controls::value_json(world, n.entity) {
+        out["value"] = v;
+    }
+    if let Some((_, overflow)) = n.scroll {
+        out["overflow"] = json!(overflow);
     }
     out
 }
@@ -148,7 +157,7 @@ impl Command for UiTree {
             .nodes
             .iter()
             .filter(|n| under(n))
-            .map(|n| node_json(&state, n))
+            .map(|n| node_json(ctx.world, &state, n))
             .collect();
         Ok(json!({
             "screen": [state.screen.x, state.screen.y],
@@ -157,6 +166,7 @@ impl Command for UiTree {
             "hovered": state.hovered.and_then(|e| state.node(e)).map(|n| n.label.clone()),
             "focused": state.focused.and_then(|e| state.node(e)).map(|n| n.label.clone()),
             "submitted": state.submitted.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>(),
+            "open": state.open.as_ref().and_then(|o| state.node(o.entity)).map(|n| n.label.clone()),
             "errors": state.errors,
             "last_command": state.last_command,
         }))
@@ -184,7 +194,7 @@ impl Command for UiHit {
             .iter()
             .rev()
             .filter(|n| n.shows(point))
-            .map(|n| node_json(&state, n))
+            .map(|n| node_json(ctx.world, &state, n))
             .collect();
         Ok(json!({
             "nodes": stack,
@@ -232,5 +242,67 @@ impl Command for UiClick {
             out["covered_by"] = json!(topmost.and_then(|e| state.node(e)).map(|n| n.label.clone()));
         }
         Ok(out)
+    }
+}
+
+/// 값 위젯을 사람이 조작한 것처럼 바꾼다 (묶인 게임 값과 명령까지): 슬라이더 `number`, 토글 `on`, 드롭다운 `option`(글자) 또는 `number`(번호).
+#[derive(Reflect, Default)]
+pub struct UiSet {
+    /// 위젯 (이름·씬 키·ID)
+    node: String,
+    /// 슬라이더 값 또는 드롭다운 번호
+    number: Option<f32>,
+    /// 토글 값
+    on: Option<bool>,
+    /// 드롭다운에서 고를 글자
+    option: Option<String>,
+}
+
+impl Command for UiSet {
+    const NAME: &'static str = "ui.set";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.node)?;
+        let value = if let Some(text) = &self.option {
+            let options = ctx
+                .world
+                .get::<UiDropdown>(entity)
+                .map(|d| d.options.clone())
+                .ok_or_else(|| {
+                    CommandError::new(codes::COMPONENT_MISSING, "`option`은 드롭다운에만")
+                })?;
+            let index = options.iter().position(|o| o == text).ok_or_else(|| {
+                CommandError::new(codes::INVALID_VALUE, format!("목록에 `{text}`가 없습니다"))
+                    .hint(format!("목록: {options:?}"))
+            })?;
+            ControlValue::Choice(u32::try_from(index).unwrap_or(u32::MAX))
+        } else if let Some(on) = self.on {
+            ControlValue::Bool(on)
+        } else if let Some(n) = self.number {
+            if ctx.world.has::<UiDropdown>(entity) {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "번호"
+                )]
+                let index = n.max(0.0).round() as u32;
+                ControlValue::Choice(index)
+            } else {
+                ControlValue::Number(n)
+            }
+        } else {
+            return Err(CommandError::new(
+                codes::INVALID_ARGS,
+                "number·on·option 중 하나를 주세요",
+            ));
+        };
+        let changed = crate::controls::set_value_in(ctx.world, Some(ctx.registry), entity, &value)
+            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e))?;
+        Ok(json!({
+            "node": self.node,
+            "changed": changed,
+            "value": crate::controls::value_json(ctx.world, entity),
+        }))
     }
 }

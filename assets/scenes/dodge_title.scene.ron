@@ -1,4 +1,4 @@
-// dodge 타이틀: 제목, 이름 입력 칸, 인사(바인딩), 시작 버튼(state.set play, 키보드·패드로도), 스크롤 도움말.
+// dodge 타이틀: 제목, 이름 입력 칸, 인사(바인딩), 시작 버튼(state.set play, 키보드·패드로도), 설정(슬라이더·토글·드롭다운), 스크롤 도움말.
 (
     format: 1,
     entities: {
@@ -7,6 +7,13 @@
                 "Camera2d": (zoom: 3.0),
                 "Name": ("Camera"),
                 "Transform": (),
+            },
+        ),
+        "settings": (
+            components: {
+                "DodgeSettings": (),
+                "Name": ("Settings"),
+                "Persistent": (),
             },
         ),
         "title": (
@@ -46,10 +53,59 @@
                 "UiText": (align: Center, size: 20.0, text: "시작"),
             },
         ),
+        "title/settings": (
+            parent: "title",
+            components: {
+                "UiNode": (order: 4, width: Px(260.0), gap: 6.0),
+            },
+        ),
+        "title/settings/volume": (
+            parent: "title/settings",
+            components: {
+                "UiNode": (order: 0, layout: Row, gap: 8.0, align: Center),
+            },
+        ),
+        "title/settings/volume/label": (parent: "title/settings/volume", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "음량")}),
+        "title/settings/volume/slider": (
+            parent: "title/settings/volume",
+            components: {
+                "UiNode": (order: 1, width: Px(150.0)),
+                "UiSlider": (min: -40.0, max: 0.0, step: 1.0, bind: "Settings:DodgeSettings.volume_db", command: "audio.volume", args: "{\"db\": {value}}"),
+            },
+        ),
+        "title/settings/shake": (
+            parent: "title/settings",
+            components: {
+                "UiNode": (order: 1, layout: Row, gap: 8.0, align: Center),
+            },
+        ),
+        "title/settings/shake/label": (parent: "title/settings/shake", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "흔들림")}),
+        "title/settings/shake/toggle": (
+            parent: "title/settings/shake",
+            components: {
+                "UiNode": (order: 1),
+                "UiToggle": (bind: "Settings:DodgeSettings.shake"),
+            },
+        ),
+        "title/settings/difficulty": (
+            parent: "title/settings",
+            components: {
+                "UiNode": (order: 2, layout: Row, gap: 8.0, align: Center),
+            },
+        ),
+        "title/settings/difficulty/label": (parent: "title/settings/difficulty", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "난이도")}),
+        "title/settings/difficulty/dropdown": (
+            parent: "title/settings/difficulty",
+            components: {
+                "UiNode": (order: 1, padding: (left: 8.0, top: 3.0, right: 4.0, bottom: 3.0)),
+                "UiPanel": (color: (r: 0.06, g: 0.07, b: 0.14, a: 1.0), border: 1.0, border_color: (r: 0.5, g: 0.55, b: 0.8, a: 1.0), radius: 4.0),
+                "UiDropdown": (options: ["쉬움", "보통", "어려움"], bind: "Settings:DodgeSettings.difficulty", size: 14.0),
+            },
+        ),
         "title/help": (
             parent: "title",
             components: {
-                "UiNode": (order: 4, width: Px(260.0), height: Px(70.0), gap: 4.0, padding: (left: 8.0, top: 6.0, right: 8.0, bottom: 6.0)),
+                "UiNode": (order: 5, width: Px(260.0), height: Px(70.0), gap: 4.0, padding: (left: 8.0, top: 6.0, right: 8.0, bottom: 6.0)),
                 "UiPanel": (color: (r: 0.0, g: 0.0, b: 0.0, a: 0.35), radius: 4.0),
                 "UiScroll": (),
             },
@@ -59,5 +115,6 @@
         "title/help/3": (parent: "title/help", components: {"UiNode": (order: 2), "UiText": (size: 14.0, text: "10번 맞으면 게임 오버")}),
         "title/help/4": (parent: "title/help", components: {"UiNode": (order: 3), "UiText": (size: 14.0, text: "F1 개발 도구, F2 통계")}),
         "title/help/5": (parent: "title/help", components: {"UiNode": (order: 4), "UiText": (size: 14.0, text: "휠로 이 도움말을 내린다")}),
+        "title/help/6": (parent: "title/help", components: {"UiNode": (order: 5, width: Percent(100.0)), "UiText": (size: 14.0, wrap: true, text: "설정은 게임 씬까지 이어진다. 난이도가 높으면 추격자가 빨라지고, 흔들림을 끄면 맞아도 화면이 흔들리지 않는다.")}),
     },
 )

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use dodge::{DodgePlugin, Player};
+use dodge::{DodgePlugin, DodgeSettings, Player};
 use engine::prelude::*;
 use engine_test::TestApp;
 
@@ -318,4 +318,57 @@ fn title_menu_works_with_keys_text_input_and_scroll() {
     );
     app.tap(KeyCode::Enter).step(3);
     assert_eq!(state(&mut app), "play", "Enter = 포커스 버튼 누름");
+}
+
+#[test]
+fn settings_menu_controls_write_game_values_and_carry_into_play() {
+    let mut app = titled();
+    app.step(3);
+    let rect = ui_node(&ui_tree(&mut app), "title/settings/volume/slider")["rect"].clone();
+    let r = |i: usize| rect[i].as_f64().unwrap_or_default();
+    app.command(
+        "input.mouse",
+        json!({ "x": r(0) + r(2) * 0.25, "y": r(1) + r(3) * 0.5, "button": "Left" }),
+    )
+    .unwrap_or_default();
+    app.step(3);
+    assert!(
+        (app.get::<DodgeSettings>("Settings").volume_db + 30.0).abs() < 1.01,
+        "슬라이더 25% 클릭 = -30dB: {:?}",
+        app.get::<DodgeSettings>("Settings")
+    );
+
+    app.command(
+        "ui.focus",
+        json!({ "node": "title/settings/difficulty/dropdown" }),
+    )
+    .unwrap_or_default();
+    app.tap(KeyCode::Enter).step(2);
+    assert_eq!(
+        ui_tree(&mut app)["open"],
+        "title/settings/difficulty/dropdown"
+    );
+    app.tap(KeyCode::ArrowUp).step(1);
+    app.tap(KeyCode::Enter).step(2);
+    assert_eq!(
+        app.get::<DodgeSettings>("Settings").difficulty,
+        0,
+        "보통 → 위 = 쉬움"
+    );
+
+    app.command("ui.click", json!({ "node": "title/settings/shake/toggle" }))
+        .unwrap_or_default();
+    app.step(3);
+    assert!(!app.get::<DodgeSettings>("Settings").shake);
+
+    app.command("ui.click", json!({ "node": "title/start" }))
+        .unwrap_or_default();
+    app.step(4);
+    assert_eq!(state(&mut app), "play");
+    let kept = app.get::<DodgeSettings>("Settings");
+    assert_eq!(
+        (kept.difficulty, kept.shake),
+        (0, false),
+        "설정이 게임 씬까지 남는다"
+    );
 }

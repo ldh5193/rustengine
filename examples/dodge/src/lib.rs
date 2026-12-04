@@ -31,12 +31,49 @@ pub struct Chaser {
     pub speed: f32,
 }
 
+/// 타이틀 설정 메뉴 값 (`Persistent` 엔티티 "Settings", 게임 씬까지 남는다).
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+pub struct DodgeSettings {
+    /// 마스터 음량 (dB)
+    pub volume_db: f32,
+    /// 맞으면 카메라를 흔든다
+    pub shake: bool,
+    /// 난이도 0 쉬움, 1 보통, 2 어려움 (추격 속도 배율)
+    pub difficulty: u32,
+}
+
+impl Default for DodgeSettings {
+    fn default() -> Self {
+        Self {
+            volume_db: 0.0,
+            shake: true,
+            difficulty: 1,
+        }
+    }
+}
+
+impl DodgeSettings {
+    /// 난이도별 추격 속도 배율.
+    #[must_use]
+    pub fn chase_scale(&self) -> f32 {
+        match self.difficulty {
+            0 => 0.7,
+            2 => 1.4,
+            _ => 1.0,
+        }
+    }
+}
+
 /// 먹으면 사라지는 동전.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
 pub struct Coin;
 
+/// 피격 무적 시간과 이번 프레임 피격 여부.
 #[derive(Debug, Default)]
-struct HitCooldown(f32);
+struct HitCooldown {
+    left: f32,
+    just_hit: bool,
+}
 
 const TOUCH: f64 = 12.0;
 
@@ -145,6 +182,7 @@ fn chase(
     time: Res<Time>,
     state: Res<GameState>,
     players: Query<&GlobalTransform, With<Player>>,
+    settings: Query<&DodgeSettings>,
     mut chasers: Query<(&Chaser, &mut Transform)>,
 ) {
     if !playing(&state) {
@@ -153,10 +191,14 @@ fn chase(
     let Some(target) = players.single() else {
         return;
     };
+    let scale = settings
+        .iter()
+        .next()
+        .map_or(1.0, DodgeSettings::chase_scale);
     for (chaser, transform) in &mut chasers {
         let to = (target.translation - transform.translation).truncate();
         if to.length() > 1.0 {
-            let step = to.normalize() * f64::from(chaser.speed * time.delta_secs());
+            let step = to.normalize() * f64::from(chaser.speed * scale * time.delta_secs());
             transform.translation += step.extend(0.0);
         }
     }
@@ -174,7 +216,7 @@ fn touch(
     if !playing(&state) {
         return;
     }
-    cooldown.0 = (cooldown.0 - time.delta_secs()).max(0.0);
+    cooldown.left = (cooldown.left - time.delta_secs()).max(0.0);
     let Some((ship, player, at, animator)) = players.single_mut() else {
         return;
     };
@@ -185,16 +227,17 @@ fn touch(
             commands.despawn(coin);
         }
     }
-    if cooldown.0 > 0.0 {
+    if cooldown.left > 0.0 {
         return;
     }
     for (position, name) in &chasers {
         if (position.translation - at.translation).truncate().length() < TOUCH {
             player.hits += 1;
-            cooldown.0 = 1.0;
+            cooldown.left = 1.0;
             warn!(by = name.as_str(), hits = player.hits, "플레이어 피격");
             commands.insert(ship, hit_flash());
             animator.trigger("hit");
+            cooldown.just_hit = true;
             break;
         }
     }
@@ -230,6 +273,29 @@ fn show_touch_radius(
 
 #[derive(Debug, Default)]
 struct ShowRadius(bool);
+
+/// 맞았고 설정이 켜져 있으면 카메라를 흔든다.
+fn shake_on_hit(world: &mut World) {
+    let hit = world
+        .resource_mut::<HitCooldown>()
+        .is_some_and(|h| std::mem::take(&mut h.just_hit));
+    let enabled = world
+        .query::<&DodgeSettings>()
+        .next()
+        .is_none_or(|s| s.shake);
+    if !hit || !enabled {
+        return;
+    }
+    let cameras: Vec<Entity> = world.query_filtered::<Entity, With<Camera2d>>().collect();
+    for camera in cameras {
+        if !world.has::<CameraShake>(camera) {
+            world.insert(camera, CameraShake::default());
+        }
+        if let Some(shake) = world.get_mut::<CameraShake>(camera) {
+            shake.add_trauma(0.6);
+        }
+    }
+}
 
 const START: DVec3 = DVec3::new(0.0, -60.0, 2.0);
 
@@ -267,6 +333,7 @@ impl Plugin for DodgePlugin {
         app.register_component::<Player>()
             .register_component::<Chaser>()
             .register_component::<Coin>()
+            .register_component::<DodgeSettings>()
             .insert_resource(
                 ActionMap::default()
                     .bind("left", KeyCode::A)
@@ -294,6 +361,7 @@ impl Plugin for DodgePlugin {
             .add_systems(Stage::Update, steer)
             .add_systems(Stage::Update, chase)
             .add_systems(Stage::Update, show_touch_radius)
-            .add_systems(Stage::PostUpdate, touch);
+            .add_systems(Stage::PostUpdate, touch)
+            .add_systems(Stage::PostUpdate, shake_on_hit);
     }
 }

@@ -151,6 +151,7 @@ return Spin
 | 이펙트 | `effects/x.particle.ron` + Rust `ParticleEmitter::once(..)` / Luau `particles.spawn(..)` |
 | HUD·메뉴 | 씬 위젯 `UiNode`·`UiText`(`{Player:Player.coins}` 바인딩)·`UiButton`(명령 실행) |
 | 패드 메뉴·글자 입력·스크롤 | `"UiButton": (.., focusable: true)`, `"UiTextInput": (placeholder: "이름")`, `"UiScroll": ()` |
+| 설정 메뉴 (슬라이더·체크·목록) | `"UiSlider": (min: 0.0, max: 1.0, bind: "Settings:MySettings.volume")`, `"UiToggle": (bind: "..fullscreen")`, `"UiDropdown": (options: ["한국어", "English"], bind: "..language")`, 긴 글은 `"UiText": (.., wrap: true)` |
 | 화면 흐름·저장 | `SceneFlow::load/add`, `GameState::set("play")`, `"Saved": ()` + `save.write` |
 | 길찾기 | `"NavAgent": (target: Some((x: .., y: ..)))` (타일맵 충돌 층을 돌아감) |
 | 카메라 따라가기·흔들림 | 카메라에 `"CameraFollow": (target: "Hero", deadzone: (x: 24.0, y: 16.0), bounds_min: .., bounds_max: ..)`, 흔들기 `CameraShake::add_trauma(0.5)` |

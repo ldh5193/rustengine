@@ -133,6 +133,60 @@ pub fn read(world: &mut World, binding: &Binding) -> Result<Value, String> {
     Ok(value)
 }
 
+/// 바인딩 값을 바꾼다: 지금 값을 `f`에 주고 돌려받은 값으로 컴포넌트를 다시 넣는다.
+///
+/// # Errors
+/// 엔티티·컴포넌트·필드가 없거나 `f`가 `None`이거나 타입이 맞지 않을 때 이유.
+pub fn write_with(
+    world: &mut World,
+    binding: &Binding,
+    f: impl FnOnce(&Value) -> Option<Value>,
+) -> Result<(), String> {
+    let entity = engine_command::resolve_entity(world, &binding.entity)
+        .map_err(|e| format!("`{}`: {}", binding.source, e.message))?;
+    let registry = world
+        .remove_resource::<TypeRegistry>()
+        .ok_or_else(|| "TypeRegistry 없음".to_owned())?;
+    let result = (|| {
+        let registration = registry.get(&binding.component).ok_or_else(|| {
+            format!(
+                "`{}`: 등록되지 않은 컴포넌트 `{}`",
+                binding.source, binding.component
+            )
+        })?;
+        let mut value = registration.value_of(world, entity).ok_or_else(|| {
+            format!(
+                "`{}`: `{}`에 `{}` 컴포넌트가 없습니다",
+                binding.source, binding.entity, binding.component
+            )
+        })?;
+        let mut leaf = &mut value;
+        for field in &binding.path {
+            leaf = field_mut(leaf, field)
+                .ok_or_else(|| format!("`{}`: 필드 `{field}`가 없습니다", binding.source))?;
+        }
+        *leaf = f(leaf).ok_or_else(|| format!("`{}`: 값 종류가 맞지 않습니다", binding.source))?;
+        registration
+            .insert(world, entity, &value)
+            .map_err(|e| format!("`{}`: {e}", binding.source))
+    })();
+    world.insert_resource(registry);
+    result
+}
+
+fn field_mut<'a>(value: &'a mut Value, field: &str) -> Option<&'a mut Value> {
+    match value {
+        Value::Struct(fields) => fields.iter_mut().find(|(n, _)| n == field).map(|(_, v)| v),
+        Value::Tuple(items) | Value::List(items) => {
+            let i: usize = field.parse().ok()?;
+            items.get_mut(i)
+        }
+        Value::Enum { data, .. } => field_mut(data, field),
+        Value::Option(Some(inner)) => field_mut(inner, field),
+        _ => None,
+    }
+}
+
 fn field_of(value: Value, field: &str) -> Option<Value> {
     match value {
         Value::Struct(fields) => fields.into_iter().find(|(n, _)| n == field).map(|(_, v)| v),
