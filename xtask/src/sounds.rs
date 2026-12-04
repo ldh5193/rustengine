@@ -123,6 +123,36 @@ fn whoosh() -> Vec<f32> {
     out
 }
 
+/// 4초 반복 음악: 8분음표 아르페지오(가단조) + 마디마다 베이스.
+fn music() -> Vec<f32> {
+    const NOTES: [f32; 16] = [
+        220.0, 261.63, 329.63, 392.0, 329.63, 261.63, 220.0, 261.63, 174.61, 220.0, 261.63, 329.63,
+        196.0, 246.94, 293.66, 246.94,
+    ];
+    const BASS: [f32; 4] = [110.0, 110.0, 87.31, 98.0];
+    let step = 0.25;
+    (0..samples(4.0))
+        .map(|i| {
+            let t = time(i);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "음표 번호"
+            )]
+            let n = ((t / step) as usize).min(NOTES.len() - 1);
+            #[expect(clippy::cast_precision_loss, reason = "음표 번호 → 초")]
+            let local = t - n as f32 * step;
+            let f = NOTES[n];
+            let lead = ((TAU * f * t).sin() + 0.3 * (TAU * 2.0 * f * t).sin())
+                * (-local * 6.0).exp()
+                * (local * 400.0).min(1.0);
+            let bar = BASS[(n / 4).min(3)];
+            let bass = (TAU * bar * t).sin() * 0.5;
+            (lead * 0.3 + bass * 0.25) * 0.8
+        })
+        .collect()
+}
+
 #[expect(clippy::cast_possible_truncation, reason = "-1..1 → i16")]
 fn wav(samples: &[f32]) -> Vec<u8> {
     let data = u32::try_from(samples.len() * 2).unwrap_or(u32::MAX);
@@ -149,12 +179,13 @@ fn wav(samples: &[f32]) -> Vec<u8> {
 pub fn run(root: &Path) -> Result<()> {
     let dir = root.join("assets").join("audio");
     std::fs::create_dir_all(&dir)?;
-    let sounds: [(&str, Vec<f32>); 5] = [
+    let sounds: [(&str, Vec<f32>); 6] = [
         ("impact.wav", impact()),
         ("shot.wav", shot()),
         ("kill.wav", chime()),
         ("hum.wav", hum()),
         ("throw.wav", whoosh()),
+        ("music.wav", music()),
     ];
     for (name, samples) in sounds {
         let path = dir.join(name);

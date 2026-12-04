@@ -158,6 +158,7 @@ return Spin
 | 게임패드 | `ActionMap::default().bind("left", GamepadAxis::LeftStickX.negative())` + `actions.vector("left", "right", "down", "up")` |
 | 플랫포머 캐릭터 | `"Collider": (shape: Capsule(half_height: 7.0, radius: 5.0))` + `"CharacterController2d": ()`, Rust `c.velocity.x = ..`·`c.jump(420.0)`, 한쪽 발판 `"Collider": (.., one_way: true)` |
 | 트윈 (연출) | `Tween::new(TweenTrack::to("Sprite.color.a", [0.0], 0.3))`, 씬 `"Tween": (tracks: [(path: "Transform.scale", to: [1.2], yoyo: true, repeat: -1)])`, Luau `tween.to(self, "Transform.angle", 360, 1.0)` |
+| 배경 음악·효과음 크기 따로 | `"AudioSource": (clip: (path: "audio/music.wav"), looping: true, spatial: false, bus: "music")`, 설정 슬라이더 `command: "audio.bus", args: "{\"name\": \"music\", \"db\": {value}}"`, 효과음 때 음악 줄이기 `buses.bus("music").duck = Some(Ducking::by("sfx", -6.0))` |
 | 그리기 순서·보간·픽셀 퍼펙트 | `app.insert_resource(SortingLayers::default().with("actors", true, Some("foreground")))`, `"Sprite": (.., layer: "actors", order: 1)`, 고정 틱으로 움직이는 루트에 `Interpolate::default()`, `"Camera2d": (resolution: (x: 320.0, y: 180.0))` |
 | 9-슬라이스·2D 조명 | `"Sprite": (.., slice: (left: 6.0, right: 6.0, top: 6.0, bottom: 6.0))`, `"Lighting2d": (ambient: ..)` + `"Light2d": (radius: 80.0)` |
 | 물리 | `"Collider": (shape: Circle(radius: 6.0))`, `"RigidBody": (kind: Dynamic)` |

@@ -10,7 +10,10 @@ use engine_transform::{DVec3, Transform};
 use serde_json::{Value as Json, json};
 
 use crate::tap::{encode_wav, levels};
-use crate::{Audio, AudioEngine, AudioListener, AudioPlugin, AudioSource, CLOCK_SAMPLE_RATE};
+use crate::{
+    Audio, AudioBuses, AudioEngine, AudioListener, AudioPlugin, AudioSource, CLOCK_SAMPLE_RATE,
+    Ducking, PlayRequest,
+};
 
 #[expect(
     clippy::cast_precision_loss,
@@ -248,4 +251,73 @@ fn clock_output_reports_fixed_sample_rate() {
     assert_eq!(status["sample_rate"], CLOCK_SAMPLE_RATE);
     let capture = command(&mut app, "audio.capture", json!({ "seconds": 0.25 }));
     assert_eq!(capture["sample_rate"], CLOCK_SAMPLE_RATE);
+}
+
+fn music_rms(app: &App) -> f32 {
+    levels(&last(app, 0.1)).rms[0]
+}
+
+#[test]
+fn bus_volume_fades_and_ducking_lowers_music_while_trigger_bus_plays() {
+    let mut app = app("bus");
+    app.world_mut().spawn(AudioSource {
+        spatial: false,
+        ..AudioSource::looping("audio/tone.wav").on_bus("music")
+    });
+    step(&mut app, 30);
+    let full = music_rms(&app);
+    assert!(full > 0.2, "음악 들림: {full}");
+
+    command(
+        &mut app,
+        "audio.bus",
+        json!({ "name": "music", "db": -12.0 }),
+    );
+    step(&mut app, 12);
+    let ratio = music_rms(&app) / full;
+    assert!(
+        (ratio - 0.251).abs() < 0.02,
+        "-12 dB = 진폭 0.251배: {ratio}"
+    );
+
+    command(
+        &mut app,
+        "audio.bus",
+        json!({ "name": "music", "db": 0.0, "fade": 1.0 }),
+    );
+    step(&mut app, 30);
+    let halfway = music_rms(&app) / full;
+    step(&mut app, 40);
+    let done = music_rms(&app) / full;
+    assert!(
+        halfway > 0.35 && halfway < 0.95 && done > 0.98,
+        "1초에 걸쳐 돌아옴: {halfway} → {done}"
+    );
+
+    {
+        let world = app.world_mut();
+        let buses = world.resource_mut::<AudioBuses>().unwrap();
+        buses.bus("music").duck = Some(Ducking::by("sfx", -20.0));
+        buses.bus("sfx").muted = true;
+    }
+    app.world_mut()
+        .resource_mut::<Audio>()
+        .unwrap()
+        .play_with(PlayRequest {
+            looping: true,
+            ..PlayRequest::new("audio/beep.wav")
+        });
+    step(&mut app, 15);
+    let ducked = music_rms(&app) / full;
+    assert!(
+        (ducked - 0.1).abs() < 0.02,
+        "음소거한 sfx에도 소리가 있으면 -20 dB: {ducked}"
+    );
+    let status = command(&mut app, "audio.status", json!({}));
+    let music = status["buses"]
+        .as_array()
+        .and_then(|b| b.iter().find(|b| b["name"] == "music"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(music["ducked"], true, "{status}");
 }

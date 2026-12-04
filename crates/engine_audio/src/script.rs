@@ -1,10 +1,10 @@
-//! Luau 연결: `audio.play(clip)`, `audio.play_at(clip, x, y, z, volume_db?)`.
+//! Luau 연결: `audio.play(clip, bus?)`, `audio.play_at(clip, x, y, z, volume_db?)`, `audio.bus(name, db, fade?)`.
 
 use engine_app::App;
 use engine_script::{ScriptExtendExt, ScriptValue};
 use glam::DVec3;
 
-use crate::Audio;
+use crate::{Audio, AudioBuses};
 
 fn text(args: &[ScriptValue], index: usize, name: &str) -> Result<String, String> {
     match args.get(index) {
@@ -23,14 +23,38 @@ fn number(args: &[ScriptValue], index: usize, name: &str) -> Result<f64, String>
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.add_script_function("audio", "play", "(clip: string) -> ()", |world, args| {
-        let clip = text(args, 0, "clip")?;
-        world
-            .resource_mut::<Audio>()
-            .ok_or("Audio가 없습니다")?
-            .play(&clip);
-        Ok(ScriptValue::Nil)
-    })
+    app.add_script_function(
+        "audio",
+        "play",
+        "(clip: string, bus: string?) -> ()",
+        |world, args| {
+            let clip = text(args, 0, "clip")?;
+            let audio = world.resource_mut::<Audio>().ok_or("Audio가 없습니다")?;
+            match args.get(1) {
+                Some(ScriptValue::String(bus)) => audio.play_on(bus, &clip),
+                _ => audio.play(&clip),
+            }
+            Ok(ScriptValue::Nil)
+        },
+    )
+    .add_script_function(
+        "audio",
+        "bus",
+        "(name: string, db: number, fade: number?) -> ()",
+        |world, args| {
+            let name = text(args, 0, "name")?;
+            #[expect(clippy::cast_possible_truncation, reason = "dB·초 값")]
+            let (db, fade) = (
+                number(args, 1, "db")? as f32,
+                args.get(2).and_then(ScriptValue::as_number).unwrap_or(0.0) as f32,
+            );
+            world
+                .resource_mut::<AudioBuses>()
+                .ok_or("AudioBuses가 없습니다")?
+                .fade_to(&name, db, fade);
+            Ok(ScriptValue::Nil)
+        },
+    )
     .add_script_function(
         "audio",
         "play_at",

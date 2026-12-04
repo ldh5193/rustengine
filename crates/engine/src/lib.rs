@@ -81,7 +81,10 @@ pub mod prelude {
     pub use engine_app::{App, AppArgs, AppExit, JobSettings, Plugin, Rng, Stage, request_exit};
     pub use engine_asset::{AssetRef, AssetServer};
     #[cfg(feature = "audio")]
-    pub use engine_audio::{Audio, AudioListener, AudioSettings, AudioSource, PlayRequest};
+    pub use engine_audio::{
+        Audio, AudioBus, AudioBuses, AudioListener, AudioSettings, AudioSource, Ducking,
+        PlayRequest,
+    };
     pub use engine_command::{
         Access, Command, CommandAppExt, CommandContext, CommandError, Json, json,
     };

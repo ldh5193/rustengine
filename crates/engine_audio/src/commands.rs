@@ -49,6 +49,7 @@ impl Command for AudioStatus {
                     "position": v.position.map(|p| json!([p.x, p.y, p.z])),
                     "distance": v.position.map(|p| ((p - origin).length() * 1000.0).round() / 1000.0),
                     "started_frame": v.started_frame,
+                    "bus": v.bus,
                 })
             })
             .collect();
@@ -65,6 +66,18 @@ impl Command for AudioStatus {
                 "position": [p.x, p.y, p.z],
             })),
             "voices": voices,
+            "buses": world.resource::<crate::AudioBuses>().map(|b| b.buses.iter().map(|bus| {
+                let track = engine.buses.get(&bus.name);
+                json!({
+                    "name": bus.name,
+                    "volume_db": bus.volume_db,
+                    "muted": bus.muted,
+                    "fade": bus.fade,
+                    "ducked": track.is_some_and(|t| t.ducked),
+                    "duck": bus.duck.as_ref().map(|d| json!({ "trigger": d.trigger, "db": d.db })),
+                    "voices": engine.voices.iter().filter(|v| v.bus == bus.name).count(),
+                })
+            }).collect::<Vec<_>>()),
             "captured_frames": ring.0,
             "dropped_blocks": ring.1,
         }))
@@ -86,6 +99,8 @@ pub struct AudioPlay {
     volume_db: Option<f32>,
     /// 재생 속도 (기본 1)
     pitch: Option<f32>,
+    /// 믹서 버스 (기본 "sfx")
+    bus: Option<String>,
 }
 
 impl Command for AudioPlay {
@@ -101,6 +116,7 @@ impl Command for AudioPlay {
             position,
             volume_db: self.volume_db.unwrap_or(0.0),
             pitch: self.pitch.unwrap_or(1.0),
+            bus: self.bus.clone().unwrap_or_default(),
             ..PlayRequest::new(&self.clip)
         };
         let audio = ctx.world.resource_mut::<Audio>().ok_or_else(|| {
@@ -202,5 +218,66 @@ impl Command for AudioVolume {
             settings.muted = muted;
         }
         Ok(json!({ "master_db": settings.master_db, "muted": settings.muted }))
+    }
+}
+
+/// 믹서 버스를 보거나 바꾼다: 크기(dB)·음소거·바뀌는 시간(초)·덕킹(`duck_by` 버스에 소리가 있으면 `duck_db`만큼). 없는 이름이면 만든다.
+#[derive(Reflect, Default)]
+pub struct AudioBusCommand {
+    /// 버스 이름 (빼면 목록)
+    name: Option<String>,
+    /// 크기 (dB)
+    db: Option<f32>,
+    /// 음소거
+    muted: Option<bool>,
+    /// 크기가 바뀌는 시간 (초)
+    fade: Option<f32>,
+    /// 이 버스에 소리가 있으면 줄인다 (빈 글자면 덕킹 끔)
+    duck_by: Option<String>,
+    /// 덕킹 양 (dB, 기본 -10)
+    duck_db: Option<f32>,
+}
+
+impl Command for AudioBusCommand {
+    const NAME: &'static str = "audio.bus";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let buses = ctx
+            .world
+            .resource_mut::<crate::AudioBuses>()
+            .ok_or_else(|| {
+                CommandError::new(codes::INTERNAL, "AudioBuses가 없습니다 (AudioPlugin 필요)")
+            })?;
+        if let Some(name) = &self.name {
+            let bus = buses.bus(name);
+            if let Some(fade) = self.fade {
+                bus.fade = fade.max(0.0);
+            }
+            if let Some(db) = self.db {
+                bus.volume_db = db;
+            }
+            if let Some(muted) = self.muted {
+                bus.muted = muted;
+            }
+            match self.duck_by.as_deref() {
+                Some("") => bus.duck = None,
+                Some(trigger) => {
+                    bus.duck = Some(crate::Ducking::by(trigger, self.duck_db.unwrap_or(-10.0)));
+                }
+                None => {
+                    if let (Some(db), Some(duck)) = (self.duck_db, bus.duck.as_mut()) {
+                        duck.db = db;
+                    }
+                }
+            }
+        }
+        let list: Vec<Json> = buses
+            .buses
+            .iter()
+            .map(|b| json!({ "name": b.name, "volume_db": b.volume_db, "muted": b.muted, "fade": b.fade,
+                             "duck": b.duck.as_ref().map(|d| json!({ "trigger": d.trigger, "db": d.db })) }))
+            .collect();
+        Ok(json!({ "buses": list, "hint": "프레임 끝(Last)에 믹서에 반영됩니다" }))
     }
 }

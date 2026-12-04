@@ -280,6 +280,8 @@ fn planted_bug_two_shots_same_tick_double_kill() {
 #[test]
 fn firing_makes_a_shot_sound() {
     let mut app = game();
+    app.command("audio.bus", json!({ "name": "music", "muted": true }))
+        .unwrap();
     app.step(10);
     let quiet = app
         .command("audio.capture", json!({ "seconds": 0.1 }))

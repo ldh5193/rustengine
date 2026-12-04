@@ -19,6 +19,12 @@
                 "Transform": (translation: (x: 0.0, y: 0.0, z: 2.0)),
             },
         ),
+        "music": (
+            components: {
+                "AudioSource": (clip: (uid: "snd_c03da1e5", path: "audio/music.wav"), looping: true, spatial: false, volume_db: -8.0, bus: "music"),
+                "Name": ("Music"),
+            },
+        ),
         "director": (
             components: {
                 "Name": ("Director"),

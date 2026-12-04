@@ -13,12 +13,15 @@ use kira::listener::ListenerHandle;
 use kira::sound::PlaybackState;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::track::{
-    MainTrackBuilder, SpatialTrackBuilder, SpatialTrackDistances, SpatialTrackHandle,
+    MainTrackBuilder, SpatialTrackBuilder, SpatialTrackDistances, SpatialTrackHandle, TrackBuilder,
+    TrackHandle,
 };
 use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels, PlaybackRate, Tween};
 
 use crate::tap::{Ring, SharedGain, SharedRing, TapBuilder, set_gain};
-use crate::{Audio, AudioListener, AudioSettings, AudioSource, PlayRequest};
+use crate::{
+    Audio, AudioBuses, AudioListener, AudioSettings, AudioSource, DEFAULT_BUS, PlayRequest,
+};
 
 /// 게임 시간 구동 출력의 샘플레이트.
 pub const CLOCK_SAMPLE_RATE: u32 = 48_000;
@@ -79,6 +82,16 @@ pub(crate) struct Voice {
     pub max_distance: f32,
     pub looping: bool,
     pub started_frame: u64,
+    pub bus: String,
+}
+
+/// 버스 트랙과 지금 걸어 둔 크기.
+pub(crate) struct BusTrack {
+    handle: TrackHandle,
+    /// 마지막으로 정한 실제 크기 (dB, 덕킹 포함, 음소거 = -∞)
+    pub applied: Option<f32>,
+    /// 덕킹 중
+    pub ducked: bool,
 }
 
 struct Clip {
@@ -91,6 +104,7 @@ pub struct AudioEngine {
     listener: Option<Mutex<ListenerHandle>>,
     clips: HashMap<AssetId, Result<Clip, String>>,
     pub(crate) voices: Vec<Voice>,
+    pub(crate) buses: HashMap<String, BusTrack>,
     sources: HashMap<u64, AudioSource>,
     pub(crate) ring: SharedRing,
     gain: SharedGain,
@@ -144,6 +158,7 @@ impl AudioEngine {
             listener: None,
             clips: HashMap::new(),
             voices: Vec::new(),
+            buses: HashMap::new(),
             sources: HashMap::new(),
             ring,
             gain,
@@ -259,6 +274,80 @@ impl AudioEngine {
         }
     }
 
+    /// 버스 트랙 (없으면 만든다).
+    fn bus_track(&mut self, name: &str) -> Result<&mut TrackHandle, String> {
+        if !self.buses.contains_key(name) {
+            let Ok(mut output) = self.output.lock() else {
+                return Err("오디오 출력 잠금 실패".to_owned());
+            };
+            let builder = TrackBuilder::new()
+                .sound_capacity(256)
+                .sub_track_capacity(256);
+            let handle = manager!(&mut *output, m => m.add_sub_track(builder))
+                .map_err(|e| format!("버스 트랙: {e}"))?;
+            drop(output);
+            self.buses.insert(
+                name.to_owned(),
+                BusTrack {
+                    handle,
+                    applied: None,
+                    ducked: false,
+                },
+            );
+        }
+        self.buses
+            .get_mut(name)
+            .map(|b| &mut b.handle)
+            .ok_or_else(|| "버스 트랙 없음".to_owned())
+    }
+
+    /// 버스 크기·음소거·덕킹을 트랙에 반영한다.
+    fn apply_buses(&mut self, buses: &AudioBuses) {
+        for bus in &buses.buses {
+            let ducked = bus.duck.as_ref().is_some_and(|d| {
+                self.voices
+                    .iter()
+                    .any(|v| v.bus == d.trigger && v.handle.state() != PlaybackState::Stopped)
+            });
+            let target = if bus.muted {
+                f32::NEG_INFINITY
+            } else {
+                bus.volume_db
+                    + if ducked {
+                        bus.duck.as_ref().map_or(0.0, |d| d.db)
+                    } else {
+                        0.0
+                    }
+            };
+            if self.bus_track(&bus.name).is_err() {
+                continue;
+            }
+            let Some(track) = self.buses.get_mut(&bus.name) else {
+                continue;
+            };
+            if track.applied == Some(target) {
+                continue;
+            }
+            let seconds = match (&bus.duck, ducked != track.ducked) {
+                (Some(d), true) if ducked => d.attack,
+                (Some(d), true) => d.release,
+                _ => bus.fade,
+            };
+            let tween = Tween {
+                duration: std::time::Duration::from_secs_f32(seconds.max(0.0)),
+                ..Tween::default()
+            };
+            let volume = if target.is_finite() {
+                Decibels(target)
+            } else {
+                Decibels::SILENCE
+            };
+            track.handle.set_volume(volume, tween);
+            track.applied = Some(target);
+            track.ducked = ducked;
+        }
+    }
+
     fn relative(&self, position: DVec3) -> Vec3 {
         let origin = self.listener_at.map_or(DVec3::ZERO, |(_, p)| p);
         (position - origin).as_vec3()
@@ -284,9 +373,12 @@ impl AudioEngine {
             .listener
             .as_ref()
             .and_then(|l| l.lock().ok().map(|l| l.id()));
-        let Ok(mut output) = self.output.lock() else {
-            return Err("오디오 출력 잠금 실패".to_owned());
+        let bus = if request.bus.is_empty() {
+            DEFAULT_BUS.to_owned()
+        } else {
+            request.bus.clone()
         };
+        let bus_track = self.bus_track(&bus)?;
         let (handle, track) = if let (Some(at), Some(listener)) = (relative, listener) {
             {
                 let gain = falloff(at.length(), request.min_distance, request.max_distance);
@@ -298,18 +390,16 @@ impl AudioEngine {
                     .attenuation_function(None)
                     .volume(amplitude_db(gain))
                     .persist_until_sounds_finish(true);
-                let mut track =
-                    manager!(&mut *output, m => m.add_spatial_sub_track(listener, at, builder))
-                        .map_err(|e| format!("공간 트랙: {e}"))?;
+                let mut track = bus_track
+                    .add_spatial_sub_track(listener, at, builder)
+                    .map_err(|e| format!("공간 트랙: {e}"))?;
                 let handle = track.play(data).map_err(|e| format!("재생: {e}"))?;
                 (handle, Some(track))
             }
         } else {
-            let handle =
-                manager!(&mut *output, m => m.play(data)).map_err(|e| format!("재생: {e}"))?;
+            let handle = bus_track.play(data).map_err(|e| format!("재생: {e}"))?;
             (handle, None)
         };
-        drop(output);
         let id = self.next_id;
         self.next_id += 1;
         self.voices.push(Voice {
@@ -324,6 +414,7 @@ impl AudioEngine {
             max_distance: request.max_distance,
             looping: request.looping,
             started_frame: frame,
+            bus,
         });
         Ok(id)
     }
@@ -385,6 +476,7 @@ fn source_request(source: &AudioSource, position: Option<DVec3>) -> PlayRequest 
         looping: source.looping,
         min_distance: source.min_distance,
         max_distance: source.max_distance,
+        bus: source.bus.clone(),
     }
 }
 
@@ -514,6 +606,9 @@ pub fn audio_update(world: &mut World) {
                 voice.handle.resume(Tween::default());
             }
         }
+    }
+    if let Some(buses) = world.resource::<AudioBuses>().cloned() {
+        engine.apply_buses(&buses);
     }
     engine.render_until(elapsed);
     engine

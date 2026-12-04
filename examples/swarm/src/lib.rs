@@ -553,6 +553,15 @@ fn register(app: &mut App) {
         .register_component::<ChaserBrain>();
 }
 
+/// 배경 음악 버스는 -6 dB, 효과음이 나는 동안 4 dB 더 줄인다.
+fn swarm_buses() -> AudioBuses {
+    let mut buses = AudioBuses::default();
+    let music = buses.bus("music");
+    music.volume_db = -6.0;
+    music.duck = Some(Ducking::by("sfx", -4.0));
+    buses
+}
+
 /// swarm 게임 플러그인 (혼자 하기·서버). `DefaultPlugins` 뒤에 넣는다.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SwarmPlugin;
@@ -567,6 +576,7 @@ impl Plugin for SwarmPlugin {
             .replicate::<Bullet>()
             .replicate::<Wave>()
             .insert_resource(swarm_actions())
+            .insert_resource(swarm_buses())
             .add_startup_system(load)
             .add_systems(Stage::Update, local_input)
             .add_systems(Stage::Update, server_players)
