@@ -20,9 +20,9 @@ pub use camera::{
     Viewport,
 };
 pub use commands::{
-    DebugDrawCommand, DebugDrawShape, PassReport, RenderGraph, RenderGraphReport,
-    RenderInterpolation, RenderLayers, RenderPipeline, RenderPipelineCommand, RenderScreenshot,
-    RendererAvailable, ScreenshotRequest,
+    DebugDrawCommand, DebugDrawShape, MaterialReport, PassReport, RenderGraph, RenderGraphReport,
+    RenderInterpolation, RenderLayers, RenderMaterials, RenderPipeline, RenderPipelineCommand,
+    RenderScreenshot, RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
 pub use gltf::{GltfImage, GltfMaterial, GltfModel, GltfNode, GltfPart, GltfScene, parse_gltf};
@@ -315,6 +315,67 @@ pub struct SpriteBatch {
     pub order: i32,
 }
 
+/// 마스크와 어떻게 겹쳐 보일지.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MaskInteraction {
+    /// 마스크와 상관없이 보인다
+    #[default]
+    None,
+    /// 마스크 안에서만 보인다
+    Inside,
+    /// 마스크 밖에서만 보인다
+    Outside,
+}
+
+/// 스프라이트 내장 효과: 번쩍임·외곽선·디졸브·발광(조명 제외)·마스크.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+pub struct SpriteEffects {
+    /// 번쩍임 세기 (0~1, `flash_color`로 섞는다)
+    pub flash: f32,
+    /// 번쩍임 색
+    pub flash_color: Color,
+    /// 외곽선 두께 (이미지 픽셀, 0 = 끔, 스프라이트 사각형 안의 투명한 가장자리에 그린다)
+    pub outline: f32,
+    /// 외곽선 색
+    pub outline_color: Color,
+    /// 디졸브 (0 = 그대로, 1 = 다 사라짐)
+    pub dissolve: f32,
+    /// 디졸브 경계 색
+    pub dissolve_edge: Color,
+    /// 2D 조명을 받지 않고 원래 밝기로 그린다 (조명 뒤에 그려서 같은 레이어의 다른 스프라이트보다 위)
+    pub emissive: bool,
+    /// 스프라이트 마스크와 겹침
+    pub mask: MaskInteraction,
+}
+
+impl Default for SpriteEffects {
+    fn default() -> Self {
+        Self {
+            flash: 0.0,
+            flash_color: Color::WHITE,
+            outline: 0.0,
+            outline_color: Color::WHITE,
+            dissolve: 0.0,
+            dissolve_edge: Color::rgba(1.0, 0.6, 0.2, 1.0),
+            emissive: false,
+            mask: MaskInteraction::None,
+        }
+    }
+}
+
+/// 사용자 셰이더 머티리얼: WGSL 파일의 `fn material(m: MaterialInput) -> vec4<f32>`로 스프라이트 색을 정한다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
+pub struct SpriteMaterial {
+    /// 셰이더 (`*.wgsl`)
+    pub shader: AssetRef,
+    /// 셰이더에 넘길 값 8개 (`m.params0`, `m.params1`)
+    pub params: Vec<f32>,
+}
+
+/// 스프라이트 마스크: 같은 엔티티의 `Sprite` 모양(알파 0.5 이상)을 그리지 않고 마스크로 쓴다.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct SpriteMask;
+
 /// 정렬 레이어 하나: 이름과 y 정렬 여부.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortingLayer {
@@ -489,6 +550,10 @@ impl Plugin for GraphicsPlugin {
             .add_systems(Stage::PostUpdate, camera::update_view)
             .add_systems(Stage::First, clear_batches)
             .register_component::<Sprite>()
+            .register_component::<SpriteEffects>()
+            .register_component::<SpriteMaterial>()
+            .register_component::<SpriteMask>()
+            .register_command::<RenderMaterials>()
             .register_component::<Camera2d>()
             .register_component::<Light2d>()
             .register_component::<Lighting2d>()

@@ -9,6 +9,7 @@ use engine_graphics::{
     DirectionalLight, GltfModel, Light2d, Lighting2d, Material3d, Mesh3d, MeshData, MeshSource,
     PointLight, SortKey, SortingLayers, Sprite, SpriteBatches,
 };
+use engine_graphics::{MaskInteraction, SpriteEffects, SpriteMask, SpriteMaterial};
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
 
@@ -34,6 +35,49 @@ pub(crate) struct SpriteData {
     pub missing: bool,
     /// 9-슬라이스 테두리 (왼쪽, 오른쪽, 위, 아래 픽셀). 모두 0이면 끔.
     pub slice: [f32; 4],
+    pub entity: Entity,
+    /// 효과 번호 (`ExtractedFrame::fx`, 없으면 [`NO_FX`]).
+    pub fx: u32,
+}
+
+/// 효과가 없는 스프라이트.
+pub(crate) const NO_FX: u32 = u32::MAX;
+
+/// 스프라이트 효과·머티리얼·마스크 (렌더러로 넘길 값).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FxData {
+    /// (색, 세기)
+    pub flash: [f32; 4],
+    /// (색, 두께 픽셀)
+    pub outline: [f32; 4],
+    /// (경계 색, 양)
+    pub dissolve: [f32; 4],
+    pub params: [f32; 8],
+    /// (시간, 외곽선 알파, 0, 0)
+    pub extra: [f32; 4],
+    /// 사용자 셰이더 에셋 번호 (0 = 내장)
+    pub shader: u64,
+    pub emissive: bool,
+    /// 0 무시, 1 안, 2 밖
+    pub mask: u8,
+    /// 마스크 모양으로만 쓴다 (그리지 않음)
+    pub is_mask: bool,
+}
+
+/// 사용자 셰이더 (바뀔 때마다 `revision`이 오른다).
+#[derive(Debug, Clone)]
+pub(crate) struct ShaderData {
+    pub id: u64,
+    pub revision: u64,
+    pub path: String,
+    pub source: Result<Arc<str>, String>,
+}
+
+/// 읽은 셰이더 글자 캐시 (파일이 바뀌면 다시 읽는다).
+#[derive(Debug, Default)]
+pub(crate) struct ShaderCache {
+    entries: std::collections::HashMap<u64, ShaderData>,
+    next: u64,
 }
 
 /// 2D 점광원 (카메라 기준).
@@ -148,6 +192,9 @@ pub(crate) struct ExtractedFrame {
     /// 2D 조명 환경광 (`Lighting2d`가 없으면 `None` = 조명 끔).
     pub ambient2d: Option<[f32; 4]>,
     pub lights2d: Vec<Light2dData>,
+    pub fx: Vec<FxData>,
+    /// 이번 프레임에 쓰는 사용자 셰이더.
+    pub shaders: Vec<ShaderData>,
 }
 
 #[expect(
@@ -164,7 +211,7 @@ fn relative(position: DVec3, camera: DVec3) -> [f32; 2] {
     reason = "시스템 매개변수 (리소스마다 하나)"
 )]
 pub(crate) fn extract(
-    sprites: Query<(&Sprite, &GlobalTransform)>,
+    sprites: Query<(Entity, &Sprite, &GlobalTransform)>,
     view: Res<CameraView2d>,
     layers: Res<SortingLayers>,
     debug: Res<DebugDraw>,
@@ -178,7 +225,7 @@ pub(crate) fn extract(
     frame.zoom = zoom;
     frame.clear = clear.0;
     frame.sprites.clear();
-    for (sprite, global) in &sprites {
+    for (entity, sprite, global) in &sprites {
         let (image, missing) = match &sprite.image {
             None => (0, false),
             Some(reference) => match server.resolve(reference) {
@@ -220,6 +267,8 @@ pub(crate) fn extract(
                 sprite.slice.top,
                 sprite.slice.bottom,
             ],
+            entity,
+            fx: NO_FX,
         });
     }
     // z가 작은 것부터, 같은 z면 이미지끼리 모아 그리기 호출을 줄인다.
@@ -233,6 +282,97 @@ pub(crate) fn extract(
         let rel = |p: glam::DVec2| relative((p - camera_2d).extend(0.0), DVec3::ZERO);
         frame.lines.push((rel(from), rel(to), color.to_array()));
     });
+}
+
+/// 효과·머티리얼·마스크가 붙은 스프라이트의 값과 쓰는 셰이더를 모은다 (`extract` 뒤).
+pub(crate) fn extract_fx(world: &mut World) {
+    let Some(mut frame) = world.remove_resource::<ExtractedFrame>() else {
+        return;
+    };
+    frame.fx.clear();
+    frame.shaders.clear();
+    #[expect(clippy::cast_possible_truncation, reason = "셰이더 시간 (초)")]
+    let time = world
+        .resource::<engine_time::Time>()
+        .map_or(0.0, |t| t.elapsed_secs() as f32);
+    let mut cache = world.remove_resource::<ShaderCache>().unwrap_or_default();
+    let mut server = world.remove_resource::<AssetServer>();
+    if let Some(server) = server.as_mut() {
+        for id in server.take_changed("shader") {
+            cache.entries.remove(&id.0);
+        }
+    }
+    let mut used: Vec<u64> = Vec::new();
+    for i in 0..frame.sprites.len() {
+        let entity = frame.sprites[i].entity;
+        let effects = world.get::<SpriteEffects>(entity).cloned();
+        let material = world.get::<SpriteMaterial>(entity).cloned();
+        let is_mask = world.has::<SpriteMask>(entity);
+        if effects.is_none() && material.is_none() && !is_mask {
+            continue;
+        }
+        let e = effects.unwrap_or_default();
+        let mut fx = FxData {
+            flash: [e.flash_color.r, e.flash_color.g, e.flash_color.b, e.flash],
+            outline: [
+                e.outline_color.r,
+                e.outline_color.g,
+                e.outline_color.b,
+                e.outline.max(0.0),
+            ],
+            dissolve: [
+                e.dissolve_edge.r,
+                e.dissolve_edge.g,
+                e.dissolve_edge.b,
+                e.dissolve.clamp(0.0, 1.0),
+            ],
+            extra: [time, e.outline_color.a, 0.0, 0.0],
+            emissive: e.emissive,
+            mask: match e.mask {
+                MaskInteraction::None => 0,
+                MaskInteraction::Inside => 1,
+                MaskInteraction::Outside => 2,
+            },
+            is_mask,
+            ..FxData::default()
+        };
+        if let (Some(m), Some(server)) = (material, server.as_mut()) {
+            for (slot, v) in fx.params.iter_mut().zip(&m.params) {
+                *slot = *v;
+            }
+            if let Some(id) = server.resolve(&m.shader) {
+                fx.shader = id.0;
+                if !cache.entries.contains_key(&id.0) {
+                    cache.next += 1;
+                    let source = server.read_text(id).map(Arc::from);
+                    cache.entries.insert(
+                        id.0,
+                        ShaderData {
+                            id: id.0,
+                            revision: cache.next,
+                            path: m.shader.path.clone(),
+                            source,
+                        },
+                    );
+                }
+                if !used.contains(&id.0) {
+                    used.push(id.0);
+                }
+            }
+        }
+        frame.sprites[i].fx = u32::try_from(frame.fx.len()).unwrap_or(NO_FX);
+        frame.fx.push(fx);
+    }
+    for id in used {
+        if let Some(shader) = cache.entries.get(&id) {
+            frame.shaders.push(shader.clone());
+        }
+    }
+    if let Some(server) = server {
+        world.insert_resource(server);
+    }
+    world.insert_resource(cache);
+    world.insert_resource(frame);
 }
 
 pub(crate) fn extract_lights(

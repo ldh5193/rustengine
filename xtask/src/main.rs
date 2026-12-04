@@ -35,6 +35,7 @@ mod m32_smoke;
 mod m33_smoke;
 mod m34_smoke;
 mod m35_smoke;
+mod m36_smoke;
 mod m3_smoke;
 mod m4_smoke;
 mod m5_smoke;
@@ -52,6 +53,53 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 
+/// 마일스톤 AI 스모크 (`cargo xtask smoke-mN`, 전체 스모크는 이 순서로).
+type SmokeFn = fn(&Path, &Path) -> Result<()>;
+
+const MILESTONE_SMOKES: &[(&str, SmokeFn)] = &[
+    ("smoke-m3", m3_smoke::run),
+    ("smoke-m4", m4_smoke::run),
+    ("smoke-m5", m5_smoke::run),
+    ("smoke-m6", m6_smoke::run),
+    ("smoke-m7", m7_smoke::run),
+    ("smoke-m8", m8_smoke::run),
+    ("smoke-m9", m9_smoke::run),
+    ("smoke-m10", m10_smoke::run),
+    ("smoke-m11", m11_smoke::run),
+    ("smoke-m12", m12_smoke::run),
+    ("smoke-m13", m13_smoke::run),
+    ("smoke-m14", m14_smoke::run),
+    ("smoke-m15", m15_smoke::run),
+    ("smoke-m16", m16_smoke::run),
+    ("smoke-m17", m17_smoke::run),
+    ("smoke-m18", m18_smoke::run),
+    ("smoke-m19", m19_smoke::run),
+    ("smoke-m20", m20_smoke::run),
+    ("smoke-m21", m21_smoke::run),
+    ("smoke-m22", m22_smoke::run),
+    ("smoke-m23", m23_smoke::run),
+    ("smoke-m24", m24_smoke::run),
+    ("smoke-m25", m25_smoke::run),
+    ("smoke-m26", m26_smoke::run),
+    ("smoke-m27", m27_smoke::run),
+    ("smoke-m28", m28_smoke::run),
+    ("smoke-m29", m29_smoke::run),
+    ("smoke-m30", m30_smoke::run),
+    ("smoke-m31", m31_smoke::run),
+    ("smoke-m32", m32_smoke::run),
+    ("smoke-m33", m33_smoke::run),
+    ("smoke-m34", m34_smoke::run),
+    ("smoke-m35", m35_smoke::run),
+    ("smoke-m36", m36_smoke::run),
+];
+
+fn milestone(name: &str) -> Option<SmokeFn> {
+    MILESTONE_SMOKES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, run)| *run)
+}
+
 fn main() -> Result<()> {
     let root = workspace_root()?;
     let task = std::env::args().nth(1).unwrap_or_default();
@@ -59,90 +107,10 @@ fn main() -> Result<()> {
         "check" => check(&root),
         "policy" => step("policy", || policy::check(&root)),
         "smoke" => step("smoke", || smoke(&root)),
-        "smoke-m8" => step("smoke-m8", || {
-            m8_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m9" => step("smoke-m9", || {
-            m9_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m10" => step("smoke-m10", || {
-            m10_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m11" => step("smoke-m11", || {
-            m11_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m12" => step("smoke-m12", || {
-            m12_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m13" => step("smoke-m13", || {
-            m13_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m14" => step("smoke-m14", || {
-            m14_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m15" => step("smoke-m15", || {
-            m15_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m16" => step("smoke-m16", || {
-            m16_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m17" => step("smoke-m17", || {
-            m17_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m18" => step("smoke-m18", || {
-            m18_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m19" => step("smoke-m19", || {
-            m19_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m20" => step("smoke-m20", || {
-            m20_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m21" => step("smoke-m21", || {
-            m21_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m22" => step("smoke-m22", || {
-            m22_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m23" => step("smoke-m23", || {
-            m23_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m24" => step("smoke-m24", || {
-            m24_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m25" => step("smoke-m25", || {
-            m25_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m26" => step("smoke-m26", || {
-            m26_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m27" => step("smoke-m27", || {
-            m27_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m28" => step("smoke-m28", || {
-            m28_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m29" => step("smoke-m29", || {
-            m29_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m30" => step("smoke-m30", || {
-            m30_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m31" => step("smoke-m31", || {
-            m31_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m32" => step("smoke-m32", || {
-            m32_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m33" => step("smoke-m33", || {
-            m33_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m34" => step("smoke-m34", || {
-            m34_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
-        "smoke-m35" => step("smoke-m35", || {
-            m35_smoke::run(&root, &root.join("target").join("smoke"))
-        }),
+        name if milestone(name).is_some() => {
+            let run = milestone(name).context("스모크 없음")?;
+            step(name, || run(&root, &root.join("target").join("smoke")))
+        }
         "dist" => step("dist", || dist::run(&root)),
         "budget" => step("budget", || budget::check(&root)),
         "gen-sounds" => step("gen-sounds", || sounds::run(&root)),
@@ -275,39 +243,10 @@ fn smoke(root: &Path) -> Result<()> {
     scene_smoke(root, &out)?;
     graph_smoke::run(root, &out)?;
     mcp_smoke::run(root, &out)?;
-    m3_smoke::run(root, &out)?;
-    m4_smoke::run(root, &out)?;
-    m5_smoke::run(root, &out)?;
-    m6_smoke::run(root, &out)?;
-    m7_smoke::run(root, &out)?;
-    m8_smoke::run(root, &out)?;
-    m9_smoke::run(root, &out)?;
-    m10_smoke::run(root, &out)?;
-    m11_smoke::run(root, &out)?;
-    m12_smoke::run(root, &out)?;
-    m13_smoke::run(root, &out)?;
-    m14_smoke::run(root, &out)?;
-    m15_smoke::run(root, &out)?;
-    m16_smoke::run(root, &out)?;
-    m17_smoke::run(root, &out)?;
-    m18_smoke::run(root, &out)?;
-    m19_smoke::run(root, &out)?;
-    m20_smoke::run(root, &out)?;
-    m21_smoke::run(root, &out)?;
-    m22_smoke::run(root, &out)?;
-    m23_smoke::run(root, &out)?;
-    m24_smoke::run(root, &out)?;
-    m25_smoke::run(root, &out)?;
-    m26_smoke::run(root, &out)?;
-    m27_smoke::run(root, &out)?;
-    m28_smoke::run(root, &out)?;
-    m29_smoke::run(root, &out)?;
-    m30_smoke::run(root, &out)?;
-    m31_smoke::run(root, &out)?;
-    m32_smoke::run(root, &out)?;
-    m33_smoke::run(root, &out)?;
-    m34_smoke::run(root, &out)?;
-    m35_smoke::run(root, &out)
+    for (_, run) in MILESTONE_SMOKES {
+        run(root, &out)?;
+    }
+    Ok(())
 }
 
 fn scene_smoke(root: &Path, out: &Path) -> Result<()> {

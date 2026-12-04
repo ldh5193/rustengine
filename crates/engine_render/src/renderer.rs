@@ -100,6 +100,8 @@ const MAPPING: u8 = 3;
 enum Draw {
     Sprites(u64, u32, u32),
     Batch(u64, u64),
+    /// 효과·머티리얼 스프라이트: (파이프라인 열쇠, 텍스처, 시작, 끝)
+    Fancy(crate::material2d::FxKey, u64, u32, u32),
 }
 
 pub(crate) struct Renderer {
@@ -124,6 +126,10 @@ pub(crate) struct Renderer {
     instance_data: Vec<f32>,
     line_data: Vec<f32>,
     draws: Vec<Draw>,
+    /// 조명 뒤에 그릴 발광 스프라이트.
+    emissive_draws: Vec<Draw>,
+    pieces: Vec<[f32; INSTANCE_FLOATS]>,
+    materials: crate::material2d::Materials2d,
     batch_cache: BatchCache,
     /// 이번 프레임에 화면 표시를 기다린 시간 (ns).
     present_wait_ns: u64,
@@ -185,12 +191,7 @@ impl Renderer {
 
         let (camera, camera_layout, camera_group) = camera_resources(&device);
         let texture_layout = texture_layout(&device, "sprite texture layout");
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("sprite sampler"),
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler = sprite_sampler(&device);
         let sprite_pipeline = sprite_pipeline(&device, &camera_layout, &texture_layout);
         let line_pipeline = line_pipeline(&device, &camera_layout);
         let white = upload_texture(
@@ -207,6 +208,8 @@ impl Renderer {
         let timer = timestamps.then(|| GpuTimer::new(&device, &queue));
         let three = Renderer3d::new(&device, &texture_layout);
         let lights2d = crate::light2d::Lights2d::new(&device, &camera_layout, &texture_layout);
+        let materials =
+            crate::material2d::Materials2d::new(&device, &camera_layout, &texture_layout);
 
         let mut renderer = Self {
             instances: buffer(
@@ -234,6 +237,9 @@ impl Renderer {
             instance_data: Vec::new(),
             line_data: Vec::new(),
             draws: Vec::new(),
+            emissive_draws: Vec::new(),
+            pieces: Vec::new(),
+            materials,
             batch_cache: BatchCache::default(),
             present_wait_ns: 0,
             #[cfg(feature = "ui")]
@@ -349,6 +355,8 @@ impl Renderer {
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(&scale));
 
+        self.materials.prepare_shaders(&self.device, frame);
+        self.materials.ensure_stencil(&self.device, (width, height));
         self.build_instances(frame, images, [scale[0], scale[1]]);
         self.build_lines(frame);
         self.lights2d.prepare(
@@ -437,6 +445,7 @@ impl Renderer {
         );
         self.finish_game_ui(game);
         self.report = self.graph_report(&passes, &plan);
+        self.report.materials = self.materials.reports();
         if ui_shot && let Some(ui) = ui.take() {
             let (w, h) = (self.main.width, self.main.height);
             let texture = self.main.texture.clone();
@@ -478,80 +487,136 @@ impl Renderer {
         }
     }
 
+    /// 스프라이트 하나를 인스턴스 조각(9-슬라이스면 여러 개)으로 `self.pieces`에 펼치고 텍스처 열쇠를 돌려준다.
+    fn sprite_pieces(&mut self, sprite: &SpriteData, images: &Assets<Image>) -> u64 {
+        let mut pieces = std::mem::take(&mut self.pieces);
+        pieces.clear();
+        let found = if sprite.missing {
+            None
+        } else {
+            self.texture_for(sprite.image, images)
+        };
+        let mut sliced = None;
+        let (texture_key, size, color, uv) = match found {
+            Some(texture) => {
+                #[expect(clippy::cast_precision_loss, reason = "이미지 크기는 f32로 정확")]
+                let image_size = [texture.width as f32, texture.height as f32];
+                let linear = texture.linear;
+                let (region, uv) = sprite_uv(sprite.rect, image_size, linear);
+                let size = if sprite.size == [0.0, 0.0] {
+                    region
+                } else {
+                    sprite.size
+                };
+                if sprite.slice.iter().any(|b| *b > 0.0) {
+                    let rect = if sprite.rect[2] > 0.0 && sprite.rect[3] > 0.0 {
+                        sprite.rect
+                    } else {
+                        [0.0, 0.0, image_size[0], image_size[1]]
+                    };
+                    sliced = Some((rect, image_size, linear));
+                }
+                (sprite.image, size, sprite.color, uv)
+            }
+            None => (
+                0,
+                if sprite.size == [0.0, 0.0] {
+                    [32.0, 32.0]
+                } else {
+                    sprite.size
+                },
+                [1.0, 0.0, 1.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+            ),
+        };
+        let size = [size[0] * sprite.scale[0], size[1] * sprite.scale[1]];
+        match sliced {
+            Some((rect, image, linear)) => {
+                pieces.extend(nine_slice(sprite, size, rect, image, linear));
+            }
+            None => pieces.push(instance(sprite, size, color, uv, sprite.anchor)),
+        }
+        self.pieces = pieces;
+        texture_key
+    }
+
     fn build_instances(&mut self, frame: &ExtractedFrame, images: &Assets<Image>, scale: [f32; 2]) {
         self.instance_data.clear();
         self.draws.clear();
+        self.emissive_draws.clear();
+        self.materials.data.clear();
+        self.materials.mask_data.clear();
+        self.materials.mask_draws.clear();
+        let lighting_on = frame.ambient2d.is_some();
         let half = [1.0 / scale[0], 1.0 / scale[1]];
         let mut pending = frame
             .batches
             .iter()
             .filter(|b| batches::visible(b, half))
             .peekable();
+        let count = |len: usize, floats: usize| u32::try_from(len / floats).unwrap_or(u32::MAX);
         for sprite in &frame.sprites {
             while let Some(batch) = pending.next_if(|b| b.sort.draw_cmp(&sprite.sort).is_le()) {
                 self.prepare_batch(batch, images, scale);
             }
-            let found = if sprite.missing {
-                None
-            } else {
-                self.texture_for(sprite.image, images)
-            };
-            let mut sliced = None;
-            let (texture_key, size, color, uv) = match found {
-                Some(texture) => {
-                    #[expect(clippy::cast_precision_loss, reason = "이미지 크기는 f32로 정확")]
-                    let image_size = [texture.width as f32, texture.height as f32];
-                    let linear = texture.linear;
-                    let (region, uv) = sprite_uv(sprite.rect, image_size, linear);
-                    let size = if sprite.size == [0.0, 0.0] {
-                        region
+            let texture_key = self.sprite_pieces(sprite, images);
+            let fx = usize::try_from(sprite.fx)
+                .ok()
+                .and_then(|i| frame.fx.get(i));
+            match fx {
+                Some(fx) if fx.is_mask => {
+                    let data = &mut self.materials.mask_data;
+                    let start = count(data.len(), INSTANCE_FLOATS);
+                    for piece in &self.pieces {
+                        data.extend_from_slice(piece);
+                    }
+                    let end = count(data.len(), INSTANCE_FLOATS);
+                    match self.materials.mask_draws.last_mut() {
+                        Some((key, _, last)) if *key == texture_key && *last == start => {
+                            *last = end;
+                        }
+                        _ => self.materials.mask_draws.push((texture_key, start, end)),
+                    }
+                }
+                Some(fx) => {
+                    let tail = crate::material2d::fx_tail(fx);
+                    let data = &mut self.materials.data;
+                    let start = count(data.len(), crate::material2d::FX_FLOATS);
+                    for piece in &self.pieces {
+                        data.extend_from_slice(piece);
+                        data.extend_from_slice(&tail);
+                    }
+                    let end = count(data.len(), crate::material2d::FX_FLOATS);
+                    let key = (fx.shader, fx.mask);
+                    let target = if fx.emissive && lighting_on {
+                        &mut self.emissive_draws
                     } else {
-                        sprite.size
+                        &mut self.draws
                     };
-                    if sprite.slice.iter().any(|b| *b > 0.0) {
-                        let rect = if sprite.rect[2] > 0.0 && sprite.rect[3] > 0.0 {
-                            sprite.rect
-                        } else {
-                            [0.0, 0.0, image_size[0], image_size[1]]
-                        };
-                        sliced = Some((rect, image_size, linear));
-                    }
-                    (sprite.image, size, sprite.color, uv)
-                }
-                None => (
-                    0,
-                    if sprite.size == [0.0, 0.0] {
-                        [32.0, 32.0]
-                    } else {
-                        sprite.size
-                    },
-                    [1.0, 0.0, 1.0, 1.0],
-                    [0.0, 0.0, 1.0, 1.0],
-                ),
-            };
-            let size = [size[0] * sprite.scale[0], size[1] * sprite.scale[1]];
-            let start =
-                u32::try_from(self.instance_data.len() / INSTANCE_FLOATS).unwrap_or(u32::MAX);
-            match sliced {
-                Some((rect, image, linear)) => {
-                    for piece in nine_slice(sprite, size, rect, image, linear) {
-                        self.instance_data.extend_from_slice(&piece);
+                    match target.last_mut() {
+                        Some(Draw::Fancy(k, t, _, last))
+                            if *k == key && *t == texture_key && *last == start =>
+                        {
+                            *last = end;
+                        }
+                        _ => target.push(Draw::Fancy(key, texture_key, start, end)),
                     }
                 }
-                None => self.instance_data.extend_from_slice(&instance(
-                    sprite,
-                    size,
-                    color,
-                    uv,
-                    sprite.anchor,
-                )),
-            }
-            let end = u32::try_from(self.instance_data.len() / INSTANCE_FLOATS).unwrap_or(u32::MAX);
-            match self.draws.last_mut() {
-                Some(Draw::Sprites(key, _, last)) if *key == texture_key && *last == start => {
-                    *last = end;
+                None => {
+                    let start = count(self.instance_data.len(), INSTANCE_FLOATS);
+                    for piece in &self.pieces {
+                        self.instance_data.extend_from_slice(piece);
+                    }
+                    let end = count(self.instance_data.len(), INSTANCE_FLOATS);
+                    match self.draws.last_mut() {
+                        Some(Draw::Sprites(key, _, last))
+                            if *key == texture_key && *last == start =>
+                        {
+                            *last = end;
+                        }
+                        _ => self.draws.push(Draw::Sprites(texture_key, start, end)),
+                    }
                 }
-                _ => self.draws.push(Draw::Sprites(texture_key, start, end)),
             }
         }
         for batch in pending {
@@ -567,6 +632,7 @@ impl Renderer {
             wgpu::BufferUsages::VERTEX,
         );
         self.queue.write_buffer(&self.instances, 0, bytes);
+        self.materials.upload(&self.device, &self.queue);
     }
 
     fn prepare_batch(&mut self, batch: &BatchData, images: &Assets<Image>, scale: [f32; 2]) {
@@ -651,11 +717,18 @@ impl Renderer {
                 "debug3d" => self
                     .three
                     .draw_lines(encoder, &self.main.view, stamp(index, false)),
+                "mask2d" => {
+                    self.draw_masks(encoder, plan.clears(index, "stencil"), stamp(index, false));
+                }
                 "main2d" => self.draw_main(
                     encoder,
-                    plan.clears(index, "main").then_some(clear),
+                    (
+                        plan.clears(index, "main").then_some(clear),
+                        plan.clears(index, "stencil"),
+                    ),
                     stamp(index, !has_blit),
                 ),
+                "emissive2d" => self.draw_emissive(encoder, stamp(index, false)),
                 "lights2d" => {
                     self.lights2d
                         .draw_lights(encoder, &self.camera_group, stamp(index, false));
@@ -689,6 +762,13 @@ impl Renderer {
         }
         let draws_2d = u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
             + u32::from(!self.line_data.is_empty());
+        let masks = u32::try_from(self.materials.mask_draws.len()).unwrap_or(u32::MAX);
+        let mut main2d = Pass::new("main2d")
+            .writes(&["main", "stencil"])
+            .draws(draws_2d);
+        if masks > 0 {
+            main2d = main2d.reads(&["stencil"]);
+        }
         vec![
             Pass::new("shadow")
                 .writes(&["shadow_map"])
@@ -708,7 +788,11 @@ impl Renderer {
                     0
                 })
                 .optional(),
-            Pass::new("main2d").writes(&["main"]).draws(draws_2d),
+            Pass::new("mask2d")
+                .writes(&["stencil"])
+                .draws(masks)
+                .optional(),
+            main2d,
             Pass::new("lights2d")
                 .writes(&["light2d"])
                 .draws(self.lights2d.draws())
@@ -717,6 +801,11 @@ impl Renderer {
                 .reads(&["main", "light2d"])
                 .writes(&["main"])
                 .draws(u32::from(self.lights2d.draws() > 0))
+                .optional(),
+            Pass::new("emissive2d")
+                .reads(&["main"])
+                .writes(&["main"])
+                .draws(u32::try_from(self.emissive_draws.len()).unwrap_or(u32::MAX))
                 .optional(),
             Pass::new("ui_game")
                 .reads(&["main"])
@@ -738,6 +827,7 @@ impl Renderer {
 
     fn graph_report(&self, passes: &[Pass], plan: &crate::graph::Schedule) -> RenderGraphReport {
         RenderGraphReport {
+            materials: Vec::new(),
             frame: 0,
             passes: plan
                 .order
@@ -765,10 +855,90 @@ impl Renderer {
         out
     }
 
+    fn texture(&self, key: u64) -> &GpuTexture {
+        if key == 0 {
+            &self.white
+        } else {
+            self.textures.get(&key).map_or(&self.white, |(t, _)| t)
+        }
+    }
+
+    fn stencil_attachment(
+        &self,
+        clear: bool,
+    ) -> Option<wgpu::RenderPassDepthStencilAttachment<'_>> {
+        self.materials
+            .stencil_view()
+            .map(|view| wgpu::RenderPassDepthStencilAttachment {
+                view,
+                depth_ops: None,
+                stencil_ops: Some(wgpu::Operations {
+                    load: if clear {
+                        wgpu::LoadOp::Clear(0)
+                    } else {
+                        wgpu::LoadOp::Load
+                    },
+                    store: wgpu::StoreOp::Store,
+                }),
+            })
+    }
+
+    /// 스프라이트·묶음·효과 그리기 목록을 그린다.
+    fn draw_list(&self, pass: &mut wgpu::RenderPass<'_>, draws: &[Draw]) {
+        #[derive(PartialEq)]
+        enum Bound {
+            None,
+            Sprites,
+            Batch,
+            Fancy(crate::material2d::FxKey),
+        }
+        let mut bound = Bound::None;
+        for draw in draws {
+            match *draw {
+                Draw::Sprites(key, start, end) => {
+                    if bound != Bound::Sprites {
+                        pass.set_pipeline(&self.sprite_pipeline);
+                        pass.set_bind_group(0, &self.camera_group, &[]);
+                        pass.set_vertex_buffer(0, self.instances.slice(..));
+                        bound = Bound::Sprites;
+                    }
+                    pass.set_bind_group(1, &self.texture(key).bind_group, &[]);
+                    pass.draw(0..6, start..end);
+                }
+                Draw::Batch(key, image) => {
+                    let Some(gpu) = self.batch_cache.gpu.get(&key) else {
+                        continue;
+                    };
+                    if !matches!(bound, Bound::Sprites | Bound::Batch) {
+                        pass.set_pipeline(&self.sprite_pipeline);
+                    }
+                    pass.set_bind_group(0, &gpu.group, &[]);
+                    pass.set_vertex_buffer(0, gpu.buffer.slice(..));
+                    pass.set_bind_group(1, &self.texture(image).bind_group, &[]);
+                    pass.draw(0..6, 0..gpu.count);
+                    bound = Bound::Batch;
+                }
+                Draw::Fancy(fx, key, start, end) => {
+                    if bound != Bound::Fancy(fx) {
+                        let Some(pipeline) = self.materials.pipeline(fx) else {
+                            continue;
+                        };
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &self.camera_group, &[]);
+                        pass.set_vertex_buffer(0, self.materials.instances.slice(..));
+                        bound = Bound::Fancy(fx);
+                    }
+                    pass.set_bind_group(1, &self.texture(key).bind_group, &[]);
+                    pass.draw(0..6, start..end);
+                }
+            }
+        }
+    }
+
     fn draw_main(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        clear: Option<wgpu::Color>,
+        (clear, clear_stencil): (Option<wgpu::Color>, bool),
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -782,43 +952,12 @@ impl Renderer {
                     store: wgpu::StoreOp::Store,
                 },
             })],
+            depth_stencil_attachment: self.stencil_attachment(clear_stencil),
             timestamp_writes: timestamps,
             ..Default::default()
         });
-        if !self.draws.is_empty() {
-            pass.set_pipeline(&self.sprite_pipeline);
-            let texture = |key: u64| {
-                if key == 0 {
-                    &self.white
-                } else {
-                    self.textures.get(&key).map_or(&self.white, |(t, _)| t)
-                }
-            };
-            let mut sprites_bound = false;
-            for draw in &self.draws {
-                match *draw {
-                    Draw::Sprites(key, start, end) => {
-                        if !sprites_bound {
-                            pass.set_bind_group(0, &self.camera_group, &[]);
-                            pass.set_vertex_buffer(0, self.instances.slice(..));
-                            sprites_bound = true;
-                        }
-                        pass.set_bind_group(1, &texture(key).bind_group, &[]);
-                        pass.draw(0..6, start..end);
-                    }
-                    Draw::Batch(key, image) => {
-                        let Some(gpu) = self.batch_cache.gpu.get(&key) else {
-                            continue;
-                        };
-                        pass.set_bind_group(0, &gpu.group, &[]);
-                        pass.set_vertex_buffer(0, gpu.buffer.slice(..));
-                        pass.set_bind_group(1, &texture(image).bind_group, &[]);
-                        pass.draw(0..6, 0..gpu.count);
-                        sprites_bound = false;
-                    }
-                }
-            }
-        }
+        pass.set_stencil_reference(1);
+        self.draw_list(&mut pass, &self.draws);
         if !self.line_data.is_empty() {
             let vertices = u32::try_from(self.line_data.len() / LINE_FLOATS).unwrap_or(0);
             pass.set_pipeline(&self.line_pipeline);
@@ -826,6 +965,55 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.lines.slice(..));
             pass.draw(0..vertices, 0..1);
         }
+    }
+
+    /// 마스크 스프라이트 모양을 스텐실에 쓴다.
+    fn draw_masks(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        clear: bool,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("mask2d pass"),
+            color_attachments: &[],
+            depth_stencil_attachment: self.stencil_attachment(clear),
+            timestamp_writes: timestamps,
+            ..Default::default()
+        });
+        pass.set_stencil_reference(1);
+        pass.set_pipeline(self.materials.mask_pipeline());
+        pass.set_bind_group(0, &self.camera_group, &[]);
+        pass.set_vertex_buffer(0, self.materials.masks.slice(..));
+        for &(key, start, end) in &self.materials.mask_draws {
+            pass.set_bind_group(1, &self.texture(key).bind_group, &[]);
+            pass.draw(0..6, start..end);
+        }
+    }
+
+    /// 조명을 받지 않는 발광 스프라이트를 조명 뒤에 그린다.
+    fn draw_emissive(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("emissive2d pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.main.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: self.stencil_attachment(false),
+            timestamp_writes: timestamps,
+            ..Default::default()
+        });
+        pass.set_stencil_reference(1);
+        self.draw_list(&mut pass, &self.emissive_draws);
     }
 
     fn blit_to_surface(&self, encoder: &mut wgpu::CommandEncoder) -> Option<wgpu::SurfaceTexture> {
@@ -1429,6 +1617,15 @@ pub(crate) fn alpha_target() -> [Option<wgpu::ColorTargetState>; 1] {
     })]
 }
 
+fn sprite_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("sprite sampler"),
+        mag_filter: wgpu::FilterMode::Nearest,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    })
+}
+
 fn sprite_pipeline(
     device: &wgpu::Device,
     camera: &wgpu::BindGroupLayout,
@@ -1459,7 +1656,7 @@ fn sprite_pipeline(
             })],
         },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
+        depth_stencil: Some(crate::material2d::stencil_state(0, false)),
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: &module,
@@ -1498,7 +1695,7 @@ fn line_pipeline(device: &wgpu::Device, camera: &wgpu::BindGroupLayout) -> wgpu:
             topology: wgpu::PrimitiveTopology::LineList,
             ..Default::default()
         },
-        depth_stencil: None,
+        depth_stencil: Some(crate::material2d::stencil_state(0, false)),
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: &module,

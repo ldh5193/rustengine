@@ -32,7 +32,7 @@
 | M33 ✅ | 그리기 순서·렌더 보간·픽셀 퍼펙트 (`render-order.md`) | Translucency Sort Priority·물리 보간 / Sorting Layer·Pixel Perfect Camera | — |
 | M34 ✅ | 게임 UI 완성: UI 입력 차단·줄바꿈·슬라이더·체크박스·드롭다운·UI 9-슬라이스·스크롤 막대 (`game-ui.md` M34 절) | UMG 위젯·Handled 입력 | M32 |
 | M35 ✅ | 오디오 믹서: 버스·버스 볼륨·페이드·덕킹 (`audio-mixer.md`) | Sound Class·Submix | — |
-| M36 | 스프라이트 머티리얼: 내장 효과·사용자 셰이더·발광·마스크 (`sprite-material.md`) | 머티리얼 에디터 / Shader Graph 2D | M29 |
+| M36 ✅ | 스프라이트 머티리얼: 내장 효과·사용자 셰이더·발광·마스크 (`sprite-material.md`) | 머티리얼 에디터 / Shader Graph 2D | M29 |
 | M37 | 캐릭터 조작감: 계단·발판 내려가기·경사 속도·코요테 타임·점프 버퍼 (`character2d.md` M37 절) | CharacterMovement 세부 | M27 |
 | M38 | 씬 전환 연출·비동기 로딩·저장 버전 (`game-flow.md` M38 절) | 로딩 스크린·레벨 스트리밍 | M22 |
 | M39 | 다국어·글꼴 에셋 (`localization.md`) | String Table·Localization | M34 |

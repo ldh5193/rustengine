@@ -107,6 +107,14 @@ impl MetaFile {
                 settings: ImageSettings::default(),
             };
         }
+        if extension == "wgsl" {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("shd", path),
+                importer: "shader".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
         if extension == "luau" {
             Self {
                 format: META_FORMAT,

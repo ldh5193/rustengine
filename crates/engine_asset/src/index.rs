@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::meta::{ImageSettings, MetaFile};
 
-const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb", "wav", "ogg"];
+const SOURCE_EXTENSIONS: &[&str] = &["png", "luau", "gltf", "glb", "wav", "ogg", "wgsl"];
 
 /// 도메인 그래프 파일 이름 끝.
 pub const GRAPH_SUFFIXES: &[&str] = &[".bt.ron"];

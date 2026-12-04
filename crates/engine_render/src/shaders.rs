@@ -388,3 +388,201 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4(aces(c.rgb), c.a);
 }
 ";
+
+/// 효과·머티리얼 스프라이트의 앞부분: 정점 셰이더와 `MaterialInput`·`sample`. 뒤에 `material` 함수와 [`SPRITE_FX_TAIL`]을 붙인다.
+pub const SPRITE_FX_HEAD: &str = r"
+struct Camera {
+    scale: vec2<f32>,
+    offset: vec2<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var image_sampler: sampler;
+
+struct Instance {
+    @location(0) center: vec2<f32>,
+    @location(1) size: vec2<f32>,
+    @location(2) axis: vec2<f32>,
+    @location(3) anchor: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) uv_min: vec2<f32>,
+    @location(6) uv_max: vec2<f32>,
+    @location(7) flash: vec4<f32>,
+    @location(8) outline: vec4<f32>,
+    @location(9) dissolve: vec4<f32>,
+    @location(10) params0: vec4<f32>,
+    @location(11) params1: vec4<f32>,
+    @location(12) extra: vec4<f32>,
+};
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) flash: vec4<f32>,
+    @location(3) outline: vec4<f32>,
+    @location(4) dissolve: vec4<f32>,
+    @location(5) params0: vec4<f32>,
+    @location(6) params1: vec4<f32>,
+    @location(7) extra: vec4<f32>,
+    @location(8) local: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32, inst: Instance) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
+        vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0),
+    );
+    let corner = corners[index];
+    let local = (corner - inst.anchor) * inst.size;
+    let rotated = vec2(
+        local.x * inst.axis.x - local.y * inst.axis.y,
+        local.x * inst.axis.y + local.y * inst.axis.x,
+    );
+    var out: VsOut;
+    out.position = vec4((inst.center + rotated + camera.offset) * camera.scale, 0.0, 1.0);
+    out.uv = mix(inst.uv_min, inst.uv_max, vec2(corner.x, 1.0 - corner.y));
+    out.color = inst.color;
+    out.flash = inst.flash;
+    out.outline = inst.outline;
+    out.dissolve = inst.dissolve;
+    out.params0 = inst.params0;
+    out.params1 = inst.params1;
+    out.extra = inst.extra;
+    out.local = corner;
+    return out;
+}
+
+/// 사용자 머티리얼이 받는 값.
+struct MaterialInput {
+    /// 이미지 UV
+    uv: vec2<f32>,
+    /// 스프라이트 사각형 안 위치 (0~1, 왼쪽 아래 0)
+    local: vec2<f32>,
+    /// Sprite.color
+    color: vec4<f32>,
+    /// SpriteMaterial.params[0..4]
+    params0: vec4<f32>,
+    /// SpriteMaterial.params[4..8]
+    params1: vec4<f32>,
+    /// 게임 시간 (초)
+    time: f32,
+};
+
+/// 스프라이트 이미지의 한 점.
+fn sample(uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(image, image_sampler, uv, 0.0);
+}
+";
+
+/// 내장 머티리얼: 이미지 × 색.
+pub const SPRITE_FX_DEFAULT: &str = r"
+fn material(m: MaterialInput) -> vec4<f32> {
+    return sample(m.uv) * m.color;
+}
+";
+
+/// 효과(외곽선·디졸브·번쩍임)를 머티리얼 결과에 입힌다.
+pub const SPRITE_FX_TAIL: &str = r"
+fn fx_hash(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2(0.1031, 0.1030));
+    let r = q + dot(q, q.yx + 33.33);
+    return fract((r.x + r.y) * r.x);
+}
+
+fn fx_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    let a = fx_hash(i);
+    let b = fx_hash(i + vec2(1.0, 0.0));
+    let c = fx_hash(i + vec2(0.0, 1.0));
+    let d = fx_hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    var m: MaterialInput;
+    m.uv = in.uv;
+    m.local = in.local;
+    m.color = in.color;
+    m.params0 = in.params0;
+    m.params1 = in.params1;
+    m.time = in.extra.x;
+    var c = material(m);
+    let dims = vec2<f32>(textureDimensions(image));
+    if (in.outline.w > 0.0 && c.a < 0.5) {
+        let t = in.outline.w / dims;
+        let a = max(
+            max(sample(in.uv + vec2(t.x, 0.0)).a, sample(in.uv - vec2(t.x, 0.0)).a),
+            max(sample(in.uv + vec2(0.0, t.y)).a, sample(in.uv - vec2(0.0, t.y)).a),
+        );
+        if (a >= 0.5) {
+            c = vec4(in.outline.rgb, in.extra.y);
+        }
+    }
+    if (in.dissolve.w > 0.0) {
+        let n = fx_noise(in.uv * dims * 0.5);
+        if (n < in.dissolve.w) {
+            discard;
+        }
+        if (n < in.dissolve.w + 0.08) {
+            c = vec4(in.dissolve.rgb, c.a);
+        }
+    }
+    return vec4(mix(c.rgb, in.flash.rgb, clamp(in.flash.w, 0.0, 1.0)), c.a);
+}
+";
+
+/// 스프라이트 마스크: 알파 0.5 이상인 곳에 스텐실 1을 쓴다 (색은 쓰지 않음).
+pub const SPRITE_MASK: &str = r"
+struct Camera {
+    scale: vec2<f32>,
+    offset: vec2<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var image_sampler: sampler;
+
+struct Instance {
+    @location(0) center: vec2<f32>,
+    @location(1) size: vec2<f32>,
+    @location(2) axis: vec2<f32>,
+    @location(3) anchor: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) uv_min: vec2<f32>,
+    @location(6) uv_max: vec2<f32>,
+};
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32, inst: Instance) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
+        vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0),
+    );
+    let corner = corners[index];
+    let local = (corner - inst.anchor) * inst.size;
+    let rotated = vec2(
+        local.x * inst.axis.x - local.y * inst.axis.y,
+        local.x * inst.axis.y + local.y * inst.axis.x,
+    );
+    var out: VsOut;
+    out.position = vec4((inst.center + rotated + camera.offset) * camera.scale, 0.0, 1.0);
+    out.uv = mix(inst.uv_min, inst.uv_max, vec2(corner.x, 1.0 - corner.y));
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) {
+    if (textureSample(image, image_sampler, in.uv).a < 0.5) {
+        discard;
+    }
+}
+";

@@ -192,6 +192,17 @@ pub struct RenderGraphReport {
     pub culled: Vec<(String, String)>,
     /// 자원: (이름, 설명 — 형식·크기)
     pub resources: Vec<(String, String)>,
+    /// 스프라이트 사용자 셰이더 컴파일 결과
+    pub materials: Vec<MaterialReport>,
+}
+
+/// 스프라이트 셰이더 하나의 컴파일 결과.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaterialReport {
+    /// 셰이더 파일
+    pub path: String,
+    /// 오류 (없으면 성공, 있으면 내장 머티리얼로 그린다)
+    pub error: Option<String>,
 }
 
 /// 실행된 패스 하나.
@@ -316,5 +327,31 @@ impl Command for RenderInterpolation {
             "drawn": world.get::<GlobalTransform>(entity).map(|g| xy(g.translation)),
             "applied": interpolate.applied,
         }))
+    }
+}
+
+/// 스프라이트 사용자 셰이더(`SpriteMaterial`)의 컴파일 결과: 파일·성공·오류 (저장하면 다시 컴파일된다).
+#[derive(Reflect, Default)]
+pub struct RenderMaterials {}
+
+impl Command for RenderMaterials {
+    const NAME: &'static str = "render.materials";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        if !ctx.world.contains_resource::<RendererAvailable>() {
+            return Err(CommandError::new(codes::UNSUPPORTED, "렌더러가 없습니다")
+                .hint("--headless --offscreen으로 실행하면 GPU로 그립니다"));
+        }
+        let list: Vec<Json> =
+            ctx.world
+                .resource::<RenderGraphReport>()
+                .map_or_else(Vec::new, |r| {
+                    r.materials
+                    .iter()
+                    .map(|m| json!({ "path": m.path, "ok": m.error.is_none(), "error": m.error }))
+                    .collect()
+                });
+        Ok(json!({ "materials": list }))
     }
 }
