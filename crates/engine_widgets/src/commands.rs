@@ -306,3 +306,71 @@ impl Command for UiSet {
         }))
     }
 }
+
+/// 로캘을 바꾼다 (코드 `ko`·`en` 또는 표 이름 `한국어`). UI 글자의 `{@키}`가 다음 배치부터 바뀐다.
+#[derive(Reflect, Default)]
+pub struct LocaleSet {
+    /// 로캘 코드 또는 이름
+    locale: String,
+}
+
+impl Command for LocaleSet {
+    const NAME: &'static str = "locale.set";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let loc = ctx
+            .world
+            .resource_mut::<crate::Localization>()
+            .ok_or_else(|| CommandError::new(codes::INTERNAL, "Localization이 없습니다"))?;
+        if !loc.set_locale(&self.locale) && loc.locale != self.locale {
+            let known: Vec<String> = loc
+                .tables
+                .values()
+                .map(|t| format!("{} ({})", t.locale, t.name))
+                .collect();
+            return Err(CommandError::new(
+                codes::INVALID_VALUE,
+                format!("로캘 `{}`가 없습니다", self.locale),
+            )
+            .hint(format!("있는 로캘: {known:?} (assets/**/*.strings.ron)")));
+        }
+        Ok(json!({ "locale": loc.locale }))
+    }
+}
+
+/// 다국어 상태: 지금 로캘, 표(로캘·이름·키 수·파일), 빠진 키, 표 오류. `key`를 주면 그 글자도.
+#[derive(Reflect, Default)]
+pub struct LocaleStatus {
+    /// 찾아볼 키
+    key: Option<String>,
+}
+
+impl Command for LocaleStatus {
+    const NAME: &'static str = "locale.status";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let loc = ctx
+            .world
+            .resource::<crate::Localization>()
+            .ok_or_else(|| CommandError::new(codes::INTERNAL, "Localization이 없습니다"))?;
+        let tables: Vec<Json> = loc
+            .tables
+            .values()
+            .map(|t| json!({ "locale": t.locale, "name": t.name, "keys": t.strings.len(), "path": t.path }))
+            .collect();
+        let missing: Vec<Json> = loc
+            .missing
+            .iter()
+            .map(|(l, k)| json!({ "locale": l, "key": k }))
+            .collect();
+        Ok(json!({
+            "locale": loc.locale,
+            "tables": tables,
+            "missing": missing,
+            "errors": loc.errors,
+            "text": self.key.as_deref().map(|k| loc.get(k)),
+        }))
+    }
+}

@@ -15,6 +15,7 @@ engine = { workspace = true, features = ["render", "gamepad", "remote", "devtool
 hotpatch = ["engine/hotpatch"]
 
 [dev-dependencies]
+egui.workspace = true
 engine_test.workspace = true
 
 [lints]

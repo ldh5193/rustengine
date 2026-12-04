@@ -36,6 +36,10 @@ pub(crate) struct GameUi {
     fonts_ready: bool,
     /// 에셋 → (egui 텍스처, 올린 버전).
     textures: HashMap<AssetId, (egui::TextureHandle, u32)>,
+    /// 지금 글꼴 정의 (기본 + 한글 + 읽은 글꼴 에셋).
+    fonts: Option<egui::FontDefinitions>,
+    /// 글꼴 에셋 경로 → 읽었는지 (실패도 기록해 다시 읽지 않음).
+    font_assets: HashMap<String, bool>,
 }
 
 /// 화면 물리 픽셀 크기: 창 → 오프스크린 → 기본값.
@@ -181,7 +185,9 @@ pub(crate) fn layout_and_paint(
 
 fn begin(world: &World, ui: &mut GameUi, screen: Vec2, scale: f32) {
     if !ui.fonts_ready {
-        engine_ui::install_cjk_fonts(&ui.ctx);
+        let (fonts, _) = engine_ui::cjk_font_definitions();
+        ui.ctx.set_fonts(fonts.clone());
+        ui.fonts = Some(fonts);
         ui.fonts_ready = true;
     }
     #[expect(clippy::cast_precision_loss, reason = "프레임 수 → 초")]
@@ -276,12 +282,14 @@ fn open_list(
         return;
     };
     let font = FontId::proportional(drop.size.max(1.0));
+    let mut ignored = Vec::new();
     let galleys: Vec<Arc<egui::Galley>> = drop
         .options
         .iter()
         .map(|o| {
+            let shown = crate::fill(world, o, false, &mut ignored);
             ui.ctx
-                .fonts_mut(|f| f.layout_no_wrap(o.clone(), font.clone(), Color32::WHITE))
+                .fonts_mut(|f| f.layout_no_wrap(shown, font.clone(), Color32::WHITE))
         })
         .collect();
     let widest = galleys.iter().map(|g| g.size().x).fold(0.0_f32, f32::max);
@@ -343,10 +351,20 @@ fn rewrap(ui: &mut GameUi, gathered: &[Gathered], visuals: &mut [Visual], rects:
         if natural <= width + 0.5 {
             continue;
         }
+        let family = visuals[i]
+            .galley
+            .as_ref()
+            .and_then(|g| {
+                g.job
+                    .sections
+                    .first()
+                    .map(|s| s.format.font_id.family.clone())
+            })
+            .unwrap_or(egui::FontFamily::Proportional);
         let galley = ui.ctx.fonts_mut(|f| {
             f.layout(
                 filled.clone(),
-                FontId::proportional(text.size.max(1.0)),
+                FontId::new(text.size.max(1.0), family),
                 Color32::WHITE,
                 width,
             )
@@ -573,12 +591,63 @@ fn paint_control(
     }
 }
 
+/// 글꼴 에셋을 egui 글꼴로 등록하고 그 이름을 돌려준다 (등록은 다음 배치부터 쓰인다).
+fn font_family(
+    world: &mut World,
+    ui: &mut GameUi,
+    font: &engine_asset::AssetRef,
+) -> egui::FontFamily {
+    let name = font.path.clone();
+    if !ui.font_assets.contains_key(&name) {
+        let bytes = world.resource_mut::<AssetServer>().and_then(|server| {
+            let id = server.resolve(font)?;
+            server
+                .read_bytes(id)
+                .map_err(|e| tracing::warn!(path = %name, error = %e, "글꼴을 읽지 못했습니다"))
+                .ok()
+        });
+        let loaded = bytes.is_some();
+        if let (Some((bytes, _)), Some(defs)) = (bytes, ui.fonts.as_mut()) {
+            defs.font_data
+                .insert(name.clone(), Arc::new(egui::FontData::from_owned(bytes)));
+            let mut list = vec![name.clone()];
+            list.extend(
+                defs.families
+                    .get(&egui::FontFamily::Proportional)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+            defs.families
+                .insert(egui::FontFamily::Name(name.clone().into()), list);
+            ui.ctx.set_fonts(defs.clone());
+        }
+        ui.font_assets.insert(name.clone(), loaded);
+    }
+    let ready = ui.font_assets.get(&name).copied().unwrap_or(false)
+        && ui.ctx.fonts(|f| {
+            f.families()
+                .contains(&egui::FontFamily::Name(name.clone().into()))
+        });
+    if ready {
+        egui::FontFamily::Name(name.into())
+    } else {
+        egui::FontFamily::Proportional
+    }
+}
+
 fn visual(world: &mut World, ui: &mut GameUi, g: &Gathered) -> Visual {
+    let family = g
+        .text
+        .as_ref()
+        .and_then(|(_, t)| t.font.clone())
+        .map_or(egui::FontFamily::Proportional, |f| {
+            font_family(world, ui, &f)
+        });
     let galley = g.text.as_ref().map(|(filled, t)| {
         ui.ctx.fonts_mut(|f| {
             f.layout_no_wrap(
                 filled.clone(),
-                FontId::proportional(t.size.max(1.0)),
+                FontId::new(t.size.max(1.0), family.clone()),
                 Color32::WHITE,
             )
         })

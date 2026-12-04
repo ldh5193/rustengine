@@ -35,14 +35,14 @@
             components: {
                 "UiNode": (order: 1, width: Px(220.0), padding: (left: 10.0, top: 6.0, right: 10.0, bottom: 6.0)),
                 "UiPanel": (border: 1.0, border_color: (r: 0.5, g: 0.55, b: 0.8, a: 1.0), color: (r: 0.06, g: 0.07, b: 0.14, a: 1.0), radius: 4.0),
-                "UiTextInput": (placeholder: "이름 (클릭하고 입력)", max_len: 12),
+                "UiTextInput": (placeholder: "{@title.name_hint}", max_len: 12),
             },
         ),
         "title/hello": (
             parent: "title",
             components: {
                 "UiNode": (order: 2),
-                "UiText": (color: (r: 0.7, g: 0.8, b: 1.0, a: 1.0), size: 16.0, text: "어서 와요, {title/name_input:UiTextInput.text}"),
+                "UiText": (color: (r: 0.7, g: 0.8, b: 1.0, a: 1.0), size: 16.0, text: "{@title.hello}"),
             },
         ),
         "title/start": (
@@ -51,7 +51,7 @@
                 "UiButton": (command: "state.set", args: "{\"name\": \"play\"}", focusable: true),
                 "UiNode": (order: 3, padding: (left: 18.0, top: 8.0, right: 18.0, bottom: 8.0)),
                 "UiPanel": (color: (r: 0.15, g: 0.25, b: 0.6, a: 1.0), radius: 6.0),
-                "UiText": (align: Center, size: 20.0, text: "시작"),
+                "UiText": (align: Center, size: 20.0, text: "{@title.start}"),
             },
         ),
         "title/settings": (
@@ -66,7 +66,7 @@
                 "UiNode": (order: 0, layout: Row, gap: 8.0, align: Center),
             },
         ),
-        "title/settings/volume/label": (parent: "title/settings/volume", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "음량")}),
+        "title/settings/volume/label": (parent: "title/settings/volume", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "{@settings.volume}")}),
         "title/settings/volume/slider": (
             parent: "title/settings/volume",
             components: {
@@ -80,7 +80,7 @@
                 "UiNode": (order: 1, layout: Row, gap: 8.0, align: Center),
             },
         ),
-        "title/settings/shake/label": (parent: "title/settings/shake", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "흔들림")}),
+        "title/settings/shake/label": (parent: "title/settings/shake", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "{@settings.shake}")}),
         "title/settings/shake/toggle": (
             parent: "title/settings/shake",
             components: {
@@ -94,13 +94,28 @@
                 "UiNode": (order: 2, layout: Row, gap: 8.0, align: Center),
             },
         ),
-        "title/settings/difficulty/label": (parent: "title/settings/difficulty", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "난이도")}),
+        "title/settings/difficulty/label": (parent: "title/settings/difficulty", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "{@settings.difficulty}")}),
         "title/settings/difficulty/dropdown": (
             parent: "title/settings/difficulty",
             components: {
                 "UiNode": (order: 1, padding: (left: 8.0, top: 3.0, right: 4.0, bottom: 3.0)),
                 "UiPanel": (color: (r: 0.06, g: 0.07, b: 0.14, a: 1.0), border: 1.0, border_color: (r: 0.5, g: 0.55, b: 0.8, a: 1.0), radius: 4.0),
-                "UiDropdown": (options: ["쉬움", "보통", "어려움"], bind: "Settings:DodgeSettings.difficulty", size: 14.0),
+                "UiDropdown": (options: ["{@difficulty.easy}", "{@difficulty.normal}", "{@difficulty.hard}"], bind: "Settings:DodgeSettings.difficulty", size: 14.0),
+            },
+        ),
+        "title/settings/language": (
+            parent: "title/settings",
+            components: {
+                "UiNode": (order: 3, layout: Row, gap: 8.0, align: Center),
+            },
+        ),
+        "title/settings/language/label": (parent: "title/settings/language", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "{@settings.language}")}),
+        "title/settings/language/dropdown": (
+            parent: "title/settings/language",
+            components: {
+                "UiNode": (order: 1, padding: (left: 8.0, top: 3.0, right: 4.0, bottom: 3.0)),
+                "UiPanel": (color: (r: 0.06, g: 0.07, b: 0.14, a: 1.0), border: 1.0, border_color: (r: 0.5, g: 0.55, b: 0.8, a: 1.0), radius: 4.0),
+                "UiDropdown": (options: ["한국어", "English"], bind: "Settings:DodgeSettings.language", size: 14.0),
             },
         ),
         "title/help": (
@@ -111,11 +126,11 @@
                 "UiScroll": (),
             },
         ),
-        "title/help/1": (parent: "title/help", components: {"UiNode": (order: 0), "UiText": (size: 14.0, text: "WASD·방향키·왼쪽 스틱: 이동")}),
-        "title/help/2": (parent: "title/help", components: {"UiNode": (order: 1), "UiText": (size: 14.0, text: "동전을 모으고 추격자를 피한다")}),
-        "title/help/3": (parent: "title/help", components: {"UiNode": (order: 2), "UiText": (size: 14.0, text: "10번 맞으면 게임 오버")}),
-        "title/help/4": (parent: "title/help", components: {"UiNode": (order: 3), "UiText": (size: 14.0, text: "F1 개발 도구, F2 통계")}),
-        "title/help/5": (parent: "title/help", components: {"UiNode": (order: 4), "UiText": (size: 14.0, text: "휠로 이 도움말을 내린다")}),
-        "title/help/6": (parent: "title/help", components: {"UiNode": (order: 5, width: Percent(100.0)), "UiText": (size: 14.0, wrap: true, text: "설정은 게임 씬까지 이어진다. 난이도가 높으면 추격자가 빨라지고, 흔들림을 끄면 맞아도 화면이 흔들리지 않는다.")}),
+        "title/help/1": (parent: "title/help", components: {"UiNode": (order: 0), "UiText": (size: 14.0, text: "{@help.move}")}),
+        "title/help/2": (parent: "title/help", components: {"UiNode": (order: 1), "UiText": (size: 14.0, text: "{@help.goal}")}),
+        "title/help/3": (parent: "title/help", components: {"UiNode": (order: 2), "UiText": (size: 14.0, text: "{@help.over}")}),
+        "title/help/4": (parent: "title/help", components: {"UiNode": (order: 3), "UiText": (size: 14.0, text: "{@help.tools}")}),
+        "title/help/5": (parent: "title/help", components: {"UiNode": (order: 4), "UiText": (size: 14.0, text: "{@help.wheel}")}),
+        "title/help/6": (parent: "title/help", components: {"UiNode": (order: 5, width: Percent(100.0)), "UiText": (size: 14.0, wrap: true, text: "{@help.settings}")}),
     },
 )

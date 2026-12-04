@@ -1,0 +1,24 @@
+// dodge 영어 문자열 표.
+(
+    locale: "en",
+    name: "English",
+    strings: {
+        "title.hello": "Welcome, {title/name_input:UiTextInput.text}",
+        "title.name_hint": "Name (click and type)",
+        "title.start": "Start",
+        "settings.volume": "Volume",
+        "settings.shake": "Shake",
+        "settings.difficulty": "Difficulty",
+        "settings.language": "Language",
+        "difficulty.easy": "Easy",
+        "difficulty.normal": "Normal",
+        "difficulty.hard": "Hard",
+        "help.move": "WASD, arrows, left stick: move",
+        "help.goal": "Collect coins and avoid the chasers",
+        "help.over": "Ten hits and the game is over",
+        "help.tools": "F1 dev tools, F2 stats",
+        "help.wheel": "Scroll this help with the wheel",
+        "help.settings": "Settings carry over to the game scene. Higher difficulty makes chasers faster; turning shake off keeps the screen still when you are hit.",
+        "loading": "Loading {loading:SceneProgress.progress|2}",
+    },
+)

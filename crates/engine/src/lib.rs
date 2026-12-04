@@ -137,8 +137,9 @@ pub mod prelude {
     pub use engine_ui::{UiContext, egui};
     #[cfg(feature = "ui")]
     pub use engine_widgets::{
-        UiAlign, UiButton, UiDropdown, UiEdges, UiImage, UiLayout, UiNode, UiPanel, UiProgress,
-        UiScale, UiScroll, UiSettings, UiSize, UiSlider, UiState, UiText, UiTextInput, UiToggle,
+        Localization, UiAlign, UiButton, UiDropdown, UiEdges, UiImage, UiLayout, UiNode, UiPanel,
+        UiProgress, UiScale, UiScroll, UiSettings, UiSize, UiSlider, UiState, UiText, UiTextInput,
+        UiToggle,
     };
     pub use tracing::{debug, error, info, trace, warn};
 }

@@ -5,6 +5,7 @@ mod commands;
 mod controls;
 mod focus;
 pub mod layout;
+mod locale;
 mod paint;
 
 use std::collections::HashMap;
@@ -23,6 +24,7 @@ pub use bind::{Binding, Part, parse as parse_template, parse_binding};
 pub use commands::{UiClick, UiFocus, UiHit, UiSet, UiTree, UiType};
 pub use controls::{ControlValue, UiDropdown, UiSlider, UiToggle, set_value as set_control_value};
 pub use layout::Rect;
+pub use locale::{Localization, StringTable};
 
 /// 자식을 어떻게 놓을지.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -190,6 +192,8 @@ pub struct UiText {
     pub align: UiAlign,
     /// 노드 너비(정해졌을 때)에 맞춰 줄을 바꾼다
     pub wrap: bool,
+    /// 글꼴 (`*.ttf`·`*.otf`, 없으면 기본 + 한글). 없는 글자는 기본 글꼴로
+    pub font: Option<AssetRef>,
 }
 
 impl Default for UiText {
@@ -200,6 +204,7 @@ impl Default for UiText {
             color: Color::WHITE,
             align: UiAlign::Start,
             wrap: false,
+            font: None,
         }
     }
 }
@@ -490,6 +495,10 @@ impl Plugin for WidgetsPlugin {
             .register_component::<UiToggle>()
             .register_component::<UiDropdown>()
             .register_command::<UiSet>()
+            .register_command::<commands::LocaleSet>()
+            .register_command::<commands::LocaleStatus>()
+            .insert_resource(Localization::default())
+            .add_systems(Stage::First, locale::load_tables)
             .register_command::<UiFocus>()
             .register_command::<UiType>()
             .register_command::<UiTree>()
@@ -761,6 +770,25 @@ pub fn ui_layout(world: &mut World) {
 }
 
 /// 노드의 글자: 글자 입력 칸(커서·안내), 드롭다운(고른 글자), `UiText`(바인딩 채움).
+/// 템플릿 글자를 채운다 (디자인 모드면 원문).
+pub(crate) fn fill(
+    world: &mut World,
+    text: &str,
+    design: bool,
+    errors: &mut Vec<String>,
+) -> String {
+    if design || !text.contains('{') {
+        return text.to_owned();
+    }
+    match bind::parse(text) {
+        Ok(parts) => bind::render(world, &parts, errors),
+        Err(e) => {
+            errors.push(e);
+            text.to_owned()
+        }
+    }
+}
+
 fn gather_text(
     world: &mut World,
     entity: Entity,
@@ -773,7 +801,7 @@ fn gather_text(
             .is_some_and(|s| s.focused == Some(entity));
         let empty = input.text.is_empty();
         let shown = match (empty, focused) {
-            (true, false) => input.placeholder.clone(),
+            (true, false) => fill(world, &input.placeholder, design, errors),
             (_, true) => format!("{}|", input.text),
             (false, false) => input.text.clone(),
         };
@@ -790,13 +818,14 @@ fn gather_text(
                 color,
                 align: UiAlign::Start,
                 wrap: false,
+                font: None,
             },
         )
     });
     let typed = typed.or_else(|| {
-        world.get::<UiDropdown>(entity).map(|d| {
+        world.get::<UiDropdown>(entity).cloned().map(|d| {
             (
-                d.current().to_owned(),
+                fill(world, d.current(), design, errors),
                 UiText {
                     size: d.size,
                     color: d.color,

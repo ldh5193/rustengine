@@ -40,6 +40,8 @@ pub struct DodgeSettings {
     pub shake: bool,
     /// 난이도 0 쉬움, 1 보통, 2 어려움 (추격 속도 배율)
     pub difficulty: u32,
+    /// 언어 (문자열 표 이름: 한국어, English)
+    pub language: String,
 }
 
 impl Default for DodgeSettings {
@@ -48,7 +50,22 @@ impl Default for DodgeSettings {
             volume_db: 0.0,
             shake: true,
             difficulty: 1,
+            language: "한국어".to_owned(),
         }
+    }
+}
+
+/// 설정의 언어를 다국어 로캘에 맞춘다.
+fn apply_language(world: &mut World) {
+    let Some(language) = world
+        .query::<&DodgeSettings>()
+        .next()
+        .map(|s| s.language.clone())
+    else {
+        return;
+    };
+    if let Some(loc) = world.resource_mut::<Localization>() {
+        loc.set_locale(&language);
     }
 }
 
@@ -343,6 +360,7 @@ impl Plugin for DodgePlugin {
             .register_component::<Chaser>()
             .register_component::<Coin>()
             .register_component::<DodgeSettings>()
+            .insert_resource(Localization::with_locale("ko"))
             .insert_resource(SaveVersion::new(SAVE_VERSION).migrate(1, |doc| {
                 doc.rename_field("DodgeSettings", "volume", "volume_db");
                 Ok(())
@@ -375,6 +393,7 @@ impl Plugin for DodgePlugin {
             .add_systems(Stage::Update, chase)
             .add_systems(Stage::Update, show_touch_radius)
             .add_systems(Stage::PostUpdate, touch)
-            .add_systems(Stage::PostUpdate, shake_on_hit);
+            .add_systems(Stage::PostUpdate, shake_on_hit)
+            .add_systems(Stage::Update, apply_language);
     }
 }

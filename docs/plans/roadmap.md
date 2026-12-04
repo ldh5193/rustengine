@@ -35,7 +35,7 @@
 | M36 ✅ | 스프라이트 머티리얼: 내장 효과·사용자 셰이더·발광·마스크 (`sprite-material.md`) | 머티리얼 에디터 / Shader Graph 2D | M29 |
 | M37 ✅ | 캐릭터 조작감: 계단·발판 내려가기·경사 속도·코요테 타임·점프 버퍼 (`character2d.md` M37 절) | CharacterMovement 세부 | M27 |
 | M38 ✅ | 씬 전환 연출·비동기 로딩·저장 버전 (`game-flow.md` M38 절) | 로딩 스크린·레벨 스트리밍 | M22 |
-| M39 | 다국어·글꼴 에셋 (`localization.md`) | String Table·Localization | M34 |
+| M39 ✅ | 다국어·글꼴 에셋 (`localization.md`) | String Table·Localization | M34 |
 | M40 | 2D 그림자·노멀맵·블룸 (`sprite-render.md` M40 절) | 2D 조명 그림자·Post Process | M29 |
 | M41 | 2D 물리 보강: 다각형·관절·연속 충돌 (`physics.md` M41 절) | Physics Constraint·CCD | M27 |
 | M42 | 2D 제작 도구: 시트·애니메이션 편집기, Aseprite, 타일 붓·타일 충돌 모양, 파티클 미리 보기 (`editor2d.md`) | Flipbook·Tile Set·Niagara 에디터 | M30·M31 |

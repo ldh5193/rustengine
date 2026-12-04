@@ -59,13 +59,14 @@ pub fn has_screen(world: &World) -> bool {
     world.contains_resource::<PrimaryWindow>() || world.contains_resource::<OffscreenUi>()
 }
 
-/// 컨텍스트에 시스템 한글 글꼴을 더한다 (egui 기본 글꼴에는 한글이 없다). 찾지 못하면 `false`.
-pub fn install_cjk_fonts(ctx: &egui::Context) -> bool {
+/// 기본 글꼴 + 시스템 한글 글꼴(`"cjk"`, 있으면)을 비례·고정폭 글꼴 뒤에 붙인 정의. 한글 글꼴을 찾았는지도.
+#[must_use]
+pub fn cjk_font_definitions() -> (egui::FontDefinitions, bool) {
+    let mut fonts = egui::FontDefinitions::default();
     let Some((path, bytes)) = engine_platform::fonts::system_cjk_font() else {
         tracing::warn!("한글 글꼴을 찾지 못했습니다. UI의 한글이 네모로 보일 수 있습니다");
-        return false;
+        return (fonts, false);
     };
-    let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "cjk".to_owned(),
         Arc::new(egui::FontData::from_owned(bytes)),
@@ -77,9 +78,8 @@ pub fn install_cjk_fonts(ctx: &egui::Context) -> bool {
             .or_default()
             .push("cjk".to_owned());
     }
-    ctx.set_fonts(fonts);
     tracing::debug!(path, "UI 한글 글꼴");
-    true
+    (fonts, true)
 }
 
 /// 창 입력 상태 (egui-winit). 훅과 시스템이 함께 쓴다.

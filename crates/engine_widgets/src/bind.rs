@@ -11,6 +11,8 @@ pub enum Part {
     Text(String),
     /// 채울 값.
     Bind(Binding),
+    /// 번역 `{@키}` (번역문 안의 바인딩도 채운다).
+    Tr(String),
 }
 
 /// `{엔티티:컴포넌트.필드|자릿수}` 하나.
@@ -58,7 +60,11 @@ pub fn parse(template: &str) -> Result<Vec<Part>, String> {
                 if !text.is_empty() {
                     parts.push(Part::Text(std::mem::take(&mut text)));
                 }
-                parts.push(Part::Bind(parse_binding(&inner)?));
+                if let Some(key) = inner.strip_prefix('@') {
+                    parts.push(Part::Tr(key.trim().to_owned()));
+                } else {
+                    parts.push(Part::Bind(parse_binding(&inner)?));
+                }
             }
             c => text.push(c),
         }
@@ -237,6 +243,37 @@ pub fn render(world: &mut World, parts: &[Part], errors: &mut Vec<String>) -> St
     for part in parts {
         match part {
             Part::Text(t) => out.push_str(t),
+            Part::Tr(key) => {
+                let found = world
+                    .resource::<crate::Localization>()
+                    .and_then(|l| l.get(key).map(str::to_owned));
+                match found.map(|text| parse(&text).map(|p| (text, p))) {
+                    Some(Ok((_, inner))) if !inner.iter().any(|p| matches!(p, Part::Tr(_))) => {
+                        out.push_str(&render(world, &inner, errors));
+                    }
+                    Some(Ok((text, _))) => {
+                        out.push_str(&text);
+                        errors.push(format!("`@{key}`: 번역 안에서 다른 번역은 쓸 수 없습니다"));
+                    }
+                    Some(Err(e)) => {
+                        out.push_str(key);
+                        errors.push(format!("`@{key}`: {e}"));
+                    }
+                    None => {
+                        let locale =
+                            world
+                                .resource_mut::<crate::Localization>()
+                                .map_or_default(|l| {
+                                    l.missing.insert((l.locale.clone(), key.clone()));
+                                    l.locale.clone()
+                                });
+                        out.push_str("{?@");
+                        out.push_str(key);
+                        out.push('}');
+                        errors.push(format!("`@{key}`: 번역 없음 ({locale})"));
+                    }
+                }
+            }
             Part::Bind(b) => match read(world, b) {
                 Ok(v) => out.push_str(&format(&v, b.digits)),
                 Err(e) => {

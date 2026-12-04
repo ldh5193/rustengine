@@ -67,6 +67,22 @@ impl MetaFile {
                 settings: ImageSettings::default(),
             };
         }
+        if path.ends_with(crate::index::STRINGS_SUFFIX) {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("str", path),
+                importer: "strings".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
+        if extension == "ttf" || extension == "otf" {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("fnt", path),
+                importer: "font".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
         if path.ends_with(crate::index::PARTICLE_SUFFIX) {
             return Self {
                 format: META_FORMAT,
