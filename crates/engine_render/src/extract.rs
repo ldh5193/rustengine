@@ -195,6 +195,8 @@ pub(crate) struct ExtractedFrame {
     pub fx: Vec<FxData>,
     /// 이번 프레임에 쓰는 사용자 셰이더.
     pub shaders: Vec<ShaderData>,
+    /// 화면 페이드 (색, 알파). 알파 0이면 `None`.
+    pub fade: Option<[f32; 4]>,
 }
 
 #[expect(
@@ -373,6 +375,16 @@ pub(crate) fn extract_fx(world: &mut World) {
     }
     world.insert_resource(cache);
     world.insert_resource(frame);
+}
+
+pub(crate) fn extract_fade(
+    fade: Res<engine_graphics::ScreenFade>,
+    mut frame: ResMut<ExtractedFrame>,
+) {
+    frame.fade = (fade.alpha > 0.0).then(|| {
+        let c = fade.color;
+        [c.r, c.g, c.b, fade.alpha.min(1.0)]
+    });
 }
 
 pub(crate) fn extract_lights(

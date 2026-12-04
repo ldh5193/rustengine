@@ -2,6 +2,7 @@
 
 mod batches;
 mod extract;
+mod fade;
 mod graph;
 mod light2d;
 mod material2d;
@@ -74,6 +75,7 @@ impl Plugin for RenderPlugin {
             .add_systems(Stage::First, sync_viewport)
             .add_systems(Stage::Extract, extract::extract)
             .add_systems(Stage::Extract, extract::extract_fx)
+            .add_systems(Stage::Extract, extract::extract_fade)
             .add_systems(Stage::Extract, extract::extract_batches)
             .add_systems(Stage::Extract, extract::extract_lights)
             .add_systems(Stage::Extract, extract::extract_3d)

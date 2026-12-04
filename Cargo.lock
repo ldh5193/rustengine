@@ -1181,10 +1181,12 @@ dependencies = [
  "engine_command",
  "engine_diag",
  "engine_ecs",
+ "engine_graphics",
  "engine_platform",
  "engine_reflect",
  "engine_scene",
  "engine_script",
+ "engine_time",
  "serde_json",
  "tracing",
 ]

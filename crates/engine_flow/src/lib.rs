@@ -1,6 +1,7 @@
 //! 게임 흐름: 씬 바꾸기·덧붙이기(`SceneFlow`), 문자열 상태(`GameState`), 저장 슬롯(`Saved`).
 
 mod commands;
+mod loading;
 #[cfg(feature = "script")]
 mod script;
 
@@ -17,6 +18,7 @@ use engine_scene::{SceneAppExt, SceneDoc, SceneKey, TypeRegistry};
 pub use commands::{
     SaveList, SaveRead, SaveWrite, SceneLoad, SceneStatus, SceneUnload, StateGet, StateSet,
 };
+pub use loading::{LoadPhase, Loading, SceneChange, SceneProgress};
 
 /// 씬을 바꿔도 남는 엔티티 (자식 포함). Unity의 `DontDestroyOnLoad`.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
@@ -26,9 +28,10 @@ pub struct Persistent;
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Saved;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Request {
     Load(String),
+    Change(SceneChange),
     Add(String),
     Unload(String),
 }
@@ -42,6 +45,8 @@ pub struct SceneFlow {
     pub added: BTreeMap<String, Vec<Entity>>,
     /// 마지막 처리 오류
     pub error: Option<String>,
+    /// 진행 중인 페이드·백그라운드 바꾸기
+    pub loading: Option<Loading>,
     pending: Vec<Request>,
 }
 
@@ -49,6 +54,17 @@ impl SceneFlow {
     /// 지금 씬을 지우고 `path`를 읽는다 (`Persistent`는 남김).
     pub fn load(&mut self, path: impl Into<String>) {
         self.pending.push(Request::Load(path.into()));
+    }
+
+    /// 페이드·백그라운드 읽기·로딩 화면을 정해 씬을 바꾼다 (`SceneChange::to(path).fade(0.6)`).
+    pub fn change(&mut self, change: SceneChange) {
+        self.pending.push(Request::Change(change));
+    }
+
+    /// 바꾸는 중인지 (페이드·읽기).
+    #[must_use]
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
     }
 
     /// 지금 씬에 `path`를 덧붙인다 (메뉴·결과 화면).
@@ -112,6 +128,62 @@ impl GameState {
     }
 }
 
+/// 저장 파일 버전과 옛 버전 파일을 고치는 함수 (UE `SaveGame` 버전·유니티 마이그레이션).
+#[derive(Debug, Clone)]
+pub struct SaveVersion {
+    /// 지금 게임이 쓰는 버전
+    pub current: u32,
+    migrations: Vec<(u32, Migration)>,
+}
+
+/// 저장 문서를 한 버전 올리는 함수 (`from` → `from + 1`).
+pub type Migration = fn(&mut SceneDoc) -> Result<(), String>;
+
+impl Default for SaveVersion {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
+impl SaveVersion {
+    /// 지금 버전.
+    #[must_use]
+    pub fn new(current: u32) -> Self {
+        Self {
+            current: current.max(1),
+            migrations: Vec::new(),
+        }
+    }
+
+    /// `from` 버전 파일을 `from + 1`로 고치는 함수를 더한다.
+    #[must_use]
+    pub fn migrate(mut self, from: u32, migration: Migration) -> Self {
+        self.migrations.push((from, migration));
+        self
+    }
+}
+
+/// 저장 파일 머리 (`__save` 엔티티): 버전.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
+pub struct SaveInfo {
+    /// 저장할 때의 `SaveVersion.current`
+    pub version: u32,
+}
+
+/// 저장 파일 머리 엔티티의 키.
+pub const SAVE_INFO_KEY: &str = "__save";
+
+/// 슬롯을 읽은 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotLoad {
+    /// 값을 넣은 엔티티 수
+    pub entities: usize,
+    /// 파일의 버전 (머리가 없던 옛 파일은 1)
+    pub version: u32,
+    /// 고친 버전 수
+    pub migrated: u32,
+}
+
 /// 저장 슬롯 폴더 (기본 `saved/saves`, 로그 폴더 옆).
 #[derive(Debug, Clone)]
 pub struct SaveDir(pub PathBuf);
@@ -129,6 +201,9 @@ impl Plugin for FlowPlugin {
             .unwrap_or_else(|| PathBuf::from("saved/saves"));
         app.register_component::<Persistent>()
             .register_component::<Saved>()
+            .register_component::<SceneProgress>()
+            .register_component::<SaveInfo>()
+            .insert_resource(SaveVersion::default())
             .insert_resource(SceneFlow::default())
             .insert_resource(GameState::default())
             .insert_resource(SaveDir(dir))
@@ -141,7 +216,8 @@ impl Plugin for FlowPlugin {
             .register_command::<SaveRead>()
             .register_command::<SaveList>()
             .add_systems(Stage::First, advance_state)
-            .add_systems(Stage::Last, apply_scene_requests);
+            .add_systems(Stage::Last, apply_scene_requests)
+            .add_systems(Stage::Last, loading::drive);
         #[cfg(feature = "script")]
         script::install(app);
     }
@@ -153,7 +229,7 @@ fn advance_state(world: &mut World) {
     }
 }
 
-fn asset_path(world: &World, path: &str) -> PathBuf {
+pub(crate) fn asset_path(world: &World, path: &str) -> PathBuf {
     world
         .resource::<AssetServer>()
         .map_or_else(|| PathBuf::from("assets").join(path), |a| a.path(path))
@@ -181,6 +257,22 @@ pub fn apply_scene_requests(world: &mut World) {
     for request in requests {
         let result = match &request {
             Request::Load(path) => load(world, path),
+            Request::Change(change) if change.fade <= 0.0 && !change.background => {
+                load(world, &change.path)
+            }
+            Request::Change(change) => {
+                let flow = world.resource_mut::<SceneFlow>();
+                match flow {
+                    Some(flow) if flow.loading.is_none() => {
+                        flow.loading = Some(Loading::new(change.clone()));
+                        Ok(())
+                    }
+                    _ => Err(format!(
+                        "이미 씬을 바꾸는 중이라 {}를 건너뜁니다",
+                        change.path
+                    )),
+                }
+            }
             Request::Add(path) => add(world, path),
             Request::Unload(path) => {
                 unload(world, path);
@@ -200,7 +292,11 @@ fn load(world: &mut World, path: &str) -> Result<(), String> {
     let file = asset_path(world, path);
     let text =
         engine_platform::fs::read_text(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    SceneDoc::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    replace_scene(world, path, &text)
+}
+
+/// 지금 씬의 엔티티(`Persistent`와 그 자식, `Transient` 빼고)를 지운다.
+pub(crate) fn clear_scene(world: &mut World) -> Result<(), String> {
     let registry = world
         .remove_resource::<TypeRegistry>()
         .ok_or("TypeRegistry가 없습니다")?;
@@ -216,7 +312,14 @@ fn load(world: &mut World, path: &str) -> Result<(), String> {
     for e in targets {
         world.despawn(e);
     }
-    engine_scene::load_scene(world, &text).map_err(|e| format!("{path}: {e}"))?;
+    Ok(())
+}
+
+/// 지금 씬(`Persistent` 아닌 것)을 지우고 `text`를 읽어 넣는다.
+pub(crate) fn replace_scene(world: &mut World, path: &str, text: &str) -> Result<(), String> {
+    SceneDoc::parse(text).map_err(|e| format!("{path}: {e}"))?;
+    clear_scene(world)?;
+    engine_scene::load_scene(world, text).map_err(|e| format!("{path}: {e}"))?;
     if let Some(flow) = world.resource_mut::<SceneFlow>() {
         flow.current = Some(path.to_owned());
         flow.added.clear();
@@ -270,27 +373,83 @@ pub fn save_slot(world: &World, slot: &str) -> Result<usize, String> {
     let registry = world
         .resource::<TypeRegistry>()
         .ok_or("TypeRegistry가 없습니다")?;
-    let doc = engine_scene::snapshot_where(world, registry, |e| world.has::<Saved>(e));
+    let mut doc = engine_scene::snapshot_where(world, registry, |e| world.has::<Saved>(e));
+    let version = world.resource::<SaveVersion>().map_or(1, |v| v.current);
+    doc.entities.push(engine_scene::SceneEntityDoc::new(
+        SAVE_INFO_KEY,
+        vec![(
+            "SaveInfo".to_owned(),
+            engine_reflect::Value::Struct(vec![(
+                "version".to_owned(),
+                engine_reflect::Value::Int(i128::from(version)),
+            )]),
+        )],
+    ));
     engine_platform::fs::write_output_file(&file, doc.to_ron().as_bytes())
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok(doc.entities.len())
+    Ok(doc.entities.len() - 1)
 }
 
 /// 슬롯을 읽어 같은 씬 키의 엔티티에 값을 넣는다 (없으면 만든다). 넣은 엔티티 수.
 ///
 /// # Errors
-/// 슬롯이 없거나 형식이 잘못됐으면.
+/// 슬롯이 없거나 형식이 잘못됐거나 더 새 버전 파일이면.
 pub fn load_slot(world: &mut World, slot: &str) -> Result<usize, String> {
+    load_slot_report(world, slot).map(|r| r.entities)
+}
+
+/// [`load_slot`]과 같고 파일 버전·고친 수까지 돌려준다. 옛 버전은 `SaveVersion`의 함수로 차례로 고친다.
+///
+/// # Errors
+/// 슬롯이 없거나 형식이 잘못됐거나 더 새 버전이거나 고치는 함수가 실패하면.
+pub fn load_slot_report(world: &mut World, slot: &str) -> Result<SlotLoad, String> {
     let file = slot_file(world, slot)?;
     let text =
         engine_platform::fs::read_text(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let doc = SceneDoc::parse(&text).map_err(|e| format!("{slot}: {e}"))?;
+    let mut doc = SceneDoc::parse(&text).map_err(|e| format!("{slot}: {e}"))?;
+    let version = take_version(&mut doc);
+    let versions = world.resource::<SaveVersion>().cloned().unwrap_or_default();
+    if version > versions.current {
+        return Err(format!(
+            "{slot}: 더 새 버전({version}) 저장입니다 (게임은 {})",
+            versions.current
+        ));
+    }
+    for from in version..versions.current {
+        for (_, migration) in versions.migrations.iter().filter(|(f, _)| *f == from) {
+            migration(&mut doc).map_err(|e| format!("{slot}: 버전 {from} → {}: {e}", from + 1))?;
+        }
+    }
     let registry = world
         .remove_resource::<TypeRegistry>()
         .ok_or("TypeRegistry가 없습니다")?;
     let result = apply_doc(world, &registry, &doc);
     world.insert_resource(registry);
-    result
+    Ok(SlotLoad {
+        entities: result?,
+        version,
+        migrated: versions.current - version,
+    })
+}
+
+/// 머리 엔티티를 빼고 버전을 읽는다 (없으면 1).
+fn take_version(doc: &mut SceneDoc) -> u32 {
+    let Some(index) = doc.entities.iter().position(|e| e.key == SAVE_INFO_KEY) else {
+        return 1;
+    };
+    let head = doc.entities.remove(index);
+    head.components
+        .iter()
+        .find(|(name, _)| name == "SaveInfo")
+        .and_then(|(_, v)| match v {
+            engine_reflect::Value::Struct(fields) => fields.iter().find(|(n, _)| n == "version"),
+            _ => None,
+        })
+        .and_then(|(_, v)| match v {
+            engine_reflect::Value::Int(i) => u32::try_from(*i).ok(),
+            _ => None,
+        })
+        .unwrap_or(1)
 }
 
 fn apply_doc(world: &mut World, registry: &TypeRegistry, doc: &SceneDoc) -> Result<usize, String> {
@@ -309,7 +468,11 @@ fn apply_doc(world: &mut World, registry: &TypeRegistry, doc: &SceneDoc) -> Resu
             let Some(r) = registry.get(name) else {
                 continue;
             };
-            let full = engine_scene::prefab::merge(r.default_value(), value);
+            let full = if matches!(value, engine_reflect::Value::Unit) {
+                r.default_value().clone()
+            } else {
+                engine_scene::prefab::merge(r.default_value(), value)
+            };
             r.insert(world, target, &full)
                 .map_err(|e| format!("{}.{name}: {e}", entity.key))?;
         }

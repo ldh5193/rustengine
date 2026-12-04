@@ -94,7 +94,9 @@ pub mod prelude {
         World,
     };
     #[cfg(feature = "flow")]
-    pub use engine_flow::{GameState, Persistent, Saved, SceneFlow};
+    pub use engine_flow::{
+        GameState, Persistent, SaveVersion, Saved, SceneChange, SceneFlow, SceneProgress,
+    };
     pub use engine_graph::{KeyAny, KeyBool, KeyEntity, KeyFloat, KeyInt, KeyVec2};
     pub use engine_graphics::{
         AmbientLight, Camera2d, Camera3d, CameraFollow, CameraShake, CameraView2d, ClearColor,

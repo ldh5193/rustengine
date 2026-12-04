@@ -83,6 +83,10 @@ pub const MAX_HITS: u32 = 10;
 pub const TITLE_SCENE: &str = "scenes/dodge_title.scene.ron";
 /// 게임 씬.
 pub const GAME_SCENE: &str = "scenes/dodge.scene.ron";
+/// 씬을 바꾸는 동안 덧붙이는 로딩 화면.
+pub const LOADING_SCENE: &str = "scenes/dodge_loading.scene.ron";
+/// 저장 파일 버전 (1 → 2: `DodgeSettings.volume`이 `volume_db`로).
+pub const SAVE_VERSION: u32 = 2;
 /// 게임 오버 때 덧붙이는 씬.
 pub const OVER_SCENE: &str = "scenes/dodge_over.scene.ron";
 
@@ -115,7 +119,12 @@ fn flow(world: &mut World) {
         match state.previous() {
             "title" => {
                 if let Some(flow) = world.resource_mut::<SceneFlow>() {
-                    flow.load(GAME_SCENE);
+                    flow.change(
+                        SceneChange::to(GAME_SCENE)
+                            .fade(0.5)
+                            .background(Some(LOADING_SCENE))
+                            .min_screen(0.4),
+                    );
                 }
             }
             "over" => {
@@ -334,6 +343,10 @@ impl Plugin for DodgePlugin {
             .register_component::<Chaser>()
             .register_component::<Coin>()
             .register_component::<DodgeSettings>()
+            .insert_resource(SaveVersion::new(SAVE_VERSION).migrate(1, |doc| {
+                doc.rename_field("DodgeSettings", "volume", "volume_db");
+                Ok(())
+            }))
             .insert_resource(
                 ActionMap::default()
                     .bind("left", KeyCode::A)

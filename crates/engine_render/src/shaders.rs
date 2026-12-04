@@ -586,3 +586,22 @@ fn fs_main(in: VsOut) {
     }
 }
 ";
+
+/// 화면 페이드: 화면을 덮는 삼각형 하나에 색 하나.
+pub const FADE: &str = r"
+struct Fade {
+    color: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> fade: Fade;
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return fade.color;
+}
+";

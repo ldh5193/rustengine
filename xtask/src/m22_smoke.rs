@@ -69,7 +69,14 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("타이틀로 시작하지 않음: 상태 `{title}`");
     }
     click(&mut mcp, "title/start")?;
-    let scene = mcp.tool("scene_status", &json!({}))?;
+    let mut scene = mcp.tool("scene_status", &json!({}))?;
+    for _ in 0..120 {
+        if scene["loading"].is_null() && scene["current"] == "scenes/dodge.scene.ron" {
+            break;
+        }
+        mcp.tool("time_step", &json!({ "frames": 1 }))?;
+        scene = mcp.tool("scene_status", &json!({}))?;
+    }
     if state(&mut mcp)? != "play" || scene["current"] != "scenes/dodge.scene.ron" {
         bail!("시작 버튼 뒤 게임이 아님: {scene}");
     }

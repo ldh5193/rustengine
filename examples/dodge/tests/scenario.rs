@@ -214,7 +214,15 @@ fn title_play_over_and_again_through_buttons() {
         .unwrap_or_default();
     app.step(4);
     assert_eq!(state(&mut app), "play");
-    assert!(app.entity("Player").is_some(), "시작 = 게임 씬");
+    assert!(
+        app.entity("Player").is_none(),
+        "페이드 아웃 중에는 아직 타이틀"
+    );
+    app.step(50);
+    assert!(
+        app.entity("Player").is_some(),
+        "시작 = 게임 씬 (페이드·로딩 화면 뒤)"
+    );
     let player = app
         .entity("Player")
         .map_or_else(String::new, |e| e.to_string());
@@ -240,7 +248,7 @@ fn save_slot_round_trips_player_values() {
     app.step(2);
     app.command("state.set", json!({ "name": "play" }))
         .unwrap_or_default();
-    app.step(4);
+    app.step(60);
     let player = app
         .entity("Player")
         .map_or_else(String::new, |e| e.to_string());
@@ -252,14 +260,14 @@ fn save_slot_round_trips_player_values() {
     let written = app
         .command("save.write", json!({ "slot": "t1" }))
         .unwrap_or_default();
-    assert_eq!(written["entities"], 1, "Saved가 붙은 Player만");
+    assert_eq!(written["entities"], 2, "Saved가 붙은 Player와 설정");
     app.command(
         "component.set",
         json!({ "entity": player, "component": "Player", "path": "coins", "value": 0 }),
     )
     .unwrap_or_default();
-    app.command("save.read", json!({ "slot": "t1" }))
-        .unwrap_or_default();
+    let read = app.command("save.read", json!({ "slot": "t1" }));
+    assert!(read.is_ok(), "{read:?}");
     assert_eq!(app.get::<Player>("Player").coins, 3);
     assert!(app.entity("Flame").is_some(), "자식은 그대로");
     let slots = app.command("save.list", json!({})).unwrap_or_default();

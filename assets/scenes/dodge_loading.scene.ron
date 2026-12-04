@@ -1,0 +1,15 @@
+// dodge 로딩 화면: 씬을 바꾸는 동안 덧붙는다. 진행은 SceneProgress (엔진이 채움).
+(
+    format: 1,
+    entities: {
+        "loading": (
+            components: {
+                "SceneProgress": (),
+                "UiNode": (anchor: (x: 0.5, y: 0.5), pivot: (x: 0.5, y: 0.5), gap: 8.0, align: Center, padding: (left: 20.0, top: 14.0, right: 20.0, bottom: 14.0)),
+                "UiPanel": (color: (r: 0.02, g: 0.03, b: 0.08, a: 0.9), radius: 8.0),
+            },
+        ),
+        "loading/text": (parent: "loading", components: {"UiNode": (order: 0), "UiText": (size: 18.0, text: "불러오는 중 {loading:SceneProgress.progress|2}")}),
+        "loading/bar": (parent: "loading", components: {"UiNode": (order: 1, width: Px(200.0), height: Px(10.0)), "UiProgress": (bind: "loading:SceneProgress.progress", max: 1.0)}),
+    },
+)

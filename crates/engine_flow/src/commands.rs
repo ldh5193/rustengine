@@ -31,6 +31,12 @@ pub struct SceneLoad {
     pub path: String,
     /// 덧붙이기
     pub additive: Option<bool>,
+    /// 페이드 시간 (초, 나가기·들어오기 합)
+    pub fade: Option<f32>,
+    /// 파일을 백그라운드로 읽고 이미지를 미리 읽은 뒤 바꾼다
+    pub background: Option<bool>,
+    /// 읽는 동안 덧붙일 로딩 화면 씬
+    pub loading_screen: Option<String>,
 }
 
 impl Command for SceneLoad {
@@ -44,9 +50,16 @@ impl Command for SceneLoad {
         if additive {
             f.add(self.path.clone());
         } else {
-            f.load(self.path.clone());
+            let mut change =
+                crate::SceneChange::to(self.path.clone()).fade(self.fade.unwrap_or(0.0));
+            if self.background == Some(true) || self.loading_screen.is_some() {
+                change = change.background(self.loading_screen.as_deref());
+            }
+            f.change(change);
         }
-        Ok(json!({ "queued": self.path, "additive": additive }))
+        Ok(
+            json!({ "queued": self.path, "additive": additive, "fade": self.fade, "background": self.background }),
+        )
     }
 }
 
@@ -80,8 +93,22 @@ impl Command for SceneStatus {
             .world
             .resource::<GameState>()
             .map(|s| s.get().to_owned());
+        let fade = ctx
+            .world
+            .resource::<engine_graphics::ScreenFade>()
+            .map_or(0.0, |f| f.alpha);
         let f = flow(ctx)?;
+        let loading = f.loading.as_ref().map(|l| {
+            json!({
+                "path": l.change.path,
+                "phase": l.phase.name(),
+                "progress": l.progress,
+                "background": l.change.background,
+            })
+        });
         Ok(json!({
+            "loading": loading,
+            "fade": fade,
             "current": f.current,
             "added": f.added.iter().map(|(k, v)| json!({ "path": k, "entities": v.len() })).collect::<Vec<_>>(),
             "error": f.error,
@@ -159,9 +186,11 @@ impl Command for SaveRead {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let count = crate::load_slot(ctx.world, &self.slot)
+        let report = crate::load_slot_report(ctx.world, &self.slot)
             .map_err(|e| CommandError::new(codes::IO, e).hint("save.list로 슬롯 이름 확인"))?;
-        Ok(json!({ "slot": self.slot, "entities": count }))
+        Ok(
+            json!({ "slot": self.slot, "entities": report.entities, "version": report.version, "migrated": report.migrated }),
+        )
     }
 }
 

@@ -18,6 +18,55 @@ pub struct SceneDoc {
     pub entities: Vec<SceneEntityDoc>,
 }
 
+impl SceneDoc {
+    /// 모든 엔티티에서 컴포넌트 이름을 바꾼다 (저장 파일 버전 올리기). 바꾼 수.
+    pub fn rename_component(&mut self, from: &str, to: &str) -> usize {
+        let mut count = 0;
+        for entity in &mut self.entities {
+            for (name, _) in &mut entity.components {
+                if name == from {
+                    to.clone_into(name);
+                    count += 1;
+                }
+            }
+            entity.components.sort_by(|a, b| a.0.cmp(&b.0));
+        }
+        count
+    }
+
+    /// 컴포넌트의 필드 이름을 바꾼다. 바꾼 수.
+    pub fn rename_field(&mut self, component: &str, from: &str, to: &str) -> usize {
+        let mut count = 0;
+        for entity in &mut self.entities {
+            for (name, value) in &mut entity.components {
+                if name != component {
+                    continue;
+                }
+                if let Value::Struct(fields) = value {
+                    for (field, _) in fields.iter_mut() {
+                        if field == from {
+                            to.clone_into(field);
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    /// 모든 엔티티에서 컴포넌트를 뺀다. 뺀 수.
+    pub fn remove_component(&mut self, name: &str) -> usize {
+        let mut count = 0;
+        for entity in &mut self.entities {
+            let before = entity.components.len();
+            entity.components.retain(|(n, _)| n != name);
+            count += before - entity.components.len();
+        }
+        count
+    }
+}
+
 /// 씬 속 엔티티 하나.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneEntityDoc {

@@ -376,6 +376,15 @@ pub struct SpriteMaterial {
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
 pub struct SpriteMask;
 
+/// 월드 화면을 덮는 색 (씬 전환 페이드). 게임 UI는 그 위에 그려지고, `alpha` 0이면 그리지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ScreenFade {
+    /// 색
+    pub color: Color,
+    /// 0 = 안 보임, 1 = 다 덮음
+    pub alpha: f32,
+}
+
 /// 정렬 레이어 하나: 이름과 y 정렬 여부.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortingLayer {
@@ -539,6 +548,7 @@ impl Plugin for GraphicsPlugin {
             .insert_resource(Viewport::default())
             .insert_resource(CameraView2d::default())
             .insert_resource(SortingLayers::default())
+            .insert_resource(ScreenFade::default())
             .register_command::<RenderLayers>()
             .register_command::<RenderInterpolation>()
             .register_component::<CameraFollow>()

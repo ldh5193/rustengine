@@ -130,6 +130,7 @@ pub(crate) struct Renderer {
     emissive_draws: Vec<Draw>,
     pieces: Vec<[f32; INSTANCE_FLOATS]>,
     materials: crate::material2d::Materials2d,
+    fade: crate::fade::Fade,
     batch_cache: BatchCache,
     /// 이번 프레임에 화면 표시를 기다린 시간 (ns).
     present_wait_ns: u64,
@@ -165,16 +166,7 @@ impl Renderer {
                 ..Default::default()
             })
             .await?;
-        let info = adapter.get_info();
-        let adapter_name = format!("{} ({:?})", info.name, info.backend);
-        let timestamps = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-        tracing::info!(
-            adapter = %info.name,
-            backend = ?info.backend,
-            device_type = ?info.device_type,
-            gpu_timing = timestamps,
-            "GPU 어댑터 선택"
-        );
+        let (adapter_name, timestamps) = describe_adapter(&adapter);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("engine device"),
@@ -210,6 +202,7 @@ impl Renderer {
         let lights2d = crate::light2d::Lights2d::new(&device, &camera_layout, &texture_layout);
         let materials =
             crate::material2d::Materials2d::new(&device, &camera_layout, &texture_layout);
+        let fade = crate::fade::Fade::new(&device);
 
         let mut renderer = Self {
             instances: buffer(
@@ -240,6 +233,7 @@ impl Renderer {
             emissive_draws: Vec::new(),
             pieces: Vec::new(),
             materials,
+            fade,
             batch_cache: BatchCache::default(),
             present_wait_ns: 0,
             #[cfg(feature = "ui")]
@@ -356,6 +350,7 @@ impl Renderer {
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(&scale));
 
         self.materials.prepare_shaders(&self.device, frame);
+        self.fade.prepare(&self.queue, frame.fade);
         self.materials.ensure_stencil(&self.device, (width, height));
         self.build_instances(frame, images, [scale[0], scale[1]]);
         self.build_lines(frame);
@@ -738,6 +733,9 @@ impl Renderer {
                         .draw_apply(encoder, &self.main.view, stamp(index, false));
                 }
                 "ui_game" => self.draw_game_ui(encoder, game_ui),
+                "fade" => self
+                    .fade
+                    .draw(encoder, &self.main.view, stamp(index, false)),
                 "screenshot" => readback = Some(self.copy_main(encoder)),
                 _ => {}
             }
@@ -806,6 +804,11 @@ impl Renderer {
                 .reads(&["main"])
                 .writes(&["main"])
                 .draws(u32::try_from(self.emissive_draws.len()).unwrap_or(u32::MAX))
+                .optional(),
+            Pass::new("fade")
+                .reads(&["main"])
+                .writes(&["main"])
+                .draws(self.fade.draws())
                 .optional(),
             Pass::new("ui_game")
                 .reads(&["main"])
@@ -1615,6 +1618,20 @@ pub(crate) fn alpha_target() -> [Option<wgpu::ColorTargetState>; 1] {
         blend: Some(wgpu::BlendState::ALPHA_BLENDING),
         write_mask: wgpu::ColorWrites::ALL,
     })]
+}
+
+/// 어댑터 이름(백엔드 포함)과 GPU 시간 측정 가능 여부를 알리고 돌려준다.
+fn describe_adapter(adapter: &wgpu::Adapter) -> (String, bool) {
+    let info = adapter.get_info();
+    let timestamps = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    tracing::info!(
+        adapter = %info.name,
+        backend = ?info.backend,
+        device_type = ?info.device_type,
+        gpu_timing = timestamps,
+        "GPU 어댑터 선택"
+    );
+    (format!("{} ({:?})", info.name, info.backend), timestamps)
 }
 
 fn sprite_sampler(device: &wgpu::Device) -> wgpu::Sampler {
