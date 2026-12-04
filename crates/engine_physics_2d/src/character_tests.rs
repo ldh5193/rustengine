@@ -171,3 +171,128 @@ fn moving_platform_carries_the_character() {
         "1초에 발판 속도 30만큼: {before} → {after}"
     );
 }
+
+#[test]
+fn step_height_climbs_low_ledges_and_stops_at_tall_ones() {
+    for (step, expect_top) in [(0.0, false), (8.0, true)] {
+        let mut app = app();
+        block(&mut app, (0.0, -10.0), (1000.0, 20.0), 0.0);
+        block(&mut app, (100.0, 3.0), (100.0, 6.0), 0.0);
+        block(&mut app, (200.0, 10.0), (100.0, 20.0), 0.0);
+        let h = hero(&mut app, 0.0, 12.0);
+        if let Some(c) = app.world_mut().get_mut::<CharacterController2d>(h) {
+            c.step_height = step;
+        }
+        run(&mut app, h, 90, 120.0);
+        let p = at(&app, h);
+        let on_step = (p.y - 18.0).abs() < 0.1 && p.x > 60.0;
+        assert_eq!(on_step, expect_top, "턱 6 (오르기 {step}): {p}");
+        if expect_top {
+            assert!(p.x < 150.0 - 5.0 + 0.1, "턱 20은 못 오른다: {p}");
+        } else {
+            assert!(p.x < 50.0 - 4.0, "오르기 끄면 턱 6에 막힌다: {p}");
+        }
+    }
+}
+
+#[test]
+fn drop_through_leaves_a_one_way_platform_for_the_floor_below() {
+    let mut app = app();
+    block(&mut app, (0.0, -110.0), (400.0, 20.0), 0.0);
+    app.world_mut().spawn((
+        Name::new("Ledge"),
+        Transform::from_xyz(0.0, -2.0, 0.0),
+        Collider::rect(200.0, 4.0).one_way(),
+    ));
+    let h = hero(&mut app, 0.0, 20.0);
+    run(&mut app, h, 40, 0.0);
+    assert!(controller(&app, h).grounded() && (at(&app, h).y - 12.0).abs() < 0.1);
+    if let Some(c) = app.world_mut().get_mut::<CharacterController2d>(h) {
+        c.drop_through(0.25);
+    }
+    run(&mut app, h, 60, 0.0);
+    let p = at(&app, h);
+    assert!(
+        controller(&app, h).grounded() && (p.y + 88.0).abs() < 0.1,
+        "아래 바닥: {p}"
+    );
+}
+
+#[test]
+fn coyote_time_allows_a_late_jump_and_buffer_jumps_on_landing() {
+    for (coyote, jumps) in [(0.1, true), (0.0, false)] {
+        let mut app = app();
+        block(&mut app, (-100.0, -10.0), (200.0, 20.0), 0.0);
+        let h = hero(&mut app, -20.0, 12.0);
+        if let Some(c) = app.world_mut().get_mut::<CharacterController2d>(h) {
+            c.coyote_time = coyote;
+        }
+        let mut airborne = 0;
+        for _ in 0..120 {
+            run(&mut app, h, 1, 120.0);
+            if !controller(&app, h).grounded() {
+                airborne += 1;
+            }
+            if airborne == 3 {
+                break;
+            }
+        }
+        if let Some(c) = app.world_mut().get_mut::<CharacterController2d>(h) {
+            c.request_jump(300.0);
+        }
+        run(&mut app, h, 1, 120.0);
+        let vy = controller(&app, h).velocity.y;
+        assert_eq!(
+            vy > 0.0,
+            jumps,
+            "코요테 {coyote}: 떨어진 지 3틱 뒤 점프 → 속도 {vy}"
+        );
+    }
+
+    let mut app = app();
+    block(&mut app, (0.0, -10.0), (400.0, 20.0), 0.0);
+    let h = hero(&mut app, 0.0, 60.0);
+    let mut frames = 0;
+    while at(&app, h).y > 18.0 && frames < 120 {
+        run(&mut app, h, 1, 0.0);
+        frames += 1;
+    }
+    assert!(!controller(&app, h).grounded(), "아직 공중");
+    if let Some(c) = app.world_mut().get_mut::<CharacterController2d>(h) {
+        c.request_jump(300.0);
+    }
+    let mut jumped = false;
+    for _ in 0..10 {
+        run(&mut app, h, 1, 0.0);
+        if controller(&app, h).velocity.y > 100.0 {
+            jumped = true;
+            break;
+        }
+    }
+    assert!(jumped, "착지 직전에 누른 점프는 착지하면 뛴다");
+}
+
+#[test]
+fn follow_slopes_keeps_the_same_speed_along_the_ground() {
+    let travelled = |follow: bool| {
+        let mut app = app();
+        block(&mut app, (0.0, -10.0), (2000.0, 20.0), 30.0);
+        let h = hero(&mut app, -200.0, -80.0);
+        if let Some(c) = app.world_mut().get_mut::<CharacterController2d>(h) {
+            c.follow_slopes = follow;
+        }
+        run(&mut app, h, 40, 0.0);
+        let start = at(&app, h);
+        run(&mut app, h, 60, 100.0);
+        (at(&app, h) - start).length()
+    };
+    let along = travelled(true);
+    assert!(
+        (along - 100.0).abs() < 3.0,
+        "1초에 바닥을 따라 100: {along}"
+    );
+    assert!(
+        travelled(false) > along + 5.0,
+        "따라가지 않으면 가로 100 + 오르기만큼 더 간다"
+    );
+}

@@ -744,7 +744,8 @@ rustengine/
 | M34 ✅ 게임 UI 완성 | (`docs/plans/game-ui.md` M34 절) `InputCapture`(UI 위 마우스·글자 칸 키를 액션에서 뺌), `UiText.wrap`, `UiSlider`·`UiToggle`·`UiDropdown`(바인딩 양방향·명령), `UiImage.slice`, 스크롤 막대·스틱·포커스 따라 내리기, `ui.set` | AI가 dodge 설정 메뉴를 명령·마우스·키로 조작, 게임 값·소리 크기 확인 (`smoke-m34`) |
 | M35 ✅ 오디오 믹서 | (`docs/plans/audio-mixer.md`) `AudioBuses`(music·sfx·ui + 사용자, 버스 = kira 하위 트랙), `AudioSource.bus`·`PlayRequest.bus`, 페이드, 덕킹(`Ducking`), `audio.bus`·Luau `audio.bus`, swarm 배경 음악 | AI가 버스 크기·덕킹을 `audio_capture` RMS·`audio_status`로 확인 (`smoke-m35`) |
 | M36 ✅ 스프라이트 머티리얼 | (`docs/plans/sprite-material.md`) `SpriteEffects`(번쩍임·외곽선·디졸브·발광·마스크 겹침), `SpriteMaterial`(WGSL `fn material`, 핫 리로드, 실패 시 내장), `SpriteMask`(스텐실), 렌더 그래프 `mask2d`·`emissive2d`, `render.materials` | AI가 효과·마스크 픽셀, 셰이더 오류·리로드, 밤에도 밝은 발광을 확인 (`smoke-m36`) |
-| M37~M43 계획 2D 완성 | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
+| M37 ✅ 캐릭터 조작감 | (`docs/plans/character2d.md` M37 절) `step_height`(올라가기 → 앞으로 → 내려앉기), `drop_through`, `follow_slopes`, `request_jump`(코요테 타임·점프 버퍼), `cut_jump` | AI가 합성 입력으로 낮은 점프·발판 내려가기·계단 오르기를 숫자로 확인 (`smoke-m37`) |
+| M38~M43 계획 2D 완성 | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

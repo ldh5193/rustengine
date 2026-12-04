@@ -53,9 +53,18 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
     let start = hero(&mut mcp)?;
 
-    mcp.tool("input_gamepad", &json!({ "button": "South" }))?;
+    mcp.tool(
+        "input_gamepad",
+        &json!({ "button": "South", "mode": "Press" }),
+    )?;
     let mut peak = f64::MIN;
-    for _ in 0..30 {
+    for i in 0..30 {
+        if i == 15 {
+            mcp.tool(
+                "input_gamepad",
+                &json!({ "button": "South", "mode": "Release" }),
+            )?;
+        }
         mcp.tool("time_step", &json!({ "frames": 2 }))?;
         peak = peak.max(hero(&mut mcp)?["position"][1].as_f64().unwrap_or_default());
     }

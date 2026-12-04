@@ -157,6 +157,26 @@ fn level(world: &mut World) {
         0.35,
     );
     spawn_ball(world, "Ball", 520.0, FLOOR_Y + 260.0);
+    platformer(world);
+}
+
+/// 캐릭터 놀이터: 계단, 한쪽 발판, Hero.
+fn platformer(world: &mut World) {
+    for i in 0..3u8 {
+        let height = 6.0 * f32::from(i + 1);
+        let right = -488.0 - 24.0 * f32::from(i);
+        let left = if i == 2 { -600.0 } else { right - 24.0 };
+        static_box(
+            world,
+            &format!("Step{i}"),
+            DVec2::new(
+                f64::from(left + right) * 0.5,
+                FLOOR_Y + f64::from(height) * 0.5,
+            ),
+            Vec2::new(right - left, height),
+            0.0,
+        );
+    }
     world.spawn((
         Name::new("Ledge"),
         SandboxItem,
@@ -169,7 +189,11 @@ fn level(world: &mut World) {
         SandboxItem,
         Transform::from_xyz(250.0, FLOOR_Y + 12.0, 0.0),
         Collider::capsule(10.0, 24.0),
-        CharacterController2d::default(),
+        CharacterController2d {
+            step_height: 8.0,
+            follow_slopes: true,
+            ..CharacterController2d::default()
+        },
         Interpolate::default(),
         Sprite::color(Color::rgba(1.0, 0.85, 0.3, 1.0), Vec2::new(10.0, 24.0)),
     ));
@@ -183,8 +207,15 @@ pub const HERO_JUMP: f64 = 420.0;
 fn hero(actions: Res<Actions>, mut q: Query<&mut CharacterController2d>) {
     for c in &mut q {
         c.velocity.x = f64::from(actions.axis("left", "right")) * HERO_SPEED;
-        if actions.just_pressed("jump") && c.grounded() {
-            c.jump(HERO_JUMP);
+        if actions.just_pressed("jump") {
+            if actions.pressed("down") && c.grounded() {
+                c.drop_through(0.25);
+            } else {
+                c.request_jump(HERO_JUMP);
+            }
+        }
+        if actions.just_released("jump") {
+            c.cut_jump(0.5);
         }
     }
 }
@@ -268,7 +299,10 @@ impl Plugin for SandboxPlugin {
                 .bind("right", GamepadAxis::LeftStickX.positive())
                 .bind("jump", KeyCode::W)
                 .bind("jump", KeyCode::ArrowUp)
-                .bind("jump", GamepadButton::South),
+                .bind("jump", GamepadButton::South)
+                .bind("down", KeyCode::S)
+                .bind("down", KeyCode::ArrowDown)
+                .bind("down", GamepadButton::DPadDown),
         )
         .add_startup_system(move |world: &mut World| match n {
             Some(n) => bench(world, n),
