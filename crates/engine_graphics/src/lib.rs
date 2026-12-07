@@ -513,14 +513,14 @@ pub struct Camera2d {
 }
 
 impl Camera2d {
-    /// 실제로 쓰는 배율 (픽셀 퍼펙트면 정수).
+    /// 실제로 쓰는 물리 픽셀 배율: `zoom` × 화면 배율 (픽셀 퍼펙트면 정수).
     #[must_use]
     pub fn effective_zoom(&self, viewport: Viewport) -> f32 {
         if self.resolution.x > 0.0 && self.resolution.y > 0.0 {
             let fit = (viewport.size() / self.resolution).min_element().floor();
             fit.max(1.0)
         } else {
-            self.zoom.max(1e-4)
+            self.zoom.max(1e-4) * viewport.scale.max(1e-4)
         }
     }
 }
@@ -621,9 +621,32 @@ mod tests {
             resolution: Vec2::new(320.0, 180.0),
             ..Camera2d::default()
         };
-        let zoom = |width, height| camera.effective_zoom(Viewport { width, height });
+        let zoom = |width, height| {
+            camera.effective_zoom(Viewport {
+                width,
+                height,
+                scale: 1.0,
+            })
+        };
         assert!((zoom(1280, 720) - 4.0).abs() < f32::EPSILON);
         assert!((zoom(1300, 700) - 3.0).abs() < f32::EPSILON);
         assert!((zoom(200, 100) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn retina_window_shows_same_world_area_as_scale_one() {
+        let camera = Camera2d {
+            zoom: 3.0,
+            ..Camera2d::default()
+        };
+        let visible = |width, height, scale| {
+            let viewport = Viewport {
+                width,
+                height,
+                scale,
+            };
+            viewport.size() / camera.effective_zoom(viewport)
+        };
+        assert_eq!(visible(2560, 1440, 2.0), visible(1280, 720, 1.0));
     }
 }

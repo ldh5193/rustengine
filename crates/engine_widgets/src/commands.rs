@@ -8,7 +8,7 @@ use glam::Vec2;
 use engine_ecs::World;
 
 use crate::controls::{ControlValue, UiDropdown};
-use crate::{DrawnNode, UiScale, UiState};
+use crate::{DrawnNode, UiState};
 
 fn state(ctx: &CommandContext<'_>) -> Result<UiState, CommandError> {
     ctx.world.resource::<UiState>().cloned().ok_or_else(|| {
@@ -135,7 +135,7 @@ impl Command for UiTree {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let state = state(ctx)?;
-        let scale = ctx.world.resource::<UiScale>().map_or(1.0, |s| s.0);
+        let scale = crate::ui_scale(ctx.world);
         let root = match &self.entity {
             Some(text) => Some(ctx.resolve_entity(text)?),
             None => None,
@@ -230,7 +230,7 @@ impl Command for UiClick {
         if !node.button {
             tracing::debug!(node = %node.label, "버튼이 아닌 노드 클릭");
         }
-        let scale = ctx.world.resource::<UiScale>().map_or(1.0, |s| s.0);
+        let scale = crate::ui_scale(ctx.world);
         engine_input::synthesize_click(ctx.world, center * scale, MouseButton::Left)?;
         let mut out = json!({
             "node": node.label,

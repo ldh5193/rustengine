@@ -344,7 +344,7 @@ impl Default for UiProgress {
     }
 }
 
-/// UI 배율 리소스: 물리 픽셀 = UI 픽셀 × 배율. 기본 1.
+/// UI 배율 리소스: 물리 픽셀 = UI 픽셀 × 배율 × 화면 배율. 기본 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UiScale(pub f32);
 
@@ -352,6 +352,15 @@ impl Default for UiScale {
     fn default() -> Self {
         Self(1.0)
     }
+}
+
+/// 실제 UI 배율: `UiScale` × 화면 배율 (Retina 창이면 2배).
+pub(crate) fn ui_scale(world: &World) -> f32 {
+    let user = world.resource::<UiScale>().map_or(1.0, |s| s.0);
+    let screen = world
+        .resource::<engine_graphics::Viewport>()
+        .map_or(1.0, |v| v.scale);
+    (user * screen).max(0.01)
 }
 
 /// 게임 UI 설정 리소스 (에디터 뷰포트 미리 보기용).
@@ -516,7 +525,7 @@ impl Plugin for WidgetsPlugin {
 /// 입력: 지난 배치로 호버·누름·클릭을 정하고 클릭된 버튼의 명령을 실행한다.
 /// 버튼 명령은 저널에 쓰지 않는다 (클릭을 만든 입력이 이미 저널에 있다).
 pub fn ui_interact(world: &mut World) {
-    let scale = world.resource::<UiScale>().map_or(1.0, |s| s.0.max(0.01));
+    let scale = ui_scale(world);
     let cursor = world
         .resource::<Mouse>()
         .and_then(|m| m.position)
@@ -734,7 +743,7 @@ pub fn ui_layout(world: &mut World) {
             progress,
         });
     }
-    let scale = world.resource::<UiScale>().map_or(1.0, |s| s.0.max(0.01));
+    let scale = ui_scale(world);
     let screen = paint::screen_size(world);
     let area = world
         .resource::<UiSettings>()

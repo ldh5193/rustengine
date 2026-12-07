@@ -54,7 +54,7 @@ pub fn editor_ui(world: &mut World) {
 
     shortcuts(&ctx, &state, &mut actions);
     let screen = ctx.content_rect().size();
-    let proj = Projection::new(&camera, screen, ctx.pixels_per_point());
+    let proj = Projection::new(&camera, screen);
 
     let mut viewport_rect = None;
     ctx.root_ui(|ui| {
@@ -781,8 +781,7 @@ fn viewport_panel(
                 if let Some(m) = mouse {
                     let before = proj.to_world_2d(m);
                     camera.zoom = (camera.zoom * factor).clamp(0.02, 64.0);
-                    let after = Projection::new(camera, proj.screen, ui.ctx().pixels_per_point())
-                        .to_world_2d(m);
+                    let after = Projection::new(camera, proj.screen).to_world_2d(m);
                     camera.center += before - after;
                 }
             }

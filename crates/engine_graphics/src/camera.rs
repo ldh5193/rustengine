@@ -9,13 +9,15 @@ use glam::{DVec2, DVec3, Vec2};
 
 use crate::Camera2d;
 
-/// 렌더 대상 크기 리소스 (물리 픽셀). 렌더러가 매 프레임 채운다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 렌더 대상 크기 리소스 (물리 픽셀)와 화면 배율. 렌더러가 매 프레임 채운다.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
     /// 너비
     pub width: u32,
     /// 높이
     pub height: u32,
+    /// 화면 배율 (물리 픽셀 / 논리 픽셀, Retina 창 = 2, 오프스크린 = 1)
+    pub scale: f32,
 }
 
 impl Default for Viewport {
@@ -23,6 +25,7 @@ impl Default for Viewport {
         Self {
             width: 1280,
             height: 720,
+            scale: 1.0,
         }
     }
 }

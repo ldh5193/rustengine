@@ -160,9 +160,9 @@ pub struct Projection {
 }
 
 impl Projection {
-    /// 카메라와 화면 크기(포인트)·배율에서 만든다.
+    /// 카메라와 화면 크기(포인트)에서 만든다. 2D `zoom`은 게임 `Camera2d.zoom`처럼 포인트 기준이다.
     #[must_use]
-    pub fn new(camera: &EditorCamera, screen: egui::Vec2, pixels_per_point: f32) -> Self {
+    pub fn new(camera: &EditorCamera, screen: egui::Vec2) -> Self {
         let aspect = (screen.x / screen.y.max(1.0)).max(1e-4);
         let fov = camera.fov_degrees.to_radians().max(0.01);
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, 0.05);
@@ -171,7 +171,7 @@ impl Projection {
             screen,
             mode: camera.mode,
             center: camera.center,
-            points_per_unit: f64::from(camera.zoom.max(1e-4) / pixels_per_point.max(0.1)),
+            points_per_unit: f64::from(camera.zoom.max(1e-4)),
             eye: camera.eye(),
             rotation,
             view_proj: proj * Mat4::from_quat(rotation.inverse()),

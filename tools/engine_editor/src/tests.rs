@@ -222,7 +222,7 @@ mod gizmo {
             zoom,
             ..EditorCamera::default()
         };
-        Projection::new(&camera, egui::vec2(800.0, 600.0), 1.0)
+        Projection::new(&camera, egui::vec2(800.0, 600.0))
     }
 
     fn drag(mode: GizmoMode, handle: Handle, parent: GlobalTransform) -> GizmoDrag {
@@ -310,7 +310,7 @@ mod gizmo {
             target: DVec3::new(1.0, 0.0, -2.0),
             ..EditorCamera::default()
         };
-        let proj = Projection::new(&camera, egui::vec2(800.0, 600.0), 1.0);
+        let proj = Projection::new(&camera, egui::vec2(800.0, 600.0));
         let Some(center) = proj.to_screen(camera.target) else {
             panic!("목표가 화면 밖");
         };

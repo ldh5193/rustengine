@@ -21,7 +21,7 @@ use engine_asset::{Assets, Image};
 use engine_ecs::World;
 pub use engine_graphics::RenderPipeline;
 use engine_graphics::{RendererAvailable, ScreenshotRequest};
-use engine_window::{PrimaryWindow, WindowSize};
+use engine_window::{PrimaryWindow, WindowScaleFactor, WindowSize};
 
 use crate::extract::ExtractedFrame;
 use crate::renderer::{Renderer, TargetKind};
@@ -85,13 +85,23 @@ impl Plugin for RenderPlugin {
 
 fn sync_viewport(world: &mut World) {
     let size = match world.resource::<RenderTarget>().copied() {
-        Some(RenderTarget::Offscreen { width, height }) => Some((width, height)),
-        _ => world.resource::<WindowSize>().map(|s| (s.width, s.height)),
+        Some(RenderTarget::Offscreen { width, height }) => Some((width, height, 1.0)),
+        _ => world.resource::<WindowSize>().map(|s| {
+            #[expect(clippy::cast_possible_truncation, reason = "화면 배율(1.0~4.0)")]
+            let scale = world
+                .resource::<WindowScaleFactor>()
+                .map_or(1.0, |f| f.0 as f32);
+            (s.width, s.height, scale)
+        }),
     };
-    if let (Some((width, height)), Some(viewport)) =
+    if let (Some((width, height, scale)), Some(viewport)) =
         (size, world.resource_mut::<engine_graphics::Viewport>())
     {
-        *viewport = engine_graphics::Viewport { width, height };
+        *viewport = engine_graphics::Viewport {
+            width,
+            height,
+            scale,
+        };
     }
 }
 

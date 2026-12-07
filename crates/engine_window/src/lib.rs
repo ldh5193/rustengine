@@ -58,6 +58,10 @@ impl From<PhysicalSize<u32>> for WindowSize {
     }
 }
 
+/// 주 창의 화면 배율 (물리 픽셀 / 논리 픽셀, Retina = 2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowScaleFactor(pub f64);
+
 /// 창 이벤트 훅. `true`를 돌려주면 이벤트를 소비해 게임 입력으로 넘기지 않는다.
 pub type WindowEventHook = Box<dyn FnMut(&mut World, &Window, &WindowEvent) -> bool + Send + Sync>;
 
@@ -220,6 +224,8 @@ impl ApplicationHandler for WindowRunner {
                 self.world()
                     .insert_resource(PrimaryWindow(Arc::clone(&window)));
                 self.world().insert_resource(size);
+                self.world()
+                    .insert_resource(WindowScaleFactor(window.scale_factor()));
                 window.request_redraw();
                 self.window = Some(window);
             }
@@ -243,6 +249,10 @@ impl ApplicationHandler for WindowRunner {
             }
             WindowEvent::Resized(size) => {
                 self.world().insert_resource(WindowSize::from(size));
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.world()
+                    .insert_resource(WindowScaleFactor(scale_factor));
             }
             WindowEvent::RedrawRequested => {
                 #[cfg(feature = "gamepad")]
