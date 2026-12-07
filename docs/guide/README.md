@@ -161,6 +161,7 @@ return Spin
 | 씬 전환 페이드·로딩 화면·저장 버전 | `flow.change(SceneChange::to("scenes/level2.scene.ron").fade(0.5).background(Some("scenes/loading.scene.ron")))`, 옛 저장 고치기 `SaveVersion::new(2).migrate(1, \|doc\| { doc.rename_component("Hp", "Health"); Ok(()) })` |
 | 여러 언어·게임 글꼴 | `assets/strings/en.strings.ron` 표 + UI 글자 `"{@title.start}"`, 언어 바꾸기 `Localization::set_locale("English")`·명령 `locale.set`, 글꼴 `UiText.font: Some((path: "fonts/title.ttf"))` |
 | 2D 그림자·입체감·번짐 | 빛 `shadows: true` + `"LightOccluder2d": (size: ..)`, 노멀맵 `"SpriteNormalMap": (image: (path: "images/x_n.png"))`, 카메라에 `"Bloom2d": ()` |
+| 다각형·관절·빠른 물체 | `Collider::polygon(&[..])`, `Joint2d::new("Other", JointKind::Revolute, a, b)`, `RigidBody { bullet: true, .. }` |
 | 트윈 (연출) | `Tween::new(TweenTrack::to("Sprite.color.a", [0.0], 0.3))`, 씬 `"Tween": (tracks: [(path: "Transform.scale", to: [1.2], yoyo: true, repeat: -1)])`, Luau `tween.to(self, "Transform.angle", 360, 1.0)` |
 | 피격 번쩍임·외곽선·사라지기·셰이더 | `"SpriteEffects": (flash: 1.0)`(트윈으로 `SpriteEffects.flash`를 1 → 0), `outline: 1.0`, `dissolve: 0.5`, 밤에도 빛나기 `emissive: true`, 창 안에만 보이기 `mask: Inside` + 창 엔티티에 `"SpriteMask": ()`, 셰이더 `"SpriteMaterial": (shader: (path: "shaders/pulse.wgsl"))` |
 | 배경 음악·효과음 크기 따로 | `"AudioSource": (clip: (path: "audio/music.wav"), looping: true, spatial: false, bus: "music")`, 설정 슬라이더 `command: "audio.bus", args: "{\"name\": \"music\", \"db\": {value}}"`, 효과음 때 음악 줄이기 `buses.bus("music").duck = Some(Ducking::by("sfx", -6.0))` |

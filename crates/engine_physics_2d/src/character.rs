@@ -240,6 +240,7 @@ impl Mover<'_> {
 fn smallest_extent(shape: &WorldShape) -> f64 {
     match *shape {
         WorldShape::Circle { radius, .. } | WorldShape::Capsule { radius, .. } => radius,
+        WorldShape::Polygon { .. } => shape.thinnest(),
         WorldShape::Box { half, .. } => half.x.min(half.y),
     }
 }

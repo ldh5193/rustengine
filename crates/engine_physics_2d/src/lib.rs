@@ -21,6 +21,10 @@ mod commands;
 mod determinism_tests;
 pub mod dynamics;
 pub mod geometry;
+#[cfg(test)]
+mod joint_tests;
+mod joints;
+pub mod polygon;
 #[cfg(feature = "script")]
 mod script;
 #[cfg(test)]
@@ -37,17 +41,19 @@ use glam::{DVec2, DVec3, Quat, Vec3};
 
 pub use character::{CharacterController2d, CharacterState, PhysicsCharacter};
 pub use commands::{
-    PhysicsContacts, PhysicsDebug, PhysicsOverlap, PhysicsRaycast, PhysicsRestore, PhysicsSnapshot,
-    SavedStates,
+    PhysicsContacts, PhysicsDebug, PhysicsJoints, PhysicsOverlap, PhysicsRaycast, PhysicsRestore,
+    PhysicsSnapshot, SavedStates,
 };
 pub use dynamics::{BodyKind, PhysicsMaterial, RigidBody, SleepState, SolverSettings, Velocity};
 pub use geometry::{Aabb, ContactPoint, Manifold, RayHit, WorldShape};
+pub use joints::{Joint2d, JointCache, JointKind};
+pub use polygon::Poly;
 
 use crate::broad::Grid;
 use crate::dynamics::{Solver, SolverContact};
 
 /// 콜라이더 모양 (엔티티 기준, `Transform`의 회전·스케일이 적용된다).
-#[derive(Reflect, Debug, Clone, Copy, PartialEq)]
+#[derive(Reflect, Debug, Clone, PartialEq)]
 pub enum Shape {
     /// 원
     Circle {
@@ -65,6 +71,11 @@ pub enum Shape {
         half_height: f64,
         /// 반지름
         radius: f64,
+    },
+    /// 볼록 다각형 (꼭짓점, 엔티티 기준, 8개까지 — 오목하면 볼록 껍질)
+    Polygon {
+        /// 꼭짓점
+        points: Vec<DVec2>,
     },
 }
 
@@ -120,6 +131,17 @@ impl Collider {
         Self {
             shape: Shape::Box {
                 half: DVec2::new(width * 0.5, height * 0.5),
+            },
+            ..Self::default()
+        }
+    }
+
+    /// 볼록 다각형 콜라이더 (엔티티 기준 꼭짓점, 8개까지).
+    #[must_use]
+    pub fn polygon(points: &[DVec2]) -> Self {
+        Self {
+            shape: Shape::Polygon {
+                points: points.to_vec(),
             },
             ..Self::default()
         }
@@ -185,17 +207,30 @@ impl Collider {
         let local = self.offset * s;
         let center =
             translation.truncate() + axis * local.x + DVec2::new(-axis.y, axis.x) * local.y;
-        match self.shape {
-            Shape::Circle { radius } => WorldShape::Circle {
+        match &self.shape {
+            &Shape::Circle { radius } => WorldShape::Circle {
                 center,
                 radius: radius * s.x.abs().max(s.y.abs()),
             },
-            Shape::Box { half } => WorldShape::Box {
+            &Shape::Box { half } => WorldShape::Box {
                 center,
                 axis,
                 half: half * s.abs(),
             },
-            Shape::Capsule {
+            Shape::Polygon { points } => {
+                let y = DVec2::new(-axis.y, axis.x);
+                let world: Vec<DVec2> = points
+                    .iter()
+                    .map(|p| {
+                        let v = (*p + self.offset) * s;
+                        translation.truncate() + axis * v.x + y * v.y
+                    })
+                    .collect();
+                WorldShape::Polygon {
+                    poly: polygon::Poly::hull(&world),
+                }
+            }
+            &Shape::Capsule {
                 half_height,
                 radius,
             } => {
@@ -730,8 +765,20 @@ pub fn physics_step(world: &mut World) {
         ..
     } = &mut physics;
     solver.gather(world, bodies);
+    let index_of = |e: Entity| {
+        bodies
+            .binary_search_by_key(&e.to_bits(), |b| b.entity.to_bits())
+            .ok()
+    };
+    solver.joints = joints::gather(world, &index_of, &solver.motions);
     solver.step(dt, &settings.solver, manifolds, disturbed);
+    sweep_bullets(&mut solver.motions, bodies);
     solver.write_back(world, bodies);
+    for j in &solver.joints {
+        if let Some(joint) = world.get_mut::<Joint2d>(j.entity) {
+            joint.cache.error = j.error;
+        }
+    }
     physics.settle(world);
     #[cfg(feature = "script")]
     script::queue_callbacks(
@@ -743,6 +790,49 @@ pub fn physics_step(world: &mut World) {
     let _ = (started_before, ended_before);
     world.insert_resource(events);
     world.insert_resource(physics);
+}
+
+/// 빠른 물체(`bullet`)의 이번 틱 이동을 몸 두께의 절반씩 나눠, 처음 겹친 자리에서 멈춘다 (다음 틱 접촉이 튕긴다).
+fn sweep_bullets(motions: &mut [dynamics::Motion], bodies: &[Body]) {
+    for i in 0..motions.len().min(bodies.len()) {
+        let m = motions[i];
+        if !(m.bullet && m.dynamic() && m.awake) {
+            continue;
+        }
+        let delta = m.position - m.start;
+        let shape = bodies[i].shape;
+        let step = (shape.thinnest() * 0.5).max(0.5);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "1~256 나눔"
+        )]
+        let parts = (delta.length() / step).ceil().clamp(1.0, 256.0) as u32;
+        if parts <= 1 {
+            continue;
+        }
+        let me = &bodies[i];
+        'search: for k in 1..=parts {
+            let at = delta * (f64::from(k) / f64::from(parts));
+            let moved = shape.translated(at);
+            for (j, other) in bodies.iter().enumerate() {
+                if j == i
+                    || other.sensor
+                    || me.sensor
+                    || other.layers & me.mask == 0
+                    || me.layers & other.mask == 0
+                {
+                    continue;
+                }
+                if moved.aabb().overlaps(&other.shape.aabb())
+                    && geometry::collide(&moved, &other.shape).is_some_and(|c| c.depth() > 0.0)
+                {
+                    motions[i].position = m.start + at;
+                    break 'search;
+                }
+            }
+        }
+    }
 }
 
 fn clear_events(mut events: ResMut<CollisionEvents>) {
@@ -780,6 +870,12 @@ fn draw_colliders(
                     }
                 }
             }
+            WorldShape::Polygon { poly } => {
+                let v = poly.vertices();
+                for i in 0..v.len() {
+                    draw.line(v[i], v[(i + 1) % v.len()], color);
+                }
+            }
         }
     }
     let red = Color::rgba(1.0, 0.25, 0.25, 1.0);
@@ -796,6 +892,8 @@ pub struct PhysicsPlugin;
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.register_component::<Collider>()
+            .register_component::<Joint2d>()
+            .register_command::<PhysicsJoints>()
             .register_component::<RigidBody>()
             .register_component::<Velocity>()
             .register_component::<PhysicsMaterial>()

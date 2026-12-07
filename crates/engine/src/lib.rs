@@ -115,7 +115,8 @@ pub mod prelude {
     pub use engine_particles::{ParticleEffect, ParticleEmitter};
     #[cfg(feature = "physics")]
     pub use engine_physics_2d::{
-        CharacterController2d, Collider, Collision, CollisionEvents, PhysicsWorld, Shape,
+        CharacterController2d, Collider, Collision, CollisionEvents, Joint2d, JointKind,
+        PhysicsWorld, Shape,
     };
     #[cfg(feature = "physics3d")]
     pub use engine_physics_3d::{

@@ -33,6 +33,8 @@ pub struct RigidBody {
     pub angular_damping: f64,
     /// 회전하지 않는다 (캐릭터)
     pub lock_rotation: bool,
+    /// 빠른 물체: 한 틱 이동을 나눠 검사해 얇은 벽을 뚫지 않는다 (연속 충돌)
+    pub bullet: bool,
 }
 
 impl Default for RigidBody {
@@ -43,6 +45,7 @@ impl Default for RigidBody {
             linear_damping: 0.0,
             angular_damping: 0.0,
             lock_rotation: false,
+            bullet: false,
         }
     }
 }
@@ -166,6 +169,9 @@ pub(crate) struct Motion {
     pub(crate) restitution: f64,
     pub(crate) sleep: SleepState,
     pub(crate) awake: bool,
+    pub(crate) bullet: bool,
+    /// 틱 시작 위치 (연속 충돌 검사용)
+    pub(crate) start: DVec2,
 }
 
 impl Motion {
@@ -173,7 +179,7 @@ impl Motion {
         matches!(self.kind, Some(BodyKind::Dynamic | BodyKind::Kinematic))
     }
 
-    fn dynamic(&self) -> bool {
+    pub(crate) fn dynamic(&self) -> bool {
         self.kind == Some(BodyKind::Dynamic)
     }
 }
@@ -211,6 +217,7 @@ pub(crate) struct SolverContact {
 #[derive(Debug, Default)]
 pub(crate) struct Solver {
     pub(crate) motions: Vec<Motion>,
+    pub(crate) joints: Vec<crate::joints::SolverJoint>,
     contacts: Vec<SolverContact>,
     previous: Vec<SolverContact>,
     parent: Vec<usize>,
@@ -230,6 +237,10 @@ fn area_and_inertia(shape: &WorldShape, origin: DVec2) -> (f64, f64) {
             4.0 * half.x * half.y,
             (half.x * half.x + half.y * half.y) / 3.0 + offset2,
         ),
+        WorldShape::Polygon { poly } => {
+            let (area, inertia) = poly.area_and_inertia(poly.centroid());
+            (area, inertia + offset2)
+        }
         WorldShape::Capsule { a, b, radius } => {
             let half = DVec2::new(radius, (b - a).length() * 0.5 + radius);
             (
@@ -295,7 +306,9 @@ impl Solver {
                 .copied()
                 .unwrap_or_default();
             m.kind = Some(rigid.kind);
+            m.bullet = rigid.bullet;
             m.position = transform.translation.truncate();
+            m.start = m.position;
             let q = transform.rotation;
             m.rotation = (f64::from(q.z), f64::from(q.w));
             m.velocity = velocity.linear;
@@ -376,11 +389,14 @@ impl Solver {
         self.build_islands(manifolds, disturbed);
         self.integrate_velocities(dt, settings);
         self.prepare_contacts(dt, settings, manifolds);
+        crate::joints::prepare(&mut self.joints, &self.motions, dt, settings.baumgarte);
         self.warm_start();
         for _ in 0..settings.velocity_iterations {
             self.iterate();
+            crate::joints::solve(&mut self.joints, &mut self.motions);
         }
         self.integrate_positions(dt);
+        crate::joints::project_positions(&self.joints, &mut self.motions, 3);
         self.update_sleep(dt, settings);
         engine_diag::engine_debug_check!(
             self.contacts.is_sorted_by_key(|c| c.key),
@@ -398,6 +414,16 @@ impl Solver {
         self.parent.clear();
         self.parent.extend(0..n);
         for &(a, b, ..) in manifolds {
+            if self.motions[a].dynamic() && self.motions[b].dynamic() {
+                self.union(a, b);
+            }
+        }
+        let pairs: Vec<(usize, usize)> = self
+            .joints
+            .iter()
+            .filter_map(|j| j.b.map(|b| (j.a, b)))
+            .collect();
+        for (a, b) in pairs {
             if self.motions[a].dynamic() && self.motions[b].dynamic() {
                 self.union(a, b);
             }

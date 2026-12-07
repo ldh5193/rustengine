@@ -158,6 +158,70 @@ fn level(world: &mut World) {
     );
     spawn_ball(world, "Ball", 520.0, FLOOR_Y + 260.0);
     platformer(world);
+    joints(world);
+}
+
+/// 왼쪽 위 흔들다리(널빤지 6장 핀 관절)와 진자(막대 관절).
+fn joints(world: &mut World) {
+    let y = FLOOR_Y + 300.0;
+    let post = |world: &mut World, name: &str, x: f64| {
+        world.spawn((
+            Name::new(name),
+            SandboxItem,
+            Transform::from_xyz(x, y, 0.0),
+            Collider::rect(6.0, 6.0),
+            Sprite::color(gray(), Vec2::new(6.0, 6.0)),
+        ))
+    };
+    let left = post(world, "PostLeft", -560.0);
+    post(world, "PostRight", -380.0);
+    world.insert(
+        left,
+        Joint2d::new(
+            "Plank0",
+            JointKind::Revolute,
+            DVec2::ZERO,
+            DVec2::new(-15.0, 0.0),
+        ),
+    );
+    for i in 0..6u8 {
+        let next = if i == 5 {
+            "PostRight".to_owned()
+        } else {
+            format!("Plank{}", i + 1)
+        };
+        let (anchor_b, x) = (
+            if i == 5 {
+                DVec2::ZERO
+            } else {
+                DVec2::new(-15.0, 0.0)
+            },
+            -545.0 + 30.0 * f64::from(i),
+        );
+        world.spawn((
+            Name::new(format!("Plank{i}")),
+            SandboxItem,
+            Transform::from_xyz(x, y, 0.0),
+            Collider::rect(28.0, 4.0),
+            RigidBody::dynamic(),
+            Joint2d::new(&next, JointKind::Revolute, DVec2::new(15.0, 0.0), anchor_b),
+            Sprite::color(Color::rgba(0.7, 0.5, 0.3, 1.0), Vec2::new(28.0, 4.0)),
+        ));
+    }
+    world.spawn((
+        Name::new("Pendulum"),
+        SandboxItem,
+        Transform::from_xyz(-140.0, FLOOR_Y + 420.0, 0.0),
+        Collider::circle(8.0),
+        RigidBody::dynamic(),
+        Joint2d::new(
+            "",
+            JointKind::Distance { length: 0.0 },
+            DVec2::ZERO,
+            DVec2::new(-200.0, FLOOR_Y + 420.0),
+        ),
+        Sprite::color(Color::rgba(0.9, 0.3, 0.3, 1.0), Vec2::new(16.0, 16.0)),
+    ));
 }
 
 /// 캐릭터 놀이터: 계단, 한쪽 발판, Hero.

@@ -149,6 +149,9 @@ impl Command for PhysicsContacts {
                     WorldShape::Capsule { a, b, radius } => {
                         json!({ "capsule": { "a": vec(a), "b": vec(b), "radius": radius } })
                     }
+                    WorldShape::Polygon { poly } => {
+                        json!({ "polygon": poly.vertices().iter().map(|p| vec(*p)).collect::<Vec<_>>() })
+                    }
                 };
                 json!({ "shape": shape, "layers": b.layers, "mask": b.mask, "sensor": b.sensor })
             });
@@ -275,5 +278,46 @@ impl Command for PhysicsRestore {
             "name": name, "saved_frame": frame, "restored": report.restored,
             "despawned": report.despawned, "lost": report.lost,
         }))
+    }
+}
+
+/// 관절 목록: 엔티티·상대·종류·지난 틱 오차(거리 관절은 길이 차, 핀은 이음매 거리). `entity`를 주면 그 관절만.
+#[derive(Reflect, Default)]
+pub struct PhysicsJoints {
+    /// 이름, 씬 키, 또는 ID
+    entity: Option<String>,
+}
+
+impl Command for PhysicsJoints {
+    const NAME: &'static str = "physics.joints";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let only = match &self.entity {
+            Some(text) => Some(ctx.resolve_entity(text)?),
+            None => None,
+        };
+        let world = &mut *ctx.world;
+        let found: Vec<(engine_ecs::Entity, crate::Joint2d)> = world
+            .query::<(engine_ecs::Entity, &crate::Joint2d)>()
+            .filter(|(e, _)| only.is_none_or(|o| o == *e))
+            .map(|(e, j)| (e, j.clone()))
+            .collect();
+        let joints: Vec<Json> = found
+            .iter()
+            .map(|(e, j)| {
+                let name = world
+                    .get::<engine_ecs::Name>(*e)
+                    .map_or_else(|| e.to_string(), |n| n.as_str().to_owned());
+                json!({
+                    "entity": name,
+                    "other": if j.other.is_empty() { Json::Null } else { json!(j.other) },
+                    "kind": format!("{:?}", j.kind),
+                    "rest": j.cache.rest,
+                    "error": j.cache.error,
+                })
+            })
+            .collect();
+        Ok(json!({ "joints": joints }))
     }
 }

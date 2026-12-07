@@ -3,6 +3,8 @@
 
 use glam::DVec2;
 
+use crate::polygon::{Poly, poly_circle, poly_poly};
+
 /// 월드 좌표의 도형.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WorldShape {
@@ -12,6 +14,11 @@ pub enum WorldShape {
         center: DVec2,
         /// 반지름
         radius: f64,
+    },
+    /// 볼록 다각형 (반시계)
+    Polygon {
+        /// 꼭짓점
+        poly: Poly,
     },
     /// 회전한 상자 (OBB)
     Box {
@@ -107,6 +114,57 @@ impl WorldShape {
         match *self {
             Self::Circle { center, .. } | Self::Box { center, .. } => center,
             Self::Capsule { a, b, .. } => (a + b) * 0.5,
+            Self::Polygon { poly } => poly.centroid(),
+        }
+    }
+
+    /// `delta`만큼 옮긴 도형.
+    #[must_use]
+    pub fn translated(&self, delta: DVec2) -> Self {
+        match *self {
+            Self::Circle { center, radius } => Self::Circle {
+                center: center + delta,
+                radius,
+            },
+            Self::Box { center, axis, half } => Self::Box {
+                center: center + delta,
+                axis,
+                half,
+            },
+            Self::Capsule { a, b, radius } => Self::Capsule {
+                a: a + delta,
+                b: b + delta,
+                radius,
+            },
+            Self::Polygon { mut poly } => {
+                for p in &mut poly.points[..poly.count] {
+                    *p += delta;
+                }
+                Self::Polygon { poly }
+            }
+        }
+    }
+
+    /// 가장 얇은 쪽 반 두께 (빠른 물체 검사 간격).
+    #[must_use]
+    pub fn thinnest(&self) -> f64 {
+        match *self {
+            Self::Circle { radius, .. } | Self::Capsule { radius, .. } => radius,
+            Self::Box { half, .. } => half.x.min(half.y),
+            Self::Polygon { poly } => {
+                let c = poly.centroid();
+                -poly.signed_distance(c)
+            }
+        }
+    }
+
+    /// 다각형으로 (상자·다각형만).
+    #[must_use]
+    pub fn as_poly(&self) -> Option<Poly> {
+        match *self {
+            Self::Polygon { poly } => Some(poly),
+            Self::Box { .. } => self.corners().map(|c| Poly::hull(&c)),
+            _ => None,
         }
     }
 
@@ -133,6 +191,18 @@ impl WorldShape {
                 min: a.min(b) - DVec2::splat(radius),
                 max: a.max(b) + DVec2::splat(radius),
             },
+            Self::Polygon { poly } => Aabb {
+                min: poly
+                    .vertices()
+                    .iter()
+                    .copied()
+                    .fold(DVec2::splat(f64::MAX), DVec2::min),
+                max: poly
+                    .vertices()
+                    .iter()
+                    .copied()
+                    .fold(DVec2::splat(f64::MIN), DVec2::max),
+            },
         }
     }
 
@@ -148,6 +218,7 @@ impl WorldShape {
             Self::Capsule { a, b, radius } => {
                 (point - closest_on_segment(a, b, point)).length_squared() <= radius * radius
             }
+            Self::Polygon { poly } => poly.contains(point),
         }
     }
 
@@ -167,7 +238,7 @@ impl WorldShape {
     #[must_use]
     pub fn corners(&self) -> Option<[DVec2; 4]> {
         match *self {
-            Self::Circle { .. } | Self::Capsule { .. } => None,
+            Self::Circle { .. } | Self::Capsule { .. } | Self::Polygon { .. } => None,
             Self::Box { center, axis, half } => {
                 let x = axis * half.x;
                 let y = perp(axis) * half.y;
@@ -242,6 +313,9 @@ impl Manifold {
 /// 두 도형이 겹치면 접촉 정보.
 #[must_use]
 pub fn collide(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
+    if matches!(a, WorldShape::Polygon { .. }) || matches!(b, WorldShape::Polygon { .. }) {
+        return collide_polygon(a, b);
+    }
     match (*a, *b) {
         (
             WorldShape::Circle {
@@ -289,7 +363,31 @@ pub fn collide(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
             let p = at(t);
             circle_circle(p, ra, closest_on_segment(q0, q1, p), rb)
         }
+        (WorldShape::Polygon { .. }, _) | (_, WorldShape::Polygon { .. }) => collide_polygon(a, b),
     }
+}
+
+/// 다각형이 낀 쌍 (상자는 다각형으로 본다).
+fn collide_polygon(a: &WorldShape, b: &WorldShape) -> Option<Manifold> {
+    match (*a, *b) {
+        (WorldShape::Circle { center, radius }, _) => {
+            poly_circle(&b.as_poly()?, center, radius).map(Manifold::flipped)
+        }
+        (_, WorldShape::Circle { center, radius }) => poly_circle(&a.as_poly()?, center, radius),
+        (WorldShape::Capsule { a: p, b: q, radius }, _) => {
+            poly_capsule(&b.as_poly()?, p, q, radius).map(Manifold::flipped)
+        }
+        (_, WorldShape::Capsule { a: p, b: q, radius }) => {
+            poly_capsule(&a.as_poly()?, p, q, radius)
+        }
+        _ => poly_poly(&a.as_poly()?, &b.as_poly()?),
+    }
+}
+
+/// 다각형-캡슐: 선분에서 다각형에 가장 가까운 점을 원으로 본다.
+fn poly_capsule(poly: &Poly, p: DVec2, q: DVec2, radius: f64) -> Option<Manifold> {
+    let t = minimize(|t| poly.signed_distance(p.lerp(q, t)));
+    poly_circle(poly, p.lerp(q, t), radius)
 }
 
 /// 상자 안쪽이면 음수인 거리.
@@ -598,6 +696,14 @@ pub fn raycast(shape: &WorldShape, origin: DVec2, dir: DVec2, max: f64) -> Optio
         .iter()
         .filter_map(|part| raycast(part, origin, dir, max))
         .min_by(|x, y| x.distance.total_cmp(&y.distance)),
+        WorldShape::Polygon { poly } => {
+            poly.raycast(origin, dir, max)
+                .map(|(distance, normal)| RayHit {
+                    distance,
+                    point: origin + dir * distance,
+                    normal,
+                })
+        }
     }
 }
 
