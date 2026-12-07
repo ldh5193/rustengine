@@ -1,0 +1,661 @@
+//! 3D 스켈레탈 애니메이션: glTF 클립 재생·크로스페이드·상태 머신(`AnimMachine` 공유), 뼈에 붙이기.
+
+use engine_asset::Assets;
+use engine_command::{Access, Command, CommandContext, CommandError, codes};
+use engine_ecs::{Component, Entity, World};
+use engine_graphics::{ChannelPath, GltfAnimation, GltfModel, GltfNodes};
+use engine_reflect::Reflect;
+use engine_time::Time;
+use engine_transform::{DVec3, Quat, Transform, Vec3};
+use serde_json::{Value as Json, json};
+
+use crate::{AnimMachine, AnimParam};
+
+/// glTF 모델(`GltfScene`과 같은 엔티티)의 뼈를 클립대로 움직인다. 상태 머신이 있으면 상태가 클립을 정한다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct Animator3d {
+    /// 재생할 클립 (glTF 애니메이션 이름). 바꾸면 `fade`초 동안 섞으며 넘어간다
+    pub clip: String,
+    /// 재생 속도 배율
+    pub speed: f32,
+    /// 재생 중
+    pub playing: bool,
+    /// 끝나면 처음부터
+    pub looping: bool,
+    /// 클립을 바꿀 때 섞는 시간 (초)
+    pub fade: f32,
+    /// 상태 머신 (상태의 `clip` = glTF 애니메이션 이름, 비면 `clip`만 재생)
+    pub machine: AnimMachine,
+    /// 상태 머신의 지금 상태 (비우면 처음 상태)
+    pub state: String,
+    /// 매개변수 값 (없는 것은 머신 기본값)
+    pub params: Vec<AnimParam>,
+    /// 실행 중 상태 (저장하지 않음)
+    #[reflect(skip)]
+    pub cache: Animator3dCache,
+}
+
+impl Default for Animator3d {
+    fn default() -> Self {
+        Self {
+            clip: String::new(),
+            speed: 1.0,
+            playing: true,
+            looping: true,
+            fade: 0.2,
+            machine: AnimMachine::default(),
+            state: String::new(),
+            params: Vec::new(),
+            cache: Animator3dCache::default(),
+        }
+    }
+}
+
+/// `Animator3d`의 실행 중 상태.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Animator3dCache {
+    /// 지금 재생 중인 클립과 시간
+    pub playing: String,
+    /// 지금 클립 시간 (초)
+    pub time: f32,
+    /// 섞여 나가는 이전 클립과 그 시간
+    pub previous: Option<(String, f32)>,
+    /// 섞기 남은 시간
+    pub fade_left: f32,
+    /// 섞기 전체 시간
+    pub fade_total: f32,
+    /// 이번 프레임까지 한 바퀴 이상 돌았거나 끝났다
+    pub cycled: bool,
+    /// 켜진 트리거
+    pub triggers: Vec<String>,
+    /// 마지막 전이 (출발, 도착)
+    pub last_transition: Option<(String, String)>,
+}
+
+impl Animator3d {
+    /// 클립을 재생한다 (`fade`초 동안 섞음).
+    #[must_use]
+    pub fn playing(clip: &str) -> Self {
+        Self {
+            clip: clip.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    /// 다른 클립으로 바꾼다 (같으면 그대로).
+    pub fn play(&mut self, clip: &str) {
+        if self.clip != clip {
+            clip.clone_into(&mut self.clip);
+        }
+    }
+
+    /// 매개변수를 정한다.
+    pub fn set(&mut self, name: &str, value: f32) {
+        match self.params.iter_mut().find(|p| p.name == name) {
+            Some(p) => p.value = value,
+            None => self.params.push(AnimParam {
+                name: name.to_owned(),
+                value,
+            }),
+        }
+    }
+
+    /// 매개변수 값 (없으면 머신 기본값, 그것도 없으면 0).
+    #[must_use]
+    pub fn get(&self, name: &str) -> f32 {
+        self.params
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| p.value)
+            .or_else(|| self.machine.default_param(name))
+            .unwrap_or(0.0)
+    }
+
+    /// 트리거를 켠다 (전이에 쓰이면 꺼진다).
+    pub fn trigger(&mut self, name: &str) {
+        if !self.cache.triggers.iter().any(|t| t == name) {
+            self.cache.triggers.push(name.to_owned());
+        }
+    }
+
+    /// 지금 클립의 섞기 가중치 (1 = 지금 클립만).
+    #[must_use]
+    pub fn weight(&self) -> f32 {
+        if self.cache.previous.is_none() || self.cache.fade_total <= 0.0 {
+            1.0
+        } else {
+            1.0 - self.cache.fade_left / self.cache.fade_total
+        }
+    }
+}
+
+/// 이 엔티티를 glTF 모델(이름 `model`인 엔티티, 비면 부모)의 뼈 `bone`의 자식으로 붙인다 (손에 든 무기 등).
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
+#[reflect(default)]
+pub struct BoneAttachment {
+    /// `GltfScene`이 붙은 엔티티의 이름 (비면 부모)
+    pub model: String,
+    /// 뼈(노드) 이름
+    pub bone: String,
+}
+
+type Pose = (Vec3, Quat, Vec3);
+
+/// 클립 하나의 `node` 값 (`rest`에서 시작, 그 노드를 움직이는 채널만 덮음).
+fn sample(clip: &GltfAnimation, node: usize, time: f32, rest: Pose) -> Pose {
+    let (mut pos, mut rot, mut scale) = rest;
+    for channel in clip.channels.iter().filter(|c| c.node == node) {
+        let times = &channel.times;
+        let next = times.partition_point(|k| *k <= time);
+        let (from, to, frac) = if next == 0 {
+            (0, 0, 0.0)
+        } else if next >= times.len() {
+            (times.len() - 1, times.len() - 1, 0.0)
+        } else {
+            let (t0, t1) = (times[next - 1], times[next]);
+            let frac = if channel.step || t1 <= t0 {
+                0.0
+            } else {
+                (time - t0) / (t1 - t0)
+            };
+            (next - 1, next, frac)
+        };
+        let (va, vb) = (channel.values[from], channel.values[to]);
+        let lerp3 = || Vec3::new(va[0], va[1], va[2]).lerp(Vec3::new(vb[0], vb[1], vb[2]), frac);
+        match channel.path {
+            ChannelPath::Translation => pos = lerp3(),
+            ChannelPath::Scale => scale = lerp3(),
+            ChannelPath::Rotation => {
+                rot = Quat::from_array(va)
+                    .normalize()
+                    .slerp(Quat::from_array(vb).normalize(), frac);
+            }
+        }
+    }
+    (pos, rot, scale)
+}
+
+fn clip_index(model: &GltfModel, name: &str) -> Option<usize> {
+    model.animations.iter().position(|a| a.name == name)
+}
+
+/// 상태 머신을 한 번 진행한다 (전이하면 `clip`을 바꾼다).
+fn step_machine(animator: &mut Animator3d) {
+    if !animator.machine.is_on() {
+        return;
+    }
+    if animator.state.is_empty()
+        && let Some(start) = animator.machine.start_state()
+    {
+        animator.state.clone_from(&start.name);
+    }
+    let next = {
+        let a = &*animator;
+        a.machine
+            .next(
+                &a.state,
+                |p| a.get(p),
+                |t| a.cache.triggers.iter().any(|x| x == t),
+                a.cache.cycled,
+            )
+            .cloned()
+    };
+    if let Some(transition) = next {
+        if !transition.trigger.is_empty() {
+            animator.cache.triggers.retain(|t| *t != transition.trigger);
+        }
+        animator.cache.last_transition = Some((animator.state.clone(), transition.to.clone()));
+        animator.state = transition.to;
+    }
+    if let Some(state) = animator.machine.state(&animator.state) {
+        let clip = state.clip.clone();
+        animator.play(&clip);
+    }
+}
+
+/// 클립 시간을 진행하고 바뀐 클립이면 섞기를 시작한다. 반환: 지금 클립의 재생 속도.
+fn advance(animator: &mut Animator3d, model: &GltfModel, dt: f32) {
+    let speed = animator
+        .machine
+        .state(&animator.state)
+        .filter(|s| !s.speed_param.is_empty())
+        .map_or(1.0, |s| animator.get(&s.speed_param))
+        * animator.speed;
+    let cache = &mut animator.cache;
+    if cache.playing != animator.clip {
+        let old = std::mem::replace(&mut cache.playing, animator.clip.clone());
+        if !old.is_empty() && animator.fade > 0.0 {
+            cache.previous = Some((old, cache.time));
+            cache.fade_left = animator.fade;
+            cache.fade_total = animator.fade;
+        } else {
+            cache.previous = None;
+        }
+        cache.time = 0.0;
+        cache.cycled = false;
+    }
+    cache.cycled = false;
+    if !animator.playing {
+        return;
+    }
+    let duration = clip_index(model, &cache.playing)
+        .and_then(|i| model.animations.get(i))
+        .map_or(0.0, |c| c.duration);
+    cache.time += dt * speed;
+    if duration > 0.0 && cache.time >= duration {
+        cache.cycled = true;
+        cache.time = if animator.looping {
+            cache.time.rem_euclid(duration)
+        } else {
+            duration
+        };
+    }
+    if let Some((_, time)) = &mut cache.previous {
+        *time += dt * speed;
+    }
+    cache.fade_left -= dt;
+    if cache.fade_left <= 0.0 {
+        cache.previous = None;
+    }
+}
+
+/// 모든 `Animator3d`를 진행하고 뼈 `Transform`을 쓴다.
+pub(crate) fn animate_3d(world: &mut World) {
+    let dt = world.resource::<Time>().map_or(0.0, Time::delta_secs);
+    let Some(models) = world.remove_resource::<Assets<GltfModel>>() else {
+        return;
+    };
+    let found: Vec<(Entity, GltfNodes)> = world
+        .query::<(Entity, &Animator3d, &GltfNodes)>()
+        .map(|(e, _, n)| (e, n.clone()))
+        .collect();
+    for (entity, nodes) in found {
+        let Some(model) = models.get(nodes.asset) else {
+            continue;
+        };
+        let Some(animator) = world.get_mut::<Animator3d>(entity) else {
+            continue;
+        };
+        step_machine(animator);
+        advance(animator, model, dt);
+        let current = clip_index(model, &animator.cache.playing).map(|i| (i, animator.cache.time));
+        let previous = animator
+            .cache
+            .previous
+            .as_ref()
+            .and_then(|(name, time)| clip_index(model, name).map(|i| (i, *time)));
+        let weight = animator.weight();
+        apply_pose(world, model, &nodes, current, previous, weight);
+    }
+    world.insert_resource(models);
+}
+
+fn apply_pose(
+    world: &mut World,
+    model: &GltfModel,
+    nodes: &GltfNodes,
+    current: Option<(usize, f32)>,
+    previous: Option<(usize, f32)>,
+    weight: f32,
+) {
+    let clip =
+        |c: Option<(usize, f32)>| c.and_then(|(i, t)| model.animations.get(i).map(|a| (a, t)));
+    let (current, previous) = (clip(current), clip(previous));
+    let mut touched: Vec<usize> = Vec::new();
+    for (a, _) in current.iter().chain(previous.iter()) {
+        touched.extend(a.channels.iter().map(|c| c.node));
+    }
+    touched.sort_unstable();
+    touched.dedup();
+    for node in touched {
+        let (Some(data), Some(Some(entity))) = (model.nodes.get(node), nodes.entities.get(node))
+        else {
+            continue;
+        };
+        let rest = (
+            Vec3::from(data.translation),
+            Quat::from_array(data.rotation),
+            Vec3::from(data.scale),
+        );
+        let now = current.map_or(rest, |(a, t)| sample(a, node, t, rest));
+        let (t, r, s) = match previous {
+            Some((a, time)) if weight < 1.0 => {
+                let old = sample(a, node, time, rest);
+                (
+                    old.0.lerp(now.0, weight),
+                    old.1.slerp(now.1, weight),
+                    old.2.lerp(now.2, weight),
+                )
+            }
+            _ => now,
+        };
+        if let Some(transform) = world.get_mut::<Transform>(*entity) {
+            transform.translation = DVec3::from(t);
+            transform.rotation = r;
+            transform.scale = s;
+        }
+    }
+}
+
+/// `BoneAttachment`를 뼈 엔티티의 자식으로 (다시 펼쳐 뼈가 바뀌면 다시 붙인다).
+pub(crate) fn attach_to_bones(world: &mut World) {
+    let pending: Vec<(Entity, BoneAttachment)> = world
+        .query::<(Entity, &BoneAttachment)>()
+        .map(|(e, b)| (e, b.clone()))
+        .collect();
+    for (entity, attachment) in pending {
+        let parent = world_parent(world, entity);
+        let model = if attachment.model.is_empty() {
+            parent.filter(|p| world.get::<GltfNodes>(*p).is_some())
+        } else {
+            world
+                .query::<(Entity, &engine_ecs::Name, &GltfNodes)>()
+                .find(|(_, n, _)| n.as_str() == attachment.model)
+                .map(|(e, _, _)| e)
+        };
+        let Some(bone) = model
+            .and_then(|m| world.get::<GltfNodes>(m).cloned())
+            .and_then(|nodes| nodes.find(world, &attachment.bone))
+        else {
+            continue;
+        };
+        if parent != Some(bone)
+            && let Err(error) = world.set_parent(entity, bone)
+        {
+            tracing::warn!(%error, bone = %attachment.bone, "뼈에 붙일 수 없음");
+        }
+    }
+}
+
+fn world_parent(world: &World, entity: Entity) -> Option<Entity> {
+    world
+        .get::<engine_ecs::ChildOf>(entity)
+        .map(engine_ecs::ChildOf::parent)
+}
+
+/// 3D 애니메이터 상태: 상태·클립·시간·섞기 가중치·매개변수, `bone`을 주면 그 뼈의 월드 위치.
+#[derive(Reflect, Default)]
+pub struct Anim3dStatus {
+    /// 이름, 씬 키, 또는 ID (`Animator3d`가 붙은 엔티티)
+    pub entity: String,
+    /// 위치를 볼 뼈 이름
+    pub bone: Option<String>,
+}
+
+impl Command for Anim3dStatus {
+    const NAME: &'static str = "anim3d.status";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.entity)?;
+        let a = ctx
+            .world
+            .get::<Animator3d>(entity)
+            .cloned()
+            .ok_or_else(|| missing(&self.entity))?;
+        let nodes = ctx.world.get::<GltfNodes>(entity).cloned();
+        let clips: Vec<Json> = nodes
+            .as_ref()
+            .and_then(|n| {
+                ctx.world
+                    .resource::<Assets<GltfModel>>()
+                    .and_then(|m| m.get(n.asset))
+            })
+            .map_or_else(Vec::new, |m| {
+                m.animations
+                    .iter()
+                    .map(|c| json!({ "name": c.name, "duration": c.duration }))
+                    .collect()
+            });
+        let bone = self.bone.as_deref().and_then(|name| {
+            let e = nodes.as_ref()?.find(ctx.world, name)?;
+            let g = ctx.world.get::<engine_transform::GlobalTransform>(e)?;
+            Some(json!([g.translation.x, g.translation.y, g.translation.z]))
+        });
+        Ok(json!({
+            "entity": entity.to_string(),
+            "clip": a.cache.playing,
+            "time": a.cache.time,
+            "weight": a.weight(),
+            "fading_from": a.cache.previous.as_ref().map(|(c, _)| c.clone()),
+            "state": a.state,
+            "params": a.params.iter().map(|p| json!({ "name": p.name, "value": p.value })).collect::<Vec<_>>(),
+            "triggers": a.cache.triggers,
+            "last_transition": a.cache.last_transition,
+            "clips": clips,
+            "loaded": nodes.is_some(),
+            "bone": bone,
+        }))
+    }
+}
+
+/// 3D 애니메이터 매개변수를 정한다 (`value`를 빼면 트리거).
+#[derive(Reflect, Default)]
+pub struct Anim3dSet {
+    /// 이름, 씬 키, 또는 ID
+    pub entity: String,
+    /// 매개변수·트리거 이름
+    pub param: String,
+    /// 값 (빼면 트리거)
+    pub value: Option<f32>,
+}
+
+impl Command for Anim3dSet {
+    const NAME: &'static str = "anim3d.set";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.entity)?;
+        let a = ctx
+            .world
+            .get_mut::<Animator3d>(entity)
+            .ok_or_else(|| missing(&self.entity))?;
+        match self.value {
+            Some(v) => a.set(&self.param, v),
+            None => a.trigger(&self.param),
+        }
+        Ok(json!({ "entity": entity.to_string(), "param": self.param, "value": self.value }))
+    }
+}
+
+/// 3D 클립을 재생한다 (상태 머신이 있으면 다음 프레임에 상태가 이긴다).
+#[derive(Reflect, Default)]
+pub struct Anim3dPlay {
+    /// 이름, 씬 키, 또는 ID
+    pub entity: String,
+    /// glTF 애니메이션 이름
+    pub clip: String,
+    /// 섞는 시간 (초)
+    pub fade: Option<f32>,
+    /// 재생 속도 배율
+    pub speed: Option<f32>,
+}
+
+impl Command for Anim3dPlay {
+    const NAME: &'static str = "anim3d.play";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.entity)?;
+        let a = ctx
+            .world
+            .get_mut::<Animator3d>(entity)
+            .ok_or_else(|| missing(&self.entity))?;
+        if let Some(fade) = self.fade {
+            a.fade = fade;
+        }
+        if let Some(speed) = self.speed {
+            a.speed = speed;
+        }
+        a.play(&self.clip);
+        a.playing = true;
+        Ok(json!({ "entity": entity.to_string(), "clip": self.clip }))
+    }
+}
+
+fn missing(entity: &str) -> CommandError {
+    CommandError::new(
+        codes::INVALID_VALUE,
+        format!("`{entity}`에 Animator3d가 없습니다"),
+    )
+    .hint("glTF 모델(`GltfScene`)이 붙은 엔티티에 `Animator3d`를 붙이세요")
+}
+
+#[cfg(test)]
+mod tests {
+    use engine_graphics::GltfChannel;
+
+    use super::*;
+    use crate::{AnimState, AnimTransition, Compare, Condition};
+
+    fn clip(name: &str, duration: f32, angle: f32) -> GltfAnimation {
+        let (s, c) = (angle * 0.5).sin_cos();
+        GltfAnimation {
+            name: name.to_owned(),
+            duration,
+            channels: vec![
+                GltfChannel {
+                    node: 0,
+                    path: ChannelPath::Rotation,
+                    times: vec![0.0, duration],
+                    values: vec![[0.0, 0.0, 0.0, 1.0], [s, 0.0, 0.0, c]],
+                    step: false,
+                },
+                GltfChannel {
+                    node: 0,
+                    path: ChannelPath::Translation,
+                    times: vec![0.0, duration],
+                    values: vec![[0.0; 4], [0.0, 2.0, 0.0, 0.0]],
+                    step: true,
+                },
+            ],
+        }
+    }
+
+    fn model() -> GltfModel {
+        GltfModel {
+            animations: vec![clip("Idle", 2.0, 0.0), clip("Walk", 1.0, 1.0)],
+            ..GltfModel::default()
+        }
+    }
+
+    #[test]
+    fn sampling_interpolates_rotations_and_holds_step_keys() {
+        let rest = (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE);
+        let (t, r, _) = sample(&clip("Walk", 1.0, 1.0), 0, 0.5, rest);
+        assert!(
+            (r.to_axis_angle().1 - 0.5).abs() < 1e-4,
+            "반 지점 = 반 각도"
+        );
+        assert_eq!(t, Vec3::ZERO, "계단 키는 다음 키 전까지 앞 값");
+        let (t, ..) = sample(&clip("Walk", 1.0, 1.0), 0, 1.0, rest);
+        assert_eq!(t.y, 2.0);
+        let (_, r, _) = sample(&clip("Walk", 1.0, 1.0), 7, 0.5, rest);
+        assert_eq!(r, Quat::IDENTITY, "채널이 없는 노드는 쉬는 자세");
+    }
+
+    #[test]
+    fn changing_clips_crossfades_over_fade_seconds() {
+        let model = model();
+        let mut a = Animator3d {
+            fade: 0.5,
+            ..Animator3d::playing("Idle")
+        };
+        advance(&mut a, &model, 0.25);
+        a.play("Walk");
+        advance(&mut a, &model, 0.25);
+        assert_eq!(
+            a.cache.previous.as_ref().map(|p| p.0.as_str()),
+            Some("Idle")
+        );
+        assert!((a.weight() - 0.5).abs() < 1e-4, "반 섞임: {}", a.weight());
+        advance(&mut a, &model, 0.3);
+        assert!(a.cache.previous.is_none() && (a.weight() - 1.0).abs() < 1e-6);
+        advance(&mut a, &model, 0.5);
+        assert!(a.cache.cycled, "1초 클립이 한 바퀴 돎");
+        assert!(a.cache.time < 0.2, "반복하면 처음으로: {}", a.cache.time);
+    }
+
+    #[test]
+    fn machine_follows_params_triggers_and_returns_after_one_cycle() {
+        let model = model();
+        let when = |op, value| {
+            vec![Condition {
+                param: "speed".into(),
+                op,
+                value,
+            }]
+        };
+        let mut a = Animator3d {
+            fade: 0.0,
+            machine: AnimMachine {
+                triggers: vec!["wave".into()],
+                states: vec![
+                    AnimState {
+                        name: "idle".into(),
+                        clip: "Idle".into(),
+                        ..AnimState::default()
+                    },
+                    AnimState {
+                        name: "walk".into(),
+                        clip: "Walk".into(),
+                        ..AnimState::default()
+                    },
+                    AnimState {
+                        name: "wave".into(),
+                        clip: "Walk".into(),
+                        ..AnimState::default()
+                    },
+                ],
+                transitions: vec![
+                    AnimTransition {
+                        from: "*".into(),
+                        to: "wave".into(),
+                        trigger: "wave".into(),
+                        ..AnimTransition::default()
+                    },
+                    AnimTransition {
+                        from: "wave".into(),
+                        to: "idle".into(),
+                        on_end: true,
+                        ..AnimTransition::default()
+                    },
+                    AnimTransition {
+                        from: "idle".into(),
+                        to: "walk".into(),
+                        when: when(Compare::Greater, 0.1),
+                        ..AnimTransition::default()
+                    },
+                ],
+                ..AnimMachine::default()
+            },
+            ..Animator3d::default()
+        };
+        let tick = |a: &mut Animator3d, dt| {
+            step_machine(a);
+            advance(a, &model, dt);
+        };
+        tick(&mut a, 0.1);
+        assert_eq!(
+            (a.state.as_str(), a.cache.playing.as_str()),
+            ("idle", "Idle")
+        );
+        a.set("speed", 1.0);
+        tick(&mut a, 0.1);
+        assert_eq!(
+            (a.state.as_str(), a.cache.playing.as_str()),
+            ("walk", "Walk")
+        );
+        a.trigger("wave");
+        a.set("speed", 0.0);
+        tick(&mut a, 0.1);
+        assert_eq!(a.state, "wave");
+        assert!(a.cache.triggers.is_empty(), "쓴 트리거는 꺼진다");
+        for _ in 0..10 {
+            tick(&mut a, 0.1);
+        }
+        tick(&mut a, 0.1);
+        assert_eq!(a.state, "idle", "한 바퀴 뒤 돌아옴");
+    }
+}

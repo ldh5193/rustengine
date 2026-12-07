@@ -100,6 +100,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         &["build", "--quiet", "-p", "crowd", "-p", "engine_mcp"],
     )?;
     let out = out.join("m12");
+    let _ = std::fs::remove_dir_all(&out);
     let info = out.join("remote.json");
     let game = Command::new(exe(root, "crowd"))
         .args(["--headless", "--agents", "20000"])

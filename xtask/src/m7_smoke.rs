@@ -27,6 +27,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         ],
     )?;
     let out = out.join("m7");
+    let _ = std::fs::remove_dir_all(&out);
     let info = out.join("remote.json");
     let shot = out.join("colliders.png");
     let game = Command::new(exe(root, "physics_sandbox"))

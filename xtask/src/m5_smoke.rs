@@ -42,6 +42,7 @@ fn eval(mcp: &mut Mcp, code: &str) -> Result<Json> {
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     let out = out.join("m5");
+    let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
     script_reload(root, &out, &assets)?;

@@ -89,6 +89,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         &["build", "--quiet", "-p", "sandbox3d", "-p", "engine_mcp"],
     )?;
     let out = out.join("m11");
+    let _ = std::fs::remove_dir_all(&out);
     let info = out.join("remote.json");
     let game = Command::new(exe(root, "sandbox3d"))
         .args(["--headless", "--offscreen", "--size", "1280x720"])

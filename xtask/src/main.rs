@@ -45,6 +45,7 @@ mod m41_smoke;
 mod m42_smoke;
 mod m43_smoke;
 mod m44_smoke;
+mod m45_smoke;
 mod m4_smoke;
 mod m5_smoke;
 mod m6_smoke;
@@ -107,6 +108,7 @@ const MILESTONE_SMOKES: &[(&str, SmokeFn)] = &[
     ("smoke-m42", m42_smoke::run),
     ("smoke-m43", m43_smoke::run),
     ("smoke-m44", m44_smoke::run),
+    ("smoke-m45", m45_smoke::run),
 ];
 
 fn milestone(name: &str) -> Option<SmokeFn> {
@@ -310,6 +312,7 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
     check_with_game_schema(root, out, "dodge", "assets/scenes/dodge.scene.ron")?;
     check_with_game_schema(root, out, "swarm", "assets/scenes/swarm.scene.ron")?;
     check_with_game_schema(root, out, "viewer3d", "assets/scenes/viewer3d.scene.ron")?;
+    check_with_game_schema(root, out, "lantern", "assets/scenes/lantern_1.scene.ron")?;
     let check = rengine(&["asset", "check", "assets/scenes/demo.scene.ron"])?;
     if !check.status.success() {
         bail!(

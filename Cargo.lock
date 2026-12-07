@@ -1017,6 +1017,7 @@ dependencies = [
  "engine_scene",
  "engine_script",
  "engine_time",
+ "engine_transform",
  "glam 0.34.3",
  "serde_json",
  "tracing",

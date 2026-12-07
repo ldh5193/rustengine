@@ -43,6 +43,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         &["build", "--quiet", "-p", "dodge", "-p", "engine_mcp"],
     )?;
     let out = out.join("m16");
+    let _ = std::fs::remove_dir_all(&out);
     let info = out.join("remote.json");
     let _ = std::fs::remove_file(&info);
     let shot = out.join("hud.png");

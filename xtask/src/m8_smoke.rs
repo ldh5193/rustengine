@@ -82,6 +82,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         &["build", "--quiet", "-p", "swarm", "-p", "engine_mcp"],
     )?;
     let out = out.join("m8");
+    let _ = std::fs::remove_dir_all(&out);
     let mut server = launch(root, &out, "server", &["--serve", "0"])?;
     let server_info = server.mcp.tool("net_stats", &json!({}))?;
     let port = server_info["address"]

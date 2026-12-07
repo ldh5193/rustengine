@@ -33,6 +33,7 @@ fn plane(model: Mat4, base: f32, metallic: f32, roughness: f32) -> Object3d {
         },
         base_texture: 0,
         mr_texture: 0,
+        skinned: None,
     }
 }
 

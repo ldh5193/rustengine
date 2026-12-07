@@ -55,6 +55,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         ],
     )?;
     let out = out.join("m4");
+    let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
     std::fs::create_dir_all(assets.join("images/hero"))?;

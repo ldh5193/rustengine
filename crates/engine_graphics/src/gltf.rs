@@ -23,6 +23,10 @@ pub struct GltfModel {
     pub nodes: Vec<GltfNode>,
     /// 기본 씬의 뿌리 노드들
     pub roots: Vec<usize>,
+    /// 스킨 (뼈 목록과 역바인드 행렬)
+    pub skins: Vec<GltfSkin>,
+    /// 애니메이션 클립
+    pub animations: Vec<GltfAnimation>,
     /// 다시 읽을 때마다 증가
     pub version: u32,
 }
@@ -53,8 +57,56 @@ pub struct GltfNode {
     pub scale: [f32; 3],
     /// 메시 번호
     pub mesh: Option<usize>,
+    /// 스킨 번호 (메시가 뼈를 따라 휜다)
+    pub skin: Option<usize>,
     /// 자식 노드들
     pub children: Vec<usize>,
+}
+
+/// 스킨: 뼈 노드들과 바인드 자세의 역행렬 (열 우선).
+#[derive(Debug, Clone, Default)]
+pub struct GltfSkin {
+    /// 뼈 노드 번호
+    pub joints: Vec<usize>,
+    /// 뼈마다 역바인드 행렬
+    pub inverse_bind: Vec<[[f32; 4]; 4]>,
+}
+
+/// 애니메이션 채널이 바꾸는 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelPath {
+    /// 위치
+    Translation,
+    /// 회전 (사원수 x, y, z, w)
+    Rotation,
+    /// 크기
+    Scale,
+}
+
+/// 노드 하나의 값 하나를 시간에 따라 바꾼다.
+#[derive(Debug, Clone)]
+pub struct GltfChannel {
+    /// 대상 노드
+    pub node: usize,
+    /// 바꾸는 값
+    pub path: ChannelPath,
+    /// 키 시간 (초, 오름차순)
+    pub times: Vec<f32>,
+    /// 키 값 (위치·크기는 앞 3개만)
+    pub values: Vec<[f32; 4]>,
+    /// 계단 보간 (아니면 선형·구면 선형)
+    pub step: bool,
+}
+
+/// 애니메이션 클립.
+#[derive(Debug, Clone, Default)]
+pub struct GltfAnimation {
+    /// 이름 (없으면 `anim<n>`)
+    pub name: String,
+    /// 길이 (초, 가장 늦은 키)
+    pub duration: f32,
+    /// 채널
+    pub channels: Vec<GltfChannel>,
 }
 
 /// glTF metallic-roughness 머티리얼 (텍스처는 이미지 번호).
@@ -159,11 +211,20 @@ pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
                 || vec![[0.0; 2]; positions.len()],
                 |t| t.into_f32().collect(),
             );
+            let joints: Vec<[u16; 4]> = reader
+                .read_joints(0)
+                .map_or_else(Vec::new, |j| j.into_u16().collect());
+            let weights: Vec<[f32; 4]> = reader
+                .read_weights(0)
+                .map_or_else(Vec::new, |w| w.into_f32().collect());
+            let skinned = joints.len() == positions.len() && weights.len() == positions.len();
             let data = MeshData {
                 positions,
                 normals,
                 uvs,
                 indices,
+                joints: if skinned { joints } else { Vec::new() },
+                weights: if skinned { weights } else { Vec::new() },
             };
             data.validate()
                 .map_err(|e| format!("메시 {}: {e}", mesh.index()))?;
@@ -181,15 +242,94 @@ pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
             rotation,
             scale,
             mesh: node.mesh().map(|m| m.index()),
+            skin: node.skin().map(|s| s.index()),
             children: node.children().map(|c| c.index()).collect(),
         });
     }
+    model.skins = read_skins(&gltf, &buffers);
+    model.animations = read_animations(&gltf, &buffers);
     let scene = gltf
         .default_scene()
         .or_else(|| gltf.scenes().next())
         .ok_or_else(|| "씬이 없음".to_owned())?;
     model.roots = scene.nodes().map(|n| n.index()).collect();
     Ok(model)
+}
+
+fn read_skins(gltf: &gltf::Gltf, buffers: &[Vec<u8>]) -> Vec<GltfSkin> {
+    gltf.skins()
+        .map(|skin| {
+            let joints: Vec<usize> = skin.joints().map(|j| j.index()).collect();
+            let reader = skin.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+            let identity = [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            let mut inverse_bind: Vec<[[f32; 4]; 4]> = reader
+                .read_inverse_bind_matrices()
+                .map_or_else(Vec::new, Iterator::collect);
+            inverse_bind.resize(joints.len(), identity);
+            GltfSkin {
+                joints,
+                inverse_bind,
+            }
+        })
+        .collect()
+}
+
+fn read_animations(gltf: &gltf::Gltf, buffers: &[Vec<u8>]) -> Vec<GltfAnimation> {
+    use gltf::animation::util::ReadOutputs;
+    gltf.animations()
+        .map(|animation| {
+            let mut clip = GltfAnimation {
+                name: animation
+                    .name()
+                    .map_or_else(|| format!("anim{}", animation.index()), str::to_owned),
+                ..GltfAnimation::default()
+            };
+            for channel in animation.channels() {
+                let reader = channel.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
+                let Some(times) = reader.read_inputs().map(Iterator::collect::<Vec<f32>>) else {
+                    continue;
+                };
+                let (path, values): (ChannelPath, Vec<[f32; 4]>) = match reader.read_outputs() {
+                    Some(ReadOutputs::Translations(v)) => (
+                        ChannelPath::Translation,
+                        v.map(|[x, y, z]| [x, y, z, 0.0]).collect(),
+                    ),
+                    Some(ReadOutputs::Rotations(r)) => {
+                        (ChannelPath::Rotation, r.into_f32().collect())
+                    }
+                    Some(ReadOutputs::Scales(v)) => (
+                        ChannelPath::Scale,
+                        v.map(|[x, y, z]| [x, y, z, 0.0]).collect(),
+                    ),
+                    _ => continue,
+                };
+                let interpolation = channel.sampler().interpolation();
+                // 3차 스플라인은 (들어오는 접선, 값, 나가는 접선) 셋씩이라 값만 남긴다.
+                let values = if interpolation == gltf::animation::Interpolation::CubicSpline {
+                    values.chunks(3).filter_map(|c| c.get(1).copied()).collect()
+                } else {
+                    values
+                };
+                if values.len() != times.len() || times.is_empty() {
+                    continue;
+                }
+                clip.duration = clip.duration.max(times.last().copied().unwrap_or(0.0));
+                clip.channels.push(GltfChannel {
+                    node: channel.target().node().index(),
+                    path,
+                    times,
+                    values,
+                    step: interpolation == gltf::animation::Interpolation::Step,
+                });
+            }
+            clip
+        })
+        .collect()
 }
 
 fn read_images(
@@ -279,6 +419,36 @@ fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
 pub struct GltfScene {
     /// `.gltf` / `.glb`
     pub asset: AssetRef,
+}
+
+/// 펼친 glTF의 노드 번호 → 엔티티. `GltfScene` 엔티티에 붙고, 애니메이션이 뼈를 찾을 때 쓴다.
+#[derive(Component, Debug, Clone)]
+pub struct GltfNodes {
+    /// 모델 에셋
+    pub asset: AssetId,
+    /// 노드 번호 순서의 엔티티 (순환 등으로 펼치지 못한 노드는 `None`)
+    pub entities: Vec<Option<Entity>>,
+}
+
+impl GltfNodes {
+    /// 이름이 같은 노드 엔티티.
+    #[must_use]
+    pub fn find(&self, world: &World, name: &str) -> Option<Entity> {
+        self.entities
+            .iter()
+            .flatten()
+            .copied()
+            .find(|e| world.get::<Name>(*e).is_some_and(|n| n.as_str() == name))
+    }
+}
+
+/// 뼈를 따라 휘는 메시. 펼친 glTF 프리미티브에 붙는다 (렌더러가 매 프레임 정점을 옮긴다).
+#[derive(Component, Debug, Clone)]
+pub struct SkinnedMesh {
+    /// 뼈 엔티티 (스킨의 관절 순서)
+    pub joints: Vec<Entity>,
+    /// 뼈마다 역바인드 행렬 (열 우선)
+    pub inverse_bind: std::sync::Arc<[[[f32; 4]; 4]]>,
 }
 
 /// 펼친 자식 표시. 다시 펼칠 때 지운다.
@@ -387,9 +557,21 @@ pub(crate) fn expand_gltf_scenes(world: &mut World) {
             uid: &uid,
         };
         let mut ancestors = Vec::new();
+        let mut placed = Placed {
+            nodes: vec![None; model.nodes.len()],
+            parts: Vec::new(),
+        };
         for &node in &model.roots {
-            spawn_node(world, &spawn, node, root, &mut ancestors);
+            spawn_node(world, &spawn, node, root, &mut ancestors, &mut placed);
         }
+        bind_skins(world, model, &placed);
+        world.insert(
+            root,
+            GltfNodes {
+                asset: id,
+                entities: placed.nodes,
+            },
+        );
         world.insert(
             root,
             Expanded {
@@ -414,6 +596,42 @@ fn despawn_parts(world: &mut World, root: Entity) {
     }
 }
 
+/// 펼친 노드 엔티티와 프리미티브 엔티티 (노드 번호, 엔티티).
+struct Placed {
+    nodes: Vec<Option<Entity>>,
+    parts: Vec<(usize, Entity)>,
+}
+
+/// 스킨이 있는 노드의 프리미티브에 뼈 엔티티를 이어 준다.
+fn bind_skins(world: &mut World, model: &GltfModel, placed: &Placed) {
+    for &(node, part) in &placed.parts {
+        let Some(skin) = model
+            .nodes
+            .get(node)
+            .and_then(|n| n.skin)
+            .and_then(|s| model.skins.get(s))
+        else {
+            continue;
+        };
+        let joints: Option<Vec<Entity>> = skin
+            .joints
+            .iter()
+            .map(|&j| placed.nodes.get(j).copied().flatten())
+            .collect();
+        let Some(joints) = joints else {
+            tracing::warn!(node, "glTF 스킨의 뼈를 펼치지 못해 휘지 않음");
+            continue;
+        };
+        world.insert(
+            part,
+            SkinnedMesh {
+                joints,
+                inverse_bind: skin.inverse_bind.clone().into(),
+            },
+        );
+    }
+}
+
 struct NodeSpawn<'a> {
     model: &'a GltfModel,
     root: Entity,
@@ -427,6 +645,7 @@ fn spawn_node(
     node: usize,
     parent: Entity,
     ancestors: &mut Vec<usize>,
+    placed: &mut Placed,
 ) {
     let NodeSpawn {
         model,
@@ -460,6 +679,9 @@ fn spawn_node(
     if let Err(error) = world.set_parent(entity, parent) {
         tracing::warn!(%error, "glTF 노드 계층");
     }
+    if let Some(slot) = placed.nodes.get_mut(node) {
+        *slot = Some(entity);
+    }
     if let Some(mesh) = data.mesh.and_then(|m| model.meshes.get(m).map(|p| (m, p))) {
         let (index, primitives) = mesh;
         for (primitive, (_, material)) in primitives.iter().enumerate() {
@@ -483,11 +705,12 @@ fn spawn_node(
             if let Err(error) = world.set_parent(part, entity) {
                 tracing::warn!(%error, "glTF 프리미티브 계층");
             }
+            placed.parts.push((node, part));
         }
     }
     ancestors.push(node);
     for &child in &data.children {
-        spawn_node(world, spawn, child, entity, ancestors);
+        spawn_node(world, spawn, child, entity, ancestors, placed);
     }
     ancestors.pop();
 }
@@ -652,6 +875,7 @@ mod tests {
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: [1.0; 3],
             mesh: None,
+            skin: None,
             children,
         };
         let model = GltfModel {
@@ -669,8 +893,12 @@ mod tests {
             uid: "",
         };
         let mut ancestors = Vec::new();
+        let mut placed = Placed {
+            nodes: vec![None; 3],
+            parts: Vec::new(),
+        };
         for &node in &model.roots {
-            spawn_node(&mut world, &spawn, node, root, &mut ancestors);
+            spawn_node(&mut world, &spawn, node, root, &mut ancestors, &mut placed);
         }
         let mut names: Vec<String> = world
             .query::<(&Name, &GltfPart)>()
@@ -678,6 +906,30 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["A", "B", "C"]);
+    }
+
+    #[test]
+    fn reads_skins_joint_weights_and_animation_channels() {
+        let path = assets().join("models/hero.gltf");
+        let bytes = engine_platform::fs::read_bytes(&path).unwrap();
+        let model = parse_gltf(&bytes, path.parent().unwrap()).unwrap();
+        assert_eq!(model.skins.len(), 1);
+        assert_eq!(model.skins[0].joints.len(), 9);
+        assert_eq!(model.skins[0].inverse_bind.len(), 9);
+        let body = &model.meshes[0];
+        assert!(
+            body.iter()
+                .all(|(m, _)| m.joints.len() == m.positions.len())
+        );
+        let names: Vec<&str> = model.animations.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Idle", "Walk", "Run", "Wave"]);
+        let walk = &model.animations[1];
+        assert!((walk.duration - 1.0).abs() < 1e-6);
+        assert!(
+            walk.channels
+                .iter()
+                .any(|c| c.path == ChannelPath::Translation)
+        );
     }
 
     #[test]

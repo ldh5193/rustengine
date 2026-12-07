@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use engine_asset::{AssetRef, AssetServer, Assets, Image, LoadState};
+use engine_asset::{AssetId, AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
     AmbientLight, BatchSprite, Camera3d, CameraView2d, ClearColor, Color, DebugDraw,
@@ -10,8 +10,8 @@ use engine_graphics::{
     PointLight, SortKey, SortingLayers, Sprite, SpriteBatches,
 };
 use engine_graphics::{
-    Bloom2d, LightOccluder2d, MaskInteraction, SpriteEffects, SpriteMask, SpriteMaterial,
-    SpriteNormalMap,
+    Bloom2d, LightOccluder2d, MaskInteraction, SkinnedMesh, SpriteEffects, SpriteMask,
+    SpriteMaterial, SpriteNormalMap,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
@@ -115,6 +115,8 @@ pub(crate) enum MeshKey {
     Plane(u32),
     /// (모델 에셋, 모델 버전, 메시, 프리미티브)
     Gltf(u64, u32, u32, u32),
+    /// 매 프레임 CPU로 휜 스킨 메시 (엔티티 번호)
+    Skinned(u64),
 }
 
 impl MeshKey {
@@ -143,7 +145,7 @@ impl MeshKey {
             Self::Cube(size) => MeshData::cube(f32::from_bits(*size)),
             Self::Sphere(radius, segments) => MeshData::sphere(f32::from_bits(*radius), *segments),
             Self::Plane(size) => MeshData::plane(f32::from_bits(*size)),
-            Self::Gltf(..) => return None,
+            Self::Gltf(..) | Self::Skinned(_) => return None,
         })
     }
 }
@@ -155,6 +157,8 @@ pub(crate) struct Object3d {
     pub uniform: ObjectUniform,
     pub base_texture: u64,
     pub mr_texture: u64,
+    /// 이번 프레임에 휜 정점 (`MeshKey::Skinned`일 때)
+    pub skinned: Option<Arc<MeshData>>,
 }
 
 impl std::fmt::Debug for ObjectUniform {
@@ -533,6 +537,49 @@ fn relative3(position: DVec3, camera: DVec3) -> Vec3 {
     (position - camera).as_vec3()
 }
 
+/// 스킨 메시면 뼈의 지금 자세로 정점을 휜다 (메시 엔티티 공간).
+fn skin(
+    world: &World,
+    entity: Entity,
+    key: &MeshKey,
+    global: &GlobalTransform,
+    models: &Assets<GltfModel>,
+) -> Option<Arc<MeshData>> {
+    let skin = world.get::<SkinnedMesh>(entity)?;
+    let MeshKey::Gltf(asset, _, mesh, primitive) = *key else {
+        return None;
+    };
+    let data = &models
+        .get(AssetId(asset))?
+        .meshes
+        .get(mesh as usize)?
+        .get(primitive as usize)?
+        .0;
+    if data.joints.is_empty() {
+        return None;
+    }
+    let to_mesh =
+        Mat4::from_scale_rotation_translation(global.scale, global.rotation, Vec3::ZERO).inverse();
+    let matrices: Vec<Mat4> = skin
+        .joints
+        .iter()
+        .zip(skin.inverse_bind.iter())
+        .map(|(joint, bind)| {
+            let g = world
+                .get::<GlobalTransform>(*joint)
+                .copied()
+                .unwrap_or(*global);
+            let joint = Mat4::from_scale_rotation_translation(
+                g.scale,
+                g.rotation,
+                relative3(g.translation, global.translation),
+            );
+            to_mesh * joint * Mat4::from_cols_array_2d(bind)
+        })
+        .collect();
+    Some(Arc::new(data.skinned(&matrices)))
+}
+
 pub(crate) fn extract_3d(world: &mut World) {
     let Some(mut frame) = world.remove_resource::<ExtractedFrame>() else {
         return;
@@ -584,9 +631,13 @@ fn fill_3d(
         .collect();
     let defaults = Material3d::default();
     for (entity, source, global) in found {
-        let Some(key) = MeshKey::of(&source, server, models) else {
+        let Some(mut key) = MeshKey::of(&source, server, models) else {
             continue;
         };
+        let skinned = skin(world, entity, &key, &global, models);
+        if skinned.is_some() {
+            key = MeshKey::Skinned(entity.to_bits());
+        }
         let m = world.get::<Material3d>(entity).unwrap_or(&defaults).clone();
         let model = Mat4::from_scale_rotation_translation(
             global.scale,
@@ -611,6 +662,7 @@ fn fill_3d(
             },
             base_texture: image_id(server, images, m.base_color_texture.as_ref()),
             mr_texture: image_id(server, images, m.metallic_roughness_texture.as_ref()),
+            skinned,
         });
     }
     let color = |c: Color| Vec3::new(c.r, c.g, c.b);

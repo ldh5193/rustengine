@@ -345,12 +345,7 @@ impl Renderer3d {
             tracing::warn!(?key, %error, "메시를 그릴 수 없습니다");
             return false;
         }
-        let mut vertices: Vec<f32> = Vec::with_capacity(data.vertex_count() * VERTEX_FLOATS);
-        for i in 0..data.vertex_count() {
-            vertices.extend_from_slice(&data.positions[i]);
-            vertices.extend_from_slice(&data.normals[i]);
-            vertices.extend_from_slice(&data.uvs[i]);
-        }
+        let vertices = interleave(data);
         let make = |label, bytes: &[u8], usage| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
@@ -379,6 +374,27 @@ impl Renderer3d {
         true
     }
 
+    /// 휜 스킨 메시의 정점을 다시 올린다 (크기가 같으면 버퍼를 그대로 쓴다).
+    fn update_skinned(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &MeshKey,
+        data: &MeshData,
+    ) {
+        let vertices = interleave(data);
+        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+        match self.meshes.get(key) {
+            Some(mesh) if mesh.vertices.size() == (bytes.len() as u64).max(4) => {
+                queue.write_buffer(&mesh.vertices, 0, bytes);
+            }
+            _ => {
+                self.meshes.remove(key);
+                self.ensure_mesh(device, queue, key, Some(data));
+            }
+        }
+    }
+
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -405,6 +421,9 @@ impl Renderer3d {
                     .map(|(data, _)| data),
                 _ => None,
             };
+            if let Some(data) = &object.skinned {
+                self.update_skinned(device, queue, &object.mesh, data);
+            }
             if !self.ensure_mesh(device, queue, &object.mesh, gltf) {
                 continue;
             }
@@ -415,6 +434,14 @@ impl Renderer3d {
                 mr_texture: object.mr_texture,
             });
         }
+        let live: Vec<MeshKey> = frame
+            .objects
+            .iter()
+            .filter(|o| o.skinned.is_some())
+            .map(|o| o.mesh.clone())
+            .collect();
+        self.meshes
+            .retain(|k, _| !matches!(k, MeshKey::Skinned(_)) || live.contains(k));
         let needed = OBJECT_STRIDE * self.object_data.len().max(1) as u64;
         if self.objects.size() < needed {
             self.objects = uniform_buffer(device, "3d objects", needed.next_power_of_two());
@@ -689,6 +716,17 @@ fn evict_older_gltf<V>(meshes: &mut HashMap<MeshKey, V>, key: &MeshKey) {
         return;
     };
     meshes.retain(|k, _| !matches!(*k, MeshKey::Gltf(a, v, ..) if a == asset && v != version));
+}
+
+/// 위치·법선·텍스처 좌표를 정점 하나씩 이어 붙인다.
+fn interleave(data: &MeshData) -> Vec<f32> {
+    let mut vertices: Vec<f32> = Vec::with_capacity(data.vertex_count() * VERTEX_FLOATS);
+    for i in 0..data.vertex_count() {
+        vertices.extend_from_slice(&data.positions[i]);
+        vertices.extend_from_slice(&data.normals[i]);
+        vertices.extend_from_slice(&data.uvs[i]);
+    }
+    vertices
 }
 
 fn module(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {

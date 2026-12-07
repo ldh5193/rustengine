@@ -25,7 +25,10 @@ pub use commands::{
     RenderScreenshot, RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
-pub use gltf::{GltfImage, GltfMaterial, GltfModel, GltfNode, GltfPart, GltfScene, parse_gltf};
+pub use gltf::{
+    ChannelPath, GltfAnimation, GltfChannel, GltfImage, GltfMaterial, GltfModel, GltfNode,
+    GltfNodes, GltfPart, GltfScene, GltfSkin, SkinnedMesh, parse_gltf,
+};
 pub use three::{
     AmbientLight, Camera3d, DirectionalLight, Material3d, Mesh3d, MeshData, MeshError, MeshSource,
     PointLight,

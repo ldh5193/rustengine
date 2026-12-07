@@ -75,6 +75,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         ],
     )?;
     let out = out.join("m14");
+    let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out)?;
     let original = std::fs::read_to_string(root.join("assets/scenes/dodge.scene.ron"))?;
     let scene = out.join("dodge.scene.ron");

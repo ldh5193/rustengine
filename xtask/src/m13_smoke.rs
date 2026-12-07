@@ -73,6 +73,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         &["build", "--quiet", "-p", "crowd", "-p", "engine_mcp"],
     )?;
     let out = out.join("m13");
+    let _ = std::fs::remove_dir_all(&out);
     let info = out.join("remote.json");
     let _ = std::fs::remove_file(&info);
     let game = Command::new(exe(root, "crowd"))

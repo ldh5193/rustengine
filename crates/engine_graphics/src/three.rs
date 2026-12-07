@@ -229,6 +229,10 @@ pub struct MeshData {
     pub uvs: Vec<[f32; 2]>,
     /// 삼각형 인덱스
     pub indices: Vec<u32>,
+    /// 정점마다 관절 번호 넷 (스킨 메시만, 아니면 비어 있음)
+    pub joints: Vec<[u16; 4]>,
+    /// 정점마다 관절 가중치 넷 (합 1)
+    pub weights: Vec<[f32; 4]>,
 }
 
 /// 메시 데이터 오류.
@@ -258,6 +262,48 @@ pub enum MeshError {
 }
 
 impl MeshData {
+    /// 관절 행렬(메시 공간, 관절 순서)로 위치·법선을 옮긴 새 메시 (선형 블렌드 스키닝).
+    /// 스킨이 없거나 관절 번호가 범위를 벗어난 정점은 그대로 둔다.
+    #[must_use]
+    pub fn skinned(&self, matrices: &[glam::Mat4]) -> Self {
+        let mut out = Self {
+            positions: Vec::with_capacity(self.positions.len()),
+            normals: Vec::with_capacity(self.normals.len()),
+            uvs: self.uvs.clone(),
+            indices: self.indices.clone(),
+            ..Self::default()
+        };
+        for (i, (p, n)) in self.positions.iter().zip(&self.normals).enumerate() {
+            let (joints, weights) = (self.joints.get(i), self.weights.get(i));
+            let mut m = glam::Mat4::ZERO;
+            let mut total = 0.0;
+            if let (Some(joints), Some(weights)) = (joints, weights) {
+                for (j, w) in joints.iter().zip(weights) {
+                    if *w > 0.0
+                        && let Some(joint) = matrices.get(usize::from(*j))
+                    {
+                        m += *joint * *w;
+                        total += w;
+                    }
+                }
+            }
+            if total <= 1e-6 {
+                out.positions.push(*p);
+                out.normals.push(*n);
+                continue;
+            }
+            let m = m * (1.0 / total);
+            out.positions
+                .push(m.transform_point3(glam::Vec3::from(*p)).to_array());
+            out.normals.push(
+                m.transform_vector3(glam::Vec3::from(*n))
+                    .normalize_or_zero()
+                    .to_array(),
+            );
+        }
+        out
+    }
+
     /// 정점 수.
     #[must_use]
     pub fn vertex_count(&self) -> usize {
@@ -323,6 +369,7 @@ impl MeshData {
             normals: vec![[0.0, 1.0, 0.0]; 4],
             uvs: vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
             indices: vec![0, 1, 2, 0, 2, 3],
+            ..Self::default()
         }
     }
 
@@ -439,5 +486,32 @@ mod tests {
     fn exposure_matches_physical_formula() {
         let camera = Camera3d::default();
         assert!((camera.exposure() - 0.001_002).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod skin_tests {
+    use super::MeshData;
+
+    #[test]
+    fn skinning_blends_joint_matrices_by_weight() {
+        let mesh = MeshData {
+            positions: vec![[0.0, 1.0, 0.0], [0.0, 2.0, 0.0], [5.0, 0.0, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            uvs: vec![[0.0; 2]; 3],
+            indices: vec![0, 1, 2],
+            joints: vec![[0, 0, 0, 0], [0, 1, 0, 0], [9, 0, 0, 0]],
+            weights: vec![
+                [1.0, 0.0, 0.0, 0.0],
+                [0.5, 0.5, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+            ],
+        };
+        let lift = glam::Mat4::from_translation(glam::Vec3::Y * 2.0);
+        let out = mesh.skinned(&[glam::Mat4::IDENTITY, lift]);
+        assert_eq!(out.positions[0], [0.0, 1.0, 0.0], "관절 0 = 제자리");
+        assert_eq!(out.positions[1], [0.0, 3.0, 0.0], "반반이면 반만 올라감");
+        assert_eq!(out.positions[2], [5.0, 0.0, 0.0], "없는 관절 번호는 그대로");
+        assert_eq!(out.indices, mesh.indices);
     }
 }
