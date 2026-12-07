@@ -12,6 +12,7 @@ engine_anim = { workspace = true, optional = true }
 engine_tilemap = { workspace = true, optional = true }
 engine_particles = { workspace = true, optional = true }
 engine_terrain = { workspace = true, optional = true }
+engine_nav3d = { workspace = true, optional = true }
 engine_tween = { workspace = true, optional = true }
 engine_flow = { workspace = true, optional = true }
 engine_nav = { workspace = true, optional = true }
@@ -79,6 +80,8 @@ flow = ["dep:engine_flow"]
 tween = ["dep:engine_tween"]
 # 지형 (M49): 높이 맵·스플랫 맵 → 청크 메시·높이장 콜라이더, `terrain.*` 명령
 terrain = ["dep:engine_terrain"]
+# 3D 길찾기 (M51): 정적 콜라이더 → 다층 높이 격자 내비메시, `NavAgent3d`, `nav3d.*` 명령
+nav3d = ["physics3d", "dep:engine_nav3d"]
 # 길찾기 (M23): 타일맵 충돌 층 → 격자 A*, `NavAgent`, `nav.*` 명령, 비헤이비어 트리 `MoveToPath`
 nav = ["tilemap", "dep:engine_nav"]
 # AI (M10): 비헤이비어 트리 (`BehaviorTree` 컴포넌트, `*.bt.ron`, `bt.status`). 창 없이도 동작 (서버에서 판단)

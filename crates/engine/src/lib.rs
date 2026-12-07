@@ -32,6 +32,8 @@ pub use engine_input as input;
 pub use engine_live as live;
 #[cfg(feature = "nav")]
 pub use engine_nav as nav;
+#[cfg(feature = "nav3d")]
+pub use engine_nav3d as nav3d;
 #[cfg(feature = "net")]
 pub use engine_net as net;
 #[cfg(feature = "particles")]
@@ -115,6 +117,8 @@ pub mod prelude {
     };
     #[cfg(feature = "nav")]
     pub use engine_nav::{NavAgent, NavGrids};
+    #[cfg(feature = "nav3d")]
+    pub use engine_nav3d::{NavAgent3d, NavMesh3d, NavStatus3d};
     #[cfg(feature = "particles")]
     pub use engine_particles::{ParticleEffect, ParticleEmitter, ParticleEmitter3d};
     #[cfg(feature = "physics")]
@@ -265,6 +269,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_tween::TweenPlugin);
         #[cfg(feature = "terrain")]
         app.add_plugins(engine_terrain::TerrainPlugin);
+        #[cfg(feature = "nav3d")]
+        app.add_plugins(engine_nav3d::Nav3dPlugin);
         #[cfg(feature = "flow")]
         app.add_plugins(engine_flow::FlowPlugin);
         #[cfg(feature = "nav")]

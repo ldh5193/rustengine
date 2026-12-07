@@ -129,5 +129,30 @@
                 "Transform": (translation: (x: -4.0, y: 3.5, z: 5.0)),
             },
         ),
+        "navmesh": (
+            components: {
+                "Name": ("NavMesh"),
+                "NavMesh3d": (size: (x: 40.0, y: 8.0, z: 40.0)),
+                "Transform": (translation: (x: -20.0, y: -1.0, z: -20.0)),
+            },
+        ),
+        "guide": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.3), offset: (y: 0.86)),
+                "Name": ("Guide"),
+                "NavAgent3d": (speed: 3.5),
+                "Transform": (translation: (x: -10.0, y: 0.05, z: 14.0)),
+            },
+        ),
+        "guide/body": (
+            parent: "guide",
+            components: {
+                "Material3d": (base_color: (r: 0.3, g: 0.55, b: 0.9), roughness: 0.6),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("GuideBody"),
+                "Transform": (translation: (y: 0.85), scale: (x: 0.5, y: 1.7, z: 0.5)),
+            },
+        ),
     },
 )

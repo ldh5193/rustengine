@@ -495,6 +495,28 @@ impl PhysicsWorld3d {
         })
     }
 
+    /// 고정 몸만 맞는 광선 (센서·동적·키네마틱 제외, 안에서 쏘면 빠져나가는 면). 내비메시 굽기용.
+    #[must_use]
+    #[expect(clippy::cast_possible_truncation, reason = "rapier는 f32 (계획 §2)")]
+    pub fn raycast_static(&self, origin: DVec3, dir: Vec3, max: f32) -> Option<RayHit3d> {
+        let dir = dir.try_normalize()?;
+        let ray = rp::Ray::new(
+            RVec::new(origin.x as f32, origin.y as f32, origin.z as f32),
+            to_r(dir),
+        );
+        let filter = rp::QueryFilter::only_fixed().exclude_sensors();
+        let (handle, hit) = self
+            .rapier
+            .cast_ray_and_get_normal(&ray, max, false, filter)?;
+        let collider = self.rapier.colliders.get(handle)?;
+        Some(RayHit3d {
+            entity: entity_of(collider.user_data),
+            distance: hit.time_of_impact,
+            point: origin + (dir * hit.time_of_impact).as_dvec3(),
+            normal: from_r(hit.normal),
+        })
+    }
+
     /// 구와 겹치는 물체들 (엔티티 번호순).
     #[must_use]
     pub fn overlap_sphere(&self, center: DVec3, radius: f32, mask: u32) -> Vec<Entity> {

@@ -962,6 +962,7 @@ dependencies = [
  "engine_input",
  "engine_live",
  "engine_nav",
+ "engine_nav3d",
  "engine_net",
  "engine_particles",
  "engine_physics_2d",
@@ -1302,6 +1303,23 @@ dependencies = [
  "engine_transform",
  "glam 0.34.3",
  "serde_json",
+]
+
+[[package]]
+name = "engine_nav3d"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_command",
+ "engine_ecs",
+ "engine_graphics",
+ "engine_physics_3d",
+ "engine_reflect",
+ "engine_scene",
+ "engine_time",
+ "engine_transform",
+ "glam 0.34.3",
+ "tracing",
 ]
 
 [[package]]
