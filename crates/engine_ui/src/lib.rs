@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub use egui;
 use engine_app::{App, Plugin, Stage};
 use engine_ecs::World;
+use engine_platform::thread::ThreadBound;
 use engine_window::{PrimaryWindow, WindowEventHooks};
 
 /// egui 컨텍스트 리소스. 복제해도 같은 컨텍스트다.
@@ -84,7 +85,7 @@ pub fn cjk_font_definitions() -> (egui::FontDefinitions, bool) {
 
 /// 창 입력 상태 (egui-winit). 훅과 시스템이 함께 쓴다.
 #[derive(Clone, Default)]
-struct WinitState(Arc<Mutex<Option<egui_winit::State>>>);
+struct WinitState(Arc<Mutex<Option<ThreadBound<egui_winit::State>>>>);
 
 /// UI 기능. 창이 있을 때만 동작한다.
 #[derive(Debug, Clone, Copy, Default)]
@@ -103,19 +104,21 @@ impl Plugin for UiPlugin {
         };
         hooks.0.push(Box::new(move |_world, window, event| {
             let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-            let winit_state = guard.get_or_insert_with(|| {
+            let bound = guard.get_or_insert_with(|| {
                 #[expect(clippy::cast_possible_truncation, reason = "화면 배율(1.0~4.0)")]
                 let scale = window.scale_factor() as f32;
-                egui_winit::State::new(
+                ThreadBound::new(egui_winit::State::new(
                     context.0.clone(),
                     egui::ViewportId::ROOT,
                     window,
                     Some(scale),
                     None,
                     None,
-                )
+                ))
             });
-            winit_state.on_window_event(window, event).consumed
+            bound
+                .get_mut()
+                .is_some_and(|winit_state| winit_state.on_window_event(window, event).consumed)
         }));
     }
 }
@@ -151,7 +154,7 @@ fn ui_begin(world: &mut World) {
         return;
     };
     let mut guard = state.0.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(winit_state) = guard.as_mut() else {
+    let Some(winit_state) = guard.as_mut().and_then(ThreadBound::get_mut) else {
         return;
     };
     let input = winit_state.take_egui_input(&window.0);
@@ -175,6 +178,7 @@ fn ui_end(world: &mut World) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_mut()
+        .and_then(ThreadBound::get_mut)
     {
         winit_state.handle_platform_output(&window.0, output.platform_output);
     }

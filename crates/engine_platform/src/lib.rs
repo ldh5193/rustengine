@@ -148,6 +148,80 @@ pub mod thread {
             .spawn(body)
             .map(drop)
     }
+
+    pub use bound::ThreadBound;
+
+    #[expect(
+        unsafe_code,
+        reason = "만든 스레드에서만 값을 꺼내게 검사하므로 Send가 아닌 값을 리소스에 담아도 안전하다"
+    )]
+    mod bound {
+        use std::mem::ManuallyDrop;
+        use std::thread::{self, ThreadId};
+
+        /// 만든 스레드에서만 꺼낼 수 있는 값 (macOS `AppKit` 객체처럼 `Send`가 아닌 창 상태용).
+        pub struct ThreadBound<T> {
+            owner: ThreadId,
+            value: ManuallyDrop<T>,
+        }
+
+        impl<T> ThreadBound<T> {
+            /// 지금 스레드에 묶는다.
+            pub fn new(value: T) -> Self {
+                Self {
+                    owner: thread::current().id(),
+                    value: ManuallyDrop::new(value),
+                }
+            }
+
+            /// 만든 스레드면 값, 다른 스레드면 `None`.
+            pub fn get_mut(&mut self) -> Option<&mut T> {
+                (thread::current().id() == self.owner).then_some(&mut *self.value)
+            }
+        }
+
+        impl<T> Drop for ThreadBound<T> {
+            fn drop(&mut self) {
+                if thread::current().id() == self.owner {
+                    // SAFETY: 한 번만 drop되고 이후 value는 쓰이지 않는다.
+                    unsafe { ManuallyDrop::drop(&mut self.value) };
+                }
+            }
+        }
+
+        // SAFETY: 값에는 `get_mut`(만든 스레드 검사)과 만든 스레드의 drop으로만 닿는다.
+        // 다른 스레드의 drop은 값을 해제하지 않고 버린다.
+        unsafe impl<T> Send for ThreadBound<T> {}
+        // SAFETY: `&self`로는 값에 닿을 수 없다.
+        unsafe impl<T> Sync for ThreadBound<T> {}
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::rc::Rc;
+
+        use super::ThreadBound;
+
+        #[test]
+        fn value_is_reachable_only_from_owner_thread_and_not_dropped_elsewhere() {
+            let shared = Rc::new(1);
+            let mut bound = ThreadBound::new(Rc::clone(&shared));
+            assert_eq!(bound.get_mut().map(|v| **v), Some(1));
+            let mut other = std::thread::spawn(move || {
+                let reached = bound.get_mut().is_some();
+                (reached, bound)
+            })
+            .join()
+            .unwrap_or_else(|_| unreachable!());
+            assert!(!other.0);
+            assert!(other.1.get_mut().is_some());
+            let leaked = ThreadBound::new(Rc::clone(&shared));
+            std::thread::spawn(move || drop(leaked))
+                .join()
+                .unwrap_or_else(|_| unreachable!());
+            assert_eq!(Rc::strong_count(&shared), 3);
+        }
+    }
 }
 
 pub mod alloc {
