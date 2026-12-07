@@ -1,0 +1,34 @@
+// lantern 주인공: 대기·달리기·점프·낙하. 게임은 speed(가로 속도 비율)·air(공중 -1 낙하 / 0 땅 / 1 상승)와 트리거 hurt만 정한다.
+(
+    image: (path: "images/lantern_hero.png"),
+    grid: (cell: (x: 16.0, y: 16.0), columns: 8, rows: 1),
+    clips: [
+        (name: "idle", frames: [0, 1], fps: 3.0),
+        (name: "run", frames: [2, 3, 4, 5], fps: 10.0),
+        (name: "jump", frames: [6], fps: 1.0),
+        (name: "fall", frames: [7], fps: 1.0),
+        (name: "hurt", frames: [6, 0, 6, 0], fps: 14.0, mode: Once),
+    ],
+    machine: (
+        params: [(name: "speed", value: 0.0), (name: "air", value: 0.0)],
+        triggers: ["hurt"],
+        start: "idle",
+        states: [
+            (name: "idle", clip: "idle"),
+            (name: "run", clip: "run", speed_param: "speed"),
+            (name: "jump", clip: "jump"),
+            (name: "fall", clip: "fall"),
+            (name: "hurt", clip: "hurt"),
+        ],
+        transitions: [
+            (from: "*", to: "hurt", trigger: "hurt"),
+            (from: "hurt", to: "idle", on_end: true),
+            (from: "*", to: "jump", when: [(param: "air", op: Greater, value: 0.5)]),
+            (from: "*", to: "fall", when: [(param: "air", op: Less, value: -0.5)]),
+            (from: "jump", to: "idle", when: [(param: "air", op: Greater, value: -0.5), (param: "air", op: Less, value: 0.5)]),
+            (from: "fall", to: "idle", when: [(param: "air", op: Greater, value: -0.5), (param: "air", op: Less, value: 0.5)]),
+            (from: "idle", to: "run", when: [(param: "speed", op: Greater, value: 0.1)]),
+            (from: "run", to: "idle", when: [(param: "speed", op: Less, value: 0.1)]),
+        ],
+    ),
+)

@@ -116,7 +116,7 @@ pub mod prelude {
     #[cfg(feature = "physics")]
     pub use engine_physics_2d::{
         CharacterController2d, Collider, Collision, CollisionEvents, Joint2d, JointKind,
-        PhysicsWorld, Shape,
+        PhysicsWorld, RayFilter, Shape,
     };
     #[cfg(feature = "physics3d")]
     pub use engine_physics_3d::{

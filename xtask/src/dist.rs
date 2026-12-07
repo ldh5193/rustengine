@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use crate::mcp_smoke::exe;
 
 /// 묶는 데모 게임.
-pub const GAMES: [&str; 3] = ["dodge", "swarm", "tiles"];
+pub const GAMES: [&str; 4] = ["dodge", "swarm", "tiles", "lantern"];
 
 pub fn run(root: &Path) -> Result<()> {
     crate::cargo(root, &["build", "--quiet", "-p", "engine_cli"])?;

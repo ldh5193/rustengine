@@ -35,8 +35,18 @@ fn shot(app: &mut TestApp, name: &str) -> PathBuf {
         "render.screenshot",
         json!({ "path": path.display().to_string() }),
     );
-    app.step(2);
+    wait_png(app, &path);
     path
+}
+
+/// 렌더 스레드가 PNG를 다 쓸 때까지 진행한다 (부하가 크면 몇 프레임 늦다).
+fn wait_png(app: &mut TestApp, path: &std::path::Path) {
+    for _ in 0..60 {
+        app.step(1);
+        if pixels(path).is_some() {
+            return;
+        }
+    }
 }
 
 #[test]
@@ -162,7 +172,7 @@ fn render_thread_keeps_unpainted_ui_texture_changes() {
         json!({ "path": path.display().to_string(), "ui": true }),
     )
     .unwrap();
-    app.step(2);
+    wait_png(&mut app, &path);
     assert!(
         pixels(&path).is_some() && pixels(&path) != pixels(&plain),
         "UI(개발 도구 패널)가 찍혀야 함"

@@ -41,7 +41,7 @@
 | M41 ✅ | 2D 물리 보강: 다각형·관절·연속 충돌 (`physics.md` M41 절) | Physics Constraint·CCD | M27 |
 | M42 ✅ | 2D 제작 도구: 시트·애니메이션 편집기, Aseprite, 타일 붓·타일 충돌 모양, 파티클 미리 보기 (`editor2d.md`) | Flipbook·Tile Set·Niagara 에디터 | M30·M31 |
 | M43 ✅ | 출시 구성: ship 빌드·에셋 묶음·아이콘·터치 입력 (`packaging.md` M43 절) | Shipping 구성·.pak | M24 |
-| M44 | 2D 검증 게임 | — | M19~M43 |
+| M44 ✅ | 2D 검증 게임 (`examples/lantern`, `docs/notes/M44-gaps.md`) | — | M19~M43 |
 | **3D** | | | |
 | M45 | 스켈레탈 애니메이션 + 3D 애니메이션 상태 머신 (`anim3d.md`) | Skeletal Mesh·Anim Sequence·Anim Blueprint / Animator | M30 |
 | M46 | 3D 캐릭터·카메라·물리 보강: 캐릭터 컨트롤러, 메시·볼록 콜라이더, 트리거, 관절, 따라가기·궤도 카메라 (`character3d.md`) | CharacterMovement·Spring Arm·Complex Collision / CharacterController·Cinemachine | M11 |

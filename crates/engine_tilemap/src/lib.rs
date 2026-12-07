@@ -184,6 +184,8 @@ pub struct TileLayer {
     pub collision: bool,
     /// 충돌 칸이 한쪽 방향 발판 (위에서 내려오는 것만 막음)
     pub one_way: bool,
+    /// 충돌 칸(사각형으로 합친 것)이 2D 빛을 가린다 (`LightOccluder2d`, 그림자 켠 빛)
+    pub occluders: bool,
     /// 위에서 아래로 한 줄씩. 범례 글자, `.`·공백 = 빈 칸
     pub rows: Vec<String>,
     /// 정렬 레이어 이름 (`SortingLayers`, 비면 "default")
@@ -200,6 +202,7 @@ impl Default for TileLayer {
             color: Color::WHITE,
             collision: false,
             one_way: false,
+            occluders: false,
             rows: Vec::new(),
             sort_layer: String::new(),
             order: 0,
@@ -620,6 +623,10 @@ fn update_tilemaps(world: &mut World) {
                 .get::<Tilemap>(entity)
                 .and_then(|m| m.layers.get(layer))
                 .is_some_and(|l| l.one_way);
+            let occluders = world
+                .get::<Tilemap>(entity)
+                .and_then(|m| m.layers.get(layer))
+                .is_some_and(|l| l.occluders);
             let rects = if one_way {
                 rects
                     .iter()
@@ -634,7 +641,7 @@ fn update_tilemaps(world: &mut World) {
                 (&global, tile),
                 old,
                 (&rects, &shaped),
-                one_way,
+                (one_way, occluders),
             );
             if let Some(state) = world
                 .get_mut::<Tilemap>(entity)
@@ -891,7 +898,7 @@ fn rebuild_colliders(
     (global, tile): (&GlobalTransform, Vec2),
     old: Vec<Entity>,
     (rects, shaped): ChunkShapes<'_>,
-    one_way: bool,
+    (one_way, occluders): (bool, bool),
 ) -> Vec<Entity> {
     use engine_physics_2d::{Collider, RigidBody};
     use engine_scene::Transient;
@@ -933,6 +940,11 @@ fn rebuild_colliders(
                 Transient,
                 TileCollider,
             ));
+            if occluders && shape.is_none() {
+                #[expect(clippy::cast_possible_truncation, reason = "월드 크기")]
+                let size = Vec2::new((width * tw) as f32, (height * th) as f32);
+                world.insert(collider, engine_graphics::LightOccluder2d { size });
+            }
             // 방금 만든 자식이라 순환이 생길 수 없다.
             let _ = world.set_parent(collider, map);
             collider
@@ -947,7 +959,7 @@ fn rebuild_colliders(
     _place: (&GlobalTransform, Vec2),
     old: Vec<Entity>,
     _cells: ChunkShapes<'_>,
-    _one_way: bool,
+    _flags: (bool, bool),
 ) -> Vec<Entity> {
     for e in old {
         world.despawn_recursive(e);

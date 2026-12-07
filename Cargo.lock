@@ -2355,6 +2355,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lantern"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine",
+ "engine_test",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

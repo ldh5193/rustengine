@@ -52,6 +52,10 @@ pub struct PhysicsRaycast {
     max: Option<f64>,
     /// 볼 레이어 비트 (기본 전부)
     mask: Option<u32>,
+    /// 센서도 맞히는가 (기본 true)
+    sensors: Option<bool>,
+    /// 지나칠 엔티티 (이름·씬 키·ID, 보통 쏘는 자신)
+    exclude: Option<String>,
 }
 
 impl Command for PhysicsRaycast {
@@ -59,11 +63,21 @@ impl Command for PhysicsRaycast {
     const ACCESS: Access = Access::Read;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let hit = physics(ctx)?.raycast(
+        let exclude = self
+            .exclude
+            .as_deref()
+            .map(|e| ctx.resolve_entity(e))
+            .transpose()?;
+        let filter = crate::RayFilter {
+            mask: self.mask.unwrap_or(u32::MAX),
+            sensors: self.sensors.unwrap_or(true),
+            exclude,
+        };
+        let hit = physics(ctx)?.raycast_filtered(
             DVec2::new(self.x, self.y),
             DVec2::new(self.dx, self.dy),
             self.max.unwrap_or(10_000.0),
-            self.mask.unwrap_or(u32::MAX),
+            &filter,
         );
         Ok(json!({ "hit": hit.map(|(entity, hit)| json!({
             "entity": entity.to_string(), "name": name_of(ctx.world, entity),

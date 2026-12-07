@@ -1,0 +1,306 @@
+// lantern 1단계: 경사·한쪽 발판·구덩이·벽·순찰 슬라임·가시·동전 16개·깃발. 밤 조명(주인공 등불 그림자).
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Bloom2d": (intensity: 0.5, threshold: 0.8),
+                "Camera2d": (zoom: 3.0, pixel_snap: true),
+                "CameraFollow": (target: "Player", offset: (y: 16.0), deadzone: (x: 16.0, y: 24.0), smoothing: 0.12, bounds_min: (x: 0.0, y: 0.0), bounds_max: (x: 1024.0, y: 224.0)),
+                "Lighting2d": (ambient: (r: 0.32, g: 0.32, b: 0.5, a: 1.0)),
+                "Name": ("Camera"),
+                "Transform": (translation: (x: 160.0, y: 90.0)),
+            },
+        ),
+        "sky": (
+            components: {
+                "Name": ("Sky"),
+                "Sprite": (color: (r: 0.08, g: 0.1, b: 0.22, a: 1.0), size: (x: 1400.0, y: 600.0), layer: "background"),
+                "Transform": (translation: (x: 512.0, y: 112.0, z: -10.0)),
+            },
+        ),
+        "level": (
+            components: {
+                "Name": ("Level"),
+                "Tilemap": (
+                    tileset: (path: "images/tiles.sheet.ron"),
+                    tile_size: (x: 16.0, y: 16.0),
+                    legend: [
+                        (symbol: "g", frame: 0),
+                        (symbol: "d", frame: 1),
+                        (symbol: "=", frame: 2),
+                        (symbol: "#", frame: 3),
+                        (symbol: "/", frame: 4, shape: SlopeUp),
+                        (symbol: "\\", frame: 5, shape: SlopeDown),
+                    ],
+                    layers: [
+                        (
+                            name: "ground",
+                            collision: true,
+                            occluders: true,
+                            rows: [
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#..............................................................#",
+                                "#...................................................#..........#",
+                                "#.........##............/ggggggg\\...................#..........#",
+                                "gggggggggggggggg...ggggggdddddddggggggggg...gggggggggggggggggggg",
+                                "dddddddddddddddd...dddddddddddddddddddddd...dddddddddddddddddddd",
+                            ],
+                        ),
+                        (
+                            name: "ledges",
+                            collision: true,
+                            one_way: true,
+                            rows: [
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "..................................=====.........................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                                "................................................................",
+                            ],
+                        ),
+                    ],
+                ),
+                "Transform": (translation: (x: 0.0, y: 224.0)),
+            },
+        ),
+        "player": (
+            components: {
+                "CharacterController2d": (step_height: 6.0, follow_slopes: true, coyote_time: 0.1, jump_buffer: 0.12),
+                "Collider": (shape: Capsule(half_height: 7.0, radius: 5.0)),
+                "Interpolate": (),
+                "Light2d": (color: (r: 1.0, g: 0.8, b: 0.45, a: 1.0), intensity: 1.8, radius: 90.0, shadows: true),
+                "LanternPlayer": (),
+                "Name": ("Player"),
+                "Sprite": (image: (path: "images/lantern_hero.png"), size: (x: 16.0, y: 16.0), layer: "foreground"),
+                "SpriteAnimator": (sheet: (path: "images/lantern_hero.sheet.ron"), clip: "idle"),
+                "Transform": (translation: (x: 56.0, y: 46.0, z: 1.0)),
+            },
+        ),
+        "slime": (
+            components: {
+                "CharacterController2d": (),
+                "Collider": (shape: Capsule(half_height: 2.0, radius: 6.0)),
+                "Name": ("Slime"),
+                "Patrol": (speed: 40.0),
+                "Sprite": (image: (path: "images/slime.png"), size: (x: 16.0, y: 16.0)),
+                "Transform": (translation: (x: 808.0, y: 42.0, z: 0.8)),
+            },
+        ),
+        "spikes": (
+            components: {
+                "Collider": (shape: Box(half: (x: 7.0, y: 3.0)), sensor: true),
+                "Hazard": (),
+                "Name": ("Spikes"),
+                "Sprite": (image: (path: "images/lantern_spikes.png"), size: (x: 16.0, y: 16.0)),
+                "Transform": (translation: (x: 920.0, y: 40.0, z: 0.6)),
+            },
+        ),
+        "flag": (
+            components: {
+                "Collider": (shape: Box(half: (x: 6.0, y: 60.0)), offset: (y: 40.0), sensor: true),
+                "Goal": (),
+                "Light2d": (color: (r: 0.4, g: 1.0, b: 0.6, a: 1.0), intensity: 1.2, radius: 50.0),
+                "Name": ("Flag"),
+                "Sprite": (image: (path: "images/lantern_flag.png"), size: (x: 16.0, y: 32.0)),
+                "Transform": (translation: (x: 984.0, y: 48.0, z: 0.6)),
+            },
+        ),
+        "coin00": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin00"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 104.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin01": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin01"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 120.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin02": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin02"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 136.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin03": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin03"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 216.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin04": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin04"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 232.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin05": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin05"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 328.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin06": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin06"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 344.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin07": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin07"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 440.0, y: 72.0, z: 0.7)),
+            },
+        ),
+        "coin08": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin08"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 456.0, y: 72.0, z: 0.7)),
+            },
+        ),
+        "coin09": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin09"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 472.0, y: 72.0, z: 0.7)),
+            },
+        ),
+        "coin10": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin10"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 568.0, y: 104.0, z: 0.7)),
+            },
+        ),
+        "coin11": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin11"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 584.0, y: 104.0, z: 0.7)),
+            },
+        ),
+        "coin12": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin12"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 600.0, y: 104.0, z: 0.7)),
+            },
+        ),
+        "coin13": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin13"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 744.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin14": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin14"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 776.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "coin15": (
+            components: {
+                "Collider": (shape: Circle(radius: 6.0), sensor: true),
+                "Name": ("Coin15"),
+                "Pickup": (),
+                "Sprite": (image: (path: "images/coin.png"), size: (x: 10.0, y: 10.0)),
+                "Transform": (translation: (x: 952.0, y: 56.0, z: 0.7)),
+            },
+        ),
+        "hud": (
+            components: {
+                "UiNode": (offset: (x: 12.0, y: 10.0), layout: Row, gap: 14.0, padding: (left: 10.0, top: 6.0, right: 10.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.0, g: 0.0, b: 0.0, a: 0.45), radius: 6.0),
+            },
+        ),
+        "hud/hearts": (parent: "hud", components: {"UiNode": (order: 0), "UiText": (color: (r: 1.0, g: 0.45, b: 0.45, a: 1.0), size: 18.0, text: "{@lantern.hearts} {Player:LanternPlayer.hearts}")}),
+        "hud/coins": (parent: "hud", components: {"UiNode": (order: 1), "UiText": (color: (r: 1.0, g: 0.85, b: 0.3, a: 1.0), size: 18.0, text: "{@lantern.coins} {Player:LanternPlayer.coins}/16")}),
+        "hud/time": (parent: "hud", components: {"UiNode": (order: 2), "UiText": (size: 18.0, text: "{Player:LanternPlayer.time|1}s")}),
+        "pause": (
+            components: {
+                "Name": ("PauseMenu"),
+                "UiNode": (anchor: (x: 0.5, y: 0.45), pivot: (x: 0.5, y: 0.5), gap: 10.0, align: Center, padding: (left: 24.0, top: 16.0, right: 24.0, bottom: 16.0), visible: false),
+                "UiPanel": (color: (r: 0.02, g: 0.03, b: 0.08, a: 0.9), radius: 8.0),
+            },
+        ),
+        "pause/title": (parent: "pause", components: {"UiNode": (order: 0), "UiText": (size: 26.0, text: "{@lantern.paused}")}),
+        "pause/resume": (
+            parent: "pause",
+            components: {
+                "UiButton": (command: "lantern.pause", args: "{\"paused\": false}", focusable: true),
+                "UiNode": (order: 1, padding: (left: 16.0, top: 6.0, right: 16.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.15, g: 0.25, b: 0.6, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 18.0, text: "{@lantern.resume}"),
+            },
+        ),
+        "pause/title_button": (
+            parent: "pause",
+            components: {
+                "UiButton": (command: "state.set", args: "{\"name\": \"title\"}", focusable: true),
+                "UiNode": (order: 2, padding: (left: 16.0, top: 6.0, right: 16.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.3, g: 0.18, b: 0.2, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 18.0, text: "{@lantern.to_title}"),
+            },
+        ),
+    },
+)

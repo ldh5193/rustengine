@@ -13,6 +13,7 @@ git clone <저장소 주소> rustengine
 cd rustengine
 cargo run -p dodge            # 예제 게임: WASD로 피하고 동전 먹기, F1 개발 도구
 cargo run -p dodge -- --title # 타이틀 → 게임 → 게임 오버 흐름
+cargo run -p lantern -- --title # 2D 플랫포머: A/D·Space, Esc 일시정지, 깃발까지
 ```
 
 ## 2. 새 게임 만들기

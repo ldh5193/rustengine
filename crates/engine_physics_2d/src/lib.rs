@@ -319,6 +319,39 @@ impl Default for PhysicsSettings {
     }
 }
 
+/// 광선 거르기: 레이어, 센서를 맞힐지, 뺄 엔티티 (보통 쏘는 자신).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RayFilter {
+    /// 볼 레이어 비트
+    pub mask: u32,
+    /// 센서도 맞는다
+    pub sensors: bool,
+    /// 이 엔티티는 지나친다
+    pub exclude: Option<Entity>,
+}
+
+impl RayFilter {
+    /// 레이어만 거른다 (센서 포함).
+    #[must_use]
+    pub fn mask(mask: u32) -> Self {
+        Self {
+            mask,
+            sensors: true,
+            exclude: None,
+        }
+    }
+
+    /// 센서는 지나치고 `entity`를 뺀다.
+    #[must_use]
+    pub fn solid_except(entity: Entity) -> Self {
+        Self {
+            mask: u32::MAX,
+            sensors: false,
+            exclude: Some(entity),
+        }
+    }
+}
+
 /// 마지막 물리 틱에서 본 물체 하나.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Body {
@@ -463,6 +496,18 @@ impl PhysicsWorld {
         max: f64,
         mask: u32,
     ) -> Option<(Entity, RayHit)> {
+        self.raycast_filtered(origin, dir, max, &RayFilter::mask(mask))
+    }
+
+    /// 거르기 조건으로 광선을 쏜다 (자기 자신 빼기·센서 빼기).
+    #[must_use]
+    pub fn raycast_filtered(
+        &self,
+        origin: DVec2,
+        dir: DVec2,
+        max: f64,
+        filter: &RayFilter,
+    ) -> Option<(Entity, RayHit)> {
         let length = dir.length();
         if length <= 1e-12 {
             return None;
@@ -470,7 +515,10 @@ impl PhysicsWorld {
         let dir = dir / length;
         let mut best: Option<(Entity, RayHit)> = None;
         for body in &self.bodies {
-            if body.layers & mask == 0 {
+            if body.layers & filter.mask == 0
+                || (body.sensor && !filter.sensors)
+                || filter.exclude == Some(body.entity)
+            {
                 continue;
             }
             let limit = best.map_or(max, |(_, hit)| hit.distance);

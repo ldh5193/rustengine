@@ -215,6 +215,15 @@ fn commands_raycast_overlap_contacts_debug() {
         json!({ "x": 0, "y": 0, "dx": 1, "dy": 0 }),
     );
     assert_eq!(hit["hit"]["name"], "Probe", "{hit}");
+    let solid = command(
+        &mut app,
+        "physics.raycast",
+        json!({ "x": 0, "y": 0, "dx": 1, "dy": 0, "sensors": false, "exclude": "Ghost" }),
+    );
+    assert_eq!(
+        solid["hit"]["name"], "Wall",
+        "센서·뺀 엔티티는 지나친다: {solid}"
+    );
     let miss = command(
         &mut app,
         "physics.raycast",

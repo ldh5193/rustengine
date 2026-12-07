@@ -1,0 +1,33 @@
+// lantern 결과 창 (덧붙이는 씬): 동전·시간·최고 기록, 다시·타이틀 버튼.
+(
+    format: 1,
+    entities: {
+        "clear": (
+            components: {
+                "UiNode": (anchor: (x: 0.5, y: 0.45), pivot: (x: 0.5, y: 0.5), gap: 10.0, align: Center, padding: (left: 26.0, top: 18.0, right: 26.0, bottom: 18.0)),
+                "UiPanel": (border: 1.0, border_color: (r: 0.4, g: 1.0, b: 0.6, a: 0.8), color: (r: 0.02, g: 0.06, b: 0.04, a: 0.9), radius: 8.0),
+            },
+        ),
+        "clear/title": (parent: "clear", components: {"UiNode": (order: 0), "UiText": (color: (r: 0.5, g: 1.0, b: 0.65, a: 1.0), size: 30.0, text: "{@lantern.clear}")}),
+        "clear/score": (parent: "clear", components: {"UiNode": (order: 1), "UiText": (size: 18.0, text: "{@lantern.result}")}),
+        "clear/best": (parent: "clear", components: {"UiNode": (order: 2), "UiText": (color: (r: 0.8, g: 0.85, b: 1.0, a: 1.0), size: 15.0, text: "{@lantern.best}")}),
+        "clear/again": (
+            parent: "clear",
+            components: {
+                "UiButton": (command: "state.set", args: "{\"name\": \"play\"}", focusable: true),
+                "UiNode": (order: 3, padding: (left: 16.0, top: 6.0, right: 16.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.55, g: 0.35, b: 0.1, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 18.0, text: "{@lantern.again}"),
+            },
+        ),
+        "clear/title_button": (
+            parent: "clear",
+            components: {
+                "UiButton": (command: "state.set", args: "{\"name\": \"title\"}", focusable: true),
+                "UiNode": (order: 4, padding: (left: 16.0, top: 6.0, right: 16.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.3, g: 0.18, b: 0.2, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 18.0, text: "{@lantern.to_title}"),
+            },
+        ),
+    },
+)
