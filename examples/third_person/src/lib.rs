@@ -43,10 +43,18 @@ pub struct GoalZone {
     pub reached: u32,
 }
 
+/// 시작 씬: `--scene <에셋 경로>`(예: `scenes/terrain.scene.ron`), 없으면 시험장.
 fn load(world: &mut World) {
+    let scene = world
+        .resource::<AppArgs>()
+        .and_then(|a| {
+            let at = a.rest.iter().position(|r| r == "--scene")?;
+            a.rest.get(at + 1).cloned()
+        })
+        .unwrap_or_else(|| "scenes/third_person.scene.ron".to_owned());
     let path = world.resource::<AssetServer>().map_or_else(
-        || std::path::PathBuf::from("assets/scenes/third_person.scene.ron"),
-        |assets| assets.path("scenes/third_person.scene.ron"),
+        || std::path::PathBuf::from("assets").join(&scene),
+        |assets| assets.path(&scene),
     );
     if let Err(error) = load_scene_file(world, &path) {
         error!(%error, "씬 로드 실패");

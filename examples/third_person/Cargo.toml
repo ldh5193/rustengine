@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-engine = { workspace = true, features = ["render", "gamepad", "remote", "devtools", "physics3d", "anim", "audio"] }
+engine = { workspace = true, features = ["render", "gamepad", "remote", "devtools", "physics3d", "anim", "audio", "terrain"] }
 
 [features]
 ship = ["engine/ship"]

@@ -972,6 +972,7 @@ dependencies = [
  "engine_render",
  "engine_scene",
  "engine_script",
+ "engine_terrain",
  "engine_tilemap",
  "engine_time",
  "engine_transform",
@@ -1468,6 +1469,25 @@ dependencies = [
  "engine_transform",
  "mlua",
  "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "engine_terrain"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_asset",
+ "engine_command",
+ "engine_ecs",
+ "engine_graphics",
+ "engine_physics_3d",
+ "engine_platform",
+ "engine_reflect",
+ "engine_scene",
+ "engine_transform",
+ "glam 0.34.3",
+ "png",
  "tracing",
 ]
 

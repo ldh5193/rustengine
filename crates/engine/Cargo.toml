@@ -11,6 +11,7 @@ engine_ai = { workspace = true, optional = true }
 engine_anim = { workspace = true, optional = true }
 engine_tilemap = { workspace = true, optional = true }
 engine_particles = { workspace = true, optional = true }
+engine_terrain = { workspace = true, optional = true }
 engine_tween = { workspace = true, optional = true }
 engine_flow = { workspace = true, optional = true }
 engine_nav = { workspace = true, optional = true }
@@ -65,7 +66,7 @@ audio = ["dep:engine_audio"]
 # 출시용: 원격 제어·개발 도구를 빼고 빌드한다 (기능이 켜져 있어도 등록하지 않음).
 ship = []
 # 3D 물리 (M11, rapier3d): `Collider3d`·`RigidBody3d`, `physics3d.*` 명령. 3D 게임만 켠다
-physics3d = ["dep:engine_physics_3d"]
+physics3d = ["dep:engine_physics_3d", "engine_terrain?/physics3d"]
 # 애니메이션 (M19): 스프라이트 시트 `*.sheet.ron` + `SpriteAnimator`, `anim.*` 명령. 창 없이도 동작
 anim = ["dep:engine_anim"]
 # 타일맵 (M20): 글자 격자 `Tilemap`, 청크 그리기 묶음, 충돌 층 → 정적 콜라이더(physics), `tilemap.*` 명령
@@ -76,6 +77,8 @@ particles = ["dep:engine_particles"]
 flow = ["dep:engine_flow"]
 # 트윈 (M28): `Tween`·`TweenTrack`(필드 경로·이징·반복·왕복), `tween.*` 명령, Luau `tween.to`
 tween = ["dep:engine_tween"]
+# 지형 (M49): 높이 맵·스플랫 맵 → 청크 메시·높이장 콜라이더, `terrain.*` 명령
+terrain = ["dep:engine_terrain", "engine_terrain?/physics3d"]
 # 길찾기 (M23): 타일맵 충돌 층 → 격자 A*, `NavAgent`, `nav.*` 명령, 비헤이비어 트리 `MoveToPath`
 nav = ["tilemap", "dep:engine_nav"]
 # AI (M10): 비헤이비어 트리 (`BehaviorTree` 컴포넌트, `*.bt.ron`, `bt.status`). 창 없이도 동작 (서버에서 판단)

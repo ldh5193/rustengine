@@ -1,0 +1,30 @@
+[package]
+name = "engine_terrain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# 지형 (M49): 높이 맵·스플랫 맵 → 청크 메시·구운 기본색·높이장 콜라이더, terrain.* 명령.
+[dependencies]
+engine_app.workspace = true
+engine_asset.workspace = true
+engine_command.workspace = true
+engine_ecs.workspace = true
+engine_graphics.workspace = true
+engine_physics_3d = { workspace = true, optional = true }
+engine_platform.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_transform.workspace = true
+glam.workspace = true
+png.workspace = true
+tracing.workspace = true
+
+[features]
+# 높이장 콜라이더 (3D 물리)
+physics3d = ["dep:engine_physics_3d"]
+
+[lints]
+workspace = true

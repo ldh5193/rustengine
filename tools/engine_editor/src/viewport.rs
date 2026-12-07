@@ -405,8 +405,8 @@ fn hit_local(source: &MeshSource, o: DVec3, d: DVec3) -> Option<f64> {
             let half = f64::from(*size) * 0.5;
             (t > 0.0 && hit.x.abs() <= half && hit.z.abs() <= half).then_some(t)
         }
-        // glTF 메시는 1 m 상자로 근사한다.
-        MeshSource::Gltf { .. } => slab(o, d, DVec3::splat(0.5)),
+        // glTF·코드로 만든 메시는 1 m 상자로 근사한다.
+        MeshSource::Gltf { .. } | MeshSource::Generated { .. } => slab(o, d, DVec3::splat(0.5)),
     }
 }
 

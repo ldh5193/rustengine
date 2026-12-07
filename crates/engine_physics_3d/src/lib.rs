@@ -68,6 +68,17 @@ pub enum Shape3d {
         /// 점 (엔티티 기준)
         points: Vec<Vec3>,
     },
+    /// 높이장 (지형): 가운데가 원점, x·z로 `size`만큼, 높이는 m
+    HeightField {
+        /// z 방향 칸 수 (+1 = 줄 수)
+        rows: u32,
+        /// x 방향 칸 수 (+1 = 열 수)
+        cols: u32,
+        /// 높이 (m, z 줄마다 x 순서, (rows+1)×(cols+1)개)
+        heights: Vec<f32>,
+        /// x·z 크기 (m)
+        size: glam::Vec2,
+    },
     /// 삼각형 메시 (정적·키네마틱 지형용, 동적 강체에는 볼록 껍질을 쓴다)
     TriMesh {
         /// 정점 (엔티티 기준)

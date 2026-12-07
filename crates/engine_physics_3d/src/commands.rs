@@ -162,6 +162,9 @@ impl Command for Physics3dContacts {
                     Shape3d::ConvexHull { points } => {
                         json!({ "convex": { "points": points.len() } })
                     }
+                    Shape3d::HeightField { rows, cols, .. } => {
+                        json!({ "heightfield": { "rows": rows, "cols": cols } })
+                    }
                     Shape3d::TriMesh { indices, .. } => {
                         json!({ "trimesh": { "triangles": indices.len() / 3 } })
                     }

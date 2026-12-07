@@ -35,6 +35,11 @@ fn mesh_data(world: &mut World, source: &MeshSource, root: Option<Entity>) -> Op
         MeshSource::Cube { size } => Some(MeshData::cube(*size)),
         MeshSource::Sphere { radius, segments } => Some(MeshData::sphere(*radius, *segments)),
         MeshSource::Plane { size } => Some(MeshData::plane(*size)),
+        MeshSource::Generated { key } => world
+            .resource::<engine_graphics::GeneratedMeshes>()?
+            .meshes
+            .get(key)
+            .map(|m| (*m.data).clone()),
         MeshSource::Gltf {
             asset,
             mesh,

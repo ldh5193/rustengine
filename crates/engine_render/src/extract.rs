@@ -7,9 +7,9 @@ use engine_asset::{AssetId, AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
     AlphaMode3d, AmbientLight, BatchSprite, Billboards3d, Camera3d, CameraView2d, ClearColor,
-    Color, DebugDraw, DirectionalLight, Fog3d, GltfModel, Light2d, Lighting2d, Lod3d, Material3d,
-    Mesh3d, MeshData, MeshSource, PointLight, PostProcess3d, Sky3d, SortKey, SortingLayers,
-    SpotLight, Sprite, SpriteBatches,
+    Color, DebugDraw, DirectionalLight, Fog3d, GeneratedMesh, GeneratedMeshes, GltfModel, Light2d,
+    Lighting2d, Lod3d, Material3d, Mesh3d, MeshData, MeshSource, PointLight, PostProcess3d, Sky3d,
+    SortKey, SortingLayers, SpotLight, Sprite, SpriteBatches,
 };
 use engine_graphics::{
     Bloom2d, LightOccluder2d, MaskInteraction, SkinnedMesh, SpriteEffects, SpriteMask,
@@ -119,6 +119,8 @@ pub(crate) enum MeshKey {
     Gltf(u64, u32, u32, u32),
     /// 카메라를 보는 사각형 (빌보드, 한 변 1)
     Quad,
+    /// 코드로 만든 메시 (열쇠, 버전)
+    Generated(u64, u32),
     /// 매 프레임 CPU로 휜 스킨 메시 (엔티티 번호)
     Skinned(u64),
 }
@@ -141,6 +143,7 @@ impl MeshKey {
                 let id = server.resolve(asset)?;
                 Self::Gltf(id.0, models.get(id)?.version, *mesh, *primitive)
             }
+            MeshSource::Generated { key } => Self::Generated(*key, 0),
         })
     }
 
@@ -150,7 +153,7 @@ impl MeshKey {
             Self::Sphere(radius, segments) => MeshData::sphere(f32::from_bits(*radius), *segments),
             Self::Plane(size) => MeshData::plane(f32::from_bits(*size)),
             Self::Quad => MeshData::quad(1.0),
-            Self::Gltf(..) | Self::Skinned(_) => return None,
+            Self::Gltf(..) | Self::Skinned(_) | Self::Generated(..) => return None,
         })
     }
 }
@@ -172,6 +175,8 @@ pub(crate) struct Object3d {
     pub bounds: [f32; 4],
     /// 이번 프레임에 휜 정점 (`MeshKey::Skinned`일 때)
     pub skinned: Option<Arc<MeshData>>,
+    /// 코드로 만든 메시 데이터 (`MeshKey::Generated`일 때, 처음 올릴 때만 씀)
+    pub generated: Option<Arc<MeshData>>,
 }
 
 /// 점·스폿 빛 하나 (카메라 기준).
@@ -753,6 +758,19 @@ fn blend_post(world: &mut World, camera: DVec3) -> PostProcess3d {
     out
 }
 
+/// 생성 메시면 버전을 열쇠에 넣고 메시를 돌려준다 (아니거나 아직 없으면 `None`).
+fn generated_mesh(world: &World, key: &mut MeshKey) -> Option<GeneratedMesh> {
+    let MeshKey::Generated(k, _) = *key else {
+        return None;
+    };
+    let mesh = world
+        .resource::<GeneratedMeshes>()
+        .and_then(|g| g.meshes.get(&k))
+        .cloned()?;
+    *key = MeshKey::Generated(k, mesh.version);
+    Some(mesh)
+}
+
 /// 메시 정점의 경계 구 (축 상자 가운데, 가장 먼 정점까지).
 fn mesh_bounds(data: &MeshData) -> [f32; 4] {
     let (lo, hi) = data.positions.iter().fold(
@@ -837,6 +855,7 @@ fn object_3d(
         depth: model.w_axis.truncate().length(),
         bounds: [0.0, 0.0, 0.0, -1.0],
         skinned,
+        generated: None,
     }
 }
 
@@ -955,6 +974,10 @@ fn fill_3d(
         let Some(mut key) = MeshKey::of(&source, server, models) else {
             continue;
         };
+        let generated = generated_mesh(world, &mut key);
+        if matches!(key, MeshKey::Generated(..)) && generated.is_none() {
+            continue;
+        }
         let skinned = skin(world, entity, &key, &global, models);
         if skinned.is_some() {
             key = MeshKey::Skinned(entity.to_bits());
@@ -965,10 +988,11 @@ fn fill_3d(
             global.rotation,
             relative3(global.translation, origin),
         );
-        let local = skinned.as_deref().map_or_else(
-            || local_bounds(&mut three.bounds, &key, models),
-            mesh_bounds,
-        );
+        let local = match (&skinned, &generated) {
+            (Some(data), _) => mesh_bounds(data),
+            (None, Some(g)) => mesh_bounds(&g.data),
+            _ => local_bounds(&mut three.bounds, &key, models),
+        };
         let mut object = object_3d(
             (key, skinned),
             &m,
@@ -981,6 +1005,12 @@ fn fill_3d(
                 image_id(server, images, m.emissive_texture.as_ref()),
             ],
         );
+        if let Some(g) = generated {
+            if object.textures[0] == 0 {
+                object.textures[0] = g.albedo.unwrap_or(0);
+            }
+            object.generated = Some(g.data);
+        }
         let center = model.transform_point3(Vec3::new(local[0], local[1], local[2]));
         let scale = global.scale.abs().max_element();
         object.bounds = [center.x, center.y, center.z, local[3] * scale];

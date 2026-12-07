@@ -59,6 +59,11 @@ pub enum MeshSource {
         /// 한 변 길이
         size: f32,
     },
+    /// 코드로 만든 메시 (`GeneratedMeshes`의 열쇠, 지형 청크 등)
+    Generated {
+        /// 열쇠
+        key: u64,
+    },
     /// glTF 파일 안의 메시 하나
     Gltf {
         /// 파일
@@ -178,6 +183,39 @@ pub struct Billboard3d {
     pub brightness: f32,
     /// 이미지 (비면 흰 사각형)
     pub image: AssetRef,
+}
+
+/// 코드로 만든 메시 하나와 (있으면) 구운 기본색 이미지.
+#[derive(Debug, Clone)]
+pub struct GeneratedMesh {
+    /// 정점·인덱스
+    pub data: std::sync::Arc<MeshData>,
+    /// 바뀔 때마다 늘린다 (GPU 버퍼를 다시 올림)
+    pub version: u32,
+    /// `Assets<Image>` 안 기본색 이미지 번호 (머티리얼에 텍스처가 없을 때 씀)
+    pub albedo: Option<u64>,
+}
+
+/// 코드로 만든 메시 (`MeshSource::Generated { key }`가 가리킨다). Unity `Mesh` API에 해당.
+#[derive(Debug, Clone, Default)]
+pub struct GeneratedMeshes {
+    /// 열쇠 → 메시
+    pub meshes: std::collections::HashMap<u64, GeneratedMesh>,
+}
+
+impl GeneratedMeshes {
+    /// 메시를 넣거나 바꾼다 (버전이 오른다).
+    pub fn set(&mut self, key: u64, data: MeshData, albedo: Option<u64>) {
+        let version = self.meshes.get(&key).map_or(1, |m| m.version + 1);
+        self.meshes.insert(
+            key,
+            GeneratedMesh {
+                data: std::sync::Arc::new(data),
+                version,
+                albedo,
+            },
+        );
+    }
 }
 
 /// 이번 프레임 그릴 빌보드 (프레임마다 비운다).
@@ -733,7 +771,7 @@ impl MeshSource {
             Self::Cube { size } => Some(MeshData::cube(*size)),
             Self::Sphere { radius, segments } => Some(MeshData::sphere(*radius, *segments)),
             Self::Plane { size } => Some(MeshData::plane(*size)),
-            Self::Gltf { .. } => None,
+            Self::Gltf { .. } | Self::Generated { .. } => None,
         }
     }
 }

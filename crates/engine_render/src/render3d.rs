@@ -709,6 +709,7 @@ impl Renderer3d {
             if let Some(data) = &object.skinned {
                 self.update_skinned(device, queue, &object.mesh, data);
             }
+            let gltf = gltf.or(object.generated.as_deref());
             if !self.ensure_mesh(device, queue, &object.mesh, gltf) {
                 continue;
             }
@@ -1712,10 +1713,18 @@ pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
 }
 
 fn evict_older_gltf<V>(meshes: &mut HashMap<MeshKey, V>, key: &MeshKey) {
-    let MeshKey::Gltf(asset, version, ..) = *key else {
-        return;
-    };
-    meshes.retain(|k, _| !matches!(*k, MeshKey::Gltf(a, v, ..) if a == asset && v != version));
+    match *key {
+        MeshKey::Gltf(asset, version, ..) => {
+            meshes.retain(
+                |k, _| !matches!(*k, MeshKey::Gltf(a, v, ..) if a == asset && v != version),
+            );
+        }
+        MeshKey::Generated(id, version) => {
+            meshes
+                .retain(|k, _| !matches!(*k, MeshKey::Generated(i, v) if i == id && v != version));
+        }
+        _ => {}
+    }
 }
 
 /// 위치·법선·텍스처 좌표·탄젠트를 정점 하나씩 이어 붙인다.

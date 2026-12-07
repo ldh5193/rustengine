@@ -259,6 +259,27 @@ fn shape_of(shape: &Shape3d, scale: Vec3) -> rp::SharedShape {
             let points: Vec<RVec> = points.iter().map(|p| to_r(*p * scale)).collect();
             rp::SharedShape::convex_hull(&points).unwrap_or_else(|| rp::SharedShape::ball(0.01))
         }
+        Shape3d::HeightField {
+            rows,
+            cols,
+            heights,
+            size,
+        } => {
+            let (nz, nx) = (*rows as usize + 1, *cols as usize + 1);
+            if heights.len() != nz * nx || nz < 2 || nx < 2 {
+                return rp::SharedShape::ball(0.01);
+            }
+            let mut data = vec![0.0; nz * nx];
+            for z in 0..nz {
+                for x in 0..nx {
+                    data[z + x * nz] = heights[z * nx + x];
+                }
+            }
+            rp::SharedShape::heightfield(
+                rapier3d::parry::utils::Array2::new(nz, nx, data),
+                to_r(Vec3::new(size.x * s.x, s.y, size.y * s.z)),
+            )
+        }
         Shape3d::TriMesh { vertices, indices } => {
             let vertices: Vec<RVec> = vertices.iter().map(|p| to_r(*p * scale)).collect();
             let triangles: Vec<[u32; 3]> = indices
@@ -306,6 +327,7 @@ fn scaled(shape: &Shape3d, scale: Vec3) -> Shape3d {
             vertices: vertices.iter().map(|p| *p * scale).collect(),
             indices: indices.clone(),
         },
+        Shape3d::HeightField { .. } => shape.clone(),
     }
 }
 
@@ -1184,6 +1206,12 @@ pub fn physics3d_step(world: &mut World) {
 pub(crate) fn draw_wire(draw: &mut DebugDraw, wire: &WireShape, color: Color) {
     let up = wire.rotation * Vec3::Y;
     match &wire.shape {
+        Shape3d::HeightField { size, heights, .. } => {
+            let top = heights.iter().copied().fold(0.0, f32::max);
+            let half = Vec3::new(size.x * 0.5, top * 0.5, size.y * 0.5);
+            let center = wire.center + (wire.rotation * Vec3::new(0.0, top * 0.5, 0.0)).as_dvec3();
+            draw.box3(center, wire.rotation, half, color);
+        }
         Shape3d::ConvexHull { points }
         | Shape3d::TriMesh {
             vertices: points, ..

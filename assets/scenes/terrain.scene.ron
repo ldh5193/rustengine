@@ -1,0 +1,78 @@
+// M49 지형 시험장: 128 m 골짜기 지형(높이 맵·스플랫 맵·레이어 넷), 3인칭 주인공, 해·하늘·안개.
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera3d": (exposure_ev100: 13.2),
+                "CameraFollow3d": (target: "Player", distance: 6.0, height: 1.6, pitch: -15.0),
+                "Name": ("Camera"),
+                "Transform": (translation: (y: 10.0, z: 10.0)),
+            },
+        ),
+        "sun": (
+            components: {
+                "DirectionalLight": (illuminance: 20000.0),
+                "Name": ("Sun"),
+                "Transform": (rotation: (x: -0.42, y: -0.35, z: -0.18, w: 0.82)),
+            },
+        ),
+        "sky": (
+            components: {
+                "Fog3d": (density: 0.008, brightness: 2000.0, start: 20.0, height_falloff: 0.05),
+                "Name": ("Sky"),
+                "Sky3d": (brightness: 2500.0, lighting: 0.6),
+            },
+        ),
+        "terrain": (
+            components: {
+                "Name": ("Valley"),
+                "Terrain": (
+                    size: (x: 128.0, y: 128.0),
+                    height: 20.0,
+                    heightmap: Some((uid: "img_d46089e5", path: "terrain/valley_height.png")),
+                    splatmap: Some((uid: "img_04f40e32", path: "terrain/valley_splat.png")),
+                    layers: [
+                        (texture: Some((uid: "img_1b56b0b3", path: "terrain/grass.png")), tiling: 4.0),
+                        (texture: Some((uid: "img_7b7893ad", path: "terrain/dirt.png")), tiling: 3.0),
+                        (texture: Some((uid: "img_e6e76c50", path: "terrain/rock.png")), tiling: 6.0),
+                        (texture: Some((uid: "img_436e3a51", path: "terrain/sand.png")), tiling: 4.0),
+                    ],
+                    albedo_size: 1024,
+                ),
+                "Transform": (translation: (x: -64.0, z: -64.0)),
+            },
+        ),
+        "player": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.3), offset: (y: 0.86)),
+                "Name": ("Player"),
+                "Player": (),
+                "Transform": (translation: (y: 5.0, z: 10.0)),
+            },
+        ),
+        "player/model": (
+            parent: "player",
+            components: {
+                "Animator3d": (
+                    clip: "Idle",
+                    machine: (
+                        params: [(name: "speed", value: 0.0)],
+                        start: "idle",
+                        states: [(name: "idle", clip: "Idle"), (name: "walk", clip: "Walk"), (name: "run", clip: "Run")],
+                        transitions: [
+                            (from: "idle", to: "walk", when: [(param: "speed", op: Greater, value: 0.2)]),
+                            (from: "walk", to: "run", when: [(param: "speed", op: Greater, value: 4.5)]),
+                            (from: "run", to: "walk", when: [(param: "speed", op: Less, value: 4.5)]),
+                            (from: "walk", to: "idle", when: [(param: "speed", op: Less, value: 0.2)]),
+                        ],
+                    ),
+                ),
+                "GltfScene": (asset: (uid: "mdl_1adf054a", path: "models/hero.gltf")),
+                "Name": ("PlayerModel"),
+                "Transform": (),
+            },
+        ),
+    },
+)

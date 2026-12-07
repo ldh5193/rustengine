@@ -48,6 +48,8 @@ pub use engine_render as render;
 pub use engine_scene as scene;
 #[cfg(feature = "script")]
 pub use engine_script as script;
+#[cfg(feature = "terrain")]
+pub use engine_terrain as terrain;
 #[cfg(feature = "tilemap")]
 pub use engine_tilemap as tilemap;
 pub use engine_time as time;
@@ -130,6 +132,8 @@ pub mod prelude {
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
     #[cfg(feature = "script")]
     pub use engine_script::Script;
+    #[cfg(feature = "terrain")]
+    pub use engine_terrain::{Terrain, TerrainLayer};
     #[cfg(feature = "tilemap")]
     pub use engine_tilemap::{TileLayer, TileLegend, Tilemap};
     pub use engine_time::Time;
@@ -259,6 +263,8 @@ impl Plugin for DefaultPlugins {
         app.add_plugins(engine_particles::ParticlesPlugin);
         #[cfg(feature = "tween")]
         app.add_plugins(engine_tween::TweenPlugin);
+        #[cfg(feature = "terrain")]
+        app.add_plugins(engine_terrain::TerrainPlugin);
         #[cfg(feature = "flow")]
         app.add_plugins(engine_flow::FlowPlugin);
         #[cfg(feature = "nav")]

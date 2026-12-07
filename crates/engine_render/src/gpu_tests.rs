@@ -38,6 +38,7 @@ fn plane(model: Mat4, base: f32, metallic: f32, roughness: f32) -> Object3d {
         depth: 2.0,
         bounds: [0.0, 0.0, 0.0, -1.0],
         skinned: None,
+        generated: None,
     }
 }
 

@@ -169,6 +169,7 @@ return Spin
 | 3D 캐릭터 애니메이션 | glTF 모델 엔티티에 `"Animator3d": (clip: "Idle", machine: (..))`, 손에 들기 `"BoneAttachment": (model: "Hero", bone: "ArmR")` |
 | 3D 하늘·안개·스폿 라이트 | `"Sky3d": (image: Some((path: "images/sky.png")))`, `"Fog3d": (density: 0.01)`, `"SpotLight": (shadows: true)` |
 | 3D 후처리·파티클·LOD | `"PostProcess3d": (bloom_intensity: 0.3, auto_exposure: true)`, `"ParticleEmitter3d": (effect: (path: "effects/fire.particle.ron"))`, `"Lod3d": (levels: [..], cull: 80.0)` |
+| 지형 | `"Terrain": (size: (x: 128.0, y: 128.0), height: 20.0, heightmap: Some((path: "terrain/h.png")), layers: [..])`, 붓 명령 `terrain_raise`·`terrain_paint` |
 | 트윈 (연출) | `Tween::new(TweenTrack::to("Sprite.color.a", [0.0], 0.3))`, 씬 `"Tween": (tracks: [(path: "Transform.scale", to: [1.2], yoyo: true, repeat: -1)])`, Luau `tween.to(self, "Transform.angle", 360, 1.0)` |
 | 피격 번쩍임·외곽선·사라지기·셰이더 | `"SpriteEffects": (flash: 1.0)`(트윈으로 `SpriteEffects.flash`를 1 → 0), `outline: 1.0`, `dissolve: 0.5`, 밤에도 빛나기 `emissive: true`, 창 안에만 보이기 `mask: Inside` + 창 엔티티에 `"SpriteMask": ()`, 셰이더 `"SpriteMaterial": (shader: (path: "shaders/pulse.wgsl"))` |
 | 배경 음악·효과음 크기 따로 | `"AudioSource": (clip: (path: "audio/music.wav"), looping: true, spatial: false, bus: "music")`, 설정 슬라이더 `command: "audio.bus", args: "{\"name\": \"music\", \"db\": {value}}"`, 효과음 때 음악 줄이기 `buses.bus("music").duck = Some(Ducking::by("sfx", -6.0))` |
