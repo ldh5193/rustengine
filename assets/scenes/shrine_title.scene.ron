@@ -1,0 +1,50 @@
+// shrine 타이틀: 제목, 최고 기록(저장), 시작(state.set play), 설정(음량·언어), 조작 안내.
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera3d": (),
+                "Name": ("Camera"),
+                "Transform": (),
+            },
+        ),
+        "title": (
+            components: {
+                "UiNode": (anchor: (x: 0.5, y: 0.42), pivot: (x: 0.5, y: 0.5), gap: 12.0, align: Center, padding: (left: 28.0, top: 20.0, right: 28.0, bottom: 20.0)),
+                "UiPanel": (border: 1.0, border_color: (r: 1.0, g: 0.75, b: 0.35, a: 0.8), color: (r: 0.04, g: 0.03, b: 0.06, a: 0.88), radius: 10.0),
+            },
+        ),
+        "title/name": (parent: "title", components: {"UiNode": (order: 0), "UiText": (color: (r: 1.0, g: 0.65, b: 0.3, a: 1.0), size: 42.0, text: "SHRINE")}),
+        "title/best": (parent: "title", components: {"UiNode": (order: 1), "UiText": (color: (r: 0.8, g: 0.85, b: 1.0, a: 1.0), size: 16.0, text: "{@shrine.best}")}),
+        "title/start": (
+            parent: "title",
+            components: {
+                "UiButton": (command: "state.set", args: "{\"name\": \"play\"}", focusable: true),
+                "UiNode": (order: 2, padding: (left: 18.0, top: 8.0, right: 18.0, bottom: 8.0)),
+                "UiPanel": (color: (r: 0.55, g: 0.35, b: 0.1, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 20.0, text: "{@title.start}"),
+            },
+        ),
+        "title/settings": (parent: "title", components: {"UiNode": (order: 3, width: Px(260.0), gap: 6.0)}),
+        "title/settings/volume": (parent: "title/settings", components: {"UiNode": (order: 0, layout: Row, gap: 8.0, align: Center)}),
+        "title/settings/volume/label": (parent: "title/settings/volume", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "{@settings.volume}")}),
+        "title/settings/volume/slider": (
+            parent: "title/settings/volume",
+            components: {
+                "UiNode": (order: 1, width: Px(150.0)),
+                "UiSlider": (min: -40.0, max: 0.0, step: 1.0, bind: "Progress:ShrineProgress.volume_db", command: "audio.volume", args: "{\"db\": {value}}"),
+            },
+        ),
+        "title/settings/language": (parent: "title/settings", components: {"UiNode": (order: 1, layout: Row, gap: 8.0, align: Center)}),
+        "title/settings/language/label": (parent: "title/settings/language", components: {"UiNode": (order: 0, width: Px(70.0)), "UiText": (size: 14.0, text: "{@settings.language}")}),
+        "title/settings/language/dropdown": (
+            parent: "title/settings/language",
+            components: {
+                "UiDropdown": (options: ["한국어", "English"], bind: "Progress:ShrineProgress.language"),
+                "UiNode": (order: 1, width: Px(150.0)),
+            },
+        ),
+        "title/help": (parent: "title", components: {"UiNode": (order: 4, width: Px(300.0)), "UiText": (color: (r: 0.7, g: 0.7, b: 0.8, a: 1.0), size: 13.0, text: "{@shrine.help}", wrap: true)}),
+    },
+)

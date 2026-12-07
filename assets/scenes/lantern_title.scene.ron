@@ -9,14 +9,6 @@
                 "Transform": (),
             },
         ),
-        "progress": (
-            components: {
-                "LanternProgress": (),
-                "Name": ("Progress"),
-                "Persistent": (),
-                "Saved": (),
-            },
-        ),
         "title": (
             components: {
                 "UiNode": (anchor: (x: 0.5, y: 0.42), pivot: (x: 0.5, y: 0.5), gap: 12.0, align: Center, padding: (left: 28.0, top: 20.0, right: 28.0, bottom: 20.0)),

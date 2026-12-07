@@ -46,6 +46,8 @@ pub struct NavData3d {
     pub revision: u32,
     /// 굽는 데 걸린 시간 (ms)
     pub bake_ms: f64,
+    /// 구울 때의 고정 콜라이더 지문 (바뀌면 다시 굽는다)
+    pub source: u64,
 }
 
 impl PartialEq for NavData3d {

@@ -411,6 +411,17 @@ impl PhysicsWorld3d {
         self.steps
     }
 
+    /// 고정 몸 집합의 지문 (고정 콜라이더가 생기거나 사라지면 바뀐다).
+    #[must_use]
+    pub fn fixed_signature(&self) -> u64 {
+        self.tracked
+            .values()
+            .filter(|t| t.kind() == BodyKind3d::Static)
+            .fold(0xcbf2_9ce4_8422_2325, |h, t| {
+                (h ^ t.entity.to_bits()).wrapping_mul(0x0100_0000_01b3)
+            })
+    }
+
     /// 엔티티가 물리에 들어가 있는지와 종류.
     #[must_use]
     pub fn kind_of(&self, entity: Entity) -> Option<BodyKind3d> {

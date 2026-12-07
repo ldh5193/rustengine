@@ -143,6 +143,7 @@ pub fn bake_now(world: &mut World, entity: Entity) -> Option<usize> {
         .get::<GlobalTransform>(entity)
         .map_or(DVec3::ZERO, |g| g.translation);
     let physics = world.resource::<PhysicsWorld3d>()?;
+    let source = physics.fixed_signature();
     let start = std::time::Instant::now();
     let mut data = mesh::bake(&settings, min, &|origin, up, max| {
         let dir = if up { Vec3::Y } else { Vec3::NEG_Y };
@@ -152,23 +153,25 @@ pub fn bake_now(world: &mut World, entity: Entity) -> Option<usize> {
     });
     data.bake_ms = start.elapsed().as_secs_f64() * 1000.0;
     data.revision = settings.data.revision.wrapping_add(1);
+    data.source = source;
     let walkable = data.walkable();
     tracing::info!(walkable, ms = data.bake_ms, "내비메시 굽기");
     world.get_mut::<NavMesh3d>(entity)?.data = data;
     Some(walkable)
 }
 
-/// 아직 굽지 않은 내비메시를 물리가 한 번 돈 뒤 굽는다.
+/// 물리가 한 번 돈 뒤, 아직 굽지 않았거나 고정 콜라이더가 바뀐 내비메시를 굽는다.
 fn bake_pending(world: &mut World) {
-    if world
+    let Some(source) = world
         .resource::<PhysicsWorld3d>()
-        .is_none_or(|p| p.steps() == 0)
-    {
+        .filter(|p| p.steps() > 0)
+        .map(PhysicsWorld3d::fixed_signature)
+    else {
         return;
-    }
+    };
     let pending: Vec<Entity> = world
         .query::<(Entity, &NavMesh3d)>()
-        .filter(|(_, n)| !n.data.baked)
+        .filter(|(_, n)| !n.data.baked || n.data.source != source)
         .map(|(e, _)| e)
         .collect();
     for entity in pending {

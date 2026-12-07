@@ -30,5 +30,10 @@
         "lantern.result": "동전 {Player:LanternPlayer.coins}/16 · {Player:LanternPlayer.time|1}초",
         "lantern.best": "최고 기록: 동전 {Progress:LanternProgress.best_coins} · {Progress:LanternProgress.best_time|1}초",
         "lantern.help": "A/D·방향키·스틱: 이동, Space·W·South: 점프 (짧게 누르면 낮게), S+점프: 발판 아래로, Esc·Start: 일시정지. 슬라임과 가시를 피해 깃발까지.",
+        "shrine.embers": "불씨 {Player:Hero.embers}/3",
+        "shrine.clear": "사당에 불을 밝혔다!",
+        "shrine.result": "{Player:Hero.time|1}초 · 체력 {Player:Hero.hp}",
+        "shrine.best": "최고 기록: {Progress:ShrineProgress.best_time|1}초 · {Progress:ShrineProgress.clears}회",
+        "shrine.help": "WASD·스틱: 이동, Shift·RT: 달리기, Space·South: 점프, J·Enter·West: 칼, Esc·Start: 일시정지. 골렘을 피하거나 베며 불씨 셋을 모아 가운데 사당으로.",
     },
 )

@@ -53,6 +53,7 @@ mod m49_smoke;
 mod m4_smoke;
 mod m50_smoke;
 mod m51_smoke;
+mod m52_smoke;
 mod m5_smoke;
 mod m6_smoke;
 mod m7_smoke;
@@ -121,6 +122,7 @@ const MILESTONE_SMOKES: &[(&str, SmokeFn)] = &[
     ("smoke-m49", m49_smoke::run),
     ("smoke-m50", m50_smoke::run),
     ("smoke-m51", m51_smoke::run),
+    ("smoke-m52", m52_smoke::run),
 ];
 
 fn milestone(name: &str) -> Option<SmokeFn> {
@@ -325,6 +327,10 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
     check_with_game_schema(root, out, "swarm", "assets/scenes/swarm.scene.ron")?;
     check_with_game_schema(root, out, "viewer3d", "assets/scenes/viewer3d.scene.ron")?;
     check_with_game_schema(root, out, "lantern", "assets/scenes/lantern_1.scene.ron")?;
+    check_with_game_schema(root, out, "shrine", "assets/scenes/shrine_1.scene.ron")?;
+    check_with_game_schema(root, out, "shrine", "assets/scenes/shrine_title.scene.ron")?;
+    check_with_game_schema(root, out, "shrine", "assets/scenes/shrine_clear.scene.ron")?;
+    check_with_game_schema(root, out, "third_person", "assets/scenes/terrain.scene.ron")?;
     check_with_game_schema(
         root,
         out,

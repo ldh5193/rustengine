@@ -15,6 +15,7 @@ cargo run -p dodge            # 예제 게임: WASD로 피하고 동전 먹기, 
 cargo run -p dodge -- --title # 타이틀 → 게임 → 게임 오버 흐름
 cargo run -p lantern -- --title # 2D 플랫포머: A/D·Space, Esc 일시정지, 깃발까지
 cargo run -p third_person       # 3D 캐릭터: WASD·Space·Shift, 오른쪽 끌기 = 카메라
+cargo run -p shrine -- --title  # 3D 액션: 불씨 셋을 모아 사당으로, J = 칼, 골렘은 내비메시로 쫓아온다
 ```
 
 ## 2. 새 게임 만들기

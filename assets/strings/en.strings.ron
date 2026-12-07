@@ -30,5 +30,10 @@
         "lantern.result": "Coins {Player:LanternPlayer.coins}/16 · {Player:LanternPlayer.time|1}s",
         "lantern.best": "Best: coins {Progress:LanternProgress.best_coins} · {Progress:LanternProgress.best_time|1}s",
         "lantern.help": "A/D, arrows, stick: move. Space, W, South: jump (tap for a short hop). S+jump: drop through. Esc, Start: pause. Avoid slimes and spikes, reach the flag.",
+        "shrine.embers": "Embers {Player:Hero.embers}/3",
+        "shrine.clear": "The shrine is lit!",
+        "shrine.result": "{Player:Hero.time|1}s · HP {Player:Hero.hp}",
+        "shrine.best": "Best: {Progress:ShrineProgress.best_time|1}s · {Progress:ShrineProgress.clears} clears",
+        "shrine.help": "WASD, stick: move. Shift, RT: run. Space, South: jump. J, Enter, West: sword. Esc, Start: pause. Dodge or cut down the golems, gather three embers and bring them to the shrine.",
     },
 )

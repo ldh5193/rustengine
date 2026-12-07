@@ -1,0 +1,293 @@
+// shrine 골짜기: 128 m 지형, 불씨 셋, 골렘 넷(내비메시 추격), 가운데 사당, HUD·일시정지 메뉴.
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera3d": (exposure_ev100: 13.2),
+                "CameraFollow3d": (target: "Player", distance: 6.5, height: 1.6, pitch: -18.0),
+                "Name": ("Camera"),
+                "Transform": (translation: (y: 6.0, z: 32.0)),
+            },
+        ),
+        "sun": (
+            components: {
+                "DirectionalLight": (illuminance: 18000.0),
+                "Name": ("Sun"),
+                "Transform": (rotation: (x: -0.42, y: -0.35, z: -0.18, w: 0.82)),
+            },
+        ),
+        "sky": (
+            components: {
+                "Fog3d": (density: 0.01, brightness: 1800.0, start: 15.0, height_falloff: 0.05),
+                "Name": ("Sky"),
+                "Sky3d": (brightness: 2200.0, lighting: 0.6),
+            },
+        ),
+        "terrain": (
+            components: {
+                "Name": ("Valley"),
+                "Terrain": (
+                    size: (x: 128.0, y: 128.0),
+                    height: 20.0,
+                    heightmap: Some((uid: "img_d46089e5", path: "terrain/valley_height.png")),
+                    splatmap: Some((uid: "img_04f40e32", path: "terrain/valley_splat.png")),
+                    layers: [
+                        (texture: Some((uid: "img_1b56b0b3", path: "terrain/grass.png")), tiling: 4.0),
+                        (texture: Some((uid: "img_7b7893ad", path: "terrain/dirt.png")), tiling: 3.0),
+                        (texture: Some((uid: "img_e6e76c50", path: "terrain/rock.png")), tiling: 6.0),
+                        (texture: Some((uid: "img_436e3a51", path: "terrain/sand.png")), tiling: 4.0),
+                    ],
+                    albedo_size: 1024,
+                ),
+                "Transform": (translation: (x: -64.0, z: -64.0)),
+            },
+        ),
+        "navmesh": (
+            components: {
+                "Name": ("NavMesh"),
+                "NavMesh3d": (size: (x: 80.0, y: 22.0, z: 80.0), cell: 0.5, agent_radius: 0.45, max_climb: 0.45),
+                "Transform": (translation: (x: -40.0, y: -1.0, z: -40.0)),
+            },
+        ),
+        "player": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.3), offset: (y: 0.86)),
+                "Hero": (),
+                "Name": ("Player"),
+                "Transform": (translation: (y: 2.8, z: 25.0), rotation: (y: 1.0, w: 0.0)),
+            },
+        ),
+        "player/model": (
+            parent: "player",
+            components: {
+                "Animator3d": (
+                    clip: "Idle",
+                    fade: 0.15,
+                    machine: (
+                        params: [(name: "speed", value: 0.0)],
+                        triggers: ["attack"],
+                        start: "idle",
+                        states: [(name: "idle", clip: "Idle"), (name: "walk", clip: "Walk"), (name: "run", clip: "Run"), (name: "attack", clip: "Wave")],
+                        transitions: [
+                            (from: "*", to: "attack", trigger: "attack"),
+                            (from: "attack", to: "idle", on_end: true),
+                            (from: "idle", to: "walk", when: [(param: "speed", op: Greater, value: 0.2)]),
+                            (from: "walk", to: "run", when: [(param: "speed", op: Greater, value: 4.5)]),
+                            (from: "run", to: "walk", when: [(param: "speed", op: Less, value: 4.5)]),
+                            (from: "walk", to: "idle", when: [(param: "speed", op: Less, value: 0.2)]),
+                        ],
+                    ),
+                ),
+                "GltfScene": (asset: (uid: "mdl_1adf054a", path: "models/hero.gltf")),
+                "Name": ("PlayerModel"),
+                "Transform": (),
+            },
+        ),
+        "sword": (
+            components: {
+                "BoneAttachment": (model: "PlayerModel", bone: "ArmR"),
+                "Material3d": (base_color: (r: 0.8, g: 0.85, b: 0.9), metallic: 1.0, roughness: 0.3),
+                "Mesh3d": (source: Cube(size: 0.08)),
+                "Name": ("Sword"),
+                "Transform": (translation: (y: -0.3), scale: (x: 0.6, y: 6.0, z: 0.6)),
+            },
+        ),
+        "shrine": (
+            components: {
+                "Name": ("Shrine"),
+                "PointLight": (color: (r: 0.6, g: 0.8), intensity: 200000.0, range: 10.0),
+                "Shrine": (),
+                "Transform": (translation: (y: 2.4)),
+            },
+        ),
+        "shrine/stone": (
+            parent: "shrine",
+            components: {
+                "Collider3d": (shape: Cuboid(half: (x: 0.5, y: 0.5, z: 0.5))),
+                "Material3d": (base_color: (r: 0.75, g: 0.75, b: 0.8), roughness: 0.7),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("ShrineStone"),
+                "Transform": (translation: (y: 1.2), scale: (x: 1.4, y: 2.8, z: 1.4)),
+            },
+        ),
+        "ember1": (
+            components: {
+                "Ember": (),
+                "Material3d": (base_color: (r: 1.0, g: 0.6, b: 0.2), emissive: (r: 1.0, g: 0.55, b: 0.15), emissive_strength: 8.0, unlit: true),
+                "Mesh3d": (source: Sphere(radius: 0.25, segments: 16)),
+                "Name": ("Ember1"),
+                "PointLight": (color: (g: 0.6, b: 0.25), intensity: 120000.0, range: 7.0),
+                "Transform": (translation: (x: -20.0, y: 3.30, z: -15.0)),
+            },
+        ),
+        "ember2": (
+            components: {
+                "Ember": (),
+                "Material3d": (base_color: (r: 1.0, g: 0.6, b: 0.2), emissive: (r: 1.0, g: 0.55, b: 0.15), emissive_strength: 8.0, unlit: true),
+                "Mesh3d": (source: Sphere(radius: 0.25, segments: 16)),
+                "Name": ("Ember2"),
+                "PointLight": (color: (g: 0.6, b: 0.25), intensity: 120000.0, range: 7.0),
+                "Transform": (translation: (x: 22.0, y: 4.00, z: -18.0)),
+            },
+        ),
+        "ember3": (
+            components: {
+                "Ember": (),
+                "Material3d": (base_color: (r: 1.0, g: 0.6, b: 0.2), emissive: (r: 1.0, g: 0.55, b: 0.15), emissive_strength: 8.0, unlit: true),
+                "Mesh3d": (source: Sphere(radius: 0.25, segments: 16)),
+                "Name": ("Ember3"),
+                "PointLight": (color: (g: 0.6, b: 0.25), intensity: 120000.0, range: 7.0),
+                "Transform": (translation: (x: 25.0, y: 4.10, z: 15.0)),
+            },
+        ),
+        "golem1": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.45), offset: (y: 1.0)),
+                "Golem": (),
+                "Name": ("Golem1"),
+                "NavAgent3d": (speed: 2.4, arrive: 1.0),
+                "Transform": (translation: (x: -10.0, y: 2.40, z: -5.0)),
+            },
+        ),
+        "golem1/body": (
+            parent: "golem1",
+            components: {
+                "Material3d": (base_color: (r: 0.45, g: 0.3, b: 0.28), roughness: 0.9),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem1Body"),
+                "Transform": (translation: (y: 0.95), scale: (x: 0.9, y: 1.9, z: 0.9)),
+            },
+        ),
+        "golem1/eyes": (
+            parent: "golem1",
+            components: {
+                "Material3d": (base_color: (r: 1.0, g: 0.3, b: 0.2), emissive: (r: 1.0, g: 0.25, b: 0.1), emissive_strength: 6.0, unlit: true),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem1Eyes"),
+                "Transform": (translation: (y: 1.6, z: 0.46), scale: (x: 0.6, y: 0.12, z: 0.05)),
+            },
+        ),
+        "golem2": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.45), offset: (y: 1.0)),
+                "Golem": (),
+                "Name": ("Golem2"),
+                "NavAgent3d": (speed: 2.4, arrive: 1.0),
+                "Transform": (translation: (x: 12.0, y: 3.20, z: 5.0)),
+            },
+        ),
+        "golem2/body": (
+            parent: "golem2",
+            components: {
+                "Material3d": (base_color: (r: 0.45, g: 0.3, b: 0.28), roughness: 0.9),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem2Body"),
+                "Transform": (translation: (y: 0.95), scale: (x: 0.9, y: 1.9, z: 0.9)),
+            },
+        ),
+        "golem2/eyes": (
+            parent: "golem2",
+            components: {
+                "Material3d": (base_color: (r: 1.0, g: 0.3, b: 0.2), emissive: (r: 1.0, g: 0.25, b: 0.1), emissive_strength: 6.0, unlit: true),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem2Eyes"),
+                "Transform": (translation: (y: 1.6, z: 0.46), scale: (x: 0.6, y: 0.12, z: 0.05)),
+            },
+        ),
+        "golem3": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.45), offset: (y: 1.0)),
+                "Golem": (),
+                "Name": ("Golem3"),
+                "NavAgent3d": (speed: 2.4, arrive: 1.0),
+                "Transform": (translation: (x: 20.0, y: 3.60, z: 12.0)),
+            },
+        ),
+        "golem3/body": (
+            parent: "golem3",
+            components: {
+                "Material3d": (base_color: (r: 0.45, g: 0.3, b: 0.28), roughness: 0.9),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem3Body"),
+                "Transform": (translation: (y: 0.95), scale: (x: 0.9, y: 1.9, z: 0.9)),
+            },
+        ),
+        "golem3/eyes": (
+            parent: "golem3",
+            components: {
+                "Material3d": (base_color: (r: 1.0, g: 0.3, b: 0.2), emissive: (r: 1.0, g: 0.25, b: 0.1), emissive_strength: 6.0, unlit: true),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem3Eyes"),
+                "Transform": (translation: (y: 1.6, z: 0.46), scale: (x: 0.6, y: 0.12, z: 0.05)),
+            },
+        ),
+        "golem4": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.45), offset: (y: 1.0)),
+                "Golem": (),
+                "Name": ("Golem4"),
+                "NavAgent3d": (speed: 2.4, arrive: 1.0),
+                "Transform": (translation: (x: 0.0, y: 5.20, z: -30.0)),
+            },
+        ),
+        "golem4/body": (
+            parent: "golem4",
+            components: {
+                "Material3d": (base_color: (r: 0.45, g: 0.3, b: 0.28), roughness: 0.9),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem4Body"),
+                "Transform": (translation: (y: 0.95), scale: (x: 0.9, y: 1.9, z: 0.9)),
+            },
+        ),
+        "golem4/eyes": (
+            parent: "golem4",
+            components: {
+                "Material3d": (base_color: (r: 1.0, g: 0.3, b: 0.2), emissive: (r: 1.0, g: 0.25, b: 0.1), emissive_strength: 6.0, unlit: true),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Golem4Eyes"),
+                "Transform": (translation: (y: 1.6, z: 0.46), scale: (x: 0.6, y: 0.12, z: 0.05)),
+            },
+        ),
+        "hud": (
+            components: {
+                "UiNode": (offset: (x: 12.0, y: 10.0), layout: Row, gap: 14.0, padding: (left: 10.0, top: 6.0, right: 10.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.0, g: 0.0, b: 0.0, a: 0.45), radius: 6.0),
+            },
+        ),
+        "hud/hp": (parent: "hud", components: {"UiNode": (order: 0, width: Px(110.0)), "UiProgress": (bind: "Player:Hero.hp", max: 5.0, fill: (r: 0.9, g: 0.25, b: 0.25, a: 1.0))}),
+        "hud/embers": (parent: "hud", components: {"UiNode": (order: 1), "UiText": (color: (r: 1.0, g: 0.7, b: 0.3, a: 1.0), size: 18.0, text: "{@shrine.embers}")}),
+        "hud/time": (parent: "hud", components: {"UiNode": (order: 2), "UiText": (size: 18.0, text: "{Player:Hero.time|1}s")}),
+        "pause": (
+            components: {
+                "Name": ("PauseMenu"),
+                "UiNode": (anchor: (x: 0.5, y: 0.45), pivot: (x: 0.5, y: 0.5), gap: 10.0, align: Center, padding: (left: 24.0, top: 16.0, right: 24.0, bottom: 16.0), visible: false),
+                "UiPanel": (color: (r: 0.02, g: 0.03, b: 0.08, a: 0.9), radius: 8.0),
+            },
+        ),
+        "pause/title": (parent: "pause", components: {"UiNode": (order: 0), "UiText": (size: 26.0, text: "{@lantern.paused}")}),
+        "pause/resume": (
+            parent: "pause",
+            components: {
+                "UiButton": (command: "shrine.pause", args: "{\"paused\": false}", focusable: true),
+                "UiNode": (order: 1, padding: (left: 16.0, top: 6.0, right: 16.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.15, g: 0.25, b: 0.6, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 18.0, text: "{@lantern.resume}"),
+            },
+        ),
+        "pause/title_button": (
+            parent: "pause",
+            components: {
+                "UiButton": (command: "state.set", args: "{\"name\": \"title\"}", focusable: true),
+                "UiNode": (order: 2, padding: (left: 16.0, top: 6.0, right: 16.0, bottom: 6.0)),
+                "UiPanel": (color: (r: 0.3, g: 0.18, b: 0.2, a: 1.0), radius: 6.0),
+                "UiText": (align: Center, size: 18.0, text: "{@lantern.to_title}"),
+            },
+        ),
+    },
+)
