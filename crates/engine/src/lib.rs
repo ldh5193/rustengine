@@ -99,10 +99,11 @@ pub mod prelude {
     };
     pub use engine_graph::{KeyAny, KeyBool, KeyEntity, KeyFloat, KeyInt, KeyVec2};
     pub use engine_graphics::{
-        AmbientLight, Camera2d, Camera3d, CameraFollow, CameraShake, CameraView2d, ClearColor,
-        Color, DebugDraw, DirectionalLight, ImageRect, Light2d, Lighting2d, MaskInteraction,
-        Material3d, Mesh3d, NineSlice, PointLight, SortingLayer, SortingLayers, Sprite,
-        SpriteEffects, SpriteMask, SpriteMaterial, Viewport,
+        AmbientLight, Bloom2d, Camera2d, Camera3d, CameraFollow, CameraShake, CameraView2d,
+        ClearColor, Color, DebugDraw, DirectionalLight, ImageRect, Light2d, LightOccluder2d,
+        Lighting2d, MaskInteraction, Material3d, Mesh3d, NineSlice, PointLight, SortingLayer,
+        SortingLayers, Sprite, SpriteEffects, SpriteMask, SpriteMaterial, SpriteNormalMap,
+        Viewport,
     };
     pub use engine_input::{
         ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, InputCapture, KeyCode, Keys,

@@ -1,4 +1,4 @@
-//! 타일맵 예제의 게임 로직: 씬을 읽고, L로 밤(2D 조명)을 켜고 끈다.
+//! 타일맵 예제의 게임 로직: 씬을 읽고, L로 밤(2D 조명)을, K로 블룸을 켜고 끈다.
 
 use engine::prelude::*;
 use engine::scene::load_scene_file;
@@ -32,13 +32,29 @@ fn night(world: &mut World) {
     }
 }
 
-/// 타일맵 예제: 시작할 때 `scenes/tiles.scene.ron`을 읽는다. L = 밤 (공·Seeker가 빛난다).
+fn bloom(world: &mut World) {
+    if !world
+        .resource::<Keys>()
+        .is_some_and(|k| k.just_pressed(KeyCode::K))
+    {
+        return;
+    }
+    let Some(camera) = world.query::<(Entity, &Camera2d)>().map(|(e, _)| e).next() else {
+        return;
+    };
+    if world.remove::<Bloom2d>(camera).is_none() {
+        world.insert(camera, Bloom2d::default());
+    }
+}
+
+/// 타일맵 예제: 시작할 때 `scenes/tiles.scene.ron`을 읽는다. L = 밤 (공·Seeker가 빛나고 기둥 그림자, 돌 돔 노멀맵), K = 블룸.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TilesPlugin;
 
 impl Plugin for TilesPlugin {
     fn build(&self, app: &mut App) {
         app.add_startup_system(load)
-            .add_systems(Stage::Update, night);
+            .add_systems(Stage::Update, night)
+            .add_systems(Stage::Update, bloom);
     }
 }

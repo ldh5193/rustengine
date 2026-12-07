@@ -131,6 +131,8 @@ pub(crate) struct Renderer {
     pieces: Vec<[f32; INSTANCE_FLOATS]>,
     materials: crate::material2d::Materials2d,
     fade: crate::fade::Fade,
+    normals: crate::normals2d::Normals2d,
+    bloom: crate::bloom::Bloom,
     batch_cache: BatchCache,
     /// 이번 프레임에 화면 표시를 기다린 시간 (ns).
     present_wait_ns: u64,
@@ -203,6 +205,8 @@ impl Renderer {
         let materials =
             crate::material2d::Materials2d::new(&device, &camera_layout, &texture_layout);
         let fade = crate::fade::Fade::new(&device);
+        let normals = crate::normals2d::Normals2d::new(&device, &camera_layout, &texture_layout);
+        let bloom = crate::bloom::Bloom::new(&device);
 
         let mut renderer = Self {
             instances: buffer(
@@ -234,6 +238,8 @@ impl Renderer {
             pieces: Vec::new(),
             materials,
             fade,
+            normals,
+            bloom,
             batch_cache: BatchCache::default(),
             present_wait_ns: 0,
             #[cfg(feature = "ui")]
@@ -351,6 +357,13 @@ impl Renderer {
 
         self.materials.prepare_shaders(&self.device, frame);
         self.fade.prepare(&self.queue, frame.fade);
+        self.bloom.prepare(
+            &self.device,
+            &self.queue,
+            &self.main.view,
+            (width, height),
+            frame.bloom,
+        );
         self.materials.ensure_stencil(&self.device, (width, height));
         self.build_instances(frame, images, [scale[0], scale[1]]);
         self.build_lines(frame);
@@ -361,6 +374,8 @@ impl Renderer {
             (width, height),
             (&self.texture_layout, &self.linear_sampler),
         );
+        self.normals
+            .prepare(&self.device, &self.queue, (width, height), &self.lights2d);
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
         let aspect = width as f32 / height.max(1) as f32;
         let uniform = frame_uniform(&frame.three, aspect);
@@ -539,9 +554,10 @@ impl Renderer {
         self.instance_data.clear();
         self.draws.clear();
         self.emissive_draws.clear();
-        self.materials.data.clear();
-        self.materials.mask_data.clear();
-        self.materials.mask_draws.clear();
+        self.materials.clear();
+        self.normals.data.clear();
+        self.normals.draws.clear();
+        let mut normal_maps = frame.normal_sprites.iter().peekable();
         let lighting_on = frame.ambient2d.is_some();
         let half = [1.0 / scale[0], 1.0 / scale[1]];
         let mut pending = frame
@@ -550,11 +566,22 @@ impl Renderer {
             .filter(|b| batches::visible(b, half))
             .peekable();
         let count = |len: usize, floats: usize| u32::try_from(len / floats).unwrap_or(u32::MAX);
-        for sprite in &frame.sprites {
+        for (index, sprite) in frame.sprites.iter().enumerate() {
             while let Some(batch) = pending.next_if(|b| b.sort.draw_cmp(&sprite.sort).is_le()) {
                 self.prepare_batch(batch, images, scale);
             }
             let texture_key = self.sprite_pieces(sprite, images);
+            if let Some(&(_, normal)) = normal_maps.next_if(|(i, _)| *i == index)
+                && self.texture_for(normal, images).is_some()
+            {
+                let data = &mut self.normals.data;
+                let start = count(data.len(), INSTANCE_FLOATS);
+                for piece in &self.pieces {
+                    data.extend_from_slice(piece);
+                }
+                let end = count(data.len(), INSTANCE_FLOATS);
+                self.normals.draws.push((normal, start, end));
+            }
             let fx = usize::try_from(sprite.fx)
                 .ok()
                 .and_then(|i| frame.fx.get(i));
@@ -618,6 +645,11 @@ impl Renderer {
             self.prepare_batch(batch, images, scale);
         }
         self.batch_cache.retain(&frame.batches);
+        self.upload_instances();
+    }
+
+    /// 스프라이트·효과 인스턴스를 GPU 버퍼에 올린다.
+    fn upload_instances(&mut self) {
         let bytes: &[u8] = bytemuck::cast_slice(&self.instance_data);
         ensure_capacity(
             &self.device,
@@ -724,10 +756,21 @@ impl Renderer {
                     stamp(index, !has_blit),
                 ),
                 "emissive2d" => self.draw_emissive(encoder, stamp(index, false)),
+                "normals2d" => self.normals.draw(
+                    encoder,
+                    &self.camera_group,
+                    |key| &self.texture(key).bind_group,
+                    stamp(index, false),
+                ),
                 "lights2d" => {
-                    self.lights2d
-                        .draw_lights(encoder, &self.camera_group, stamp(index, false));
+                    self.lights2d.draw_lights(
+                        encoder,
+                        &self.camera_group,
+                        self.normals.group(),
+                        stamp(index, false),
+                    );
                 }
+                "bloom" => self.bloom.draw(encoder, &self.main.view),
                 "light2d_apply" => {
                     self.lights2d
                         .draw_apply(encoder, &self.main.view, stamp(index, false));
@@ -761,6 +804,13 @@ impl Renderer {
         let draws_2d = u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
             + u32::from(!self.line_data.is_empty());
         let masks = u32::try_from(self.materials.mask_draws.len()).unwrap_or(u32::MAX);
+        let mut lights = Pass::new("lights2d")
+            .writes(&["light2d"])
+            .draws(self.lights2d.draws())
+            .optional();
+        if self.normals.draws() > 0 {
+            lights = lights.reads(&["normals"]);
+        }
         let mut main2d = Pass::new("main2d")
             .writes(&["main", "stencil"])
             .draws(draws_2d);
@@ -791,10 +841,11 @@ impl Renderer {
                 .draws(masks)
                 .optional(),
             main2d,
-            Pass::new("lights2d")
-                .writes(&["light2d"])
-                .draws(self.lights2d.draws())
+            Pass::new("normals2d")
+                .writes(&["normals"])
+                .draws(self.normals.draws())
                 .optional(),
+            lights,
             Pass::new("light2d_apply")
                 .reads(&["main", "light2d"])
                 .writes(&["main"])
@@ -804,6 +855,11 @@ impl Renderer {
                 .reads(&["main"])
                 .writes(&["main"])
                 .draws(u32::try_from(self.emissive_draws.len()).unwrap_or(u32::MAX))
+                .optional(),
+            Pass::new("bloom")
+                .reads(&["main"])
+                .writes(&["main"])
+                .draws(self.bloom.draws())
                 .optional(),
             Pass::new("fade")
                 .reads(&["main"])

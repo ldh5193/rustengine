@@ -303,6 +303,13 @@ impl Materials2d {
         self.stencil.as_ref().map(|(v, _)| v)
     }
 
+    /// 이번 프레임 인스턴스·마스크 목록을 비운다.
+    pub(crate) fn clear(&mut self) {
+        self.data.clear();
+        self.mask_data.clear();
+        self.mask_draws.clear();
+    }
+
     /// 버퍼에 올린다.
     pub(crate) fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let bytes: &[u8] = bytemuck::cast_slice(&self.data);

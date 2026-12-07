@@ -115,17 +115,21 @@ struct Camera {
     offset: vec2<f32>,
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var normals: texture_2d<f32>;
 
 struct Light {
     @location(0) center: vec2<f32>,
     @location(1) radius: f32,
-    @location(2) color: vec4<f32>,
+    @location(2) height: f32,
+    @location(3) color: vec4<f32>,
 };
 
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     @location(0) local: vec2<f32>,
     @location(1) color: vec4<f32>,
+    @location(2) radius: f32,
+    @location(3) height: f32,
 };
 
 @vertex
@@ -139,13 +143,22 @@ fn vs_main(@builtin(vertex_index) index: u32, light: Light) -> VsOut {
     out.position = vec4((light.center + corner * light.radius) * camera.scale, 0.0, 1.0);
     out.local = corner;
     out.color = light.color;
+    out.radius = light.radius;
+    out.height = light.height;
     return out;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let f = clamp(1.0 - dot(in.local, in.local), 0.0, 1.0);
-    return vec4(in.color.rgb * f * f, 1.0);
+    var shade = 1.0;
+    let n = textureLoad(normals, vec2<i32>(in.position.xy), 0);
+    if (n.a > 0.5) {
+        let normal = normalize(n.rgb * 2.0 - 1.0);
+        let to_light = normalize(vec3(-in.local * in.radius, in.height));
+        shade = max(dot(normal, to_light), 0.0);
+    }
+    return vec4(in.color.rgb * f * f * shade, 1.0);
 }
 ";
 
@@ -603,5 +616,156 @@ fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 @fragment
 fn fs_main() -> @location(0) vec4<f32> {
     return fade.color;
+}
+";
+
+/// 2D 블룸: 뽑기(문턱)·줄이기(4점 상자)·키우기(9점 텐트)·합치기.
+pub const BLOOM: &str = r"
+struct Settings {
+    intensity: f32,
+    threshold: f32,
+    _pad0: f32,
+    _pad1: f32,
+};
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+@group(0) @binding(2) var<uniform> settings: Settings;
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
+    let p = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    var out: VsOut;
+    out.position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    out.uv = vec2(p.x, 1.0 - p.y);
+    return out;
+}
+
+fn texel() -> vec2<f32> {
+    return 1.0 / vec2<f32>(textureDimensions(source));
+}
+
+fn at(uv: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(source, source_sampler, uv, 0.0).rgb;
+}
+
+fn box4(uv: vec2<f32>) -> vec3<f32> {
+    let t = texel();
+    return (at(uv + vec2(-t.x, -t.y)) + at(uv + vec2(t.x, -t.y)) + at(uv + vec2(-t.x, t.y)) + at(uv + vec2(t.x, t.y))) * 0.25;
+}
+
+@fragment
+fn fs_prefilter(in: VsOut) -> @location(0) vec4<f32> {
+    let c = box4(in.uv);
+    let l = max(c.r, max(c.g, c.b));
+    let knee = 0.1;
+    var soft = clamp(l - settings.threshold + knee, 0.0, 2.0 * knee);
+    soft = soft * soft / (4.0 * knee + 1e-4);
+    let w = max(soft, l - settings.threshold) / max(l, 1e-4);
+    return vec4(c * w, 1.0);
+}
+
+@fragment
+fn fs_down(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4(box4(in.uv), 1.0);
+}
+
+@fragment
+fn fs_up(in: VsOut) -> @location(0) vec4<f32> {
+    let t = texel();
+    var c = at(in.uv) * 4.0;
+    c += (at(in.uv + vec2(t.x, 0.0)) + at(in.uv - vec2(t.x, 0.0)) + at(in.uv + vec2(0.0, t.y)) + at(in.uv - vec2(0.0, t.y))) * 2.0;
+    c += at(in.uv + t) + at(in.uv - t) + at(in.uv + vec2(t.x, -t.y)) + at(in.uv + vec2(-t.x, t.y));
+    return vec4(c / 16.0, 1.0);
+}
+
+@fragment
+fn fs_composite(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4(at(in.uv) * settings.intensity, 0.0);
+}
+";
+
+/// 2D 그림자 부피: 스텐실만 쓴다.
+pub const LIGHT2D_SHADOW: &str = r"
+struct Camera {
+    scale: vec2<f32>,
+    offset: vec2<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+
+@vertex
+fn vs_main(@location(0) position: vec2<f32>) -> @builtin(position) vec4<f32> {
+    return vec4(position * camera.scale, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    return vec4(0.0);
+}
+";
+
+/// 노멀맵 스프라이트를 노멀 텍스처에 그린다 (회전·좌우 뒤집기 반영).
+pub const NORMALS2D: &str = r"
+struct Camera {
+    scale: vec2<f32>,
+    offset: vec2<f32>,
+};
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var image_sampler: sampler;
+
+struct Instance {
+    @location(0) center: vec2<f32>,
+    @location(1) size: vec2<f32>,
+    @location(2) axis: vec2<f32>,
+    @location(3) anchor: vec2<f32>,
+    @location(4) color: vec4<f32>,
+    @location(5) uv_min: vec2<f32>,
+    @location(6) uv_max: vec2<f32>,
+};
+
+struct VsOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) axis: vec2<f32>,
+    @location(2) flip: f32,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32, inst: Instance) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0),
+        vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0),
+    );
+    let corner = corners[index];
+    let local = (corner - inst.anchor) * inst.size;
+    let rotated = vec2(
+        local.x * inst.axis.x - local.y * inst.axis.y,
+        local.x * inst.axis.y + local.y * inst.axis.x,
+    );
+    var out: VsOut;
+    out.position = vec4((inst.center + rotated + camera.offset) * camera.scale, 0.0, 1.0);
+    out.uv = mix(inst.uv_min, inst.uv_max, vec2(corner.x, 1.0 - corner.y));
+    out.axis = inst.axis;
+    out.flip = select(0.0, 1.0, inst.uv_max.x < inst.uv_min.x);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let s = textureSample(image, image_sampler, in.uv);
+    if (s.a < 0.5) {
+        discard;
+    }
+    var n = s.rgb * 2.0 - 1.0;
+    if (in.flip > 0.5) {
+        n.x = -n.x;
+    }
+    let r = vec2(n.x * in.axis.x - n.y * in.axis.y, n.x * in.axis.y + n.y * in.axis.x);
+    return vec4(vec3(r, n.z) * 0.5 + 0.5, 1.0);
 }
 ";

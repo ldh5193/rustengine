@@ -9,7 +9,10 @@ use engine_graphics::{
     DirectionalLight, GltfModel, Light2d, Lighting2d, Material3d, Mesh3d, MeshData, MeshSource,
     PointLight, SortKey, SortingLayers, Sprite, SpriteBatches,
 };
-use engine_graphics::{MaskInteraction, SpriteEffects, SpriteMask, SpriteMaterial};
+use engine_graphics::{
+    Bloom2d, LightOccluder2d, MaskInteraction, SpriteEffects, SpriteMask, SpriteMaterial,
+    SpriteNormalMap,
+};
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
 
@@ -87,6 +90,8 @@ pub(crate) struct Light2dData {
     pub radius: f32,
     /// 선형 색 × 세기
     pub color: [f32; 4],
+    pub height: f32,
+    pub shadows: bool,
 }
 
 /// 렌더 스레드로 넘길 스프라이트 묶음 하나 (원점은 카메라 기준).
@@ -197,6 +202,12 @@ pub(crate) struct ExtractedFrame {
     pub shaders: Vec<ShaderData>,
     /// 화면 페이드 (색, 알파). 알파 0이면 `None`.
     pub fade: Option<[f32; 4]>,
+    /// 빛 가림막 네 모서리 (카메라 기준, 둘레 순서).
+    pub occluders: Vec<[[f32; 2]; 4]>,
+    /// 노멀맵 스프라이트: (스프라이트 번호, 노멀맵 이미지 번호).
+    pub normal_sprites: Vec<(usize, u64)>,
+    /// 블룸 (세기, 문턱).
+    pub bloom: Option<(f32, f32)>,
 }
 
 #[expect(
@@ -286,6 +297,20 @@ pub(crate) fn extract(
     });
 }
 
+/// 노멀맵 이미지를 요청하고 그 번호를 돌려준다.
+fn normal_map(
+    world: &World,
+    entity: Entity,
+    server: Option<&mut AssetServer>,
+    images: Option<&mut Assets<Image>>,
+) -> Option<u64> {
+    let normal = world.get::<SpriteNormalMap>(entity)?;
+    let (server, images) = (server?, images?);
+    let id = server.resolve(&normal.image)?;
+    server.request(id, images);
+    Some(id.0)
+}
+
 /// 효과·머티리얼·마스크가 붙은 스프라이트의 값과 쓰는 셰이더를 모은다 (`extract` 뒤).
 pub(crate) fn extract_fx(world: &mut World) {
     let Some(mut frame) = world.remove_resource::<ExtractedFrame>() else {
@@ -293,6 +318,8 @@ pub(crate) fn extract_fx(world: &mut World) {
     };
     frame.fx.clear();
     frame.shaders.clear();
+    frame.normal_sprites.clear();
+    let mut images = world.remove_resource::<Assets<Image>>();
     #[expect(clippy::cast_possible_truncation, reason = "셰이더 시간 (초)")]
     let time = world
         .resource::<engine_time::Time>()
@@ -307,6 +334,9 @@ pub(crate) fn extract_fx(world: &mut World) {
     let mut used: Vec<u64> = Vec::new();
     for i in 0..frame.sprites.len() {
         let entity = frame.sprites[i].entity;
+        if let Some(id) = normal_map(world, entity, server.as_mut(), images.as_mut()) {
+            frame.normal_sprites.push((i, id));
+        }
         let effects = world.get::<SpriteEffects>(entity).cloned();
         let material = world.get::<SpriteMaterial>(entity).cloned();
         let is_mask = world.has::<SpriteMask>(entity);
@@ -373,14 +403,23 @@ pub(crate) fn extract_fx(world: &mut World) {
     if let Some(server) = server {
         world.insert_resource(server);
     }
+    if let Some(images) = images {
+        world.insert_resource(images);
+    }
     world.insert_resource(cache);
     world.insert_resource(frame);
 }
 
 pub(crate) fn extract_fade(
     fade: Res<engine_graphics::ScreenFade>,
+    view: Res<CameraView2d>,
+    blooms: Query<&Bloom2d>,
     mut frame: ResMut<ExtractedFrame>,
 ) {
+    frame.bloom = view
+        .entity
+        .and_then(|e| blooms.get(e))
+        .map(|b| (b.intensity.max(0.0), b.threshold.max(0.0)));
     frame.fade = (fade.alpha > 0.0).then(|| {
         let c = fade.color;
         [c.r, c.g, c.b, fade.alpha.min(1.0)]
@@ -390,11 +429,13 @@ pub(crate) fn extract_fade(
 pub(crate) fn extract_lights(
     lighting: Query<&Lighting2d>,
     lights: Query<(&Light2d, &GlobalTransform)>,
+    occluders: Query<(&LightOccluder2d, &GlobalTransform)>,
     view: Res<CameraView2d>,
     mut frame: ResMut<ExtractedFrame>,
 ) {
     let frame = &mut *frame;
     frame.lights2d.clear();
+    frame.occluders.clear();
     frame.ambient2d = lighting.iter().next().map(|l| l.ambient.to_array());
     if frame.ambient2d.is_none() {
         return;
@@ -406,7 +447,28 @@ pub(crate) fn extract_lights(
             center: relative(global.translation, view.position),
             radius: light.radius.max(0.0),
             color: [c[0] * k, c[1] * k, c[2] * k, 1.0],
+            height: light.height.max(0.01),
+            shadows: light.shadows,
         });
+    }
+    for (occluder, global) in &occluders {
+        let center = relative(global.translation, view.position);
+        let x_axis = global.rotation * Vec3::X;
+        let axis = glam::Vec2::new(x_axis.x, x_axis.y).normalize_or(glam::Vec2::X);
+        let half = occluder.size * glam::Vec2::new(global.scale.x, global.scale.y) * 0.5;
+        let corner = |sx: f32, sy: f32| {
+            let local = glam::Vec2::new(sx * half.x, sy * half.y);
+            [
+                center[0] + local.x * axis.x - local.y * axis.y,
+                center[1] + local.x * axis.y + local.y * axis.x,
+            ]
+        };
+        frame.occluders.push([
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ]);
     }
 }
 

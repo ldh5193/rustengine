@@ -83,11 +83,27 @@
         "ball": (
             components: {
                 "Collider": (shape: Circle(radius: 6.0)),
-                "Light2d": (color: (r: 1.0, g: 0.8, b: 0.45, a: 1.0), intensity: 1.6, radius: 70.0),
+                "Light2d": (color: (r: 1.0, g: 0.8, b: 0.45, a: 1.0), intensity: 1.6, radius: 70.0, shadows: true),
                 "Name": ("Ball"),
                 "RigidBody": (kind: Dynamic),
                 "Sprite": (image: (uid: "img_b2e017a1", path: "images/coin.png"), size: (x: 12.0, y: 12.0)),
                 "Transform": (translation: (y: 40.0, z: 1.0)),
+            },
+        ),
+        "pillar": (
+            components: {
+                "LightOccluder2d": (size: (x: 6.0, y: 30.0)),
+                "Name": ("Pillar"),
+                "Sprite": (color: (r: 0.35, g: 0.33, b: 0.4, a: 1.0), size: (x: 6.0, y: 30.0)),
+                "Transform": (translation: (x: -40.0, y: -20.0, z: 0.5)),
+            },
+        ),
+        "dome": (
+            components: {
+                "Name": ("Dome"),
+                "Sprite": (image: (uid: "img_c54bb1a9", path: "images/dome.png"), size: (x: 32.0, y: 32.0)),
+                "SpriteNormalMap": (image: (uid: "img_bbb10294", path: "images/dome_n.png")),
+                "Transform": (translation: (x: 120.0, y: -20.0, z: 0.5)),
             },
         ),
         "crystal": (

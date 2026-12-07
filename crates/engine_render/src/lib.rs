@@ -1,11 +1,13 @@
 //! 렌더러 (wgpu): 2D 스프라이트·디버그 선·3D를 그리고, 스크린숏과 GPU 시간을 제공한다. wgpu 타입은 밖으로 노출하지 않는다.
 
 mod batches;
+mod bloom;
 mod extract;
 mod fade;
 mod graph;
 mod light2d;
 mod material2d;
+mod normals2d;
 mod pipeline;
 mod render3d;
 mod renderer;

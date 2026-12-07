@@ -186,6 +186,10 @@ pub struct Light2d {
     pub intensity: f32,
     /// 반지름 (월드 단위)
     pub radius: f32,
+    /// `LightOccluder2d` 뒤에 그림자를 만든다
+    pub shadows: bool,
+    /// 노멀맵 스프라이트가 받을 빛의 높이 (월드 단위, 낮을수록 비스듬히)
+    pub height: f32,
 }
 
 impl Default for Light2d {
@@ -194,6 +198,48 @@ impl Default for Light2d {
             color: Color::WHITE,
             intensity: 1.0,
             radius: 120.0,
+            shadows: false,
+            height: 40.0,
+        }
+    }
+}
+
+/// 빛을 가리는 상자 (엔티티 위치·회전·크기 기준). `Light2d.shadows`인 빛에 그림자를 만든다.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct LightOccluder2d {
+    /// 크기 (월드 단위)
+    pub size: Vec2,
+}
+
+impl Default for LightOccluder2d {
+    fn default() -> Self {
+        Self {
+            size: Vec2::splat(16.0),
+        }
+    }
+}
+
+/// 노멀맵: 같은 엔티티 `Sprite`와 같은 모양의 이미지(`.meta`의 `srgb: false`). 2D 조명을 면 방향으로 받는다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
+pub struct SpriteNormalMap {
+    /// 노멀맵 이미지 (빨강 = 오른쪽, 초록 = 위)
+    pub image: AssetRef,
+}
+
+/// 2D 블룸 (화면 카메라 엔티티에): 문턱보다 밝은 곳이 번진다.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct Bloom2d {
+    /// 번짐 세기
+    pub intensity: f32,
+    /// 이 밝기(0~1, 가장 밝은 채널)부터 번진다
+    pub threshold: f32,
+}
+
+impl Default for Bloom2d {
+    fn default() -> Self {
+        Self {
+            intensity: 0.6,
+            threshold: 0.75,
         }
     }
 }
@@ -566,6 +612,9 @@ impl Plugin for GraphicsPlugin {
             .register_command::<RenderMaterials>()
             .register_component::<Camera2d>()
             .register_component::<Light2d>()
+            .register_component::<LightOccluder2d>()
+            .register_component::<SpriteNormalMap>()
+            .register_component::<Bloom2d>()
             .register_component::<Lighting2d>()
             .register_component::<Camera3d>()
             .register_component::<Mesh3d>()
