@@ -80,6 +80,7 @@ pub fn build_scene(world: &mut World) {
             color: Color::rgba(1.0, 0.55, 0.2, 1.0),
             intensity: 250_000.0,
             range: 8.0,
+            ..PointLight::default()
         },
         Transform::from_xyz(-3.0, 1.5, 2.5),
     ));

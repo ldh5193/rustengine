@@ -105,9 +105,17 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
             "그림자: 켠 쪽이 어두운 픽셀 {darker}개 (3000 이상), 밝은 픽셀 {brighter}개 (50 이하)"
         );
     }
+    // M47부터 스폿·점광원도 그림자를 드리운다: 모두 끄면 그림자 패스가 빠진다.
+    for (entity, component) in [("Spot", "SpotLight"), ("Lamp", "PointLight")] {
+        mcp.tool(
+            "component_set",
+            &json!({ "entity": entity, "component": component, "path": "shadows", "value": false }),
+        )?;
+    }
+    mcp.tool("time_step", &json!({ "frames": 2 }))?;
     let culled = mcp.tool("render_graph", &json!({}))?;
     if passes(&culled).contains(&"shadow".to_owned()) {
-        bail!("그림자를 끄면 shadow 패스가 빠져야 함: {culled}");
+        bail!("그림자를 드리우는 빛이 없으면 shadow 패스가 빠져야 함: {culled}");
     }
 
     mcp.tool(

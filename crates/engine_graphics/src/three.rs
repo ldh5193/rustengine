@@ -111,8 +111,21 @@ impl Mesh3d {
     }
 }
 
+/// 투명도 처리.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlphaMode3d {
+    /// 불투명 (알파 무시)
+    #[default]
+    Opaque,
+    /// 알파가 `alpha_cutoff`보다 작으면 버림 (잎·철망)
+    Mask,
+    /// 반투명: 뒤에서 앞으로 섞어 그림, 깊이는 쓰지 않음 (유리·연기)
+    Blend,
+}
+
 /// PBR 머티리얼 (glTF metallic-roughness).
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
 pub struct Material3d {
     /// 기본색 (선형). 텍스처가 있으면 곱한다
     pub base_color: Color,
@@ -130,6 +143,22 @@ pub struct Material3d {
     pub emissive_strength: f32,
     /// 조명 없이 기본색 그대로
     pub unlit: bool,
+    /// 노멀 맵 (탄젠트 공간, 선형)
+    pub normal_texture: Option<AssetRef>,
+    /// 노멀 맵 세기
+    pub normal_scale: f32,
+    /// 앰비언트 차폐 텍스처 (R, 선형). 하늘빛에 곱한다
+    pub occlusion_texture: Option<AssetRef>,
+    /// 차폐 세기 (0 = 끔)
+    pub occlusion_strength: f32,
+    /// 발광 텍스처 (sRGB). `emissive`에 곱한다
+    pub emissive_texture: Option<AssetRef>,
+    /// 투명도 처리
+    pub alpha_mode: AlphaMode3d,
+    /// `Mask`에서 버리는 기준 알파
+    pub alpha_cutoff: f32,
+    /// 뒷면도 그린다 (법선을 뒤집어 비춤)
+    pub double_sided: bool,
 }
 
 impl Default for Material3d {
@@ -143,6 +172,14 @@ impl Default for Material3d {
             emissive: Color::rgba(0.0, 0.0, 0.0, 1.0),
             emissive_strength: 0.0,
             unlit: false,
+            normal_texture: None,
+            normal_scale: 1.0,
+            occlusion_texture: None,
+            occlusion_strength: 1.0,
+            emissive_texture: None,
+            alpha_mode: AlphaMode3d::Opaque,
+            alpha_cutoff: 0.5,
+            double_sided: false,
         }
     }
 }
@@ -181,6 +218,7 @@ impl Default for DirectionalLight {
 
 /// 점광원. 세기는 lumen, `range` 밖은 0.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+#[reflect(default)]
 pub struct PointLight {
     /// 빛 색 (선형)
     pub color: Color,
@@ -188,6 +226,8 @@ pub struct PointLight {
     pub intensity: f32,
     /// 영향 반경 (m)
     pub range: f32,
+    /// 그림자 (큐브 6면, 그림자 켠 빛 수에 한도)
+    pub shadows: bool,
 }
 
 impl Default for PointLight {
@@ -196,6 +236,97 @@ impl Default for PointLight {
             color: Color::WHITE,
             intensity: 100_000.0,
             range: 20.0,
+            shadows: false,
+        }
+    }
+}
+
+/// 스폿 라이트: `Transform`의 -Z 방향 원뿔. 세기는 lumen (같은 광속의 점광원과 원뿔 안 밝기가 같다).
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+#[reflect(default)]
+pub struct SpotLight {
+    /// 빛 색 (선형)
+    pub color: Color,
+    /// 광속 (lumen)
+    pub intensity: f32,
+    /// 영향 반경 (m)
+    pub range: f32,
+    /// 안쪽 원뿔 반각 (도, 이 안은 최대 밝기)
+    pub inner_angle: f32,
+    /// 바깥 원뿔 반각 (도, 밖은 0)
+    pub outer_angle: f32,
+    /// 그림자
+    pub shadows: bool,
+}
+
+impl Default for SpotLight {
+    fn default() -> Self {
+        Self {
+            color: Color::WHITE,
+            intensity: 100_000.0,
+            range: 20.0,
+            inner_angle: 20.0,
+            outer_angle: 30.0,
+            shadows: true,
+        }
+    }
+}
+
+/// 하늘: 카메라 뒤 배경과 환경광(IBL). 이미지가 있으면 equirect(위도·경도) 이미지, 없으면 세 색 그라데이션.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct Sky3d {
+    /// 천정 색 (선형)
+    pub top: Color,
+    /// 지평선 색
+    pub horizon: Color,
+    /// 땅 쪽 색
+    pub bottom: Color,
+    /// equirect 하늘 이미지 (sRGB)
+    pub image: Option<AssetRef>,
+    /// 밝기 (cd/m², 색·이미지에 곱함)
+    pub brightness: f32,
+    /// 하늘이 물체를 비추는 정도 (0 = 배경만)
+    pub lighting: f32,
+}
+
+impl Default for Sky3d {
+    fn default() -> Self {
+        Self {
+            top: Color::rgba(0.25, 0.45, 0.85, 1.0),
+            horizon: Color::rgba(0.75, 0.82, 0.92, 1.0),
+            bottom: Color::rgba(0.3, 0.28, 0.25, 1.0),
+            image: None,
+            brightness: 2000.0,
+            lighting: 1.0,
+        }
+    }
+}
+
+/// 거리 안개: 멀수록 `color`로 (지수). `height_falloff` > 0이면 높이 올라갈수록 옅어진다.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+#[reflect(default)]
+pub struct Fog3d {
+    /// 안개 색 (선형)
+    pub color: Color,
+    /// 밝기 (cd/m²)
+    pub brightness: f32,
+    /// 밀도 (1/m)
+    pub density: f32,
+    /// 높이에 따른 옅어짐 (1/m, 0 = 끔)
+    pub height_falloff: f32,
+    /// 이 거리까지는 안개 없음 (m)
+    pub start: f32,
+}
+
+impl Default for Fog3d {
+    fn default() -> Self {
+        Self {
+            color: Color::rgba(0.7, 0.75, 0.82, 1.0),
+            brightness: 1500.0,
+            density: 0.02,
+            height_falloff: 0.0,
+            start: 0.0,
         }
     }
 }
@@ -227,6 +358,8 @@ pub struct MeshData {
     pub normals: Vec<[f32; 3]>,
     /// 텍스처 좌표
     pub uvs: Vec<[f32; 2]>,
+    /// 탄젠트 (xyz, w = 바이탄젠트 부호). 비면 그릴 때 UV로 계산한다
+    pub tangents: Vec<[f32; 4]>,
     /// 삼각형 인덱스
     pub indices: Vec<u32>,
     /// 정점마다 관절 번호 넷 (스킨 메시만, 아니면 비어 있음)
@@ -273,6 +406,7 @@ impl MeshData {
             indices: self.indices.clone(),
             ..Self::default()
         };
+        let tangents = self.tangents_or_computed();
         for (i, (p, n)) in self.positions.iter().zip(&self.normals).enumerate() {
             let (joints, weights) = (self.joints.get(i), self.weights.get(i));
             let mut m = glam::Mat4::ZERO;
@@ -287,12 +421,18 @@ impl MeshData {
                     }
                 }
             }
+            let tangent = tangents.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 1.0]);
             if total <= 1e-6 {
                 out.positions.push(*p);
                 out.normals.push(*n);
+                out.tangents.push(tangent);
                 continue;
             }
             let m = m * (1.0 / total);
+            let t3 = m
+                .transform_vector3(glam::Vec3::new(tangent[0], tangent[1], tangent[2]))
+                .normalize_or_zero();
+            out.tangents.push([t3.x, t3.y, t3.z, tangent[3]]);
             out.positions
                 .push(m.transform_point3(glam::Vec3::from(*p)).to_array());
             out.normals.push(
@@ -302,6 +442,55 @@ impl MeshData {
             );
         }
         out
+    }
+
+    /// 탄젠트 (없으면 삼각형 UV 방향으로 계산, UV도 없으면 법선에 수직인 아무 방향).
+    #[must_use]
+    pub fn tangents_or_computed(&self) -> Vec<[f32; 4]> {
+        let count = self.positions.len();
+        if self.tangents.len() == count {
+            return self.tangents.clone();
+        }
+        let mut tan = vec![glam::Vec3::ZERO; count];
+        let mut bit = vec![glam::Vec3::ZERO; count];
+        for tri in self.indices.as_chunks::<3>().0 {
+            let corners = tri.map(|i| i as usize);
+            if corners.iter().any(|i| *i >= count) {
+                continue;
+            }
+            let pos = |i: usize| glam::Vec3::from(self.positions[corners[i]]);
+            let uv =
+                |i: usize| glam::Vec2::from(self.uvs.get(corners[i]).copied().unwrap_or([0.0; 2]));
+            let (e1, e2) = (pos(1) - pos(0), pos(2) - pos(0));
+            let (d1, d2) = (uv(1) - uv(0), uv(2) - uv(0));
+            let det = d1.x * d2.y - d2.x * d1.y;
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let along_u = (e1 * d2.y - e2 * d1.y) / det;
+            let along_v = (e2 * d1.x - e1 * d2.x) / det;
+            for i in corners {
+                tan[i] += along_u;
+                bit[i] += along_v;
+            }
+        }
+        (0..count)
+            .map(|i| {
+                let n = glam::Vec3::from(self.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]));
+                let t = (tan[i] - n * n.dot(tan[i])).normalize_or_zero();
+                let t = if t == glam::Vec3::ZERO {
+                    n.any_orthonormal_vector()
+                } else {
+                    t
+                };
+                let w = if n.cross(t).dot(bit[i]) < 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                [t.x, t.y, t.z, w]
+            })
+            .collect()
     }
 
     /// 정점 수.
@@ -500,6 +689,7 @@ mod skin_tests {
             normals: vec![[0.0, 0.0, 1.0]; 3],
             uvs: vec![[0.0; 2]; 3],
             indices: vec![0, 1, 2],
+            tangents: Vec::new(),
             joints: vec![[0, 0, 0, 0], [0, 1, 0, 0], [9, 0, 0, 0]],
             weights: vec![
                 [1.0, 0.0, 0.0, 0.0],
@@ -513,5 +703,23 @@ mod skin_tests {
         assert_eq!(out.positions[1], [0.0, 3.0, 0.0], "반반이면 반만 올라감");
         assert_eq!(out.positions[2], [5.0, 0.0, 0.0], "없는 관절 번호는 그대로");
         assert_eq!(out.indices, mesh.indices);
+    }
+
+    #[test]
+    fn tangents_follow_the_u_direction_of_the_texture() {
+        let plane = MeshData::plane(2.0);
+        for t in plane.tangents_or_computed() {
+            assert!(
+                (t[0] - 1.0).abs() < 1e-5 && t[1].abs() < 1e-5 && t[2].abs() < 1e-5,
+                "{t:?}"
+            );
+            assert!((t[3].abs() - 1.0).abs() < 1e-6);
+        }
+        let sphere = MeshData::sphere(1.0, 12);
+        let normals = &sphere.normals;
+        for (t, n) in sphere.tangents_or_computed().iter().zip(normals) {
+            let dot = t[0] * n[0] + t[1] * n[1] + t[2] * n[2];
+            assert!(dot.abs() < 1e-3, "탄젠트는 법선에 수직");
+        }
     }
 }

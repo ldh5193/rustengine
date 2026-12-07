@@ -19,8 +19,10 @@
         ),
         "sky": (
             components: {
-                "AmbientLight": (color: (r: 0.6, g: 0.7, b: 0.9), brightness: 900.0),
+                "AmbientLight": (color: (r: 0.6, g: 0.7, b: 0.9), brightness: 300.0),
+                "Fog3d": (density: 0.015, brightness: 1800.0, start: 10.0, height_falloff: 0.2),
                 "Name": ("Sky"),
+                "Sky3d": (brightness: 2500.0, lighting: 0.5),
             },
         ),
         "arena": (

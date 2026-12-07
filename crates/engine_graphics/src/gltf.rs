@@ -130,6 +130,16 @@ pub struct GltfMaterial {
     pub emissive_strength: f32,
     /// 조명 없음 (`KHR_materials_unlit`)
     pub unlit: bool,
+    /// 노멀 맵 이미지와 세기
+    pub normal_image: Option<(usize, f32)>,
+    /// 차폐 이미지와 세기
+    pub occlusion_image: Option<(usize, f32)>,
+    /// 발광 이미지
+    pub emissive_image: Option<usize>,
+    /// 투명도 처리와 기준 알파
+    pub alpha: (crate::AlphaMode3d, f32),
+    /// 양면
+    pub double_sided: bool,
 }
 
 fn base64(text: &str) -> Result<Vec<u8>, String> {
@@ -218,7 +228,15 @@ pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
                 .read_weights(0)
                 .map_or_else(Vec::new, |w| w.into_f32().collect());
             let skinned = joints.len() == positions.len() && weights.len() == positions.len();
+            let tangents: Vec<[f32; 4]> = reader
+                .read_tangents()
+                .map_or_else(Vec::new, Iterator::collect);
             let data = MeshData {
+                tangents: if tangents.len() == positions.len() {
+                    tangents
+                } else {
+                    Vec::new()
+                },
                 positions,
                 normals,
                 uvs,
@@ -390,6 +408,24 @@ fn read_materials(gltf: &gltf::Gltf) -> Vec<GltfMaterial> {
             emissive: [r, g, b],
             emissive_strength: material.emissive_strength().unwrap_or(1.0),
             unlit: material.unlit(),
+            normal_image: material
+                .normal_texture()
+                .map(|t| (t.texture().source().index(), t.scale())),
+            occlusion_image: material
+                .occlusion_texture()
+                .map(|t| (t.texture().source().index(), t.strength())),
+            emissive_image: material
+                .emissive_texture()
+                .map(|t| t.texture().source().index()),
+            alpha: (
+                match material.alpha_mode() {
+                    gltf::material::AlphaMode::Opaque => crate::AlphaMode3d::Opaque,
+                    gltf::material::AlphaMode::Mask => crate::AlphaMode3d::Mask,
+                    gltf::material::AlphaMode::Blend => crate::AlphaMode3d::Blend,
+                },
+                material.alpha_cutoff().unwrap_or(0.5),
+            ),
+            double_sided: material.double_sided(),
         });
     }
     materials
@@ -730,6 +766,14 @@ fn to_material(m: &GltfMaterial, reference: &AssetRef, uid: &str) -> Material3d 
             m.emissive_strength
         },
         unlit: m.unlit,
+        normal_texture: m.normal_image.map(|(i, _)| sub_asset(reference, uid, i)),
+        normal_scale: m.normal_image.map_or(1.0, |(_, s)| s),
+        occlusion_texture: m.occlusion_image.map(|(i, _)| sub_asset(reference, uid, i)),
+        occlusion_strength: m.occlusion_image.map_or(1.0, |(_, s)| s),
+        emissive_texture: m.emissive_image.map(|i| sub_asset(reference, uid, i)),
+        alpha_mode: m.alpha.0,
+        alpha_cutoff: m.alpha.1,
+        double_sided: m.double_sided,
     }
 }
 

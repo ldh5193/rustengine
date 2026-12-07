@@ -212,50 +212,87 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 3D PBR: 금속성·거칠기, Cook-Torrance + 램버트. 출력은 노출을 곱한 선형 HDR.
-pub const PBR: &str = r"
+/// 3D 공용 머리: 프레임 유니폼(빛·그림자·하늘·안개)과 하늘 함수.
+pub const FRAME3D: &str = r"
 const MAX_DIR: u32 = 4u;
-const MAX_POINT: u32 = 16u;
+const MAX_LOCAL: u32 = 16u;
 const PI: f32 = 3.14159265;
+
+struct Local {
+    pos_range: vec4<f32>,   // xyz = 카메라 기준 위치, w = 범위
+    color: vec4<f32>,       // 색 × 광도(cd)
+    dir_cos: vec4<f32>,     // xyz = 스폿 방향, w = 바깥 cos (점광원 -2)
+    extra: vec4<f32>,       // x = 안쪽 cos, y = 그림자 층 (-1 없음), z = 바이어스
+};
 
 struct Frame {
     view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
     ambient: vec4<f32>,            // rgb = 색 × 밝기(cd/m²)
-    params: vec4<f32>,             // x = 노출, y = 해 수, z = 점광원 수
+    params: vec4<f32>,             // x = 노출, y = 해 수, z = 로컬 빛 수, w = 캐스케이드 수
+    forward: vec4<f32>,            // 카메라 앞
     dir_dirs: array<vec4<f32>, 4>, // 빛이 오는 쪽(표면 → 빛), 길이 1
-    dir_colors: array<vec4<f32>, 4>, // 색 × lux
-    point_pos: array<vec4<f32>, 16>, // xyz = 카메라 기준 위치, w = 범위
-    point_colors: array<vec4<f32>, 16>, // 색 × 광도(cd = lm / 4π)
-    shadow_view_proj: mat4x4<f32>, // 해 그림자 (G3)
-    shadow_params: vec4<f32>,      // x = 켬, y = 바이어스, z = 텍셀 크기
+    dir_colors: array<vec4<f32>, 4>,
+    locals: array<Local, 16>,
+    shadow_mats: array<mat4x4<f32>, 12>,
+    shadow_params: vec4<f32>,      // x = 해 그림자, y = 법선 바이어스, z = 텍셀 크기, w = 층 수
+    cascade_splits: vec4<f32>,     // 캐스케이드 끝 (카메라 앞 거리)
+    sky_top: vec4<f32>,
+    sky_horizon: vec4<f32>,
+    sky_bottom: vec4<f32>,
+    sky_info: vec4<f32>,           // x = 이미지, y = 이미지 밝기, z = 밉 수, w = 하늘빛 세기 (0 = 하늘 없음)
+    fog: vec4<f32>,                // rgb = 색 × 밝기, w = 밀도
+    fog_params: vec4<f32>,         // x = 높이 옅어짐, y = 시작 거리, z = 카메라 높이, w = 켬
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var shadow_map: texture_depth_2d;
+@group(0) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(0) @binding(3) var sky_tex: texture_2d<f32>;
+@group(0) @binding(4) var sky_samp: sampler;
 
+fn sky_color(dir: vec3<f32>, lod: f32) -> vec3<f32> {
+    let d = normalize(dir);
+    if (frame.sky_info.x > 0.5) {
+        let uv = vec2(atan2(d.x, -d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI);
+        return textureSampleLevel(sky_tex, sky_samp, uv, lod).rgb * frame.sky_info.y;
+    }
+    if (d.y >= 0.0) {
+        return mix(frame.sky_horizon.rgb, frame.sky_top.rgb, sqrt(d.y));
+    }
+    return mix(frame.sky_horizon.rgb, frame.sky_bottom.rgb, sqrt(-d.y));
+}
+";
+
+/// 3D PBR: 금속성·거칠기, Cook-Torrance + 램버트, 노멀·차폐·발광 텍스처, 알파, 그림자(캐스케이드·스폿·점), 하늘빛(IBL 근사), 안개. 출력은 노출을 곱한 선형 HDR.
+pub const PBR: &str = r"
 struct Object {
     model: mat4x4<f32>,
     normal: mat4x4<f32>,
     base_color: vec4<f32>,
     emissive: vec4<f32>,
-    params: vec4<f32>,            // x = 금속성, y = 거칠기, z = unlit
+    params: vec4<f32>,            // x = 금속성, y = 거칠기, z = unlit, w = 알파 기준 (0 = 없음)
+    extra: vec4<f32>,             // x = 노멀 세기, y = 차폐 세기, z = 노멀 맵, w = 양면
 };
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
-@group(2) @binding(1) var base_samp: sampler;
-@group(3) @binding(0) var mr_tex: texture_2d<f32>;
-@group(3) @binding(1) var mr_samp: sampler;
+@group(2) @binding(1) var mr_tex: texture_2d<f32>;
+@group(2) @binding(2) var normal_tex: texture_2d<f32>;
+@group(2) @binding(3) var occlusion_tex: texture_2d<f32>;
+@group(2) @binding(4) var emissive_tex: texture_2d<f32>;
+@group(2) @binding(5) var mat_samp: sampler;
 
 struct VsIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
 };
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
 };
 
 @vertex
@@ -266,6 +303,7 @@ fn vs_main(in: VsIn) -> VsOut {
     out.world = world.xyz;
     out.normal = (object.normal * vec4(in.normal, 0.0)).xyz;
     out.uv = in.uv;
+    out.tangent = vec4((object.model * vec4(in.tangent.xyz, 0.0)).xyz, in.tangent.w);
     return out;
 }
 
@@ -297,43 +335,121 @@ fn shade(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, diffuse: vec3<f32>, f0: vec3<
     return (diffuse / PI + specular) * nol;
 }
 
-/// 해 그림자 (그림자 맵 + PCF)
+/// 환경 반사 BRDF 근사 (Karis)
+fn env_brdf(f0: vec3<f32>, roughness: f32, nov: f32) -> vec3<f32> {
+    let c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    let r = roughness * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * nov)) * r.x + r.y;
+    let ab = vec2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+/// 그림자 층 하나에서 PCF (빛 공간 투영)
+fn layer_visibility(layer: i32, world: vec3<f32>) -> f32 {
+    let p = frame.shadow_mats[layer] * vec4(world, 1.0);
+    let q = p.xyz / p.w;
+    let uv = vec2(q.x * 0.5 + 0.5, -q.y * 0.5 + 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || q.z > 1.0 || q.z < 0.0) {
+        return 1.0;
+    }
+    let texel = frame.shadow_params.z;
+    var lit = 0.0;
+    for (var y = 0; y < 3; y++) {
+        for (var x = 0; x < 3; x++) {
+            let offset = (vec2(f32(x), f32(y)) - 1.0) * texel;
+            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, layer, q.z);
+        }
+    }
+    return lit / 9.0;
+}
+
+/// 해 그림자: 카메라 거리로 캐스케이드를 고른다
 fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     if (frame.shadow_params.x < 0.5) {
         return 1.0;
     }
-    // 법선 방향으로 살짝 밀어 그림자 여드름(acne) 방지
-    let p = frame.shadow_view_proj * vec4(world + n * frame.shadow_params.y, 1.0);
-    let uv = vec2(p.x * 0.5 + 0.5, -p.y * 0.5 + 0.5);
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || p.z > 1.0 || p.z < 0.0) {
-        return 1.0;
-    }
-    // 4×4 PCF: 반 텍셀 어긋난 자리를 비교 샘플러(하드웨어 2×2 섞기)로 → 계단 없이 부드러운 가장자리
-    let texel = frame.shadow_params.z;
-    var lit = 0.0;
-    for (var y = 0; y < 4; y++) {
-        for (var x = 0; x < 4; x++) {
-            let offset = (vec2(f32(x), f32(y)) - 1.5) * texel;
-            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, p.z);
+    let depth = dot(world, frame.forward.xyz);
+    let count = i32(frame.params.w);
+    var cascade = count;
+    for (var i = 0; i < count; i++) {
+        if (depth < frame.cascade_splits[i]) {
+            cascade = i;
+            break;
         }
     }
-    return lit / 16.0;
+    if (cascade >= count) {
+        return 1.0;
+    }
+    let bias = frame.shadow_params.y * f32(cascade + 1);
+    return layer_visibility(cascade, world + n * bias);
+}
+
+/// 로컬 빛 그림자: 스폿은 한 층, 점광원은 큐브 6면 중 하나
+fn local_visibility(light: Local, world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let first = i32(light.extra.y);
+    if (first < 0) {
+        return 1.0;
+    }
+    let p = world + n * light.extra.z;
+    if (light.dir_cos.w > -1.5) {
+        return layer_visibility(first, p);
+    }
+    let d = p - light.pos_range.xyz;
+    let a = abs(d);
+    var face = 0;
+    if (a.x >= a.y && a.x >= a.z) {
+        face = select(1, 0, d.x > 0.0);
+    } else if (a.y >= a.z) {
+        face = select(3, 2, d.y > 0.0);
+    } else {
+        face = select(5, 4, d.z > 0.0);
+    }
+    return layer_visibility(first + face, p);
+}
+
+fn fog_amount(world: vec3<f32>) -> f32 {
+    if (frame.fog_params.w < 0.5) {
+        return 0.0;
+    }
+    let dist = max(length(world) - frame.fog_params.y, 0.0);
+    var density = frame.fog.w;
+    if (frame.fog_params.x > 0.0) {
+        let h = max(frame.fog_params.z + world.y * 0.5, 0.0);
+        density *= exp(-frame.fog_params.x * h);
+    }
+    return 1.0 - exp(-density * dist);
 }
 
 @fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let base = object.base_color * textureSample(base_tex, base_samp, in.uv);
-    if (object.params.z > 0.5) {
-        return vec4(base.rgb, 1.0);
+fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let base = object.base_color * textureSample(base_tex, mat_samp, in.uv);
+    if (object.params.w > 0.0 && base.a < object.params.w) {
+        discard;
     }
-    let mr = textureSample(mr_tex, mr_samp, in.uv);
+    let emissive = object.emissive.rgb * textureSample(emissive_tex, mat_samp, in.uv).rgb;
+    if (object.params.z > 0.5) {
+        return vec4((base.rgb + emissive) * frame.params.x, base.a);
+    }
+    let mr = textureSample(mr_tex, mat_samp, in.uv);
     let metallic = clamp(object.params.x * mr.b, 0.0, 1.0);
     let roughness = clamp(object.params.y * mr.g, 0.045, 1.0);
     let a = roughness * roughness;
-    let n = normalize(in.normal);
+    var n = normalize(in.normal);
+    if (!front && object.extra.w > 0.5) {
+        n = -n;
+    }
+    if (object.extra.z > 0.5) {
+        let t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz));
+        let b = cross(n, t) * in.tangent.w;
+        var tn = textureSample(normal_tex, mat_samp, in.uv).xyz * 2.0 - 1.0;
+        tn = vec3(tn.xy * object.extra.x, tn.z);
+        n = normalize(t * tn.x + b * tn.y + n * tn.z);
+    }
     let v = normalize(-in.world);
     let diffuse = base.rgb * (1.0 - metallic);
     let f0 = mix(vec3(0.04), base.rgb, metallic);
+    let occlusion = mix(1.0, textureSample(occlusion_tex, mat_samp, in.uv).r, object.extra.y);
 
     var color = vec3(0.0);
     let dirs = u32(frame.params.y);
@@ -344,24 +460,69 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
         color += light;
     }
-    let points = u32(frame.params.z);
-    for (var i = 0u; i < min(points, MAX_POINT); i++) {
-        let to_light = frame.point_pos[i].xyz - in.world;
+    let locals = u32(frame.params.z);
+    for (var i = 0u; i < min(locals, MAX_LOCAL); i++) {
+        let light = frame.locals[i];
+        let to_light = light.pos_range.xyz - in.world;
         let d2 = max(dot(to_light, to_light), 1e-4);
-        let range = frame.point_pos[i].w;
+        let range = light.pos_range.w;
         let ratio = d2 / (range * range);
         let window = clamp(1.0 - ratio * ratio, 0.0, 1.0);
-        let attenuation = window * window / d2;
-        color += frame.point_colors[i].rgb * attenuation * shade(n, v, to_light / sqrt(d2), diffuse, f0, a);
+        var attenuation = window * window / d2;
+        let l = to_light / sqrt(d2);
+        if (light.dir_cos.w > -1.5) {
+            attenuation *= smoothstep(light.dir_cos.w, light.extra.x, dot(-l, light.dir_cos.xyz));
+        }
+        if (attenuation <= 0.0) {
+            continue;
+        }
+        color += light.color.rgb * attenuation * local_visibility(light, in.world, n)
+            * shade(n, v, l, diffuse, f0, a);
     }
-    // 하늘빛: 확산 + 간단한 정반사 근사
-    color += frame.ambient.rgb * (diffuse + f0 * (1.0 - roughness) * 0.5);
-    color += object.emissive.rgb;
-    return vec4(color * frame.params.x, 1.0);
+    let nov = clamp(abs(dot(n, v)), 1e-4, 1.0);
+    // 고른 환경광: 확산 + 간단한 정반사 근사
+    color += frame.ambient.rgb * (diffuse + f0 * (1.0 - roughness) * 0.5) * occlusion;
+    // 하늘빛 (IBL 근사): 확산은 법선 쪽 하늘을 흐리게, 반사는 거칠기만큼 흐린 밉
+    if (frame.sky_info.w > 0.0) {
+        let mips = max(frame.sky_info.z - 1.0, 0.0);
+        let irradiance = sky_color(n, mips);
+        let r = reflect(-v, n);
+        let prefiltered = sky_color(r, roughness * mips);
+        color += (diffuse * irradiance + prefiltered * env_brdf(f0, roughness, nov))
+            * frame.sky_info.w * occlusion;
+    }
+    color += emissive;
+    color = mix(color, frame.fog.rgb, fog_amount(in.world));
+    return vec4(color * frame.params.x, base.a);
 }
 ";
 
-/// 그림자 맵: 깊이만 쓴다 (해 시점 직교 투영).
+/// 하늘 배경: 화면을 덮는 삼각형, 깊이가 비어 있는(먼) 곳만.
+pub const SKY: &str = r"
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    let ndc = uv * 2.0 - 1.0;
+    var out: VsOut;
+    out.clip = vec4(ndc, 0.0, 1.0);
+    out.ndc = ndc;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let far = frame.inv_view_proj * vec4(in.ndc, 1e-4, 1.0);
+    let dir = far.xyz / far.w;
+    return vec4(sky_color(dir, 0.0) * frame.params.x, 1.0);
+}
+";
+
+/// 그림자 맵: 깊이만 쓴다 (층마다 빛 시점 투영).
 pub const SHADOW: &str = r"
 struct Shadow { view_proj: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> shadow: Shadow;
@@ -371,6 +532,7 @@ struct Object {
     base_color: vec4<f32>,
     emissive: vec4<f32>,
     params: vec4<f32>,
+    extra: vec4<f32>,
 };
 @group(1) @binding(0) var<uniform> object: Object;
 

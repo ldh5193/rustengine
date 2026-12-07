@@ -43,14 +43,31 @@
                                   color: (g: 0.55, b: 0.2),
                                   intensity: 250000.0,
                                   range: 8.0,
+                                  shadows: true,
                               ),
                 "Transform": (translation: (x: -3.0, y: 1.5, z: 2.5)),
             },
         ),
         "sky": (
             components: {
-                "AmbientLight": (color: (r: 0.55, g: 0.7), brightness: 400.0),
+                "AmbientLight": (color: (r: 0.55, g: 0.7), brightness: 150.0),
+                "Fog3d": (density: 0.012, brightness: 1200.0, start: 6.0),
                 "Name": ("Sky"),
+                "Sky3d": (image: Some((uid: "img_d67decc3", path: "images/sky.png")), brightness: 1500.0, lighting: 0.6),
+            },
+        ),
+        "spot": (
+            components: {
+                "Name": ("Spot"),
+                "SpotLight": (color: (r: 0.6, g: 0.8, b: 1.0), intensity: 2000000.0, range: 12.0, inner_angle: 15.0, outer_angle: 25.0),
+                "Transform": (translation: (x: 0.0, y: 4.0, z: 3.0), rotation: (x: -0.5, w: 0.866)),
+            },
+        ),
+        "materials": (
+            components: {
+                "GltfScene": (asset: (uid: "mdl_c3ae4204", path: "models/materials.gltf")),
+                "Name": ("Materials"),
+                "Transform": (translation: (x: -0.5, z: 3.2)),
             },
         ),
         "floor": (

@@ -29,10 +29,13 @@ fn plane(model: Mat4, base: f32, metallic: f32, roughness: f32) -> Object3d {
             base_color: [base, base, base, 1.0],
             emissive: [0.0; 4],
             params: [metallic, roughness, 0.0, 0.0],
-            _pad: [[0.0; 4]; 5],
+            extra: [1.0, 0.0, 0.0, 0.0],
+            _pad: [[0.0; 4]; 4],
         },
-        base_texture: 0,
-        mr_texture: 0,
+        textures: [0; 5],
+        blend: false,
+        double_sided: false,
+        depth: 2.0,
         skinned: None,
     }
 }

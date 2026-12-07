@@ -75,6 +75,7 @@ struct MainTexture {
 
 struct GpuTexture {
     bind_group: wgpu::BindGroup,
+    view: wgpu::TextureView,
     width: u32,
     height: u32,
     linear: bool,
@@ -118,6 +119,8 @@ pub(crate) struct Renderer {
     white: GpuTexture,
     /// 이미지 번호 → (GPU 텍스처, 올린 버전).
     textures: HashMap<u64, (GpuTexture, u32)>,
+    /// 텍스처를 다시 올린 횟수 (3D 머티리얼 바인드 그룹을 새로 만들 때)
+    texture_generation: u64,
     linear_sampler: wgpu::Sampler,
     instances: wgpu::Buffer,
     line_pipeline: wgpu::RenderPipeline,
@@ -200,7 +203,7 @@ impl Renderer {
         let linear_sampler = device_linear_sampler(&device);
         let main = MainTexture::new(&device, width, height);
         let timer = timestamps.then(|| GpuTimer::new(&device, &queue));
-        let three = Renderer3d::new(&device, &texture_layout);
+        let three = Renderer3d::new(&device, &queue);
         let lights2d = crate::light2d::Lights2d::new(&device, &camera_layout, &texture_layout);
         let materials =
             crate::material2d::Materials2d::new(&device, &camera_layout, &texture_layout);
@@ -228,6 +231,7 @@ impl Renderer {
             sampler,
             white,
             textures: HashMap::new(),
+            texture_generation: 0,
             linear_sampler,
             line_pipeline,
             timer,
@@ -333,6 +337,7 @@ impl Renderer {
             );
             texture.linear = image.settings.filter == Filter::Linear;
             self.textures.insert(key, (texture, image.version));
+            self.texture_generation += 1;
         }
         self.textures.get(&key).map(|(t, _)| t)
     }
@@ -378,7 +383,17 @@ impl Renderer {
             .prepare(&self.device, &self.queue, (width, height), &self.lights2d);
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
         let aspect = width as f32 / height.max(1) as f32;
-        let uniform = frame_uniform(&frame.three, aspect);
+        let mut uniform = frame_uniform(&frame.three, aspect);
+        let sky_image = frame
+            .three
+            .sky
+            .as_ref()
+            .filter(|s| s.image != 0)
+            .and_then(|s| images.get(AssetId(s.image)).map(|i| (s.image, i)));
+        let mips = self.three.prepare_sky(&self.device, &self.queue, sky_image);
+        #[expect(clippy::cast_precision_loss, reason = "밉 수는 작다")]
+        let mips = mips as f32;
+        uniform.sky_info[2] = mips;
         let objects = self.three.prepare(
             &self.device,
             &self.queue,
@@ -387,15 +402,17 @@ impl Renderer {
             &uniform,
             (width, height),
         );
-        let keys: Vec<u64> = self
-            .three
-            .draws
-            .iter()
-            .flat_map(|d| [d.base_texture, d.mr_texture])
-            .collect();
+        let keys: Vec<u64> = self.three.draws.iter().flat_map(|d| d.material).collect();
         for key in keys {
             let _ = self.texture_for(key, images);
         }
+        let textures = &self.textures;
+        self.three.prepare_materials(
+            &self.device,
+            self.texture_generation,
+            |key| textures.get(&key).map(|(t, _)| &t.view),
+            &self.white.view,
+        );
         objects
     }
 
@@ -728,13 +745,7 @@ impl Renderer {
         for &index in &plan.order {
             match passes[index].name {
                 "shadow" => self.three.draw_shadow(encoder, stamp(index, false)),
-                "opaque3d" => {
-                    let white = &self.white.bind_group;
-                    let textures = &self.textures;
-                    self.three.draw_opaque(encoder, stamp(index, false), |key| {
-                        textures.get(&key).map_or(white, |(t, _)| &t.bind_group)
-                    });
-                }
+                "opaque3d" => self.three.draw_opaque(encoder, stamp(index, false)),
                 "tonemap" => self.three.draw_tonemap(
                     encoder,
                     &self.main.view,
@@ -1841,6 +1852,7 @@ fn upload_texture(
     });
     GpuTexture {
         bind_group,
+        view,
         width,
         height,
         linear: false,

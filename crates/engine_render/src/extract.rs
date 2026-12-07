@@ -5,9 +5,9 @@ use std::sync::Arc;
 use engine_asset::{AssetId, AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
-    AmbientLight, BatchSprite, Camera3d, CameraView2d, ClearColor, Color, DebugDraw,
-    DirectionalLight, GltfModel, Light2d, Lighting2d, Material3d, Mesh3d, MeshData, MeshSource,
-    PointLight, SortKey, SortingLayers, Sprite, SpriteBatches,
+    AlphaMode3d, AmbientLight, BatchSprite, Camera3d, CameraView2d, ClearColor, Color, DebugDraw,
+    DirectionalLight, Fog3d, GltfModel, Light2d, Lighting2d, Material3d, Mesh3d, MeshData,
+    MeshSource, PointLight, Sky3d, SortKey, SortingLayers, SpotLight, Sprite, SpriteBatches,
 };
 use engine_graphics::{
     Bloom2d, LightOccluder2d, MaskInteraction, SkinnedMesh, SpriteEffects, SpriteMask,
@@ -155,10 +155,56 @@ impl MeshKey {
 pub(crate) struct Object3d {
     pub mesh: MeshKey,
     pub uniform: ObjectUniform,
-    pub base_texture: u64,
-    pub mr_texture: u64,
+    /// 기본색·금속성 거칠기·노멀·차폐·발광 이미지 (0 = 없음)
+    pub textures: [u64; 5],
+    /// 반투명 (뒤에서 앞으로 섞어 그림)
+    pub blend: bool,
+    /// 양면
+    pub double_sided: bool,
+    /// 카메라까지 거리 (반투명 정렬)
+    pub depth: f32,
     /// 이번 프레임에 휜 정점 (`MeshKey::Skinned`일 때)
     pub skinned: Option<Arc<MeshData>>,
+}
+
+/// 점·스폿 빛 하나 (카메라 기준).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Local3d {
+    pub pos: Vec3,
+    /// 색 × 광도 (cd)
+    pub color: Vec3,
+    pub range: f32,
+    /// 스폿이 비추는 방향
+    pub dir: Vec3,
+    /// 스폿 (안쪽, 바깥 반각 라디안). 점광원은 `None`
+    pub cone: Option<(f32, f32)>,
+    pub shadows: bool,
+}
+
+/// 하늘 (색은 밝기를 곱한 선형).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sky3dData {
+    pub top: Vec3,
+    pub horizon: Vec3,
+    pub bottom: Vec3,
+    /// 이미지 번호 (0 = 그라데이션)
+    pub image: u64,
+    pub brightness: f32,
+    /// 이미지 밉 수 (렌더러가 채움)
+    pub mips: f32,
+    pub lighting: f32,
+}
+
+/// 거리 안개.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Fog3dData {
+    /// 색 × 밝기
+    pub color: Vec3,
+    pub density: f32,
+    pub falloff: f32,
+    pub start: f32,
+    /// 카메라 월드 높이 (높이 안개)
+    pub camera_y: f32,
 }
 
 impl std::fmt::Debug for ObjectUniform {
@@ -180,9 +226,11 @@ pub(crate) struct Frame3d {
     pub objects: Vec<Object3d>,
     /// (빛이 오는 쪽, 색 × lux, 그림자)
     pub suns: Vec<(Vec3, Vec3, bool)>,
-    /// (카메라 기준 위치, 색 × cd, 범위)
-    pub points: Vec<(Vec3, Vec3, f32)>,
+    /// 점·스폿 빛
+    pub locals: Vec<Local3d>,
     pub ambient: Vec3,
+    pub sky: Option<Sky3dData>,
+    pub fog: Option<Fog3dData>,
     /// 3D 디버그 선 (카메라 기준 시작, 끝, 색)
     pub lines: Vec<(Vec3, Vec3, [f32; 4])>,
 }
@@ -600,6 +648,114 @@ pub(crate) fn extract_3d(world: &mut World) {
     world.insert_resource(frame);
 }
 
+/// 그릴 물체 하나: 유니폼(행렬·색·알파·노멀 세기·차폐)과 텍스처·정렬 정보.
+fn object_3d(
+    (mesh, skinned): (MeshKey, Option<Arc<MeshData>>),
+    m: &Material3d,
+    model: Mat4,
+    textures: [u64; 5],
+) -> Object3d {
+    let emissive = Vec3::new(m.emissive.r, m.emissive.g, m.emissive.b) * m.emissive_strength;
+    let cutoff = if m.alpha_mode == AlphaMode3d::Mask {
+        m.alpha_cutoff.max(1e-4)
+    } else {
+        0.0
+    };
+    let flag = |b: bool| if b { 1.0 } else { 0.0 };
+    Object3d {
+        mesh,
+        uniform: ObjectUniform {
+            model: model.to_cols_array_2d(),
+            normal: model.inverse().transpose().to_cols_array_2d(),
+            base_color: m.base_color.to_array(),
+            emissive: emissive.extend(0.0).to_array(),
+            params: [m.metallic, m.roughness, flag(m.unlit), cutoff],
+            extra: [
+                m.normal_scale,
+                if m.occlusion_texture.is_some() {
+                    m.occlusion_strength
+                } else {
+                    0.0
+                },
+                flag(textures[2] != 0),
+                flag(m.double_sided),
+            ],
+            _pad: [[0.0; 4]; 4],
+        },
+        textures,
+        blend: m.alpha_mode == AlphaMode3d::Blend,
+        double_sided: m.double_sided,
+        depth: model.w_axis.truncate().length(),
+        skinned,
+    }
+}
+
+/// 해·점·스폿 빛, 환경광, 하늘, 안개 (카메라 기준).
+fn fill_lights(
+    world: &mut World,
+    three: &mut Frame3d,
+    (server, images): (&mut AssetServer, &mut Assets<Image>),
+    origin: DVec3,
+) {
+    let color = |c: Color| Vec3::new(c.r, c.g, c.b);
+    for (light, global) in world.query::<(&DirectionalLight, &GlobalTransform)>() {
+        let toward = (global.rotation * Vec3::Z).normalize_or(Vec3::Y);
+        three.suns.push((
+            toward,
+            color(light.color) * light.illuminance,
+            light.shadows,
+        ));
+    }
+    for (light, global) in world.query::<(&PointLight, &GlobalTransform)>() {
+        let candela = light.intensity / (4.0 * std::f32::consts::PI);
+        three.locals.push(Local3d {
+            pos: relative3(global.translation, origin),
+            color: color(light.color) * candela,
+            range: light.range.max(0.01),
+            dir: Vec3::NEG_Z,
+            cone: None,
+            shadows: light.shadows,
+        });
+    }
+    for (light, global) in world.query::<(&SpotLight, &GlobalTransform)>() {
+        let candela = light.intensity / (4.0 * std::f32::consts::PI);
+        let outer = light.outer_angle.clamp(1.0, 89.0).to_radians();
+        let inner = light.inner_angle.to_radians().clamp(0.0, outer * 0.999);
+        three.locals.push(Local3d {
+            pos: relative3(global.translation, origin),
+            color: color(light.color) * candela,
+            range: light.range.max(0.01),
+            dir: (global.rotation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z),
+            cone: Some((inner, outer)),
+            shadows: light.shadows,
+        });
+    }
+    // 그림자 켠 빛을 앞으로 (층이 모자라면 뒤의 빛부터 그림자 없음)
+    three.locals.sort_by_key(|l| !l.shadows);
+    three.ambient = world
+        .query::<&AmbientLight>()
+        .next()
+        .map_or(Vec3::ZERO, |a| color(a.color) * a.brightness);
+    three.sky = world.query::<&Sky3d>().next().cloned().map(|s| Sky3dData {
+        top: color(s.top) * s.brightness,
+        horizon: color(s.horizon) * s.brightness,
+        bottom: color(s.bottom) * s.brightness,
+        image: image_id(server, images, s.image.as_ref()),
+        brightness: s.brightness,
+        mips: 1.0,
+        lighting: s.lighting,
+    });
+    #[expect(clippy::cast_possible_truncation, reason = "안개 높이")]
+    let camera_y = origin.y as f32;
+    three.fog = world.query::<&Fog3d>().next().map(|f| Fog3dData {
+        color: color(f.color) * f.brightness,
+        density: f.density.max(0.0),
+        falloff: f.height_falloff.max(0.0),
+        start: f.start.max(0.0),
+        camera_y,
+    });
+}
+
 fn fill_3d(
     world: &mut World,
     three: &mut Frame3d,
@@ -609,7 +765,7 @@ fn fill_3d(
 ) {
     three.objects.clear();
     three.suns.clear();
-    three.points.clear();
+    three.locals.clear();
     three.lines.clear();
     let Some((camera, eye)) = world
         .query::<(&Camera3d, &GlobalTransform)>()
@@ -644,48 +800,20 @@ fn fill_3d(
             global.rotation,
             relative3(global.translation, origin),
         );
-        let emissive = Vec3::new(m.emissive.r, m.emissive.g, m.emissive.b) * m.emissive_strength;
-        three.objects.push(Object3d {
-            mesh: key,
-            uniform: ObjectUniform {
-                model: model.to_cols_array_2d(),
-                normal: model.inverse().transpose().to_cols_array_2d(),
-                base_color: m.base_color.to_array(),
-                emissive: emissive.extend(0.0).to_array(),
-                params: [
-                    m.metallic,
-                    m.roughness,
-                    if m.unlit { 1.0 } else { 0.0 },
-                    0.0,
-                ],
-                _pad: [[0.0; 4]; 5],
-            },
-            base_texture: image_id(server, images, m.base_color_texture.as_ref()),
-            mr_texture: image_id(server, images, m.metallic_roughness_texture.as_ref()),
-            skinned,
-        });
-    }
-    let color = |c: Color| Vec3::new(c.r, c.g, c.b);
-    for (light, global) in world.query::<(&DirectionalLight, &GlobalTransform)>() {
-        let toward = (global.rotation * Vec3::Z).normalize_or(Vec3::Y);
-        three.suns.push((
-            toward,
-            color(light.color) * light.illuminance,
-            light.shadows,
+        three.objects.push(object_3d(
+            (key, skinned),
+            &m,
+            model,
+            [
+                image_id(server, images, m.base_color_texture.as_ref()),
+                image_id(server, images, m.metallic_roughness_texture.as_ref()),
+                image_id(server, images, m.normal_texture.as_ref()),
+                image_id(server, images, m.occlusion_texture.as_ref()),
+                image_id(server, images, m.emissive_texture.as_ref()),
+            ],
         ));
     }
-    for (light, global) in world.query::<(&PointLight, &GlobalTransform)>() {
-        let candela = light.intensity / (4.0 * std::f32::consts::PI);
-        three.points.push((
-            relative3(global.translation, origin),
-            color(light.color) * candela,
-            light.range.max(0.01),
-        ));
-    }
-    three.ambient = world
-        .query::<&AmbientLight>()
-        .next()
-        .map_or(Vec3::ZERO, |a| color(a.color) * a.brightness);
+    fill_lights(world, three, (server, images), origin);
     if let Some(debug) = world.resource::<DebugDraw>() {
         debug.for_each_segment_3d(|from, to, c| {
             three
