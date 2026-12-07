@@ -1,0 +1,16 @@
+// 모닥불 (3D·2D 공용): 위로 솟는 주황 불꽃이 식으며 사라진다. 3D는 `ParticleEmitter3d.scale`(기본 0.02)로 m.
+(
+    image: (uid: "img_5a1f0c33", path: "images/spark.png"),
+    rate: 60.0,
+    lifetime: (x: 0.6, y: 1.2),
+    speed: (x: 30.0, y: 70.0),
+    angle: 90.0,
+    spread: 40.0,
+    radius: 6.0,
+    gravity: (x: 0.0, y: 30.0),
+    drag: 0.8,
+    size: (x: 14.0, y: 4.0),
+    start_color: (r: 1.0, g: 0.7, b: 0.25, a: 1.0),
+    end_color: (r: 0.9, g: 0.15, b: 0.05, a: 0.0),
+    max: 300,
+)

@@ -30,8 +30,9 @@ pub use gltf::{
     GltfNodes, GltfPart, GltfScene, GltfSkin, SkinnedMesh, parse_gltf,
 };
 pub use three::{
-    AlphaMode3d, AmbientLight, Camera3d, DirectionalLight, Fog3d, Material3d, Mesh3d, MeshData,
-    MeshError, MeshSource, PointLight, Sky3d, SpotLight,
+    AlphaMode3d, AmbientLight, Billboard3d, Billboards3d, Camera3d, DirectionalLight, Fog3d, Lod3d,
+    LodLevel, Material3d, Mesh3d, MeshData, MeshError, MeshSource, PointLight, PostProcess3d,
+    Sky3d, SpotLight,
 };
 
 /// 선형 RGBA 색, 각 성분 0..1. sRGB 색은 [`Color::srgb`] / [`Color::hex`]로 만든다.
@@ -627,6 +628,9 @@ impl Plugin for GraphicsPlugin {
             .register_component::<SpotLight>()
             .register_component::<Sky3d>()
             .register_component::<Fog3d>()
+            .register_component::<Lod3d>()
+            .register_component::<PostProcess3d>()
+            .insert_resource(Billboards3d::default())
             .register_component::<AmbientLight>()
             .register_component::<GltfScene>()
             .insert_resource(engine_asset::Assets::<GltfModel>::default())
@@ -639,8 +643,9 @@ impl Plugin for GraphicsPlugin {
     }
 }
 
-fn clear_batches(mut batches: ResMut<SpriteBatches>) {
+fn clear_batches(mut batches: ResMut<SpriteBatches>, mut boards: ResMut<Billboards3d>) {
     batches.batches.clear();
+    boards.items.clear();
 }
 
 fn age_debug_shapes(time: Res<Time>, mut draw: ResMut<DebugDraw>) {

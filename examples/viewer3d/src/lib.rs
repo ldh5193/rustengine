@@ -185,6 +185,42 @@ fn load(world: &mut World) {
     if let Some(count) = cubes {
         spawn_cubes(world, count);
     }
+    let forest = world.resource::<AppArgs>().and_then(|a| {
+        let at = a.rest.iter().position(|r| r == "--forest")?;
+        a.rest.get(at + 1)?.parse::<u32>().ok()
+    });
+    if let Some(count) = forest {
+        spawn_forest(world, count);
+    }
+}
+
+/// 측정용 숲: 3 m 간격 격자의 나무(구), 20 m 너머는 거친 구, 80 m 너머는 그리지 않음.
+pub fn spawn_forest(world: &mut World, count: u32) {
+    let side = (1..=count).find(|s| s * s >= count).unwrap_or(1);
+    let half = f64::from(side) * 1.5;
+    let far = Lod3d {
+        levels: vec![LodLevel {
+            distance: 20.0,
+            source: MeshSource::Sphere {
+                radius: 0.6,
+                segments: 8,
+            },
+        }],
+        cull: 80.0,
+    };
+    for i in 0..count {
+        let (x, z) = (
+            f64::from(i % side) * 3.0 - half,
+            f64::from(i / side) * 3.0 - half,
+        );
+        world.spawn((
+            Mesh3d::sphere(0.6),
+            far.clone(),
+            Material3d::color(Color::rgba(0.2, 0.55, 0.25, 1.0)),
+            Transform::from_xyz(x, 0.6, z),
+        ));
+    }
+    info!(count, "측정용 숲");
 }
 
 /// 측정용 상자 격자.

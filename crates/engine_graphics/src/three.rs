@@ -3,6 +3,7 @@
 use engine_asset::AssetRef;
 use engine_ecs::Component;
 use engine_reflect::Reflect;
+use glam::Vec3;
 
 use crate::Color;
 
@@ -108,6 +109,118 @@ impl Mesh3d {
         Self {
             source: MeshSource::Plane { size },
         }
+    }
+}
+
+/// 3D 후처리 볼륨 (UE Post Process Volume). `extent`가 0이면 전역, 아니면 엔티티 둘레 상자 안에서 (가장자리 `blend_distance`만큼 섞으며) 적용.
+/// 여럿이면 `priority` 낮은 것부터 차례로 덮는다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct PostProcess3d {
+    /// 적용 순서 (높을수록 나중에, 위에)
+    pub priority: i32,
+    /// 상자 반 크기 (m, 0 = 전역)
+    pub extent: Vec3,
+    /// 상자 가장자리에서 섞이는 거리 (m)
+    pub blend_distance: f32,
+    /// 블룸 세기 (0 = 끔)
+    pub bloom_intensity: f32,
+    /// 블룸이 생기는 밝기 문턱
+    pub bloom_threshold: f32,
+    /// 노출 보정 (EV, +1 = 두 배 밝게)
+    pub exposure_compensation: f32,
+    /// 자동 노출 (화면 평균 밝기를 18% 회색으로)
+    pub auto_exposure: bool,
+    /// 자동 노출이 따라가는 빠르기 (1/초)
+    pub adapt_speed: f32,
+    /// 자동 노출 범위 (EV, 최소·최대)
+    pub auto_range: [f32; 2],
+    /// 대비 (1 = 그대로)
+    pub contrast: f32,
+    /// 채도 (1 = 그대로, 0 = 흑백)
+    pub saturation: f32,
+    /// 색온도 (-1 차갑게 .. 1 따뜻하게)
+    pub temperature: f32,
+    /// 비네트 (화면 가장자리 어둡게, 0..1)
+    pub vignette: f32,
+}
+
+impl Default for PostProcess3d {
+    fn default() -> Self {
+        Self {
+            priority: 0,
+            extent: Vec3::ZERO,
+            blend_distance: 1.0,
+            bloom_intensity: 0.0,
+            bloom_threshold: 1.0,
+            exposure_compensation: 0.0,
+            auto_exposure: false,
+            adapt_speed: 1.5,
+            auto_range: [-3.0, 3.0],
+            contrast: 1.0,
+            saturation: 1.0,
+            temperature: 0.0,
+            vignette: 0.0,
+        }
+    }
+}
+
+/// 카메라를 보는 사각형 하나 (3D 파티클 등). 조명 없이 섞어 그린다.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Billboard3d {
+    /// 가운데 (월드)
+    pub position: glam::DVec3,
+    /// 한 변 (m)
+    pub size: f32,
+    /// 색 (알파 포함)
+    pub color: Color,
+    /// 밝기 (cd/m², 색에 곱해 스스로 빛남)
+    pub brightness: f32,
+    /// 이미지 (비면 흰 사각형)
+    pub image: AssetRef,
+}
+
+/// 이번 프레임 그릴 빌보드 (프레임마다 비운다).
+#[derive(Debug, Clone, Default)]
+pub struct Billboards3d {
+    /// 빌보드
+    pub items: Vec<Billboard3d>,
+}
+
+/// 거리별 메시 하나.
+#[derive(Reflect, Debug, Clone, PartialEq, Default)]
+#[reflect(default)]
+pub struct LodLevel {
+    /// 카메라가 이 거리(m)보다 멀면 이 메시
+    pub distance: f32,
+    /// 메시 출처
+    pub source: MeshSource,
+}
+
+/// 거리별 메시 (LOD). `Mesh3d`와 함께: 가까우면 `Mesh3d`, `levels`의 거리를 넘을 때마다 그 메시, `cull` 너머는 그리지 않는다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
+#[reflect(default)]
+pub struct Lod3d {
+    /// 먼 순서로 늘어나는 단계
+    pub levels: Vec<LodLevel>,
+    /// 이보다 멀면 그리지 않음 (m, 0 = 끔)
+    pub cull: f32,
+}
+
+impl Lod3d {
+    /// 카메라 거리 `distance`에서 쓸 메시 (`None` = 그리지 않음).
+    #[must_use]
+    pub fn pick<'a>(&'a self, base: &'a MeshSource, distance: f32) -> Option<&'a MeshSource> {
+        if self.cull > 0.0 && distance > self.cull {
+            return None;
+        }
+        Some(
+            self.levels
+                .iter()
+                .filter(|l| distance > l.distance)
+                .max_by(|a, b| a.distance.total_cmp(&b.distance))
+                .map_or(base, |l| &l.source),
+        )
     }
 }
 
@@ -556,6 +669,19 @@ impl MeshData {
         Self {
             positions: vec![[-h, 0.0, h], [h, 0.0, h], [h, 0.0, -h], [-h, 0.0, -h]],
             normals: vec![[0.0, 1.0, 0.0]; 4],
+            uvs: vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            ..Self::default()
+        }
+    }
+
+    /// +Z를 보는 사각형 (XY, 한 변 `size`, 가운데가 원점).
+    #[must_use]
+    pub fn quad(size: f32) -> Self {
+        let h = size * 0.5;
+        Self {
+            positions: vec![[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 4],
             uvs: vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
             indices: vec![0, 1, 2, 0, 2, 3],
             ..Self::default()

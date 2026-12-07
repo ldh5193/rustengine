@@ -4,6 +4,7 @@ mod commands;
 mod effect;
 #[cfg(feature = "script")]
 mod script;
+mod three;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -23,6 +24,7 @@ use glam::{DVec2, DVec3, Vec2};
 
 pub use commands::{ParticleSpawn, ParticleStatsCommand};
 pub use effect::ParticleEffect;
+pub use three::{Emitter3dCache, ParticleEmitter3d};
 
 /// 파티클을 뿜는 엔티티.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
@@ -304,11 +306,13 @@ pub struct ParticlesPlugin;
 impl Plugin for ParticlesPlugin {
     fn build(&self, app: &mut App) {
         app.register_component::<ParticleEmitter>()
+            .register_component::<ParticleEmitter3d>()
             .insert_resource(ParticleEffects::default())
             .insert_resource(ParticleStats::default())
             .register_command::<ParticleSpawn>()
             .register_command::<ParticleStatsCommand>()
-            .add_systems(Stage::PostUpdate, update_particles);
+            .add_systems(Stage::PostUpdate, update_particles)
+            .add_systems(Stage::PostUpdate, update_particles_3d);
         #[cfg(feature = "script")]
         script::install(app);
     }
@@ -424,6 +428,18 @@ fn update_particles(world: &mut World) {
             alive,
             micros: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
         };
+    }
+}
+
+/// 3D 이미터 (2D 다음, 집계에 입자 수를 더한다).
+fn update_particles_3d(world: &mut World) {
+    let Some(mut effects) = world.remove_resource::<ParticleEffects>() else {
+        return;
+    };
+    let alive = three::update_particles_3d(world, &mut effects);
+    world.insert_resource(effects);
+    if let Some(stats) = world.resource_mut::<ParticleStats>() {
+        stats.alive += alive;
     }
 }
 

@@ -1,13 +1,15 @@
 //! Extract: 게임 월드 → 렌더 데이터. 위치는 f64로 카메라를 뺀 뒤 f32로 줄인다.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use engine_asset::{AssetId, AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
-    AlphaMode3d, AmbientLight, BatchSprite, Camera3d, CameraView2d, ClearColor, Color, DebugDraw,
-    DirectionalLight, Fog3d, GltfModel, Light2d, Lighting2d, Material3d, Mesh3d, MeshData,
-    MeshSource, PointLight, Sky3d, SortKey, SortingLayers, SpotLight, Sprite, SpriteBatches,
+    AlphaMode3d, AmbientLight, BatchSprite, Billboards3d, Camera3d, CameraView2d, ClearColor,
+    Color, DebugDraw, DirectionalLight, Fog3d, GltfModel, Light2d, Lighting2d, Lod3d, Material3d,
+    Mesh3d, MeshData, MeshSource, PointLight, PostProcess3d, Sky3d, SortKey, SortingLayers,
+    SpotLight, Sprite, SpriteBatches,
 };
 use engine_graphics::{
     Bloom2d, LightOccluder2d, MaskInteraction, SkinnedMesh, SpriteEffects, SpriteMask,
@@ -115,6 +117,8 @@ pub(crate) enum MeshKey {
     Plane(u32),
     /// (모델 에셋, 모델 버전, 메시, 프리미티브)
     Gltf(u64, u32, u32, u32),
+    /// 카메라를 보는 사각형 (빌보드, 한 변 1)
+    Quad,
     /// 매 프레임 CPU로 휜 스킨 메시 (엔티티 번호)
     Skinned(u64),
 }
@@ -145,6 +149,7 @@ impl MeshKey {
             Self::Cube(size) => MeshData::cube(f32::from_bits(*size)),
             Self::Sphere(radius, segments) => MeshData::sphere(f32::from_bits(*radius), *segments),
             Self::Plane(size) => MeshData::plane(f32::from_bits(*size)),
+            Self::Quad => MeshData::quad(1.0),
             Self::Gltf(..) | Self::Skinned(_) => return None,
         })
     }
@@ -163,6 +168,8 @@ pub(crate) struct Object3d {
     pub double_sided: bool,
     /// 카메라까지 거리 (반투명 정렬)
     pub depth: f32,
+    /// 경계 구 (카메라 기준 가운데, 반지름). 반지름 음수 = 컬링 안 함
+    pub bounds: [f32; 4],
     /// 이번 프레임에 휜 정점 (`MeshKey::Skinned`일 때)
     pub skinned: Option<Arc<MeshData>>,
 }
@@ -231,6 +238,14 @@ pub(crate) struct Frame3d {
     pub ambient: Vec3,
     pub sky: Option<Sky3dData>,
     pub fog: Option<Fog3dData>,
+    /// 메시별 로컬 경계 구 (프레임을 넘어 유지)
+    pub bounds: HashMap<MeshKey, [f32; 4]>,
+    /// LOD로 바꾼 물체 수, 거리로 뺀 물체 수
+    pub lod: (u32, u32),
+    /// 섞은 후처리 (볼륨이 없으면 기본값)
+    pub post: PostProcess3d,
+    /// 자동 노출 이번 프레임 섞기 비율 (1 - e^(-dt × 빠르기))
+    pub adapt: f32,
     /// 3D 디버그 선 (카메라 기준 시작, 끝, 색)
     pub lines: Vec<(Vec3, Vec3, [f32; 4])>,
 }
@@ -648,6 +663,140 @@ pub(crate) fn extract_3d(world: &mut World) {
     world.insert_resource(frame);
 }
 
+/// 빌보드(3D 파티클)를 조명 없는 반투명 사각형 물체로.
+fn fill_billboards(
+    world: &World,
+    three: &mut Frame3d,
+    (server, images): (&mut AssetServer, &mut Assets<Image>),
+    (origin, facing): (DVec3, glam::Quat),
+) {
+    let Some(boards) = world.resource::<Billboards3d>() else {
+        return;
+    };
+    let material = Material3d {
+        unlit: true,
+        alpha_mode: AlphaMode3d::Blend,
+        ..Material3d::default()
+    };
+    for b in &boards.items {
+        let image = if b.image.path.is_empty() {
+            0
+        } else {
+            image_id(server, images, Some(&b.image))
+        };
+        let model = Mat4::from_scale_rotation_translation(
+            Vec3::splat(b.size),
+            facing,
+            relative3(b.position, origin),
+        );
+        let m = Material3d {
+            base_color: Color::rgba(0.0, 0.0, 0.0, b.color.a),
+            emissive: Color::rgba(b.color.r, b.color.g, b.color.b, 1.0),
+            emissive_strength: b.brightness,
+            emissive_texture: (image != 0).then(|| b.image.clone()),
+            ..material.clone()
+        };
+        let mut object = object_3d((MeshKey::Quad, None), &m, model, [image, 0, 0, 0, image]);
+        let c = model.w_axis.truncate();
+        object.bounds = [c.x, c.y, c.z, b.size * 0.75];
+        three.objects.push(object);
+    }
+}
+
+/// 카메라 위치에서 후처리 볼륨을 우선순위대로 섞는다.
+fn blend_post(world: &mut World, camera: DVec3) -> PostProcess3d {
+    let found: Vec<(Entity, PostProcess3d)> = world
+        .query::<(Entity, &PostProcess3d)>()
+        .map(|(e, v)| (e, v.clone()))
+        .collect();
+    let mut volumes: Vec<(PostProcess3d, f32)> = found
+        .into_iter()
+        .map(|(e, v)| {
+            let g = world.get::<GlobalTransform>(e).copied().unwrap_or_default();
+            let weight = if v.extent == Vec3::ZERO {
+                1.0
+            } else {
+                let local = g.rotation.inverse() * relative3(camera, g.translation);
+                let outside = (local.abs() - v.extent).max(Vec3::ZERO).length();
+                if v.blend_distance > 0.0 {
+                    (1.0 - outside / v.blend_distance).clamp(0.0, 1.0)
+                } else if outside > 0.0 {
+                    0.0
+                } else {
+                    1.0
+                }
+            };
+            (v, weight)
+        })
+        .filter(|(_, w)| *w > 0.0)
+        .collect();
+    volumes.sort_by_key(|(v, _)| v.priority);
+    let mut out = PostProcess3d::default();
+    for (v, w) in volumes {
+        let mix = |a: f32, b: f32| a + (b - a) * w;
+        out.bloom_intensity = mix(out.bloom_intensity, v.bloom_intensity);
+        out.bloom_threshold = mix(out.bloom_threshold, v.bloom_threshold);
+        out.exposure_compensation = mix(out.exposure_compensation, v.exposure_compensation);
+        out.adapt_speed = mix(out.adapt_speed, v.adapt_speed);
+        out.auto_range = [
+            mix(out.auto_range[0], v.auto_range[0]),
+            mix(out.auto_range[1], v.auto_range[1]),
+        ];
+        out.contrast = mix(out.contrast, v.contrast);
+        out.saturation = mix(out.saturation, v.saturation);
+        out.temperature = mix(out.temperature, v.temperature);
+        out.vignette = mix(out.vignette, v.vignette);
+        if w >= 0.5 {
+            out.auto_exposure = v.auto_exposure;
+        }
+    }
+    out
+}
+
+/// 메시 정점의 경계 구 (축 상자 가운데, 가장 먼 정점까지).
+fn mesh_bounds(data: &MeshData) -> [f32; 4] {
+    let (lo, hi) = data.positions.iter().fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+    );
+    if lo.x > hi.x {
+        return [0.0, 0.0, 0.0, -1.0];
+    }
+    let center = (lo + hi) * 0.5;
+    let radius = data
+        .positions
+        .iter()
+        .map(|p| Vec3::from(*p).distance(center))
+        .fold(0.0, f32::max);
+    [center.x, center.y, center.z, radius]
+}
+
+/// 메시 열쇠의 로컬 경계 구 (캐시, 모르면 컬링 안 함).
+fn local_bounds(
+    cache: &mut HashMap<MeshKey, [f32; 4]>,
+    key: &MeshKey,
+    models: &Assets<GltfModel>,
+) -> [f32; 4] {
+    if let Some(b) = cache.get(key) {
+        return *b;
+    }
+    let bounds = match key {
+        MeshKey::Gltf(asset, _, mesh, primitive) => models
+            .get(AssetId(*asset))
+            .and_then(|m| m.meshes.get(*mesh as usize))
+            .and_then(|p| p.get(*primitive as usize))
+            .map_or([0.0, 0.0, 0.0, -1.0], |(d, _)| mesh_bounds(d)),
+        other => other
+            .primitive()
+            .map_or([0.0, 0.0, 0.0, -1.0], |d| mesh_bounds(&d)),
+    };
+    if let MeshKey::Gltf(asset, version, ..) = *key {
+        cache.retain(|k, _| !matches!(*k, MeshKey::Gltf(a, v, ..) if a == asset && v != version));
+    }
+    cache.insert(key.clone(), bounds);
+    bounds
+}
+
 /// 그릴 물체 하나: 유니폼(행렬·색·알파·노멀 세기·차폐)과 텍스처·정렬 정보.
 fn object_3d(
     (mesh, skinned): (MeshKey, Option<Arc<MeshData>>),
@@ -686,6 +835,7 @@ fn object_3d(
         blend: m.alpha_mode == AlphaMode3d::Blend,
         double_sided: m.double_sided,
         depth: model.w_axis.truncate().length(),
+        bounds: [0.0, 0.0, 0.0, -1.0],
         skinned,
     }
 }
@@ -785,8 +935,23 @@ fn fill_3d(
         .query::<(Entity, &Mesh3d, &GlobalTransform)>()
         .map(|(e, m, t)| (e, m.source.clone(), *t))
         .collect();
+    three.lod = (0, 0);
     let defaults = Material3d::default();
     for (entity, source, global) in found {
+        let source = if let Some(lod) = world.get::<Lod3d>(entity) {
+            #[expect(clippy::cast_possible_truncation, reason = "카메라 거리")]
+            let distance = (global.translation - origin).length() as f32;
+            let Some(picked) = lod.pick(&source, distance) else {
+                three.lod.1 += 1;
+                continue;
+            };
+            if *picked != source {
+                three.lod.0 += 1;
+            }
+            picked.clone()
+        } else {
+            source
+        };
         let Some(mut key) = MeshKey::of(&source, server, models) else {
             continue;
         };
@@ -800,7 +965,11 @@ fn fill_3d(
             global.rotation,
             relative3(global.translation, origin),
         );
-        three.objects.push(object_3d(
+        let local = skinned.as_deref().map_or_else(
+            || local_bounds(&mut three.bounds, &key, models),
+            mesh_bounds,
+        );
+        let mut object = object_3d(
             (key, skinned),
             &m,
             model,
@@ -811,9 +980,19 @@ fn fill_3d(
                 image_id(server, images, m.occlusion_texture.as_ref()),
                 image_id(server, images, m.emissive_texture.as_ref()),
             ],
-        ));
+        );
+        let center = model.transform_point3(Vec3::new(local[0], local[1], local[2]));
+        let scale = global.scale.abs().max_element();
+        object.bounds = [center.x, center.y, center.z, local[3] * scale];
+        three.objects.push(object);
     }
     fill_lights(world, three, (server, images), origin);
+    fill_billboards(world, three, (server, images), (origin, eye.rotation));
+    three.post = blend_post(world, origin);
+    let dt = world
+        .resource::<engine_time::Time>()
+        .map_or(0.0, engine_time::Time::delta_secs);
+    three.adapt = 1.0 - (-dt * three.post.adapt_speed.max(0.0)).exp();
     if let Some(debug) = world.resource::<DebugDraw>() {
         debug.for_each_segment_3d(|from, to, c| {
             three

@@ -56,6 +56,19 @@
                 "Sky3d": (image: Some((uid: "img_d67decc3", path: "images/sky.png")), brightness: 1500.0, lighting: 0.6),
             },
         ),
+        "post": (
+            components: {
+                "Name": ("Post"),
+                "PostProcess3d": (bloom_intensity: 0.35, bloom_threshold: 1.0, vignette: 0.25, saturation: 1.05),
+            },
+        ),
+        "fire": (
+            components: {
+                "Name": ("Fire"),
+                "ParticleEmitter3d": (effect: (uid: "ptc_6d1a0e07", path: "effects/fire.particle.ron")),
+                "Transform": (translation: (x: 2.4, y: 1.5, z: -1.8)),
+            },
+        ),
         "spot": (
             components: {
                 "Name": ("Spot"),

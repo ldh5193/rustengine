@@ -72,7 +72,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 
     let graph = mcp.tool("render_graph", &json!({}))?;
     let order = passes(&graph);
-    if order != ["shadow", "opaque3d", "tonemap", "main2d"] {
+    if order != ["shadow", "opaque3d", "bloom3d", "tonemap", "main2d"] {
         bail!("패스 순서: {graph}");
     }
     let objects = graph["passes"][1]["draws"].as_u64().unwrap_or(0);

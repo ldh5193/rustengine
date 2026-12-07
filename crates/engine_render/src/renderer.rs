@@ -209,7 +209,7 @@ impl Renderer {
             crate::material2d::Materials2d::new(&device, &camera_layout, &texture_layout);
         let fade = crate::fade::Fade::new(&device);
         let normals = crate::normals2d::Normals2d::new(&device, &camera_layout, &texture_layout);
-        let bloom = crate::bloom::Bloom::new(&device);
+        let bloom = crate::bloom::Bloom::new(&device, MAIN_FORMAT);
 
         let mut renderer = Self {
             instances: buffer(
@@ -746,6 +746,8 @@ impl Renderer {
             match passes[index].name {
                 "shadow" => self.three.draw_shadow(encoder, stamp(index, false)),
                 "opaque3d" => self.three.draw_opaque(encoder, stamp(index, false)),
+                "bloom3d" => self.three.draw_bloom(encoder),
+                "exposure3d" => self.three.draw_exposure(encoder),
                 "tonemap" => self.three.draw_tonemap(
                     encoder,
                     &self.main.view,
@@ -797,6 +799,43 @@ impl Renderer {
         readback
     }
 
+    /// 3D 패스 (그림자 → 불투명 → 블룸 → 노출 → 톤매핑).
+    fn passes_3d(&self, objects: u32, shadows: bool, opaque: Pass) -> Vec<Pass> {
+        vec![
+            Pass::new("shadow")
+                .writes(&["shadow_map"])
+                .draws(if shadows { objects } else { 0 })
+                .optional(),
+            opaque,
+            Pass::new("bloom3d")
+                .reads(&["hdr"])
+                .writes(&["hdr"])
+                .draws(if objects > 0 {
+                    self.three.bloom_draws()
+                } else {
+                    0
+                })
+                .optional(),
+            Pass::new("exposure3d")
+                .reads(&["hdr"])
+                .writes(&["exposure"])
+                .draws(if objects > 0 {
+                    self.three.exposure_draws()
+                } else {
+                    0
+                })
+                .optional(),
+            Pass::new("tonemap")
+                .reads(if objects > 0 && self.three.exposure_draws() > 0 {
+                    &["hdr", "exposure"]
+                } else {
+                    &["hdr"]
+                })
+                .writes(&["main"])
+                .draws(1),
+        ]
+    }
+
     fn declare_passes(
         &self,
         objects: u32,
@@ -828,16 +867,8 @@ impl Renderer {
         if masks > 0 {
             main2d = main2d.reads(&["stencil"]);
         }
-        vec![
-            Pass::new("shadow")
-                .writes(&["shadow_map"])
-                .draws(if shadows { objects } else { 0 })
-                .optional(),
-            opaque,
-            Pass::new("tonemap")
-                .reads(&["hdr"])
-                .writes(&["main"])
-                .draws(1),
+        let mut passes = self.passes_3d(objects, shadows, opaque);
+        passes.extend(vec![
             Pass::new("debug3d")
                 .reads(&["main", "depth"])
                 .writes(&["main"])
@@ -892,7 +923,8 @@ impl Renderer {
                 .writes(&["surface"])
                 .draws(u32::from(has_blit))
                 .optional(),
-        ]
+        ]);
+        passes
     }
 
     fn graph_report(&self, passes: &[Pass], plan: &crate::graph::Schedule) -> RenderGraphReport {

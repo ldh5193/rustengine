@@ -101,11 +101,11 @@ pub mod prelude {
     };
     pub use engine_graph::{KeyAny, KeyBool, KeyEntity, KeyFloat, KeyInt, KeyVec2};
     pub use engine_graphics::{
-        AmbientLight, Bloom2d, Camera2d, Camera3d, CameraFollow, CameraShake, CameraView2d,
-        ClearColor, Color, DebugDraw, DirectionalLight, ImageRect, Light2d, LightOccluder2d,
-        Lighting2d, MaskInteraction, Material3d, Mesh3d, NineSlice, PointLight, SortingLayer,
-        SortingLayers, Sprite, SpriteEffects, SpriteMask, SpriteMaterial, SpriteNormalMap,
-        Viewport,
+        AlphaMode3d, AmbientLight, Bloom2d, Camera2d, Camera3d, CameraFollow, CameraShake,
+        CameraView2d, ClearColor, Color, DebugDraw, DirectionalLight, Fog3d, GltfScene, ImageRect,
+        Light2d, LightOccluder2d, Lighting2d, Lod3d, LodLevel, MaskInteraction, Material3d, Mesh3d,
+        MeshSource, NineSlice, PointLight, PostProcess3d, Sky3d, SortingLayer, SortingLayers,
+        SpotLight, Sprite, SpriteEffects, SpriteMask, SpriteMaterial, SpriteNormalMap, Viewport,
     };
     pub use engine_input::{
         ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, InputCapture, KeyCode, Keys,
@@ -114,7 +114,7 @@ pub mod prelude {
     #[cfg(feature = "nav")]
     pub use engine_nav::{NavAgent, NavGrids};
     #[cfg(feature = "particles")]
-    pub use engine_particles::{ParticleEffect, ParticleEmitter};
+    pub use engine_particles::{ParticleEffect, ParticleEmitter, ParticleEmitter3d};
     #[cfg(feature = "physics")]
     pub use engine_physics_2d::{
         CharacterController2d, Collider, Collision, CollisionEvents, Joint2d, JointKind,

@@ -272,8 +272,13 @@ struct Object {
     emissive: vec4<f32>,
     params: vec4<f32>,            // x = 금속성, y = 거칠기, z = unlit, w = 알파 기준 (0 = 없음)
     extra: vec4<f32>,             // x = 노멀 세기, y = 차폐 세기, z = 노멀 맵, w = 양면
+    pad0: vec4<f32>,
+    pad1: vec4<f32>,
+    pad2: vec4<f32>,
+    pad3: vec4<f32>,
 };
-@group(1) @binding(0) var<uniform> object: Object;
+@group(1) @binding(0) var<storage, read> objects: array<Object>;
+@group(1) @binding(1) var<storage, read> instances: array<u32>;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var mr_tex: texture_2d<f32>;
 @group(2) @binding(2) var normal_tex: texture_2d<f32>;
@@ -293,12 +298,16 @@ struct VsOut {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec4<f32>,
+    @location(4) @interpolate(flat) index: u32,
 };
 
 @vertex
-fn vs_main(in: VsIn) -> VsOut {
+fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
+    let index = instances[instance];
+    let object = objects[index];
     let world = object.model * vec4(in.position, 1.0);
     var out: VsOut;
+    out.index = index;
     out.clip = frame.view_proj * world;
     out.world = world.xyz;
     out.normal = (object.normal * vec4(in.normal, 0.0)).xyz;
@@ -423,6 +432,7 @@ fn fog_amount(world: vec3<f32>) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let object = objects[in.index];
     let base = object.base_color * textureSample(base_tex, mat_samp, in.uv);
     if (object.params.w > 0.0 && base.a < object.params.w) {
         discard;
@@ -533,18 +543,30 @@ struct Object {
     emissive: vec4<f32>,
     params: vec4<f32>,
     extra: vec4<f32>,
+    pad0: vec4<f32>,
+    pad1: vec4<f32>,
+    pad2: vec4<f32>,
+    pad3: vec4<f32>,
 };
-@group(1) @binding(0) var<uniform> object: Object;
+@group(1) @binding(0) var<storage, read> objects: array<Object>;
+@group(1) @binding(1) var<storage, read> instances: array<u32>;
 
 @vertex
-fn vs_main(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
-    return shadow.view_proj * object.model * vec4(position, 1.0);
+fn vs_main(@location(0) position: vec3<f32>, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
+    return shadow.view_proj * objects[instances[instance]].model * vec4(position, 1.0);
 }
 ";
 
-/// 톤매핑: HDR → ACES 근사 → sRGB 메인 텍스처에 알파 합성.
+/// 톤매핑: HDR × 노출 보정 × 자동 노출 → 색온도 → ACES 근사 → 채도·대비 → 비네트, sRGB 메인 텍스처에 알파 합성.
 pub const TONEMAP: &str = r"
 @group(0) @binding(0) var hdr: texture_2d<f32>;
+@group(0) @binding(1) var adapted: texture_2d<f32>;
+struct Post {
+    exposure: vec4<f32>,   // x = 노출 배율, y = 자동 노출, z = 자동 최소 배율, w = 자동 최대 배율
+    grade: vec4<f32>,      // x = 대비, y = 채도, z = 색온도 (-1 차갑게 .. 1 따뜻하게), w = 비네트
+    size: vec4<f32>,       // xy = 화면 크기
+};
+@group(0) @binding(2) var<uniform> post: Post;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -560,7 +582,68 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let c = textureLoad(hdr, vec2<i32>(position.xy), 0);
-    return vec4(aces(c.rgb), c.a);
+    var x = c.rgb * post.exposure.x;
+    if (post.exposure.y > 0.5) {
+        let average = exp2(textureLoad(adapted, vec2<i32>(0, 0), 0).r);
+        x *= clamp(0.18 / max(average, 1e-4), post.exposure.z, post.exposure.w);
+    }
+    let warm = post.grade.z;
+    x *= vec3(1.0 + 0.1 * warm, 1.0, 1.0 - 0.1 * warm);
+    var mapped = aces(x);
+    let luma = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+    mapped = mix(vec3(luma), mapped, post.grade.y);
+    mapped = clamp((mapped - 0.5) * post.grade.x + 0.5, vec3(0.0), vec3(1.0));
+    if (post.grade.w > 0.0) {
+        let uv = position.xy / max(post.size.xy, vec2(1.0));
+        let d = distance(uv, vec2(0.5)) * 1.4142;
+        mapped *= 1.0 - post.grade.w * smoothstep(0.4, 1.0, d);
+    }
+    return vec4(mapped, c.a);
+}
+";
+
+/// 자동 노출: HDR → 64×64 로그 휘도 → 16 → 4 → 1 평균, 그리고 적응 텍스처로 복사(섞기는 블렌드 상수).
+pub const EXPOSURE3D: &str = r"
+@group(0) @binding(0) var src: texture_2d<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_first(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(src));
+    let cell = size / 64.0;
+    var sum = 0.0;
+    for (var j = 0; j < 4; j++) {
+        for (var i = 0; i < 4; i++) {
+            let p = (floor(position.xy) + (vec2(f32(i), f32(j)) + 0.5) / 4.0) * cell;
+            let at = clamp(vec2<i32>(p), vec2(0), vec2<i32>(size) - 1);
+            let c = textureLoad(src, at, 0).rgb;
+            sum += log2(dot(c, vec3(0.2126, 0.7152, 0.0722)) + 1e-4);
+        }
+    }
+    return vec4(sum / 16.0, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_down(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let base = vec2<i32>(position.xy) * 4;
+    let size = vec2<i32>(textureDimensions(src));
+    var sum = 0.0;
+    for (var j = 0; j < 4; j++) {
+        for (var i = 0; i < 4; i++) {
+            sum += textureLoad(src, min(base + vec2(i, j), size - 1), 0).r;
+        }
+    }
+    return vec4(sum / 16.0, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_adapt() -> @location(0) vec4<f32> {
+    return vec4(textureLoad(src, vec2(0, 0), 0).r, 0.0, 0.0, 1.0);
 }
 ";
 

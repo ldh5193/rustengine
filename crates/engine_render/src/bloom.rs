@@ -1,6 +1,6 @@
 //! 2D 블룸: 밝은 부분을 뽑아(문턱) 절반 해상도부터 줄여 가며 흐리게 한 뒤 다시 키워 더하고, 메인에 더한다.
 
-use crate::renderer::{MAIN_FORMAT, buffer, shader};
+use crate::renderer::{buffer, shader};
 use crate::shaders;
 
 const BLOOM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -71,7 +71,7 @@ fn pipeline(
 }
 
 impl Bloom {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, target: wgpu::TextureFormat) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("bloom"),
             entries: &[
@@ -148,7 +148,7 @@ impl Bloom {
                 &pipeline_layout,
                 &module,
                 "fs_composite",
-                MAIN_FORMAT,
+                target,
                 true,
             ),
             layout,

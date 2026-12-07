@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-engine = { workspace = true, features = ["render", "gamepad", "remote", "devtools", "anim"] }
+engine = { workspace = true, features = ["render", "gamepad", "remote", "devtools", "anim", "particles"] }
 
 [dev-dependencies]
 engine_test.workspace = true

@@ -755,7 +755,8 @@ rustengine/
 | M45 ✅ 스켈레탈 애니메이션 | (`docs/plans/anim3d.md`) glTF 스킨·클립, `Animator3d`(크로스페이드·`AnimMachine` 상태 머신), CPU 스키닝(그림자 포함), `BoneAttachment`, `anim3d.*` | AI가 매개변수·트리거로 상태를 바꾸고 뼈 위치·픽셀로 확인 (`smoke-m45`) |
 | M46 ✅ 3D 캐릭터·카메라·물리 | (`docs/plans/character3d.md`) `CharacterController3d`(계단·경사·발판·점프), `MeshCollider3d`(삼각형 메시·볼록 껍질), `Joint3d`, `CameraFollow3d`(벽 당김), `physics3d.character`·`physics3d.joints`·`camera3d.status` | AI가 합성 입력으로 계단·경사로·점프·발판을 지나며 숫자로 확인 (`smoke-m46`) |
 | M47 ✅ 3D 재질·조명 | (`docs/plans/render3d-lighting.md`) 노멀·차폐·발광 텍스처, 컷아웃·반투명·양면, `SpotLight`, 해 캐스케이드·스폿·점광원 그림자(깊이 배열), `Sky3d`(그라데이션·equirect, IBL 근사), `Fog3d` | AI가 기능마다 켜고 끈 스크린숏 픽셀 차이로 확인 (`smoke-m47`) |
-| M48~M53 계획 3D | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
+| M48 ✅ 3D 성능·후처리 | (`docs/plans/render3d-post.md`) storage 버퍼 인스턴싱, 절두체 컬링(카메라·그림자 층), `Lod3d`, `PostProcess3d`(블룸·노출 보정·자동 노출·대비·채도·색온도·비네트, 볼륨 섞기), `ParticleEmitter3d` 빌보드 | AI가 숲 1만 그루 통계와 후처리 픽셀·밝기로 확인 (`smoke-m48`) |
+| M49~M53 계획 3D | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |
