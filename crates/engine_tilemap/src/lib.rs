@@ -38,6 +38,50 @@ pub struct TileLegend {
     pub fps: f32,
     /// 자동 타일 프레임 16개: 같은 글자 이웃(위 1, 오른쪽 2, 아래 4, 왼쪽 8)의 합이 번호
     pub auto: Vec<u32>,
+    /// 충돌 층에서의 모양 (가득·경사·반 칸·없음)
+    pub shape: TileShape,
+}
+
+/// 충돌 층의 칸 모양. 가득 찬 칸끼리는 큰 사각형으로 합치고, 나머지는 칸마다 다각형.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TileShape {
+    /// 칸 전체
+    #[default]
+    Full,
+    /// 왼쪽 아래 → 오른쪽 위 경사 (`/`)
+    SlopeUp,
+    /// 왼쪽 위 → 오른쪽 아래 경사 (`\`)
+    SlopeDown,
+    /// 아래 절반
+    HalfBottom,
+    /// 충돌 없음 (장식)
+    None,
+}
+
+impl TileShape {
+    /// 칸 가운데 기준 꼭짓점 (칸 크기 `w`×`h`, y 위로).
+    #[must_use]
+    pub fn points(self, w: f64, h: f64) -> Vec<glam::DVec2> {
+        use glam::DVec2;
+        let (x, y) = (w * 0.5, h * 0.5);
+        match self {
+            Self::Full => vec![
+                DVec2::new(-x, -y),
+                DVec2::new(x, -y),
+                DVec2::new(x, y),
+                DVec2::new(-x, y),
+            ],
+            Self::SlopeUp => vec![DVec2::new(-x, -y), DVec2::new(x, -y), DVec2::new(x, y)],
+            Self::SlopeDown => vec![DVec2::new(-x, -y), DVec2::new(x, -y), DVec2::new(-x, y)],
+            Self::HalfBottom => vec![
+                DVec2::new(-x, -y),
+                DVec2::new(x, -y),
+                DVec2::new(x, 0.0),
+                DVec2::new(-x, 0.0),
+            ],
+            Self::None => Vec::new(),
+        }
+    }
 }
 
 impl Default for TileLegend {
@@ -48,6 +92,7 @@ impl Default for TileLegend {
             frames: Vec::new(),
             fps: 4.0,
             auto: Vec::new(),
+            shape: TileShape::Full,
         }
     }
 }
@@ -205,6 +250,7 @@ struct MapState {
     revision: u64,
     tiles: Vec<TileFrames>,
     ticks: Vec<u64>,
+    shapes: Vec<TileShape>,
     sheet_generation: u64,
     layers: Vec<LayerState>,
     errors: Vec<String>,
@@ -322,6 +368,39 @@ impl Tilemap {
             }
         }
         Ok(())
+    }
+
+    /// `(x, y)`와 같은 글자로 이어진(위·아래·왼쪽·오른쪽) 칸들 (채우기 붓, 맵 안, 4096칸까지).
+    #[must_use]
+    pub fn flood_cells(&self, layer: usize, x: usize, y: usize) -> Vec<(usize, usize)> {
+        let (width, height) = self.size();
+        if x >= width || y >= height {
+            return Vec::new();
+        }
+        let target = self.tile(layer, x, y);
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![(x, y)];
+        let mut out = Vec::new();
+        while let Some((cx, cy)) = stack.pop() {
+            if out.len() >= 4096 || !seen.insert((cx, cy)) || self.tile(layer, cx, cy) != target {
+                continue;
+            }
+            out.push((cx, cy));
+            if cx > 0 {
+                stack.push((cx - 1, cy));
+            }
+            if cy > 0 {
+                stack.push((cx, cy - 1));
+            }
+            if cx + 1 < width {
+                stack.push((cx + 1, cy));
+            }
+            if cy + 1 < height {
+                stack.push((cx, cy + 1));
+            }
+        }
+        out.sort_unstable_by_key(|&(cx, cy)| (cy, cx));
+        out
     }
 
     /// 충돌 층에 채워진 칸인지.
@@ -453,6 +532,7 @@ impl Tilemap {
             revision: REVISION.fetch_add(1, Ordering::Relaxed),
             tiles: self.legend.iter().map(TileFrames::of).collect(),
             ticks: vec![0; self.legend.len()],
+            shapes: self.legend.iter().map(|l| l.shape).collect(),
             sheet_generation: u64::MAX,
             layers,
             errors,
@@ -483,6 +563,7 @@ type ColliderJob = (
     (usize, usize),
     Vec<Entity>,
     Vec<(usize, usize, usize, usize)>,
+    Vec<(usize, usize, TileShape)>,
 );
 
 fn update_tilemaps(world: &mut World) {
@@ -534,7 +615,7 @@ fn update_tilemaps(world: &mut World) {
         if let Some(out) = world.resource_mut::<SpriteBatches>() {
             out.batches.extend(batches);
         }
-        for (layer, chunk, old, rects) in jobs {
+        for (layer, chunk, old, rects, shaped) in jobs {
             let one_way = world
                 .get::<Tilemap>(entity)
                 .and_then(|m| m.layers.get(layer))
@@ -547,7 +628,14 @@ fn update_tilemaps(world: &mut World) {
             } else {
                 rects
             };
-            let made = rebuild_colliders(world, entity, &global, tile, old, &rects, one_way);
+            let made = rebuild_colliders(
+                world,
+                entity,
+                (&global, tile),
+                old,
+                (&rects, &shaped),
+                one_way,
+            );
             if let Some(state) = world
                 .get_mut::<Tilemap>(entity)
                 .and_then(|m| m.cache.0.as_deref_mut())
@@ -619,6 +707,18 @@ fn rebuild_dirty(
             layer.published = None;
         }
         let frames = (state.tiles.as_slice(), state.ticks.as_slice());
+        let legend_shapes = state.shapes.as_slice();
+        let full = |c: u16| {
+            legend_shapes
+                .get(usize::from(c))
+                .is_none_or(|s| *s == TileShape::Full)
+        };
+        let pick = |c: u16| {
+            legend_shapes
+                .get(usize::from(c))
+                .copied()
+                .filter(|s| !matches!(s, TileShape::Full | TileShape::None))
+        };
         for chunk in retint {
             let colliders = layer
                 .chunks
@@ -638,12 +738,15 @@ fn rebuild_dirty(
                 .map_or_else(Vec::new, |c| c.colliders);
             let built = build_chunk(&layer.grid, chunk, frames, sheet, (tile, scale), color);
             if collision || !old.is_empty() {
-                let rects = if collision {
-                    layer.grid.solid_rects(chunk.0, chunk.1)
+                let (rects, shaped) = if collision {
+                    (
+                        layer.grid.solid_rects(chunk.0, chunk.1, &full),
+                        layer.grid.shaped(chunk.0, chunk.1, &pick),
+                    )
                 } else {
-                    Vec::new()
+                    (Vec::new(), Vec::new())
                 };
-                jobs.push((index, chunk, old, rects));
+                jobs.push((index, chunk, old, rects, shaped));
             }
             if let Some(built) = built {
                 layer.chunks.insert(chunk, built);
@@ -775,14 +878,19 @@ fn remove_old_colliders(world: &mut World, map: Entity) {
     }
 }
 
+/// 청크 콜라이더 재료: 합친 사각형(x, y, 너비, 높이)과 모양 칸.
+type ChunkShapes<'a> = (
+    &'a [(usize, usize, usize, usize)],
+    &'a [(usize, usize, TileShape)],
+);
+
 #[cfg(feature = "physics")]
 fn rebuild_colliders(
     world: &mut World,
     map: Entity,
-    global: &GlobalTransform,
-    tile: Vec2,
+    (global, tile): (&GlobalTransform, Vec2),
     old: Vec<Entity>,
-    rects: &[(usize, usize, usize, usize)],
+    (rects, shaped): ChunkShapes<'_>,
     one_way: bool,
 ) -> Vec<Entity> {
     use engine_physics_2d::{Collider, RigidBody};
@@ -792,9 +900,14 @@ fn rebuild_colliders(
         world.despawn_recursive(e);
     }
     let (tw, th) = (f64::from(tile.x), f64::from(tile.y));
+    let cells = shaped
+        .iter()
+        .map(|&(x, y, shape)| (x, y, 1, 1, Some(shape)));
     rects
         .iter()
-        .map(|&(left, top, width, height)| {
+        .map(|&(x, y, w, h)| (x, y, w, h, None))
+        .chain(cells)
+        .map(|(left, top, width, height, shape)| {
             #[expect(clippy::cast_precision_loss, reason = "칸 좌표")]
             let (left, top, width, height) = (left as f64, top as f64, width as f64, height as f64);
             let local =
@@ -811,7 +924,10 @@ fn rebuild_colliders(
                 placed,
                 Collider {
                     one_way,
-                    ..Collider::rect(width * tw, height * th)
+                    ..shape.map_or_else(
+                        || Collider::rect(width * tw, height * th),
+                        |s| Collider::polygon(&s.points(tw, th)),
+                    )
                 },
                 RigidBody::fixed(),
                 Transient,
@@ -828,10 +944,9 @@ fn rebuild_colliders(
 fn rebuild_colliders(
     world: &mut World,
     _map: Entity,
-    _global: &GlobalTransform,
-    _tile: Vec2,
+    _place: (&GlobalTransform, Vec2),
     old: Vec<Entity>,
-    _rects: &[(usize, usize, usize, usize)],
+    _cells: ChunkShapes<'_>,
     _one_way: bool,
 ) -> Vec<Entity> {
     for e in old {

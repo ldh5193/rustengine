@@ -16,6 +16,7 @@ engine_anim.workspace = true
 engine_particles.workspace = true
 engine_asset.workspace = true
 engine_graph.workspace = true
+engine_graphics.workspace = true
 engine_reflect.workspace = true
 engine_scene.workspace = true
 serde.workspace = true

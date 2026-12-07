@@ -1077,6 +1077,7 @@ dependencies = [
  "engine_anim",
  "engine_asset",
  "engine_graph",
+ "engine_graphics",
  "engine_particles",
  "engine_reflect",
  "engine_scene",

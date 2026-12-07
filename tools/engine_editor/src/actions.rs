@@ -73,6 +73,8 @@ pub enum Action {
     Save(Option<PathBuf>),
     /// 씬 열기.
     Open(PathBuf),
+    /// 에셋을 뷰포트 가운데에 미리 보기 (효과 재생·시트 클립 재생, 빈 경로 = 끔). 문서는 그대로.
+    PreviewAsset(String, Option<String>),
     /// 새 씬.
     New,
     /// 새 엔티티 (부모, 위치).
@@ -435,6 +437,9 @@ fn apply_action(world: &mut World, schema: &EditorSchema, action: Action) {
         }
         Action::Save(path) => save(world, path),
         Action::Open(path) => open(world, &path),
+        Action::PreviewAsset(path, clip) => {
+            crate::preview::preview_asset(world, &path, clip.as_deref());
+        }
         Action::New => {
             with_doc(world, |doc, history, state| {
                 *doc = EditorDoc::default();

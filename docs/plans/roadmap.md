@@ -39,7 +39,7 @@
 | M39 ✅ | 다국어·글꼴 에셋 (`localization.md`) | String Table·Localization | M34 |
 | M40 ✅ | 2D 그림자·노멀맵·블룸 (`sprite-render.md` M40 절) | 2D 조명 그림자·Post Process | M29 |
 | M41 ✅ | 2D 물리 보강: 다각형·관절·연속 충돌 (`physics.md` M41 절) | Physics Constraint·CCD | M27 |
-| M42 | 2D 제작 도구: 시트·애니메이션 편집기, Aseprite, 타일 붓·타일 충돌 모양, 파티클 미리 보기 (`editor2d.md`) | Flipbook·Tile Set·Niagara 에디터 | M30·M31 |
+| M42 ✅ | 2D 제작 도구: 시트·애니메이션 편집기, Aseprite, 타일 붓·타일 충돌 모양, 파티클 미리 보기 (`editor2d.md`) | Flipbook·Tile Set·Niagara 에디터 | M30·M31 |
 | M43 | 출시 구성: ship 빌드·에셋 묶음·아이콘·터치 입력 (`packaging.md` M43 절) | Shipping 구성·.pak | M24 |
 | M44 | 2D 검증 게임 | — | M19~M43 |
 | **3D** | | | |

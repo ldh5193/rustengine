@@ -37,7 +37,10 @@ pub fn register(app: &mut App) {
         .register_command::<EditorRevert>()
         .register_command::<EditorPrefabApply>()
         .register_command::<EditorLayout>()
-        .register_command::<EditorTilePaint>();
+        .register_command::<EditorTilePaint>()
+        .register_command::<EditorTileFill>()
+        .register_command::<EditorPreview>()
+        .register_command::<EditorSheetClip>();
 }
 
 /// 엔티티의 프리팹 정보 (프리팹에서 오지 않았으면 `null`).
@@ -169,6 +172,191 @@ impl Command for EditorTilePaint {
                 gesture: None,
             },
         )
+    }
+}
+
+/// 타일맵을 사각형(`mode: "rect"`, `w`×`h`) 또는 이어진 같은 글자 칸(`mode: "fill"`)으로 칠한다 (Undo 한 칸). `tile`을 빼면 지운다.
+#[derive(Reflect, Default)]
+pub struct EditorTileFill {
+    /// 타일맵 엔티티 키
+    key: String,
+    /// 시작 칸 x
+    x: u32,
+    /// 시작 칸 y
+    y: u32,
+    /// `rect`(기본) 또는 `fill`
+    mode: Option<String>,
+    /// 사각형 너비 (칸)
+    w: Option<u32>,
+    /// 사각형 높이 (칸)
+    h: Option<u32>,
+    /// 범례 글자 하나
+    tile: Option<String>,
+    /// 층 이름 또는 번호 (기본 첫 층)
+    layer: Option<String>,
+}
+
+impl Command for EditorTileFill {
+    const NAME: &'static str = "editor.tile_fill";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let schema = ctx
+            .world
+            .resource::<EditorSchema>()
+            .cloned()
+            .unwrap_or_default();
+        let doc = ctx
+            .world
+            .resource::<EditorDoc>()
+            .ok_or_else(|| missing("EditorDoc"))?;
+        let stored = doc.component(&self.key, "Tilemap").ok_or_else(|| {
+            CommandError::new(
+                codes::COMPONENT_MISSING,
+                format!("`{}`에 Tilemap이 없습니다", self.key),
+            )
+        })?;
+        let map = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored))
+            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
+        let layer = map
+            .layer_index(self.layer.as_deref().unwrap_or_default())
+            .ok_or_else(|| CommandError::new(codes::INVALID_VALUE, "층이 없습니다"))?;
+        let (x, y) = (self.x as usize, self.y as usize);
+        let cells = match self.mode.as_deref().unwrap_or("rect") {
+            "fill" => map.flood_cells(layer, x, y),
+            "rect" => {
+                let (w, h) = (
+                    self.w.unwrap_or(1).max(1) as usize,
+                    self.h.unwrap_or(1).max(1) as usize,
+                );
+                crate::ui::rect_cells((x, y), (x + w - 1, y + h - 1))
+            }
+            other => {
+                return Err(CommandError::new(
+                    codes::INVALID_VALUE,
+                    format!("mode `{other}` (rect·fill)"),
+                ));
+            }
+        };
+        let symbol = self
+            .tile
+            .as_deref()
+            .and_then(|t| t.chars().next())
+            .unwrap_or('.');
+        let count = cells.len();
+        let mut out = run_action(
+            ctx,
+            Action::PaintTiles {
+                key: self.key,
+                layer,
+                cells,
+                symbol,
+                gesture: None,
+            },
+        )?;
+        out["cells"] = json!(count);
+        Ok(out)
+    }
+}
+
+/// 에셋을 뷰포트 가운데에 미리 본다 (파티클 효과 재생, 시트 클립 재생, 이미지). `path`가 비면 끈다. 문서는 바뀌지 않는다.
+#[derive(Reflect, Default)]
+pub struct EditorPreview {
+    /// 에셋 경로 (`*.particle.ron`, `*.sheet.ron`, 이미지)
+    path: String,
+    /// 시트 클립 이름 (기본 첫 클립)
+    clip: Option<String>,
+}
+
+impl Command for EditorPreview {
+    const NAME: &'static str = "editor.preview";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        crate::preview::preview_asset(ctx.world, &self.path, self.clip.as_deref());
+        let entity = ctx
+            .world
+            .resource::<crate::preview::AssetPreview>()
+            .and_then(|p| p.entity);
+        Ok(json!({ "path": self.path, "entity": entity.map(|e| e.to_string()) }))
+    }
+}
+
+/// 시트 파일의 클립을 만들거나 바꾸거나(`remove`면 지운다) 저장한다. 실행 중 게임·에디터는 파일 감시로 다시 읽는다.
+#[derive(Reflect, Default)]
+pub struct EditorSheetClip {
+    /// 시트 경로 (에셋 폴더 기준, `*.sheet.ron`)
+    path: String,
+    /// 클립 이름
+    name: String,
+    /// 시트 프레임 번호들
+    frames: Option<Vec<u32>>,
+    /// 초당 프레임
+    fps: Option<f32>,
+    /// `Loop`·`Once`·`PingPong`
+    mode: Option<String>,
+    /// 클립을 지운다
+    remove: Option<bool>,
+}
+
+impl Command for EditorSheetClip {
+    const NAME: &'static str = "editor.sheet_clip";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        use engine::anim::{PlayMode, SheetClip, SpriteSheet};
+        use engine_reflect::Reflect as _;
+        let file = ctx
+            .world
+            .resource::<engine_asset::AssetServer>()
+            .map(|s| s.path(&self.path))
+            .ok_or_else(|| missing("AssetServer"))?;
+        let text = engine_platform::fs::read_text(&file)
+            .map_err(|e| CommandError::new(codes::IO, format!("{}: {e}", file.display())))?;
+        let mut sheet =
+            SpriteSheet::parse(&text).map_err(|e| CommandError::new(codes::INVALID_VALUE, e))?;
+        let index = sheet.clips.iter().position(|c| c.name == self.name);
+        if self.remove == Some(true) {
+            if let Some(i) = index {
+                sheet.clips.remove(i);
+            }
+        } else {
+            let mut clip = index.map_or_else(
+                || SheetClip {
+                    name: self.name.clone(),
+                    ..SheetClip::default()
+                },
+                |i| sheet.clips[i].clone(),
+            );
+            if let Some(frames) = self.frames {
+                clip.frames = frames;
+                clip.durations.clear();
+            }
+            if let Some(fps) = self.fps {
+                clip.fps = fps;
+            }
+            if let Some(mode) = &self.mode {
+                clip.mode = match mode.as_str() {
+                    "Once" => PlayMode::Once,
+                    "PingPong" => PlayMode::PingPong,
+                    _ => PlayMode::Loop,
+                };
+            }
+            match index {
+                Some(i) => sheet.clips[i] = clip,
+                None => sheet.clips.push(clip),
+            }
+        }
+        let body = engine_reflect::ron::to_string(&sheet.to_value());
+        SpriteSheet::parse(&body).map_err(|e| CommandError::new(codes::INVALID_VALUE, e))?;
+        engine_platform::fs::write_output_file(&file, format!("{body}\n").as_bytes())
+            .map_err(|e| CommandError::new(codes::IO, e.to_string()))?;
+        let clips: Vec<Json> = sheet
+            .clips
+            .iter()
+            .map(|c| json!({ "name": c.name, "frames": c.frames, "fps": c.fps, "mode": format!("{:?}", c.mode) }))
+            .collect();
+        Ok(json!({ "path": self.path, "clips": clips }))
     }
 }
 

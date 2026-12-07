@@ -25,6 +25,8 @@
                         (symbol: "d", frame: 1),
                         (symbol: "=", frame: 2),
                         (symbol: "#", frame: 3),
+                        (symbol: "/", frame: 4, shape: SlopeUp),
+                        (symbol: "\\", frame: 5, shape: SlopeDown),
                     ],
                     layers: [
                         (
@@ -57,7 +59,7 @@
                                 "#..................#",
                                 "#..................#",
                                 "#.......====.......#",
-                                "#..................#",
+                                "#\\................/#",
                                 "gggggggggggggggggggg",
                             ],
                         ),

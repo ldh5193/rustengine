@@ -44,8 +44,8 @@ fn ball_rests_on_tiles_and_falls_when_they_are_erased() {
     app.step(120);
     let (x, y) = pos(&mut app, "Ball");
     assert!(
-        (-65.0..=-63.0).contains(&y),
-        "풀 바닥 위 (윗면 -70 + 6): {y}"
+        (-65.0..=-50.0).contains(&y),
+        "풀 바닥(윗면 -70 + 6)이나 오른쪽 벽 앞 경사 위: {y}"
     );
     assert!(x <= 138.5, "오른쪽 벽돌 벽 (144 - 6)을 넘지 않는다: {x}");
 }
@@ -198,5 +198,33 @@ fn camera_follows_the_roller_inside_the_map_and_shake_fades() {
     assert!(
         (calm.position - still).truncate().length() < 0.2,
         "트라우마가 1초 안에 사라진다"
+    );
+}
+
+#[test]
+fn balls_roll_down_slope_tiles() {
+    let mut app = game();
+    app.step(1);
+    for (name, x) in [("LeftDrop", -139.0), ("RightDrop", 139.0)] {
+        app.command(
+            "entity.spawn",
+            json!({ "name": name, "components": {
+                "Transform": { "translation": { "x": x, "y": -40.0 } },
+                "Collider": { "shape": { "Circle": { "radius": 3.0 } } },
+                "RigidBody": {},
+            }}),
+        )
+        .unwrap_or_default();
+    }
+    app.step(90);
+    let (left, _) = pos(&mut app, "LeftDrop");
+    let (right, _) = pos(&mut app, "RightDrop");
+    assert!(
+        left > -125.0,
+        "왼쪽 내리막 경사에서 오른쪽으로 굴러 내려간다: {left}"
+    );
+    assert!(
+        right < 125.0,
+        "오른쪽 오르막 경사에서 왼쪽으로 굴러 내려간다: {right}"
     );
 }

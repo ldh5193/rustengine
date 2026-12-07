@@ -42,6 +42,7 @@ mod m39_smoke;
 mod m3_smoke;
 mod m40_smoke;
 mod m41_smoke;
+mod m42_smoke;
 mod m4_smoke;
 mod m5_smoke;
 mod m6_smoke;
@@ -101,6 +102,7 @@ const MILESTONE_SMOKES: &[(&str, SmokeFn)] = &[
     ("smoke-m39", m39_smoke::run),
     ("smoke-m40", m40_smoke::run),
     ("smoke-m41", m41_smoke::run),
+    ("smoke-m42", m42_smoke::run),
 ];
 
 fn milestone(name: &str) -> Option<SmokeFn> {

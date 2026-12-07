@@ -354,6 +354,8 @@ fn toolbar(
                     None => Some(crate::TileBrush {
                         layer: 0,
                         symbol: '#',
+                        mode: crate::BrushMode::Point,
+                        anchor: None,
                     }),
                 };
             }
@@ -991,6 +993,8 @@ fn tile_palette(
                     .first()
                     .and_then(|l| l.symbol.chars().next())
                     .unwrap_or('.'),
+                mode: crate::BrushMode::Point,
+                anchor: None,
             });
         }
         let Some(brush) = &mut state.tile_brush else {
@@ -999,6 +1003,10 @@ fn tile_palette(
         for (i, layer) in map.layers.iter().enumerate() {
             ui.selectable_value(&mut brush.layer, i, format!("층 {}", layer.name));
         }
+        ui.end_row();
+        ui.selectable_value(&mut brush.mode, crate::BrushMode::Point, "점");
+        ui.selectable_value(&mut brush.mode, crate::BrushMode::Rect, "사각형");
+        ui.selectable_value(&mut brush.mode, crate::BrushMode::Fill, "채우기");
         ui.end_row();
         for entry in &map.legend {
             if let Some(c) = entry.symbol.chars().next() {
@@ -1064,6 +1072,43 @@ fn tile_brush(
     {
         state.tile_stroke += 1;
     }
+    let gesture = Some(format!("tile-{}", state.tile_stroke));
+    let paint = |cells: Vec<(usize, usize)>| Action::PaintTiles {
+        key: key.clone(),
+        layer: brush.layer,
+        cells,
+        symbol: brush.symbol,
+        gesture: gesture.clone(),
+    };
+    match brush.mode {
+        crate::BrushMode::Point => {}
+        crate::BrushMode::Fill => {
+            if response.clicked_by(egui::PointerButton::Primary)
+                && let Some((x, y)) = cell
+            {
+                actions.push(paint(map.flood_cells(brush.layer, x, y)));
+                actions.push(Action::EndGesture);
+            }
+            return true;
+        }
+        crate::BrushMode::Rect => {
+            if response.drag_started_by(egui::PointerButton::Primary)
+                && let Some(b) = &mut state.tile_brush
+            {
+                b.anchor = cell;
+            }
+            if let (Some(start), Some(end)) = (brush.anchor, cell)
+                && response.drag_stopped()
+            {
+                actions.push(paint(rect_cells(start, end)));
+                actions.push(Action::EndGesture);
+                if let Some(b) = &mut state.tile_brush {
+                    b.anchor = None;
+                }
+            }
+            return true;
+        }
+    }
     if primary
         && let Some((x, y)) = cell
         && map.tile(brush.layer, x, y) != brush.symbol
@@ -1080,6 +1125,15 @@ fn tile_brush(
         actions.push(Action::EndGesture);
     }
     true
+}
+
+/// 두 칸을 모서리로 하는 사각형 안 칸들.
+pub(crate) fn rect_cells(a: (usize, usize), b: (usize, usize)) -> Vec<(usize, usize)> {
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    (y0..=y1)
+        .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+        .collect()
 }
 
 fn paint_grid(painter: &egui::Painter, proj: &Projection, camera: &EditorCamera) {

@@ -36,7 +36,7 @@ fn grid(rows: &[&str]) -> Grid {
 fn solid_cells_merge_into_few_rectangles() {
     let g = grid(&["##..", "##..", "####", "...="]);
     assert_eq!(
-        g.solid_rects(0, 0),
+        g.solid_rects(0, 0, &|_| true),
         [(0, 0, 2, 3), (2, 2, 2, 1), (3, 3, 1, 1)],
         "L자 = 2개 + 따로 떨어진 칸"
     );
@@ -46,8 +46,8 @@ fn solid_cells_merge_into_few_rectangles() {
 fn rects_stay_inside_their_chunk() {
     let wide = "#".repeat(CHUNK + 4);
     let g = grid(&[&wide]);
-    assert_eq!(g.solid_rects(0, 0), [(0, 0, CHUNK, 1)]);
-    assert_eq!(g.solid_rects(1, 0), [(CHUNK, 0, 4, 1)]);
+    assert_eq!(g.solid_rects(0, 0, &|_| true), [(0, 0, CHUNK, 1)]);
+    assert_eq!(g.solid_rects(1, 0, &|_| true), [(CHUNK, 0, 4, 1)]);
 }
 
 #[test]

@@ -62,13 +62,29 @@ pub struct EditorState {
     pub tile_stroke: u64,
 }
 
-/// 타일 붓: 층과 글자 (`.` = 지우개).
+/// 타일 붓: 층과 글자 (`.` = 지우개), 칠하는 방식.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TileBrush {
     /// 층 번호
     pub layer: usize,
     /// 범례 글자 (`.` = 지움)
     pub symbol: char,
+    /// 칠하는 방식
+    pub mode: BrushMode,
+    /// 사각형 붓의 끌기 시작 칸
+    pub anchor: Option<(usize, usize)>,
+}
+
+/// 타일 붓 방식.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrushMode {
+    /// 끌면서 칸마다
+    #[default]
+    Point,
+    /// 끌어서 사각형
+    Rect,
+    /// 클릭한 칸과 이어진 같은 글자 칸 모두
+    Fill,
 }
 
 impl Default for EditorState {

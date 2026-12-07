@@ -6,6 +6,7 @@
     reason = "CLI 도구: 표준 출력이 곧 사용자 인터페이스"
 )]
 
+mod aseprite;
 mod assets;
 mod graphs;
 mod live;
@@ -91,6 +92,7 @@ fn main() -> ExitCode {
     {
         ["asset", "check", ..] => parse_options(&args[2..]).and_then(|o| check(&o)),
         ["asset", "mv", ..] => parse_options(&args[2..]).and_then(|o| move_cmd(&o)),
+        ["asset", "import-aseprite", json, rest @ ..] => import_aseprite(json, rest),
         ["asset", "show", ..] => parse_options(&args[2..]).and_then(|o| show(&o)),
         ["asset", "diff", ..] => parse_options(&args[2..]).and_then(|o| diff_files(&o)),
         ["schema", ..] => parse_options(&args[1..]).and_then(|o| schema_cmd(&o)),
@@ -111,6 +113,21 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// `asset import-aseprite <json> [--assets DIR] [--out FILE]`.
+fn import_aseprite(json: &str, rest: &[&str]) -> Result<bool> {
+    let flag = |name: &str| {
+        rest.iter()
+            .position(|a| *a == name)
+            .and_then(|i| rest.get(i + 1))
+            .map(|v| PathBuf::from(*v))
+    };
+    let assets = flag("--assets").unwrap_or_else(|| PathBuf::from("assets"));
+    let out = flag("--out");
+    let made = aseprite::import(Path::new(json), &assets, out.as_deref())?;
+    println!("{} 만듦", made.display());
+    Ok(true)
 }
 
 fn load_schema(path: &Path) -> Result<Option<Schema>> {

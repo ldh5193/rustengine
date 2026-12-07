@@ -215,6 +215,10 @@ pub fn show(
                             && (item.importer == "scene" || item.importer == "prefab")
                         {
                             actions.push(Action::Open(item.path.clone().into()));
+                        } else if response.double_clicked()
+                            && matches!(item.importer.as_str(), "particle" | "sheet" | "image")
+                        {
+                            actions.push(Action::PreviewAsset(item.path.clone(), None));
                         }
                     }
                 });

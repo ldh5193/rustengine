@@ -94,3 +94,74 @@ pub fn rebuild(world: &mut World) {
     }
     world.insert_resource(preview);
 }
+
+/// 에셋 미리 보기 엔티티 (문서와 따로, 다음 미리 보기나 빈 경로에서 지운다).
+#[derive(Debug, Default)]
+pub struct AssetPreview {
+    /// 미리 보는 엔티티
+    pub entity: Option<Entity>,
+    /// 에셋 경로
+    pub path: String,
+}
+
+fn first_clip(world: &mut World, path: &str) -> String {
+    world
+        .resource_mut::<engine_asset::AssetServer>()
+        .and_then(|server| {
+            let id = server.resolve(&engine_asset::AssetRef::path(path))?;
+            server.read_text(id).ok()
+        })
+        .and_then(|text| engine::anim::SpriteSheet::parse(&text).ok())
+        .and_then(|sheet| sheet.clips.first().map(|c| c.name.clone()))
+        .unwrap_or_default()
+}
+
+/// 에셋을 뷰포트 가운데에 띄운다: 파티클 효과는 계속 뿜고, 시트는 클립을 재생하고, 이미지는 그대로.
+pub fn preview_asset(world: &mut World, path: &str, clip: Option<&str>) {
+    if !world.contains_resource::<AssetPreview>() {
+        world.insert_resource(AssetPreview::default());
+    }
+    if let Some(old) = world
+        .resource_mut::<AssetPreview>()
+        .and_then(|p| p.entity.take())
+    {
+        world.despawn_recursive(old);
+    }
+    if path.is_empty() {
+        return;
+    }
+    let center = world
+        .resource::<crate::viewport::EditorCamera>()
+        .map_or(glam::DVec3::ZERO, |c| c.center.extend(50.0));
+    let transform = engine::prelude::Transform::from_translation(center);
+    let entity = if path.ends_with(engine_asset::PARTICLE_SUFFIX) {
+        world.spawn((transform, engine::particles::ParticleEmitter::new(path)))
+    } else if path.ends_with(engine_asset::SHEET_SUFFIX) {
+        let clip = clip.map_or_else(|| first_clip(world, path), str::to_owned);
+        let animator = engine::anim::SpriteAnimator::new(path, clip);
+        world.spawn((
+            transform,
+            engine::prelude::Sprite {
+                size: glam::Vec2::ZERO,
+                ..engine::prelude::Sprite::default()
+            },
+            animator,
+        ))
+    } else {
+        world.spawn((
+            transform,
+            engine::prelude::Sprite {
+                size: glam::Vec2::ZERO,
+                image: Some(engine_asset::AssetRef::path(path)),
+                ..engine::prelude::Sprite::default()
+            },
+        ))
+    };
+    if let Some(p) = world.resource_mut::<AssetPreview>() {
+        p.entity = Some(entity);
+        path.clone_into(&mut p.path);
+    }
+    if let Some(s) = world.resource_mut::<crate::EditorState>() {
+        s.log(format!("미리 보기: {path}"));
+    }
+}

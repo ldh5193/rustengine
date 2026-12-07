@@ -89,12 +89,18 @@ impl Grid {
 
     /// 청크 안 채워진 칸을 겹치지 않는 사각형 `(x, y, w, h)`로 합친다 (가로로 늘린 뒤 같은 폭 줄을 아래로).
     #[must_use]
-    pub fn solid_rects(&self, cx: usize, cy: usize) -> Vec<(usize, usize, usize, usize)> {
+    pub fn solid_rects(
+        &self,
+        cx: usize,
+        cy: usize,
+        full: &dyn Fn(u16) -> bool,
+    ) -> Vec<(usize, usize, usize, usize)> {
         let (x0, y0) = (cx * CHUNK, cy * CHUNK);
         let (x1, y1) = ((x0 + CHUNK).min(self.width), (y0 + CHUNK).min(self.height));
         let mut used = [[false; CHUNK]; CHUNK];
         let solid = |used: &[[bool; CHUNK]; CHUNK], x: usize, y: usize| {
-            self.get(x, y) != EMPTY && !used[y - y0][x - x0]
+            let cell = self.get(x, y);
+            cell != EMPTY && full(cell) && !used[y - y0][x - x0]
         };
         let mut rects = Vec::new();
         for y in y0..y1 {
@@ -117,6 +123,29 @@ impl Grid {
             }
         }
         rects
+    }
+
+    /// 청크 안에서 `pick`이 모양을 주는 칸 (가득 찬 칸이 아닌 경사·반 칸).
+    pub fn shaped<T>(
+        &self,
+        cx: usize,
+        cy: usize,
+        pick: &dyn Fn(u16) -> Option<T>,
+    ) -> Vec<(usize, usize, T)> {
+        let (x0, y0) = (cx * CHUNK, cy * CHUNK);
+        let (x1, y1) = ((x0 + CHUNK).min(self.width), (y0 + CHUNK).min(self.height));
+        let mut out = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let cell = self.get(x, y);
+                if cell != EMPTY
+                    && let Some(shape) = pick(cell)
+                {
+                    out.push((x, y, shape));
+                }
+            }
+        }
+        out
     }
 }
 
