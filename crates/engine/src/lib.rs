@@ -77,7 +77,9 @@ pub mod prelude {
     #[cfg(feature = "ai")]
     pub use engine_ai::{BbValue, BehaviorTree, Blackboard, BtAction, BtAppExt, BtContext, Status};
     #[cfg(feature = "anim")]
-    pub use engine_anim::{AnimationEvents, PlayMode, SpriteAnimator, SpriteSheet};
+    pub use engine_anim::{
+        AnimationEvents, Animator3d, BoneAttachment, PlayMode, SpriteAnimator, SpriteSheet,
+    };
     pub use engine_app::{App, AppArgs, AppExit, JobSettings, Plugin, Rng, Stage, request_exit};
     pub use engine_asset::{AssetRef, AssetServer};
     #[cfg(feature = "audio")]
@@ -120,8 +122,9 @@ pub mod prelude {
     };
     #[cfg(feature = "physics3d")]
     pub use engine_physics_3d::{
-        Collider3d, Collision3d, CollisionEvents3d, PhysicsMaterial3d, PhysicsWorld3d, RigidBody3d,
-        Shape3d, Velocity3d,
+        CameraFollow3d, CharacterController3d, Collider3d, Collision3d, CollisionEvents3d, Joint3d,
+        Joint3dKind, MeshCollider3d, PhysicsMaterial3d, PhysicsWorld3d, RigidBody3d, Shape3d,
+        Velocity3d,
     };
     pub use engine_reflect::Reflect;
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};

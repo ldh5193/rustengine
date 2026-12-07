@@ -9,7 +9,11 @@
 //! }
 //! ```
 
+mod camera;
+mod character;
 mod commands;
+mod joints;
+mod mesh_collider;
 mod sim;
 #[cfg(test)]
 mod tests;
@@ -22,14 +26,18 @@ use engine_reflect::Reflect;
 use engine_scene::SceneAppExt;
 use glam::{DVec3, Vec3};
 
+pub use camera::{CameraFollow3d, CameraFollow3dCache};
+pub use character::{CharacterController3d, CharacterState3d, CharacterTimers3d};
 pub use commands::{
     Physics3dContacts, Physics3dDebug, Physics3dOverlap, Physics3dRaycast, Physics3dRestore,
     Physics3dSnapshot, SavedStates3d,
 };
+pub use joints::{Joint3d, Joint3dKind};
+pub use mesh_collider::MeshCollider3d;
 pub use sim::{PhysicsState3d, PhysicsWorld3d, RayHit3d, WireShape, physics3d_step};
 
 /// 콜라이더 모양 (엔티티 기준, `Transform`의 회전·스케일이 적용된다). 길이는 m.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq)]
+#[derive(Reflect, Debug, Clone, PartialEq)]
 pub enum Shape3d {
     /// 구
     Ball {
@@ -54,6 +62,18 @@ pub enum Shape3d {
         half_height: f32,
         /// 반지름
         radius: f32,
+    },
+    /// 점들의 볼록 껍질 (동적 강체에도 쓴다)
+    ConvexHull {
+        /// 점 (엔티티 기준)
+        points: Vec<Vec3>,
+    },
+    /// 삼각형 메시 (정적·키네마틱 지형용, 동적 강체에는 볼록 껍질을 쓴다)
+    TriMesh {
+        /// 정점 (엔티티 기준)
+        vertices: Vec<Vec3>,
+        /// 삼각형 정점 번호 (셋씩)
+        indices: Vec<u32>,
     },
 }
 
@@ -382,6 +402,12 @@ pub struct Physics3dPlugin;
 impl Plugin for Physics3dPlugin {
     fn build(&self, app: &mut App) {
         app.register_component::<Collider3d>()
+            .register_component::<CharacterController3d>()
+            .register_component::<MeshCollider3d>()
+            .register_component::<Joint3d>()
+            .register_component::<CameraFollow3d>()
+            .add_systems(Stage::Update, camera::follow_cameras)
+            .add_systems(Stage::Update, mesh_collider::build_mesh_colliders)
             .register_component::<RigidBody3d>()
             .register_component::<Velocity3d>()
             .register_component::<PhysicsMaterial3d>()
@@ -397,6 +423,9 @@ impl Plugin for Physics3dPlugin {
             .register_command::<Physics3dContacts>()
             .register_command::<Physics3dDebug>()
             .register_command::<Physics3dSnapshot>()
-            .register_command::<Physics3dRestore>();
+            .register_command::<Physics3dRestore>()
+            .register_command::<commands::Physics3dCharacter>()
+            .register_command::<commands::Physics3dJoints>()
+            .register_command::<commands::Camera3dStatus>();
     }
 }

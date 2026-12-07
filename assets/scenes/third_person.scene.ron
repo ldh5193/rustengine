@@ -1,0 +1,131 @@
+// M46 3D 캐릭터 시험장: 삼각형 메시 지형(계단·경사로·가파른 경사·벽), 3인칭 카메라, 움직이는 발판, 문 경첩, 밧줄 진자, 목표 구역(센서), 볼록 껍질 상자.
+(
+    format: 1,
+    entities: {
+        "camera": (
+            components: {
+                "Camera3d": (exposure_ev100: 13.2),
+                "CameraFollow3d": (target: "Player", distance: 5.0, height: 1.4, pitch: -18.0),
+                "Name": ("Camera"),
+                "Transform": (translation: (y: 3.0, z: 13.0)),
+            },
+        ),
+        "sun": (
+            components: {
+                "DirectionalLight": (illuminance: 20000.0),
+                "Name": ("Sun"),
+                "Transform": (rotation: (x: -0.42, y: -0.35, z: -0.18, w: 0.82)),
+            },
+        ),
+        "sky": (
+            components: {
+                "AmbientLight": (color: (r: 0.6, g: 0.7, b: 0.9), brightness: 900.0),
+                "Name": ("Sky"),
+            },
+        ),
+        "arena": (
+            components: {
+                "GltfScene": (asset: (uid: "mdl_eccdfde0", path: "models/arena.gltf")),
+                "MeshCollider3d": (),
+                "Name": ("Arena"),
+                "Transform": (),
+            },
+        ),
+        "player": (
+            components: {
+                "CharacterController3d": (),
+                "Collider3d": (shape: Capsule(half_height: 0.55, radius: 0.3), offset: (y: 0.86)),
+                "Name": ("Player"),
+                "Player": (),
+                "Transform": (translation: (y: 0.05, z: 8.0)),
+            },
+        ),
+        "player/model": (
+            parent: "player",
+            components: {
+                "Animator3d": (
+                    clip: "Idle",
+                    fade: 0.2,
+                    machine: (
+                        params: [(name: "speed", value: 0.0)],
+                        start: "idle",
+                        states: [
+                            (name: "idle", clip: "Idle"),
+                            (name: "walk", clip: "Walk"),
+                            (name: "run", clip: "Run"),
+                        ],
+                        transitions: [
+                            (from: "idle", to: "walk", when: [(param: "speed", op: Greater, value: 0.2)]),
+                            (from: "walk", to: "run", when: [(param: "speed", op: Greater, value: 4.5)]),
+                            (from: "run", to: "walk", when: [(param: "speed", op: Less, value: 4.5)]),
+                            (from: "walk", to: "idle", when: [(param: "speed", op: Less, value: 0.2)]),
+                        ],
+                    ),
+                ),
+                "GltfScene": (asset: (uid: "mdl_1adf054a", path: "models/hero.gltf")),
+                "Name": ("PlayerModel"),
+                "Transform": (),
+            },
+        ),
+        "platform": (
+            components: {
+                "Collider3d": (shape: Cuboid(half: (x: 0.5, y: 0.5, z: 0.5))),
+                "Material3d": (base_color: (r: 0.3, g: 0.55, b: 0.85), roughness: 0.6),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Mover": (travel: (x: 6.0), period: 8.0),
+                "Name": ("Platform"),
+                "RigidBody3d": (kind: Kinematic),
+                "Transform": (translation: (x: 10.0, y: 0.6, z: 4.0), scale: (x: 2.4, y: 0.3, z: 2.4)),
+                "Velocity3d": (),
+            },
+        ),
+        "door": (
+            components: {
+                "Joint3d": (kind: Hinge(axis: (x: 0.0, y: 1.0, z: 0.0), limits: (-100.0, 100.0)), anchor_a: (x: -0.7, y: 0.0, z: 0.0), anchor_b: (x: -13.7, y: 1.15, z: 6.0)),
+                "Collider3d": (shape: Cuboid(half: (x: 0.5, y: 0.5, z: 0.5))),
+                "Material3d": (base_color: (r: 0.55, g: 0.35, b: 0.2), roughness: 0.7),
+                "Mesh3d": (source: Cube(size: 1.0)),
+                "Name": ("Door"),
+                "RigidBody3d": (),
+                "Transform": (translation: (x: -13.0, y: 1.15, z: 6.0), scale: (x: 1.4, y: 2.2, z: 0.12)),
+            },
+        ),
+        "pendulum": (
+            components: {
+                "Collider3d": (shape: Ball(radius: 0.3)),
+                "Joint3d": (kind: Rope(length: 2.5), anchor_a: (x: 0.0, y: 0.0, z: 0.0), anchor_b: (x: 12.0, y: 4.0, z: -4.0)),
+                "Material3d": (base_color: (r: 0.85, g: 0.25, b: 0.2), metallic: 0.5, roughness: 0.3),
+                "Mesh3d": (source: Sphere(radius: 0.3, segments: 24)),
+                "Name": ("Pendulum"),
+                "RigidBody3d": (),
+                "Transform": (translation: (x: 14.5, y: 4.0, z: -4.0)),
+            },
+        ),
+        "goal": (
+            components: {
+                "Collider3d": (shape: Cuboid(half: (x: 1.5, y: 1.0, z: 1.5)), sensor: true),
+                "GoalZone": (),
+                "Name": ("Goal"),
+                "Transform": (translation: (x: 6.0, y: 3.0, z: -7.5)),
+            },
+        ),
+        "goal_marker": (
+            components: {
+                "Material3d": (base_color: (r: 0.3, g: 1.0, b: 0.5, a: 1.0), emissive: (r: 0.3, g: 1.0, b: 0.5), emissive_strength: 4.0, unlit: true),
+                "Mesh3d": (source: Plane(size: 1.6)),
+                "Name": ("GoalMarker"),
+                "Transform": (translation: (x: 6.0, y: 2.03, z: -7.5)),
+            },
+        ),
+        "crate_a": (
+            components: {
+                "Material3d": (base_color: (r: 0.65, g: 0.5, b: 0.3), roughness: 0.8),
+                "Mesh3d": (source: Cube(size: 0.8)),
+                "MeshCollider3d": (convex: true),
+                "Name": ("CrateA"),
+                "RigidBody3d": (),
+                "Transform": (translation: (x: -4.0, y: 3.5, z: 5.0)),
+            },
+        ),
+    },
+)

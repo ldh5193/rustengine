@@ -455,3 +455,174 @@ fn kinematic_pairs_report_contacts() {
     assert!((pos(&app, k1) - DVec3::new(0.0, 0.4, 0.0)).length() < 1e-6);
     assert!((pos(&app, k2) - DVec3::new(0.8, 0.4, 0.0)).length() < 1e-6);
 }
+
+fn walker(app: &mut App, at: DVec3) -> Entity {
+    app.world_mut().spawn((
+        Name::new("Walker"),
+        Transform::from_translation(at),
+        Collider3d {
+            offset: Vec3::new(0.0, 0.86, 0.0),
+            ..Collider3d::capsule(1.7, 0.3)
+        },
+        crate::CharacterController3d::default(),
+    ))
+}
+
+fn walk(app: &mut App, who: Entity, velocity: Vec3, ticks: u32) -> DVec3 {
+    for _ in 0..ticks {
+        if let Some(c) = app.world_mut().get_mut::<crate::CharacterController3d>(who) {
+            c.velocity.x = velocity.x;
+            c.velocity.z = velocity.z;
+        }
+        if let Some(t) = app.world_mut().get_mut::<Transform>(who) {
+            let face = glam::Quat::from_rotation_y(f32::atan2(velocity.x, velocity.z));
+            t.rotation = t.rotation.slerp(face, 0.25);
+        }
+        app.update();
+    }
+    app.world()
+        .get::<Transform>(who)
+        .map_or(DVec3::ZERO, |t| t.translation)
+}
+
+#[test]
+fn character_walks_on_box_and_trimesh_floors() {
+    for (trimesh, child) in [(false, false), (true, false), (true, true)] {
+        let mut app = app();
+        if trimesh {
+            let floor = app.world_mut().spawn((
+                Name::new("Floor"),
+                Transform::default(),
+                Collider3d {
+                    shape: crate::Shape3d::TriMesh {
+                        vertices: vec![
+                            Vec3::new(-20.0, 0.0, 20.0),
+                            Vec3::new(20.0, 0.0, 20.0),
+                            Vec3::new(20.0, 0.0, -20.0),
+                            Vec3::new(-20.0, 0.0, -20.0),
+                        ],
+                        indices: vec![0, 1, 2, 0, 2, 3],
+                    },
+                    ..Collider3d::default()
+                },
+            ));
+            if child {
+                let parent = app
+                    .world_mut()
+                    .spawn((Name::new("Level"), Transform::default()));
+                let _ = app.world_mut().set_parent(floor, parent);
+            }
+        } else {
+            ground(&mut app);
+        }
+        let who = walker(&mut app, DVec3::new(0.0, 0.05, 0.0));
+        let end = walk(&mut app, who, Vec3::new(0.0, 0.0, -3.0), 60);
+        assert!(
+            end.z < -2.5,
+            "바닥 {trimesh} 자식 {child}: 1초에 3 m 앞으로: {end:?}"
+        );
+        assert!(end.y.abs() < 0.05, "바닥 높이 그대로: {end:?}");
+    }
+}
+
+#[test]
+fn character_rides_a_moving_platform() {
+    let mut app = app();
+    app.world_mut().spawn((
+        Name::new("Platform"),
+        Transform::from_xyz(0.0, -0.5, 0.0),
+        Collider3d::cuboid(4.0, 1.0, 4.0),
+        RigidBody3d::kinematic(),
+        Velocity3d {
+            linear: Vec3::new(1.0, 0.0, 0.0),
+            angular: Vec3::ZERO,
+        },
+    ));
+    let who = walker(&mut app, DVec3::new(0.0, 0.05, 0.0));
+    let end = walk(&mut app, who, Vec3::ZERO, 60);
+    assert!((end.x - 1.0).abs() < 0.15, "발판과 함께 1초에 1 m: {end:?}");
+    assert!(end.y.abs() < 0.05, "발판 위에 그대로: {end:?}");
+    let walked = walk(&mut app, who, Vec3::new(0.0, 0.0, -1.0), 30);
+    assert!(
+        (walked.z - end.z + 0.5).abs() < 0.1 && walked.x - end.x > 0.4,
+        "발판 위에서도 걷는다 (앞으로 0.5 m, 발판 따라 0.5 m): {end:?} → {walked:?}"
+    );
+}
+
+#[test]
+fn character_climbs_stairs_but_not_walls() {
+    let mut app = app();
+    ground(&mut app);
+    for i in 0..8u8 {
+        let height = 0.2 * f32::from(i + 1);
+        let top = f64::from(height);
+        app.world_mut().spawn((
+            Name::new(format!("Step{i}")),
+            Transform::from_xyz(0.0, top * 0.5, -0.25 - 0.5 * f64::from(i)),
+            Collider3d::cuboid(4.0, height, 0.5),
+        ));
+    }
+    app.world_mut().spawn((
+        Name::new("Landing"),
+        Transform::from_xyz(0.0, 0.8, -6.0),
+        Collider3d::cuboid(4.0, 1.6, 4.0),
+    ));
+    app.world_mut().spawn((
+        Name::new("Wall"),
+        Transform::from_xyz(6.0, 1.0, -2.0),
+        Collider3d::cuboid(4.0, 2.0, 0.5),
+    ));
+    let who = walker(&mut app, DVec3::new(0.0, 0.05, 1.0));
+    let top = walk(&mut app, who, Vec3::new(0.0, 0.0, -3.0), 120);
+    assert!(
+        (top.y - 1.6).abs() < 0.1,
+        "계단 8칸(1.6 m)을 2초 안에 올라 위 발판에: {top:?}"
+    );
+    let blocked = walker(&mut app, DVec3::new(6.0, 0.05, 1.0));
+    let end = walk(&mut app, blocked, Vec3::new(0.0, 0.0, -3.0), 60);
+    assert!(end.z > -1.8 && end.y < 0.1, "2 m 벽은 넘지 못한다: {end:?}");
+}
+
+#[test]
+fn hinged_door_holds_its_edge_and_swings() {
+    let mut app = app();
+    let door = app.world_mut().spawn((
+        Name::new("Door"),
+        Transform::from_xyz(0.0, 1.2, 0.0),
+        Collider3d::cuboid(1.4, 2.2, 0.12),
+        RigidBody3d::dynamic(),
+        Velocity3d {
+            linear: Vec3::ZERO,
+            angular: Vec3::new(0.0, 1.0, 0.0),
+        },
+        crate::Joint3d::new(
+            "",
+            crate::Joint3dKind::Hinge {
+                axis: Vec3::Y,
+                limits: [0.0, 0.0],
+            },
+            Vec3::new(-0.7, 0.0, 0.0),
+            Vec3::new(-0.7, 1.2, 0.0),
+        ),
+    ));
+    for _ in 0..120 {
+        app.update();
+    }
+    let gap = app
+        .world()
+        .resource::<PhysicsWorld3d>()
+        .map(PhysicsWorld3d::joint_report)
+        .and_then(|r| r.first().map(|j| j.2))
+        .unwrap_or(9.0);
+    let t = app
+        .world()
+        .get::<Transform>(door)
+        .copied()
+        .unwrap_or_default();
+    assert!(gap < 0.03, "경첩 자리를 지킨다: 간격 {gap}");
+    assert!(
+        t.rotation.to_axis_angle().1 > 0.3,
+        "밀어 준 만큼 돈다: {:?}",
+        t.rotation
+    );
+}

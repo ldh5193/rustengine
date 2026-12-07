@@ -1364,10 +1364,12 @@ name = "engine_physics_3d"
 version = "0.1.0"
 dependencies = [
  "engine_app",
+ "engine_asset",
  "engine_command",
  "engine_diag",
  "engine_ecs",
  "engine_graphics",
+ "engine_input",
  "engine_reflect",
  "engine_scene",
  "engine_time",
@@ -4303,6 +4305,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "third_person"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine",
+ "engine_test",
 ]
 
 [[package]]

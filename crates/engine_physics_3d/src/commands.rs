@@ -159,6 +159,12 @@ impl Command for Physics3dContacts {
                         half_height,
                         radius,
                     } => json!({ "cylinder": { "half_height": half_height, "radius": radius } }),
+                    Shape3d::ConvexHull { points } => {
+                        json!({ "convex": { "points": points.len() } })
+                    }
+                    Shape3d::TriMesh { indices, .. } => {
+                        json!({ "trimesh": { "triangles": indices.len() / 3 } })
+                    }
                 };
                 json!({
                     "shape": shape, "center": d3(w.center),
@@ -292,6 +298,112 @@ impl Command for Physics3dRestore {
         Ok(json!({
             "name": name, "saved_frame": frame, "restored": report.restored,
             "despawned": report.despawned, "lost": report.lost,
+        }))
+    }
+}
+
+/// 3D 캐릭터 상태: 바닥·벽·천장·밟은 물체·경사·속도·점프 대기.
+#[derive(Reflect, Default)]
+pub struct Physics3dCharacter {
+    /// 이름, 씬 키, 또는 ID
+    entity: String,
+}
+
+impl Command for Physics3dCharacter {
+    const NAME: &'static str = "physics3d.character";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = ctx.resolve_entity(&self.entity)?;
+        let c = ctx
+            .world
+            .get::<crate::CharacterController3d>(entity)
+            .cloned()
+            .ok_or_else(|| {
+                CommandError::new(
+                    codes::INVALID_VALUE,
+                    format!("`{}`에 CharacterController3d가 없습니다", self.entity),
+                )
+            })?;
+        let s = c.state;
+        let slope = s.ground_normal.angle_between(Vec3::Y).to_degrees();
+        let position = ctx
+            .world
+            .get::<engine_transform::Transform>(entity)
+            .map_or(DVec3::ZERO, |t| t.translation);
+        Ok(json!({
+            "entity": entity.to_string(),
+            "position": d3(position),
+            "velocity": v3(c.velocity),
+            "grounded": s.grounded, "just_landed": s.just_landed, "on_wall": s.on_wall,
+            "on_ceiling": s.on_ceiling, "sliding": s.sliding,
+            "ground": s.ground.map(|g| g.to_string()),
+            "ground_name": s.ground.map_or(Json::Null, |g| name_of(ctx.world, g)),
+            "slope_degrees": if s.grounded { slope } else { 0.0 },
+            "wall_normal": v3(s.wall_normal),
+            "since_ground": c.timers.since_ground.min(1.0e6),
+            "jump_pending": c.timers.jump.map(|(speed, left)| json!({ "speed": speed, "left": left })),
+        }))
+    }
+}
+
+/// 3D 관절 목록: 엔티티·종류·두 고정점 사이 거리(오차).
+#[derive(Reflect, Default)]
+pub struct Physics3dJoints {}
+
+impl Command for Physics3dJoints {
+    const NAME: &'static str = "physics3d.joints";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let list: Vec<Json> = physics(ctx)?
+            .joint_report()
+            .into_iter()
+            .map(|(e, kind, gap)| {
+                json!({ "entity": e.to_string(), "name": name_of(ctx.world, e), "kind": kind, "gap": gap })
+            })
+            .collect();
+        Ok(json!({ "joints": list }))
+    }
+}
+
+/// 3인칭 카메라 상태: 대상·각도·원하는 거리·실제 거리(벽에 막힘).
+#[derive(Reflect, Default)]
+pub struct Camera3dStatus {
+    /// 카메라 엔티티 (빼면 첫 `CameraFollow3d`)
+    entity: Option<String>,
+}
+
+impl Command for Camera3dStatus {
+    const NAME: &'static str = "camera3d.status";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let entity = match &self.entity {
+            Some(e) => ctx.resolve_entity(e)?,
+            None => ctx
+                .world
+                .query::<(Entity, &crate::CameraFollow3d)>()
+                .map(|(e, _)| e)
+                .next()
+                .ok_or_else(|| {
+                    CommandError::new(codes::INVALID_VALUE, "CameraFollow3d가 없습니다")
+                })?,
+        };
+        let c = ctx
+            .world
+            .get::<crate::CameraFollow3d>(entity)
+            .cloned()
+            .ok_or_else(|| CommandError::new(codes::INVALID_VALUE, "CameraFollow3d가 없습니다"))?;
+        let position = ctx
+            .world
+            .get::<engine_transform::Transform>(entity)
+            .map_or(DVec3::ZERO, |t| t.translation);
+        Ok(json!({
+            "entity": entity.to_string(), "target": c.target,
+            "yaw": c.yaw, "pitch": c.pitch, "distance": c.distance,
+            "actual_distance": c.cache.actual, "blocked": c.cache.blocked,
+            "position": d3(position), "pivot": c.cache.pivot.map(d3),
         }))
     }
 }

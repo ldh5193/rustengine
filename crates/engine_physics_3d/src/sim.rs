@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::{CharacterController3d, CharacterState3d, Joint3d, Joint3dKind};
+
 use engine_ecs::{ChildOf, Entity, World};
 use engine_graphics::{Color, DebugDraw};
 use engine_transform::{GlobalTransform, Transform};
@@ -62,6 +64,7 @@ struct Desc {
     material: PhysicsMaterial3d,
     scale: Vec3,
     child: bool,
+    character: bool,
 }
 
 /// 자식 콜라이더가 한 틱에 이보다 멀리(m) 옮겨지면 순간 이동으로 보고 속도 없이 바로 놓는다.
@@ -116,6 +119,14 @@ fn ancestors_of(world: &World, entity: Entity) -> Vec<u64> {
     out
 }
 
+/// rapier에 넣은 관절과 그때의 설정 (바뀌거나 몸이 다시 만들어지면 다시 넣는다).
+#[derive(Debug, Clone)]
+struct JointTrack {
+    joint: Joint3d,
+    bodies: (rp::RigidBodyHandle, rp::RigidBodyHandle),
+    handle: rp::ImpulseJointHandle,
+}
+
 #[derive(Debug, Clone)]
 struct Tracked {
     entity: Entity,
@@ -141,7 +152,7 @@ impl Tracked {
 }
 
 /// 디버그 선으로 그릴 콜라이더 하나 (월드 좌표).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WireShape {
     /// 엔티티
     pub entity: Entity,
@@ -200,6 +211,8 @@ impl std::fmt::Debug for PhysicsState3d {
 pub struct PhysicsWorld3d {
     rapier: rp::PhysicsWorld,
     tracked: BTreeMap<u64, Tracked>,
+    joints: BTreeMap<u64, JointTrack>,
+    anchor: Option<rp::RigidBodyHandle>,
     contacts: Vec<Collision3d>,
     previous: Vec<Collision3d>,
     before: BTreeMap<u64, Vec3>,
@@ -225,13 +238,13 @@ struct Input {
     velocity: Option<Velocity3d>,
 }
 
-fn shape_of(shape: Shape3d, scale: Vec3) -> rp::SharedShape {
+fn shape_of(shape: &Shape3d, scale: Vec3) -> rp::SharedShape {
     let s = scale.abs();
     let wide = s.x.max(s.z);
     match shape {
         Shape3d::Ball { radius } => rp::SharedShape::ball(radius * s.max_element()),
         Shape3d::Cuboid { half } => {
-            let h = half * s;
+            let h = *half * s;
             rp::SharedShape::cuboid(h.x, h.y, h.z)
         }
         Shape3d::Capsule {
@@ -242,17 +255,36 @@ fn shape_of(shape: Shape3d, scale: Vec3) -> rp::SharedShape {
             half_height,
             radius,
         } => rp::SharedShape::cylinder(half_height * s.y, radius * wide),
+        Shape3d::ConvexHull { points } => {
+            let points: Vec<RVec> = points.iter().map(|p| to_r(*p * scale)).collect();
+            rp::SharedShape::convex_hull(&points).unwrap_or_else(|| rp::SharedShape::ball(0.01))
+        }
+        Shape3d::TriMesh { vertices, indices } => {
+            let vertices: Vec<RVec> = vertices.iter().map(|p| to_r(*p * scale)).collect();
+            let triangles: Vec<[u32; 3]> = indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| t.iter().all(|i| (*i as usize) < vertices.len()))
+                .copied()
+                .collect();
+            if triangles.is_empty() {
+                return rp::SharedShape::ball(0.01);
+            }
+            rp::SharedShape::trimesh(vertices, triangles)
+                .unwrap_or_else(|_| rp::SharedShape::ball(0.01))
+        }
     }
 }
 
-fn scaled(shape: Shape3d, scale: Vec3) -> Shape3d {
+fn scaled(shape: &Shape3d, scale: Vec3) -> Shape3d {
     let s = scale.abs();
     let wide = s.x.max(s.z);
     match shape {
         Shape3d::Ball { radius } => Shape3d::Ball {
             radius: radius * s.max_element(),
         },
-        Shape3d::Cuboid { half } => Shape3d::Cuboid { half: half * s },
+        Shape3d::Cuboid { half } => Shape3d::Cuboid { half: *half * s },
         Shape3d::Capsule {
             half_height,
             radius,
@@ -266,6 +298,13 @@ fn scaled(shape: Shape3d, scale: Vec3) -> Shape3d {
         } => Shape3d::Cylinder {
             half_height: half_height * s.y,
             radius: radius * wide,
+        },
+        Shape3d::ConvexHull { points } => Shape3d::ConvexHull {
+            points: points.iter().map(|p| *p * scale).collect(),
+        },
+        Shape3d::TriMesh { vertices, indices } => Shape3d::TriMesh {
+            vertices: vertices.iter().map(|p| *p * scale).collect(),
+            indices: indices.clone(),
         },
     }
 }
@@ -403,6 +442,37 @@ impl PhysicsWorld3d {
         })
     }
 
+    /// 센서와 `except`(그 몸)를 빼고 광선을 쏜다 (카메라·캐릭터 시야).
+    #[must_use]
+    #[expect(clippy::cast_possible_truncation, reason = "rapier는 f32 (계획 §2)")]
+    pub fn raycast_except(
+        &self,
+        origin: DVec3,
+        dir: Vec3,
+        max: f32,
+        except: Entity,
+    ) -> Option<RayHit3d> {
+        let dir = dir.try_normalize()?;
+        let ray = rp::Ray::new(
+            RVec::new(origin.x as f32, origin.y as f32, origin.z as f32),
+            to_r(dir),
+        );
+        let mut filter = rp::QueryFilter::default().exclude_sensors();
+        if let Some(t) = self.tracked.get(&except.to_bits()) {
+            filter = filter.exclude_rigid_body(t.body);
+        }
+        let (handle, hit) = self
+            .rapier
+            .cast_ray_and_get_normal(&ray, max, true, filter)?;
+        let collider = self.rapier.colliders.get(handle)?;
+        Some(RayHit3d {
+            entity: entity_of(collider.user_data),
+            distance: hit.time_of_impact,
+            point: origin + (dir * hit.time_of_impact).as_dvec3(),
+            normal: from_r(hit.normal),
+        })
+    }
+
     /// 구와 겹치는 물체들 (엔티티 번호순).
     #[must_use]
     pub fn overlap_sphere(&self, center: DVec3, radius: f32, mask: u32) -> Vec<Entity> {
@@ -428,7 +498,7 @@ impl PhysicsWorld3d {
                 let body = self.rapier.bodies.get(t.body);
                 Some(WireShape {
                     entity: t.entity,
-                    shape: scaled(t.desc.collider.shape, t.desc.scale),
+                    shape: scaled(&t.desc.collider.shape, t.desc.scale),
                     center: from_r(at.translation).as_dvec3(),
                     rotation: quat_from_r(at.rotation),
                     sensor: t.desc.collider.sensor,
@@ -469,6 +539,7 @@ impl PhysicsWorld3d {
                             .unwrap_or_default(),
                         scale,
                         child,
+                        character: world.get::<CharacterController3d>(entity).is_some(),
                     },
                     translation,
                     rotation,
@@ -480,7 +551,10 @@ impl PhysicsWorld3d {
 
     fn insert(&mut self, input: &Input) -> Tracked {
         let desc = &input.desc;
+        // 자식 콜라이더는 움직이기 전까지 고정 몸이다 (지형). 옮겨지면 키네마틱으로 바꾼다.
         let builder = if desc.child {
+            rp::RigidBodyBuilder::fixed()
+        } else if desc.character {
             rp::RigidBodyBuilder::kinematic_position_based()
         } else {
             match desc.body.as_ref().map(|b| b.kind) {
@@ -507,7 +581,7 @@ impl PhysicsWorld3d {
         }
         let body = self.rapier.bodies.insert(builder);
         let c = &desc.collider;
-        let mut collider = rp::ColliderBuilder::new(shape_of(c.shape, desc.scale))
+        let mut collider = rp::ColliderBuilder::new(shape_of(&c.shape, desc.scale))
             .translation(to_r(c.offset * desc.scale))
             .sensor(c.sensor)
             .density(desc.material.density)
@@ -609,6 +683,9 @@ impl PhysicsWorld3d {
             if moved && jump {
                 body.set_position(pose(input.translation, input.rotation), true);
             } else if moved {
+                if body.body_type() == rp::RigidBodyType::Fixed {
+                    body.set_body_type(rp::RigidBodyType::KinematicPositionBased, true);
+                }
                 body.set_next_kinematic_position(pose(input.translation, input.rotation));
             }
         } else if moved {
@@ -624,6 +701,264 @@ impl PhysicsWorld3d {
                 tracked.velocity = velocity;
             }
         }
+    }
+
+    /// `Joint3d`를 rapier 관절로 맞춘다 (새것·바뀐 것·몸이 다시 만들어진 것은 다시 넣는다).
+    fn sync_joints(&mut self, world: &mut World) {
+        let wanted: Vec<(u64, Joint3d, Option<Entity>)> = world
+            .query::<(Entity, &Joint3d)>()
+            .map(|(e, j)| (e.to_bits(), j.clone()))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(key, j)| {
+                let other = (!j.other.is_empty())
+                    .then(|| {
+                        world
+                            .query::<(Entity, &engine_ecs::Name)>()
+                            .find(|(_, n)| n.as_str() == j.other)
+                            .map(|(e, _)| e)
+                    })
+                    .flatten();
+                (key, j, other)
+            })
+            .collect();
+        let live: std::collections::BTreeSet<u64> = wanted.iter().map(|w| w.0).collect();
+        let gone: Vec<u64> = self
+            .joints
+            .keys()
+            .filter(|k| !live.contains(k))
+            .copied()
+            .collect();
+        for key in gone {
+            if let Some(old) = self.joints.remove(&key) {
+                self.rapier.impulse_joints.remove(old.handle, true);
+            }
+        }
+        for (key, joint, other) in wanted {
+            let Some(a) = self.tracked.get(&key).map(|t| t.body) else {
+                continue;
+            };
+            let b = match other {
+                Some(e) => match self.tracked.get(&e.to_bits()) {
+                    Some(t) => t.body,
+                    None => continue,
+                },
+                None => self.world_anchor(),
+            };
+            if self
+                .joints
+                .get(&key)
+                .is_some_and(|j| j.joint == joint && j.bodies == (a, b))
+            {
+                continue;
+            }
+            if let Some(old) = self.joints.remove(&key) {
+                self.rapier.impulse_joints.remove(old.handle, true);
+            }
+            let (pa, pb) = (to_r(joint.anchor_a), to_r(joint.anchor_b));
+            let data: rp::GenericJoint = match joint.kind {
+                Joint3dKind::Fixed => rp::FixedJointBuilder::new()
+                    .local_anchor1(pa)
+                    .local_anchor2(pb)
+                    .into(),
+                Joint3dKind::Hinge { axis, limits } => {
+                    let mut hinge = rp::RevoluteJointBuilder::new(to_r(axis.normalize_or(Vec3::Y)))
+                        .local_anchor1(pa)
+                        .local_anchor2(pb);
+                    if limits[0] < limits[1] {
+                        hinge = hinge.limits([limits[0].to_radians(), limits[1].to_radians()]);
+                    }
+                    hinge.into()
+                }
+                Joint3dKind::Ball => rp::SphericalJointBuilder::new()
+                    .local_anchor1(pa)
+                    .local_anchor2(pb)
+                    .into(),
+                Joint3dKind::Rope { length } => rp::RopeJointBuilder::new(length.max(0.0))
+                    .local_anchor1(pa)
+                    .local_anchor2(pb)
+                    .into(),
+            };
+            let handle = self.rapier.impulse_joints.insert(a, b, data, true);
+            self.joints.insert(
+                key,
+                JointTrack {
+                    joint,
+                    bodies: (a, b),
+                    handle,
+                },
+            );
+        }
+    }
+
+    /// 월드 점에 잇는 관절의 상대 (원점의 고정 몸 하나).
+    fn world_anchor(&mut self) -> rp::RigidBodyHandle {
+        if let Some(h) = self.anchor
+            && self.rapier.bodies.get(h).is_some()
+        {
+            return h;
+        }
+        let h = self.rapier.bodies.insert(rp::RigidBodyBuilder::fixed());
+        self.anchor = Some(h);
+        h
+    }
+
+    /// 지금 관절들: (엔티티, 종류 이름, 두 고정점 사이 거리 m).
+    #[must_use]
+    pub fn joint_report(&self) -> Vec<(Entity, String, f32)> {
+        self.joints
+            .iter()
+            .filter_map(|(key, j)| {
+                let a = self.rapier.bodies.get(j.bodies.0)?;
+                let b = self.rapier.bodies.get(j.bodies.1)?;
+                let pa = a.position().transform_point(to_r(j.joint.anchor_a));
+                let pb = b.position().transform_point(to_r(j.joint.anchor_b));
+                let kind = format!("{:?}", j.joint.kind);
+                Some((entity_of(u128::from(*key)), kind, from_r(pa - pb).length()))
+            })
+            .collect()
+    }
+
+    /// 캐릭터를 쓸어 옮긴다 (발판 이동 포함). 다음 위치를 키네마틱 몸에 넣고 `Transform`에 바로 쓴다.
+    fn move_characters(&mut self, world: &mut World, gravity: Vec3, dt: f32) {
+        let movers: Vec<(Entity, u64)> = world
+            .query::<(Entity, &CharacterController3d)>()
+            .map(|(e, _)| (e, e.to_bits()))
+            .collect();
+        if movers.is_empty() {
+            return;
+        }
+        // rapier 컨트롤러는 키네마틱 바닥 위에서 바닥을 떠오르게 하는 보정을 지워 멈춘다.
+        // 캐릭터 질의에서는 키네마틱 몸을 고정 몸으로 보이게 하고, 발판 이동은 아래에서 직접 더한다.
+        let mut solid = self.rapier.bodies.clone();
+        for (_, body) in solid.iter_mut() {
+            if body.is_kinematic() {
+                body.set_body_type(rp::RigidBodyType::Fixed, false);
+            }
+        }
+        for (entity, key) in movers {
+            let Some(tracked) = self.tracked.get(&key).cloned() else {
+                continue;
+            };
+            let Some(mut controller) = world.get::<CharacterController3d>(entity).cloned() else {
+                continue;
+            };
+            let platform = controller
+                .state
+                .ground
+                .and_then(|g| self.tracked.get(&g.to_bits()))
+                .filter(|g| g.kind() == BodyKind3d::Kinematic)
+                .and_then(|g| self.rapier.bodies.get(g.body))
+                .map_or(Vec3::ZERO, |b| from_r(b.linvel()) * dt);
+            let desired = controller.begin_tick(gravity, dt) + platform;
+            let (moved, state) = self.sweep(&solid, &tracked, &controller, desired, dt);
+            controller.end_tick(state, dt);
+            let translation = tracked.translation + moved.as_dvec3();
+            if let Some(body) = self.rapier.bodies.get_mut(tracked.body) {
+                body.set_next_kinematic_position(pose(translation, tracked.rotation));
+            }
+            if let Some(t) = self.tracked.get_mut(&key) {
+                t.translation = translation;
+            }
+            if let Some(transform) = world.get_mut::<Transform>(entity) {
+                transform.translation = translation;
+            }
+            if let Some(c) = world.get_mut::<CharacterController3d>(entity) {
+                *c = controller;
+            }
+        }
+    }
+
+    /// rapier 캐릭터 컨트롤러로 한 번 쓸어 본다: (실제 이동, 접촉 상태).
+    fn sweep(
+        &self,
+        bodies: &rp::RigidBodySet,
+        tracked: &Tracked,
+        controller: &CharacterController3d,
+        desired: Vec3,
+        dt: f32,
+    ) -> (Vec3, CharacterState3d) {
+        let Some(collider) = self.rapier.colliders.get(tracked.collider) else {
+            return (Vec3::ZERO, CharacterState3d::default());
+        };
+        let rising = controller.velocity.y > 0.0;
+        let kcc = rapier3d::control::KinematicCharacterController {
+            up: to_r(Vec3::Y),
+            slide: true,
+            max_slope_climb_angle: controller.max_slope.to_radians(),
+            min_slope_slide_angle: controller.max_slope.to_radians(),
+            autostep: None,
+            snap_to_ground: (!rising && controller.snap > 0.0).then_some(
+                rapier3d::control::CharacterLength::Absolute(controller.snap),
+            ),
+            ..rapier3d::control::KinematicCharacterController::default()
+        };
+        let filter = rp::QueryFilter::default()
+            .exclude_rigid_body(tracked.body)
+            .exclude_sensors();
+        let r = &self.rapier;
+        let queries = r.broad_phase.as_query_pipeline(
+            r.narrow_phase.query_dispatcher(),
+            bodies,
+            &r.colliders,
+            filter,
+        );
+        let mut state = CharacterState3d::default();
+        let walkable = controller.max_slope.to_radians().cos();
+        let lift = if controller.state.grounded && !rising {
+            step_up(
+                &queries,
+                collider,
+                controller.step_height,
+                desired,
+                walkable,
+            )
+        } else {
+            Vec3::ZERO
+        };
+        let start = rp::Pose::from_parts(
+            collider.position().translation + to_r(lift),
+            collider.position().rotation,
+        );
+        let result = kcc.move_shape(
+            dt,
+            &queries,
+            collider.shape(),
+            &start,
+            to_r(desired),
+            |hit| {
+                let normal = from_r(hit.hit.normal1);
+                let other = self
+                    .rapier
+                    .colliders
+                    .get(hit.handle)
+                    .map(|c| entity_of(c.user_data));
+                if normal.y >= walkable {
+                    state.ground = other;
+                    state.ground_normal = normal;
+                } else if normal.y <= -0.7 {
+                    state.on_ceiling = true;
+                } else if normal.y.abs() < walkable {
+                    state.on_wall = true;
+                    state.wall_normal = normal;
+                }
+            },
+        );
+        state.grounded = result.grounded || lift.y > 0.0;
+        state.sliding = result.is_sliding_down_slope;
+        if state.grounded && state.ground.is_none() {
+            let feet = start.translation + to_r(from_r(result.translation));
+            let ray = rp::Ray::new(feet, to_r(-Vec3::Y));
+            if let Some((handle, hit)) = queries.cast_ray_and_get_normal(&ray, 5.0, true) {
+                state.ground = self
+                    .rapier
+                    .colliders
+                    .get(handle)
+                    .map(|c| entity_of(c.user_data));
+                state.ground_normal = from_r(hit.normal);
+            }
+        }
+        (lift + from_r(result.translation), state)
     }
 
     fn sync_out(&mut self, world: &mut World) {
@@ -757,6 +1092,62 @@ impl PhysicsWorld3d {
     }
 }
 
+/// 계단 오르기: 수평 이동이 벽에 막히면 `height`만큼 들고, 앞이 비었고 그 아래가 걸을 수 있는 면이면 그 높이(와 앞으로 조금)만큼 옮길 양.
+fn step_up(
+    queries: &rp::QueryPipeline<'_>,
+    collider: &rp::Collider,
+    height: f32,
+    desired: Vec3,
+    walkable: f32,
+) -> Vec3 {
+    let flat = Vec3::new(desired.x, 0.0, desired.z);
+    let (Some(dir), true) = (flat.try_normalize(), height > 0.0) else {
+        return Vec3::ZERO;
+    };
+    let shape = collider.shape();
+    let pos = *collider.position();
+    let cast = |from: rp::Pose, dir: Vec3, max: f32| {
+        queries.cast_shape(
+            &from,
+            to_r(dir),
+            shape,
+            rapier3d::parry::query::details::ShapeCastOptions {
+                target_distance: 0.0,
+                stop_at_penetration: false,
+                max_time_of_impact: max,
+                compute_impact_geometry_on_penetration: true,
+            },
+        )
+    };
+    let reach = flat.length().max(0.05) + 0.02;
+    let Some((_, wall)) = cast(pos, dir, reach) else {
+        return Vec3::ZERO;
+    };
+    if from_r(wall.normal1).y.abs() >= walkable {
+        return Vec3::ZERO;
+    }
+    let shifted = |offset: Vec3| rp::Pose::from_parts(pos.translation + to_r(offset), pos.rotation);
+    if cast(pos, Vec3::Y, height).is_some() {
+        return Vec3::ZERO;
+    }
+    let forward = dir * (reach + 0.05);
+    if cast(shifted(Vec3::Y * height), dir, reach + 0.05).is_some() {
+        return Vec3::ZERO;
+    }
+    let Some((_, floor)) = cast(shifted(Vec3::Y * height + forward), Vec3::NEG_Y, height) else {
+        return Vec3::ZERO;
+    };
+    // normal1은 맞은 물체의 법선 (바닥이면 위를 향함).
+    if from_r(floor.normal1).y < walkable {
+        return Vec3::ZERO;
+    }
+    let rise = height - floor.time_of_impact + 0.01;
+    if rise <= 0.01 {
+        return Vec3::ZERO;
+    }
+    Vec3::Y * rise + dir * 0.02
+}
+
 /// `FixedUpdate`: 월드 → rapier → 한 틱 → 월드, 접촉 이벤트.
 pub fn physics3d_step(world: &mut World) {
     let Some(mut physics) = world.remove_resource::<PhysicsWorld3d>() else {
@@ -773,6 +1164,8 @@ pub fn physics3d_step(world: &mut World) {
         .resource::<engine_time::Time>()
         .map_or(1.0 / 60.0, engine_time::Time::fixed_delta_secs);
     physics.sync_in(world);
+    physics.sync_joints(world);
+    physics.move_characters(world, settings.gravity, dt);
     physics.rapier.gravity = to_r(settings.gravity);
     physics.rapier.integration_parameters.dt = dt;
     if let Some(iterations) = std::num::NonZeroUsize::new(settings.solver_iterations as usize) {
@@ -790,13 +1183,27 @@ pub fn physics3d_step(world: &mut World) {
 
 pub(crate) fn draw_wire(draw: &mut DebugDraw, wire: &WireShape, color: Color) {
     let up = wire.rotation * Vec3::Y;
-    match wire.shape {
-        Shape3d::Ball { radius } => {
-            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                draw.circle3(wire.center, wire.rotation * axis, radius, color);
+    match &wire.shape {
+        Shape3d::ConvexHull { points }
+        | Shape3d::TriMesh {
+            vertices: points, ..
+        } => {
+            // 메시는 경계 상자만 그린다.
+            let (lo, hi) = points.iter().fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+            );
+            if lo.x <= hi.x {
+                let center = wire.center + (wire.rotation * ((lo + hi) * 0.5)).as_dvec3();
+                draw.box3(center, wire.rotation, (hi - lo) * 0.5, color);
             }
         }
-        Shape3d::Cuboid { half } => draw.box3(wire.center, wire.rotation, half, color),
+        Shape3d::Ball { radius } => {
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                draw.circle3(wire.center, wire.rotation * axis, *radius, color);
+            }
+        }
+        Shape3d::Cuboid { half } => draw.box3(wire.center, wire.rotation, *half, color),
         Shape3d::Capsule {
             half_height,
             radius,
@@ -805,6 +1212,7 @@ pub(crate) fn draw_wire(draw: &mut DebugDraw, wire: &WireShape, color: Color) {
             half_height,
             radius,
         } => {
+            let (half_height, radius) = (*half_height, *radius);
             let top = wire.center + (up * half_height).as_dvec3();
             let bottom = wire.center - (up * half_height).as_dvec3();
             draw.circle3(top, up, radius, color);

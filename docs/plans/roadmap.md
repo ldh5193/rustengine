@@ -44,7 +44,7 @@
 | M44 ✅ | 2D 검증 게임 (`examples/lantern`, `docs/notes/M44-gaps.md`) | — | M19~M43 |
 | **3D** | | | |
 | M45 ✅ | 스켈레탈 애니메이션 + 3D 애니메이션 상태 머신 (`anim3d.md`) | Skeletal Mesh·Anim Sequence·Anim Blueprint / Animator | M30 |
-| M46 | 3D 캐릭터·카메라·물리 보강: 캐릭터 컨트롤러, 메시·볼록 콜라이더, 트리거, 관절, 따라가기·궤도 카메라 (`character3d.md`) | CharacterMovement·Spring Arm·Complex Collision / CharacterController·Cinemachine | M11 |
+| M46 ✅ | 3D 캐릭터·카메라·물리 보강: 캐릭터 컨트롤러, 메시·볼록 콜라이더, 트리거, 관절, 따라가기·궤도 카메라 (`character3d.md`) | CharacterMovement·Spring Arm·Complex Collision / CharacterController·Cinemachine | M11 |
 | M47 | 3D 재질·조명: glTF 텍스처 전부(노멀·차폐·발광), 알파 블렌드·컷아웃, 스폿 라이트, 점·스폿 그림자, 하늘·환경광(IBL), 안개 (`render3d-lighting.md`) | 머티리얼·Sky Light·Exponential Height Fog / URP Lit | M9 |
 | M48 | 3D 성능·후처리: 절두체 컬링, 인스턴싱, LOD, 3D 블룸·노출·색 보정, 3D 파티클 (`render3d-post.md`) | Post Process Volume·HLOD·Niagara | M47·M21 |
 | M49 | 지형: 높이 맵·텍스처 섞기·높이장 콜라이더·편집 명령 (`terrain.md`) | Landscape / Terrain | M46·M47 |
