@@ -57,6 +57,9 @@ fn swarm(root: &Path) -> Command {
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     cargo(root, &["build", "--quiet", "-p", "swarm"])?;
     let out = out.join("m6");
+    if out.exists() {
+        std::fs::remove_dir_all(&out).context("이전 M6 결과 삭제 실패")?;
+    }
     let journal_dir = out.join("journal-live");
     let live_logs = out.join("logs-live");
     let info = out.join("remote.json");
@@ -132,8 +135,19 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// 플레이를 시작하는 프레임. 멈추기 전 실시간으로 지난 프레임 수와 무관하게 같은 상태에서 시작한다.
+const START_FRAME: u64 = 120;
+
 fn play(mcp: &mut Mcp) -> Result<()> {
-    mcp.tool("time_pause", &json!({}))?;
+    let paused = mcp.tool("time_pause", &json!({}))?["frame"]
+        .as_u64()
+        .context("time_pause 결과에 frame 없음")?;
+    if paused >= START_FRAME {
+        bail!(
+            "멈춘 프레임 {paused}이(가) 시작 프레임 {START_FRAME}을 지남 (게임이 너무 늦게 붙음)"
+        );
+    }
+    mcp.tool("time_step", &json!({ "frames": START_FRAME - paused }))?;
     let aims = ["ArrowRight", "ArrowUp", "ArrowLeft", "ArrowDown"];
     let moves = ["W", "S"];
     for round in 0..12 {
