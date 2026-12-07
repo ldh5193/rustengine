@@ -1169,6 +1169,7 @@ dependencies = [
  "engine_platform",
  "engine_reflect",
  "engine_scene",
+ "engine_terrain",
  "engine_test",
  "engine_transform",
  "engine_ui",

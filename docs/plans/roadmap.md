@@ -48,7 +48,7 @@
 | M47 ✅ | 3D 재질·조명: glTF 텍스처 전부(노멀·차폐·발광), 알파 블렌드·컷아웃, 스폿 라이트, 점·스폿 그림자, 하늘·환경광(IBL), 안개 (`render3d-lighting.md`) | 머티리얼·Sky Light·Exponential Height Fog / URP Lit | M9 |
 | M48 ✅ | 3D 성능·후처리: 절두체 컬링, 인스턴싱, LOD, 3D 블룸·노출·색 보정, 3D 파티클 (`render3d-post.md`) | Post Process Volume·HLOD·Niagara | M47·M21 |
 | M49 ✅ | 지형: 높이 맵·텍스처 섞기·높이장 콜라이더·편집 명령 (`terrain.md`) | Landscape / Terrain | M46·M47 |
-| M50 | 3D 에디터: GPU 피킹, 표면 스냅, 모델 끌어 놓기, 3D 기즈모 다듬기 (`editor3d.md`) | 레벨 에디터 뷰포트 | M45~M49 |
+| M50 ✅ | 3D 에디터: GPU 피킹, 표면 스냅, 모델 끌어 놓기, 3D 기즈모 다듬기 (`editor3d.md`) | 레벨 에디터 뷰포트 | M45~M49 |
 | M51 | 3D 내비메시: 굽기·길찾기·에이전트 (`navmesh.md`) | Recast NavMesh / NavMesh | M46·M49 |
 | M52 | 3D 검증 게임 (`docs/notes/M52-gaps.md`) | — | M45~M51 |
 | M53 | 최종 점검: 2D·3D 검증 게임에서 나온 부족한 점 처리, Unity·UE 기능 대조표 (`docs/plans/parity.md`) | — | M44·M52 |

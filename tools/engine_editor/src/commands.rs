@@ -26,6 +26,8 @@ pub fn register(app: &mut App) {
         .register_command::<EditorDuplicate>()
         .register_command::<EditorReparent>()
         .register_command::<EditorPlace>()
+        .register_command::<EditorPick>()
+        .register_command::<EditorTerrain>()
         .register_command::<EditorUndo>()
         .register_command::<EditorRedo>()
         .register_command::<EditorSave>()
@@ -747,10 +749,15 @@ impl Command for EditorReparent {
 }
 
 /// 에셋을 장면에 놓는다: 이미지 → Sprite, glTF → `GltfScene`, `.prefab.ron` → 프리팹 인스턴스(위치만 덮어씀).
+/// 3D 뷰에서 `screen_x`·`screen_y`(화면 포인트)를 주면 그 아래 표면(메시·지형) 위에 놓는다.
 #[derive(Reflect, Default)]
 pub struct EditorPlace {
     /// 에셋 폴더 기준 경로 (예: images/ship.png)
     asset: String,
+    /// 화면 x (포인트, 3D 표면 스냅)
+    screen_x: Option<f32>,
+    /// 화면 y
+    screen_y: Option<f32>,
     /// 위치 x
     x: Option<f64>,
     /// 위치 y
@@ -771,11 +778,18 @@ impl Command for EditorPlace {
             )
             .hint("asset.list로 경로 확인")
         })?;
-        let at = DVec3::new(
+        let mut at = DVec3::new(
             self.x.unwrap_or(0.0),
             self.y.unwrap_or(0.0),
             self.z.unwrap_or(0.0),
         );
+        if let (Some(sx), Some(sy)) = (self.screen_x, self.screen_y)
+            && let Some(proj) = screen_projection(ctx.world)
+        {
+            let pos = engine_ui::egui::pos2(sx, sy);
+            at = crate::viewport::surface(ctx.world, &proj, pos)
+                .map_or_else(|| proj.ground(pos), |(p, _)| p);
+        }
         run_action(
             ctx,
             Action::PlaceAsset {
@@ -785,6 +799,137 @@ impl Command for EditorPlace {
                 at,
             },
         )
+    }
+}
+
+/// 에디터 카메라·마지막 화면 크기의 투영.
+fn screen_projection(world: &World) -> Option<crate::viewport::Projection> {
+    let camera = world.resource::<EditorCamera>()?;
+    let (w, h) = world.resource::<EditorState>()?.screen;
+    Some(crate::viewport::Projection::new(
+        camera,
+        engine_ui::egui::vec2(w, h),
+    ))
+}
+
+/// 화면 점(포인트) 아래 엔티티와 3D 표면 위치 (뷰포트 클릭과 같은 판정). `at`(월드 점)을 주면 그 점이 보이는 화면 자리로.
+#[derive(Reflect, Default)]
+pub struct EditorPick {
+    /// 화면 x (포인트)
+    x: Option<f32>,
+    /// 화면 y (포인트)
+    y: Option<f32>,
+    /// 월드 점 [x, y, z]
+    at: Option<Vec<f64>>,
+}
+
+impl Command for EditorPick {
+    const NAME: &'static str = "editor.pick";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let proj = screen_projection(ctx.world).ok_or_else(|| missing("EditorCamera"))?;
+        let pos = match &self.at {
+            Some(p) if p.len() == 3 => {
+                proj.to_screen(DVec3::new(p[0], p[1], p[2]))
+                    .ok_or_else(|| {
+                        CommandError::new(codes::INVALID_VALUE, "점이 카메라 뒤에 있습니다")
+                    })?
+            }
+            _ => engine_ui::egui::pos2(self.x.unwrap_or(0.0), self.y.unwrap_or(0.0)),
+        };
+        let key = crate::viewport::pick(ctx.world, &proj, pos);
+        let hit = (proj.mode == crate::ViewMode::ThreeD)
+            .then(|| crate::viewport::surface(ctx.world, &proj, pos))
+            .flatten();
+        Ok(json!({
+            "key": key,
+            "screen": [pos.x, pos.y],
+            "point": hit.map(|(p, _)| [p.x, p.y, p.z]),
+            "entity": hit.map(|(_, e)| e.to_string()),
+        }))
+    }
+}
+
+/// 선택한(또는 `key`) 지형에 붓을 한 번 쓴다: `mode` raise·lower·flatten·paint, 월드 `x`·`z`. 저장(`editor.save`)하면 PNG도 쓴다.
+#[derive(Reflect, Default)]
+pub struct EditorTerrain {
+    /// 지형 엔티티 키 (빼면 선택)
+    key: Option<String>,
+    /// raise·lower·flatten·paint
+    mode: String,
+    /// 월드 x
+    x: f64,
+    /// 월드 z
+    z: f64,
+    /// 반지름 (m, 기본 5)
+    radius: Option<f32>,
+    /// 높이(m)·칠하기 세기 (기본 0.2)
+    amount: Option<f32>,
+    /// 칠할 레이어
+    layer: Option<u32>,
+}
+
+impl Command for EditorTerrain {
+    const NAME: &'static str = "editor.terrain";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let mode = crate::terrain_tool::TerrainMode::parse(&self.mode).ok_or_else(|| {
+            CommandError::new(
+                codes::INVALID_ARGS,
+                format!("mode는 raise·lower·flatten·paint: {}", self.mode),
+            )
+        })?;
+        let key = self
+            .key
+            .or_else(|| {
+                ctx.world
+                    .resource::<EditorState>()
+                    .and_then(|s| s.selected.clone())
+            })
+            .ok_or_else(|| CommandError::new(codes::INVALID_ARGS, "지형 키나 선택이 필요합니다"))?;
+        let entity = ctx
+            .world
+            .resource::<crate::preview::Preview>()
+            .and_then(|p| p.entities.get(&key).copied())
+            .ok_or_else(|| {
+                CommandError::new(
+                    codes::INVALID_ARGS,
+                    format!("`{key}` 엔티티가 미리 보기에 없습니다"),
+                )
+            })?;
+        let mut brush = crate::terrain_tool::TerrainBrush {
+            radius: self.radius.unwrap_or(5.0),
+            amount: self.amount.unwrap_or(0.2),
+            layer: self.layer.unwrap_or(0) as usize,
+            flatten_to: None,
+        };
+        let point = DVec3::new(self.x, 0.0, self.z);
+        let touched = crate::terrain_tool::apply(ctx.world, entity, mode, point, &mut brush);
+        if touched == 0 {
+            return Err(CommandError::new(
+                codes::INVALID_VALUE,
+                format!("`{key}`는 읽힌 지형이 아니거나 붓이 지형 밖입니다"),
+            ));
+        }
+        if let Some(s) = ctx.world.resource_mut::<EditorState>()
+            && !s.terrain_edited.contains(&key)
+        {
+            s.terrain_edited.push(key.clone());
+        }
+        #[expect(clippy::cast_possible_truncation, reason = "지형 로컬 좌표")]
+        let height = ctx
+            .world
+            .get::<engine_terrain::Terrain>(entity)
+            .and_then(|t| {
+                let origin = ctx
+                    .world
+                    .get::<engine_transform::GlobalTransform>(entity)
+                    .map_or(DVec3::ZERO, |g| g.translation);
+                t.height_at((self.x - origin.x) as f32, (self.z - origin.z) as f32)
+            });
+        Ok(json!({ "key": key, "vertices": touched, "height": height }))
     }
 }
 

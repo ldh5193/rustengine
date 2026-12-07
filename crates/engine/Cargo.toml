@@ -78,7 +78,7 @@ flow = ["dep:engine_flow"]
 # 트윈 (M28): `Tween`·`TweenTrack`(필드 경로·이징·반복·왕복), `tween.*` 명령, Luau `tween.to`
 tween = ["dep:engine_tween"]
 # 지형 (M49): 높이 맵·스플랫 맵 → 청크 메시·높이장 콜라이더, `terrain.*` 명령
-terrain = ["dep:engine_terrain", "engine_terrain?/physics3d"]
+terrain = ["dep:engine_terrain"]
 # 길찾기 (M23): 타일맵 충돌 층 → 격자 A*, `NavAgent`, `nav.*` 명령, 비헤이비어 트리 `MoveToPath`
 nav = ["tilemap", "dep:engine_nav"]
 # AI (M10): 비헤이비어 트리 (`BehaviorTree` 컴포넌트, `*.bt.ron`, `bt.status`). 창 없이도 동작 (서버에서 판단)

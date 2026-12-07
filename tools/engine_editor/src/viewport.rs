@@ -341,21 +341,7 @@ pub fn pick(world: &mut World, proj: &Projection, pos: egui::Pos2) -> Option<Str
             }
         }
         ViewMode::ThreeD => {
-            let (origin, dir) = proj.ray(pos);
-            let meshes: Vec<(Entity, MeshSource, GlobalTransform)> = world
-                .query::<(Entity, &Mesh3d, &GlobalTransform)>()
-                .map(|(e, m, g)| (e, m.source.clone(), *g))
-                .collect();
-            for (entity, source, global) in meshes {
-                let o = to_local(&global, origin);
-                let d = to_local_dir(&global, dir);
-                if let Some(t) = hit_local(&source, o, d)
-                    && best.is_none_or(|(bt, _)| t < bt)
-                {
-                    best = Some((t, entity));
-                }
-            }
-            if let Some((_, e)) = best {
+            if let Some((_, e)) = surface(world, proj, pos) {
                 return scene_owner(world, e);
             }
         }
@@ -374,6 +360,99 @@ pub fn pick(world: &mut World, proj: &Projection, pos: egui::Pos2) -> Option<Str
         }
     }
     nearest.map(|(_, k)| k)
+}
+
+/// 3D: 화면 점 아래 가장 가까운 메시 표면 (월드 위치, 엔티티). glTF·생성 메시(지형)는 실제 삼각형으로.
+pub fn surface(world: &mut World, proj: &Projection, pos: egui::Pos2) -> Option<(DVec3, Entity)> {
+    let (origin, dir) = proj.ray(pos);
+    let meshes: Vec<(Entity, MeshSource, GlobalTransform)> = world
+        .query::<(Entity, &Mesh3d, &GlobalTransform)>()
+        .map(|(e, m, g)| (e, m.source.clone(), *g))
+        .collect();
+    let mut best: Option<(f64, Entity)> = None;
+    for (entity, source, global) in meshes {
+        let o = to_local(&global, origin);
+        let d = to_local_dir(&global, dir);
+        let hit = match &source {
+            MeshSource::Gltf { .. } | MeshSource::Generated { .. } => {
+                mesh_data(world, &source).and_then(|m| hit_triangles(&m, o, d))
+            }
+            _ => hit_local(&source, o, d),
+        };
+        if let Some(t) = hit
+            && best.is_none_or(|(bt, _)| t < bt)
+        {
+            best = Some((t, entity));
+        }
+    }
+    best.map(|(t, e)| (origin + dir * t, e))
+}
+
+/// glTF 프리미티브·생성 메시의 정점 (없으면 `None`).
+fn mesh_data(
+    world: &mut World,
+    source: &MeshSource,
+) -> Option<std::sync::Arc<engine_graphics::MeshData>> {
+    match source {
+        MeshSource::Generated { key } => world
+            .resource::<engine_graphics::GeneratedMeshes>()?
+            .meshes
+            .get(key)
+            .map(|m| m.data.clone()),
+        MeshSource::Gltf {
+            asset,
+            mesh,
+            primitive,
+        } => {
+            let id = world.resource_mut::<AssetServer>()?.resolve(asset)?;
+            world
+                .resource::<Assets<engine_graphics::GltfModel>>()?
+                .get(id)?
+                .meshes
+                .get(*mesh as usize)?
+                .get(*primitive as usize)
+                .map(|(d, _)| std::sync::Arc::new(d.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// 로컬 광선 vs 삼각형들 (양면, Möller–Trumbore). 가장 가까운 t.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "광선·삼각형 교차 공식 (o, d, a, b, c, h, s, q, u, v, t)"
+)]
+fn hit_triangles(mesh: &engine_graphics::MeshData, o: DVec3, d: DVec3) -> Option<f64> {
+    let p = |i: u32| glam::Vec3::from(mesh.positions[i as usize]).as_dvec3();
+    let mut best: Option<f64> = None;
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        if tri.iter().any(|i| *i as usize >= mesh.positions.len()) {
+            continue;
+        }
+        let (a, b, c) = (p(tri[0]), p(tri[1]), p(tri[2]));
+        let (e1, e2) = (b - a, c - a);
+        let h = d.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let inv = 1.0 / det;
+        let s = o - a;
+        let u = s.dot(h) * inv;
+        if !(0.0..=1.0).contains(&u) {
+            continue;
+        }
+        let q = s.cross(e1);
+        let v = d.dot(q) * inv;
+        if v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        let t = e2.dot(q) * inv;
+        if t > 1e-9 && best.is_none_or(|b| t < b) {
+            best = Some(t);
+        }
+    }
+    best
 }
 
 /// 로컬 공간 광선 vs 도형. 맞으면 광선 매개변수 t.

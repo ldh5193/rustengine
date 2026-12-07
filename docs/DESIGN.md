@@ -757,7 +757,8 @@ rustengine/
 | M47 ✅ 3D 재질·조명 | (`docs/plans/render3d-lighting.md`) 노멀·차폐·발광 텍스처, 컷아웃·반투명·양면, `SpotLight`, 해 캐스케이드·스폿·점광원 그림자(깊이 배열), `Sky3d`(그라데이션·equirect, IBL 근사), `Fog3d` | AI가 기능마다 켜고 끈 스크린숏 픽셀 차이로 확인 (`smoke-m47`) |
 | M48 ✅ 3D 성능·후처리 | (`docs/plans/render3d-post.md`) storage 버퍼 인스턴싱, 절두체 컬링(카메라·그림자 층), `Lod3d`, `PostProcess3d`(블룸·노출 보정·자동 노출·대비·채도·색온도·비네트, 볼륨 섞기), `ParticleEmitter3d` 빌보드 | AI가 숲 1만 그루 통계와 후처리 픽셀·밝기로 확인 (`smoke-m48`) |
 | M49 ✅ 지형 | (`docs/plans/terrain.md`) `Terrain`(높이 맵 16비트·스플랫·레이어 넷, 청크 생성 메시·구운 기본색, 높이장 콜라이더), 생성 메시 `MeshSource::Generated`, `terrain.*` 붓 명령 | AI가 붓으로 언덕을 만들고 높이·광선·걸어 오르기·칠하기로 확인 (`smoke-m49`) |
-| M50~M53 계획 3D | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
+| M50 ✅ 3D 에디터 | (`docs/plans/editor3d.md`) 삼각형 정밀 피킹, 표면 스냅 끌어 놓기, 지형 붓(B, 높이기·낮추기·평평하게·칠하기, 저장 때 PNG), `editor.pick`·`editor.terrain`·`editor.place` 화면 좌표 | AI가 에디터에서 지형을 고르고 높이고 모델을 비탈에 놓고 저장 (`smoke-m50`) |
+| M51~M53 계획 3D | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

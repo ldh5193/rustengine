@@ -55,6 +55,9 @@ pub fn editor_ui(world: &mut World) {
     shortcuts(&ctx, &state, &mut actions);
     let screen = ctx.content_rect().size();
     let proj = Projection::new(&camera, screen);
+    if let Some(s) = world.resource_mut::<EditorState>() {
+        s.screen = (screen.x, screen.y);
+    }
 
     let mut viewport_rect = None;
     ctx.root_ui(|ui| {
@@ -347,6 +350,12 @@ fn toolbar(
             }
             if i.key_pressed(egui::Key::E) {
                 state.gizmo = GizmoMode::Rotate;
+            }
+            if i.key_pressed(egui::Key::B) {
+                state.terrain_brush = match state.terrain_brush {
+                    Some(_) => None,
+                    None => Some(crate::terrain_tool::TerrainBrush::default()),
+                };
             }
             if i.key_pressed(egui::Key::T) {
                 state.tile_brush = match state.tile_brush {
@@ -834,7 +843,8 @@ fn viewport_panel(
     for (_, entity) in &extra_entities {
         viewport::paint_selection(&painter, world, proj, *entity);
     }
-    let tile_mode = tile_brush(world, state, camera, proj, &response, &painter, actions);
+    let tile_mode = tile_brush(world, state, camera, proj, &response, &painter, actions)
+        || terrain_brush(world, state, proj, &response, &painter);
     let gizmo_target = preview_entity
         .filter(|_| !tile_mode)
         .filter(|_| {
@@ -948,7 +958,9 @@ fn viewport_panel(
                     let p = proj.to_world_2d(m);
                     DVec3::new(p.x, p.y, 0.0)
                 }
-                ViewMode::ThreeD => proj.ground(m),
+                ViewMode::ThreeD => {
+                    viewport::surface(world, proj, m).map_or_else(|| proj.ground(m), |(p, _)| p)
+                }
             });
         if payload.importer == "scene" {
             actions.push(Action::Open(payload.path.clone().into()));
@@ -1019,6 +1031,65 @@ fn tile_palette(
 }
 
 /// 타일 붓이 켜져 있고 선택이 타일맵이면 왼쪽 끌기로 칠한다. 칠하는 중이면 `true` (기즈모·클릭 선택 끔).
+/// 지형 붓: 선택한 지형 위를 끌면 고친다 (Shift 낮추기, Ctrl 평평하게, Alt 칠하기). 붓이 켜져 있으면 `true`.
+fn terrain_brush(
+    world: &mut World,
+    state: &mut EditorState,
+    proj: &Projection,
+    response: &egui::Response,
+    painter: &egui::Painter,
+) -> bool {
+    use crate::terrain_tool::{TerrainMode, apply};
+    let Some(mut brush) = state.terrain_brush else {
+        return false;
+    };
+    let Some(entity) = state
+        .selected
+        .as_ref()
+        .and_then(|k| {
+            world
+                .resource::<Preview>()
+                .and_then(|p| p.entities.get(k).copied())
+        })
+        .filter(|e| world.get::<engine_terrain::Terrain>(*e).is_some())
+    else {
+        return false;
+    };
+    let Some(pos) = response.hover_pos() else {
+        return true;
+    };
+    let Some((point, _)) = viewport::surface(world, proj, pos) else {
+        return true;
+    };
+    painter.circle_stroke(
+        pos,
+        6.0,
+        egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 220, 120)),
+    );
+    if response.dragged_by(egui::PointerButton::Primary) || response.clicked() {
+        let m = response.ctx.input(|i| i.modifiers);
+        let mode = if m.alt {
+            TerrainMode::Paint
+        } else if m.command {
+            TerrainMode::Flatten
+        } else if m.shift {
+            TerrainMode::Lower
+        } else {
+            TerrainMode::Raise
+        };
+        if apply(world, entity, mode, point, &mut brush) > 0
+            && let Some(key) = state.selected.clone()
+            && !state.terrain_edited.contains(&key)
+        {
+            state.terrain_edited.push(key);
+        }
+    } else {
+        brush.flatten_to = None;
+    }
+    state.terrain_brush = Some(brush);
+    true
+}
+
 fn tile_brush(
     world: &mut World,
     state: &mut EditorState,

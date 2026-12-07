@@ -623,6 +623,35 @@ fn rebuild(world: &mut World, entity: Entity, terrain: &Terrain) {
     }
 }
 
+/// 편집한 높이·스플랫을 지형의 `heightmap`·`splatmap` 파일로 쓴다. 반환: 쓴 에셋 경로.
+///
+/// # Errors
+/// 지형·에셋 서버가 없거나, 경로가 없거나, 쓰기에 실패하면.
+pub fn save(world: &World, entity: Entity) -> Result<Vec<String>, String> {
+    let t = world.get::<Terrain>(entity).ok_or("지형 없음")?;
+    if t.data.side == 0 {
+        return Err("아직 읽히지 않은 지형".to_owned());
+    }
+    let server = world.resource::<AssetServer>().ok_or("AssetServer 없음")?;
+    let mut written = Vec::new();
+    if let Some(reference) = &t.heightmap {
+        let bytes = encode_heights(t.data.side, &t.data.heights)?;
+        engine_platform::fs::write_output_file(&server.path(&reference.path), &bytes)
+            .map_err(|e| e.to_string())?;
+        written.push(reference.path.clone());
+    }
+    if let Some(reference) = &t.splatmap {
+        let bytes = encode_splat(t.data.side, &t.data.splat)?;
+        engine_platform::fs::write_output_file(&server.path(&reference.path), &bytes)
+            .map_err(|e| e.to_string())?;
+        written.push(reference.path.clone());
+    }
+    if written.is_empty() {
+        return Err("heightmap·splatmap 경로가 없습니다".to_owned());
+    }
+    Ok(written)
+}
+
 /// 지형 기능: `Terrain` 등록, 청크·기본색·콜라이더 만들기, `terrain.*` 명령.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TerrainPlugin;

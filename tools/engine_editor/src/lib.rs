@@ -9,6 +9,7 @@ pub mod play;
 pub mod preview;
 pub mod project;
 pub mod schema;
+pub mod terrain_tool;
 pub mod text;
 pub mod ui;
 pub mod viewport;
@@ -60,6 +61,12 @@ pub struct EditorState {
     pub tile_brush: Option<TileBrush>,
     /// 붓질 번호 (붓질 하나 = Undo 한 칸).
     pub tile_stroke: u64,
+    /// 지형 붓 (켜져 있으면 선택한 지형을 뷰포트에서 끌어 고친다, B 키)
+    pub terrain_brush: Option<terrain_tool::TerrainBrush>,
+    /// 고쳐서 저장할 때 PNG로 쓸 지형
+    pub terrain_edited: Vec<String>,
+    /// 마지막 화면 크기 (포인트, 화면 좌표 명령이 쓴다)
+    pub screen: (f32, f32),
 }
 
 /// 타일 붓: 층과 글자 (`.` = 지우개), 칠하는 방식.
@@ -107,6 +114,9 @@ impl Default for EditorState {
             fonts_installed: false,
             tile_brush: None,
             tile_stroke: 0,
+            terrain_brush: None,
+            terrain_edited: Vec::new(),
+            screen: (1280.0, 720.0),
         }
     }
 }

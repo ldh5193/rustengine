@@ -1,12 +1,11 @@
 //! `terrain.*` 명령: 붓(높이기·평평하게·칠하기), 높이 조회, 파일로 저장. 좌표는 월드 x·z.
 
-use engine_asset::AssetServer;
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
 use engine_ecs::Entity;
 use engine_reflect::Reflect;
 use engine_transform::GlobalTransform;
 
-use crate::{Terrain, encode_heights, encode_splat};
+use crate::Terrain;
 
 fn terrain_at(
     ctx: &mut CommandContext<'_>,
@@ -193,38 +192,10 @@ impl Command for TerrainSave {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let (entity, ..) = terrain_at(ctx, &self.entity)?;
-        let t = ctx
-            .world
-            .get::<Terrain>(entity)
-            .cloned()
-            .ok_or_else(|| CommandError::new(codes::INTERNAL, "지형 없음"))?;
-        let server = ctx
-            .world
-            .resource::<AssetServer>()
-            .ok_or_else(|| CommandError::new(codes::INTERNAL, "AssetServer 없음"))?;
-        let mut written = Vec::new();
-        let fail = |e: String| CommandError::new(codes::INTERNAL, e);
-        if let Some(reference) = &t.heightmap {
-            let bytes = encode_heights(t.data.side, &t.data.heights).map_err(fail)?;
-            let path = server.path(&reference.path);
-            engine_platform::fs::write_output_file(&path, &bytes)
-                .map_err(|e| fail(e.to_string()))?;
-            written.push(reference.path.clone());
-        }
-        if let Some(reference) = &t.splatmap {
-            let bytes = encode_splat(t.data.side, &t.data.splat).map_err(fail)?;
-            let path = server.path(&reference.path);
-            engine_platform::fs::write_output_file(&path, &bytes)
-                .map_err(|e| fail(e.to_string()))?;
-            written.push(reference.path.clone());
-        }
-        if written.is_empty() {
-            return Err(CommandError::new(
-                codes::INVALID_VALUE,
-                "heightmap·splatmap 경로가 없습니다",
-            )
-            .hint("Terrain.heightmap에 저장할 PNG 경로를 넣으세요"));
-        }
+        let written = crate::save(ctx.world, entity).map_err(|e| {
+            CommandError::new(codes::INVALID_VALUE, e)
+                .hint("Terrain.heightmap에 저장할 PNG 경로를 넣으세요")
+        })?;
         Ok(json!({ "entity": entity.to_string(), "written": written }))
     }
 }

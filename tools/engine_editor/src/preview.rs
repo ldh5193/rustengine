@@ -73,7 +73,13 @@ pub fn rebuild(world: &mut World) {
     let Some(mut preview) = world.remove_resource::<Preview>() else {
         return;
     };
-    for (_, entity) in preview.entities.drain() {
+    let mut edited_terrains = Vec::new();
+    for (key, entity) in preview.entities.drain() {
+        if let Some(t) = world.get::<engine_terrain::Terrain>(entity)
+            && t.data.edits > 0
+        {
+            edited_terrains.push((key, t.data.clone()));
+        }
         world.despawn_recursive(entity);
     }
     let (doc, revision) = match world.resource::<EditorDoc>() {
@@ -87,6 +93,17 @@ pub fn rebuild(world: &mut World) {
             Ok(report) => {
                 preview.entities = report.entities.into_iter().collect();
                 preview.error = None;
+                for (key, mut data) in edited_terrains {
+                    if let Some(t) = preview
+                        .entities
+                        .get(&key)
+                        .and_then(|e| world.get_mut::<engine_terrain::Terrain>(*e))
+                    {
+                        data.dirty.shape = true;
+                        data.dirty.albedo = true;
+                        t.data = data;
+                    }
+                }
             }
             Err(e) => preview.error = Some(e.to_string()),
         }

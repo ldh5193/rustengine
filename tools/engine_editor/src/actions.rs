@@ -1302,6 +1302,25 @@ fn save(world: &mut World, path: Option<PathBuf>) {
             Err(e) => state.log(format!("저장 실패 {}: {e}", target.display())),
         }
     });
+    let edited = world
+        .resource_mut::<EditorState>()
+        .map_or_else(Vec::new, |s| std::mem::take(&mut s.terrain_edited));
+    for key in edited {
+        let entity = world
+            .resource::<crate::preview::Preview>()
+            .and_then(|p| p.entities.get(&key).copied());
+        let result = entity.map_or_else(
+            || Err("미리 보기에 없음".to_owned()),
+            |e| engine_terrain::save(world, e),
+        );
+        let message = match result {
+            Ok(files) => format!("지형 저장: {}", files.join(", ")),
+            Err(e) => format!("지형 저장 실패: {e}"),
+        };
+        if let Some(s) = world.resource_mut::<EditorState>() {
+            s.log(message);
+        }
+    }
     if let Some(target) = saved {
         project::remember(world, &target);
         if target.to_string_lossy().ends_with(prefab::PREFAB_SUFFIX) {
