@@ -10,13 +10,16 @@ pub struct PackageOptions {
     game: String,
     out: PathBuf,
     assets: PathBuf,
-    debug: bool,
+    /// `debug` 또는 `release`
+    profile: &'static str,
     zip: bool,
     frames: u64,
+    ship: bool,
+    pak: bool,
 }
 
 impl PackageOptions {
-    /// `<게임> [--out 폴더] [--assets 폴더] [--debug] [--no-zip] [--frames N]`.
+    /// `<게임> [--out 폴더] [--assets 폴더] [--debug] [--no-zip] [--frames N] [--ship] [--pak]`.
     ///
     /// # Errors
     /// 게임 이름이 없거나 옵션 값이 잘못됐으면.
@@ -25,9 +28,11 @@ impl PackageOptions {
             game: String::new(),
             out: PathBuf::from("target/dist"),
             assets: PathBuf::from("assets"),
-            debug: false,
+            profile: "release",
             zip: true,
             frames: 120,
+            ship: false,
+            pak: false,
         };
         let mut iter = args.iter();
         while let Some(arg) = iter.next() {
@@ -36,8 +41,10 @@ impl PackageOptions {
                 "--assets" => {
                     options.assets = PathBuf::from(iter.next().context("--assets 뒤에 폴더")?);
                 }
-                "--debug" => options.debug = true,
+                "--debug" => options.profile = "debug",
                 "--no-zip" => options.zip = false,
+                "--ship" => options.ship = true,
+                "--pak" => options.pak = true,
                 "--frames" => {
                     options.frames = iter.next().context("--frames 뒤에 수")?.parse()?;
                 }
@@ -96,15 +103,23 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
     let game = &options.game;
     let mut build = Command::new("cargo");
     build.args(["build", "-p", game]);
-    if !options.debug {
+    if options.profile == "release" {
         build.arg("--release");
+    }
+    let target = if options.ship {
+        "target/ship"
+    } else {
+        "target"
+    };
+    if options.ship {
+        build.args(["--features", "ship", "--target-dir", target]);
     }
     if !build.status().context("cargo 실행")?.success() {
         bail!("{game} 빌드 실패");
     }
-    let profile = if options.debug { "debug" } else { "release" };
+    let profile = options.profile;
     let exe_name = format!("{game}{}", std::env::consts::EXE_SUFFIX);
-    let exe = PathBuf::from("target").join(profile).join(&exe_name);
+    let exe = PathBuf::from(target).join(profile).join(&exe_name);
     let dir = options.out.join(game);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| format!("{} 지우기", dir.display()))?;
@@ -113,7 +128,16 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
     let mut bytes = std::fs::copy(&exe, dir.join(&exe_name))
         .with_context(|| format!("{} 복사", exe.display()))?;
     let mut files = 1;
-    copy_tree(&options.assets, &dir.join("assets"), &mut files, &mut bytes)?;
+    if options.pak {
+        engine_asset::AssetIndex::scan(&options.assets, true).map_err(anyhow::Error::msg)?;
+        let (count, pack) = engine_platform::pack::build(&options.assets)
+            .with_context(|| format!("{} 묶기", options.assets.display()))?;
+        bytes += pack.len() as u64;
+        files += count as u64;
+        std::fs::write(dir.join("assets.pak"), pack)?;
+    } else {
+        copy_tree(&options.assets, &dir.join("assets"), &mut files, &mut bytes)?;
+    }
     let readme = README
         .replace("{GAME}", game)
         .replace("{EXE}", std::env::consts::EXE_SUFFIX);

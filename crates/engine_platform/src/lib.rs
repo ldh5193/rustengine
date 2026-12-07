@@ -26,20 +26,29 @@ pub mod fs {
         File::create(path)
     }
 
-    /// 텍스트 파일을 통째로 읽는다.
+    /// 텍스트 파일을 통째로 읽는다 (디스크에 없으면 마운트한 묶음에서).
     ///
     /// # Errors
     /// 파일을 읽을 수 없거나 UTF-8이 아니면 I/O 에러.
     pub fn read_text(path: &Path) -> io::Result<String> {
-        fs::read_to_string(path)
+        match fs::read_to_string(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let bytes = crate::pack::read(path).ok_or(e)?;
+                String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            }
+            other => other,
+        }
     }
 
-    /// 바이너리 파일을 통째로 읽는다.
+    /// 바이너리 파일을 통째로 읽는다 (디스크에 없으면 마운트한 묶음에서).
     ///
     /// # Errors
     /// 파일을 읽을 수 없으면 I/O 에러.
     pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
-        fs::read(path)
+        match fs::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => crate::pack::read(path).ok_or(e),
+            other => other,
+        }
     }
 
     /// 파일 크기와 수정 시각. 없으면 `None`.
@@ -49,10 +58,10 @@ pub mod fs {
         Some((meta.len(), meta.modified().ok()?))
     }
 
-    /// 폴더가 있는지.
+    /// 폴더가 있는지 (마운트한 묶음의 뿌리도).
     #[must_use]
     pub fn is_dir(path: &Path) -> bool {
-        path.is_dir()
+        path.is_dir() || crate::pack::is_root(path)
     }
 
     /// 실행 파일이 있는 폴더.
@@ -64,10 +73,10 @@ pub mod fs {
             .map(Path::to_path_buf)
     }
 
-    /// 파일이 있는지.
+    /// 파일이 있는지 (마운트한 묶음 안도).
     #[must_use]
     pub fn exists(path: &Path) -> bool {
-        path.is_file()
+        path.is_file() || crate::pack::contains(path)
     }
 
     /// `root` 아래의 모든 파일 (하위 폴더 포함, 경로순). 숨김 폴더(`.`로 시작)는 건너뛴다.
@@ -75,6 +84,11 @@ pub mod fs {
     /// # Errors
     /// `root`를 읽을 수 없으면 I/O 에러.
     pub fn list_files(root: &Path) -> io::Result<Vec<std::path::PathBuf>> {
+        if !root.is_dir()
+            && let Some(files) = crate::pack::list(root)
+        {
+            return Ok(files);
+        }
         let mut out = Vec::new();
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
@@ -129,6 +143,160 @@ pub mod fs {
 }
 
 pub mod jobs;
+
+pub mod pack {
+    //! 에셋 묶음 파일(`*.pak`): 폴더 하나를 파일 하나로. 마운트하면 `fs` 읽기가 디스크에 없는 파일을 여기서 찾는다.
+    //!
+    //! 형식: `RPAK1\n`, 색인 줄 수, 줄마다 `경로\t시작\t길이`, 그 뒤 내용을 이어 붙임.
+
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+
+    const MAGIC: &str = "RPAK1";
+
+    struct Mounted {
+        root: PathBuf,
+        data: Arc<Vec<u8>>,
+        entries: BTreeMap<String, (usize, usize)>,
+    }
+
+    fn mounts() -> &'static RwLock<Vec<Mounted>> {
+        static MOUNTS: OnceLock<RwLock<Vec<Mounted>>> = OnceLock::new();
+        MOUNTS.get_or_init(|| RwLock::new(Vec::new()))
+    }
+
+    fn key(path: &Path) -> String {
+        path.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// 폴더 `dir`의 모든 파일(숨김 폴더 제외)을 묶음 바이트로 만든다. (파일 수, 바이트).
+    ///
+    /// # Errors
+    /// 폴더나 파일을 읽을 수 없으면.
+    pub fn build(dir: &Path) -> io::Result<(usize, Vec<u8>)> {
+        let files = crate::fs::list_files(dir)?;
+        let mut index = String::new();
+        let mut body = Vec::new();
+        for file in &files {
+            let bytes = std::fs::read(file)?;
+            let relative = file.strip_prefix(dir).unwrap_or(file);
+            let _ = writeln!(index, "{}\t{}\t{}", key(relative), body.len(), bytes.len());
+            body.extend_from_slice(&bytes);
+        }
+        let mut out = format!("{MAGIC}\n{}\n", files.len()).into_bytes();
+        out.extend_from_slice(index.as_bytes());
+        out.extend_from_slice(&body);
+        Ok((files.len(), out))
+    }
+
+    /// 묶음 파일을 읽어 `root`(가상 폴더)에 붙인다. 붙인 파일 수.
+    ///
+    /// # Errors
+    /// 파일을 읽을 수 없거나 형식이 맞지 않으면.
+    pub fn mount(pack: &Path, root: &Path) -> io::Result<usize> {
+        let bytes = std::fs::read(pack)?;
+        let bad = |why: &str| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {why}", pack.display()),
+            )
+        };
+        let mut lines = 0usize;
+        let mut cursor = 0usize;
+        let next_line = |cursor: &mut usize| -> Option<String> {
+            let rest = bytes.get(*cursor..)?;
+            let end = rest.iter().position(|b| *b == b'\n')?;
+            let line = String::from_utf8_lossy(&rest[..end]).into_owned();
+            *cursor += end + 1;
+            Some(line)
+        };
+        if next_line(&mut cursor).as_deref() != Some(MAGIC) {
+            return Err(bad("묶음 형식이 아닙니다"));
+        }
+        let count: usize = next_line(&mut cursor)
+            .and_then(|l| l.parse().ok())
+            .ok_or_else(|| bad("파일 수가 없습니다"))?;
+        let mut entries = BTreeMap::new();
+        for _ in 0..count {
+            let line = next_line(&mut cursor).ok_or_else(|| bad("색인이 잘렸습니다"))?;
+            let mut parts = line.split('\t');
+            let (Some(path), Some(start), Some(len)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(bad("색인 줄 형식"));
+            };
+            let start: usize = start.parse().map_err(|_| bad("시작 위치"))?;
+            let len: usize = len.parse().map_err(|_| bad("길이"))?;
+            entries.insert(path.to_owned(), (start, len));
+            lines += 1;
+        }
+        let body = bytes[cursor..].to_vec();
+        if entries.values().any(|(s, l)| s + l > body.len()) {
+            return Err(bad("내용이 잘렸습니다"));
+        }
+        let mut all = mounts().write().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|m| m.root != root);
+        all.push(Mounted {
+            root: root.to_path_buf(),
+            data: Arc::new(body),
+            entries,
+        });
+        Ok(lines)
+    }
+
+    fn find<T>(path: &Path, f: impl Fn(&Mounted, &str) -> Option<T>) -> Option<T> {
+        let all = mounts().read().unwrap_or_else(PoisonError::into_inner);
+        all.iter().find_map(|m| {
+            let relative = path.strip_prefix(&m.root).ok()?;
+            f(m, &key(relative))
+        })
+    }
+
+    /// `path`가 마운트한 묶음 안인가 (묶음은 읽기 전용).
+    #[must_use]
+    pub fn is_packed(path: &Path) -> bool {
+        find(path, |_, _| Some(())).is_some()
+    }
+
+    /// 마운트한 묶음에서 파일을 읽는다.
+    #[must_use]
+    pub fn read(path: &Path) -> Option<Vec<u8>> {
+        find(path, |m, k| {
+            m.entries
+                .get(k)
+                .and_then(|&(s, l)| m.data.get(s..s + l).map(<[u8]>::to_vec))
+        })
+    }
+
+    /// 마운트한 묶음에 파일이 있는지.
+    #[must_use]
+    pub fn contains(path: &Path) -> bool {
+        find(path, |m, k| m.entries.contains_key(k).then_some(())).is_some()
+    }
+
+    /// `path`가 마운트한 묶음의 뿌리인지.
+    #[must_use]
+    pub fn is_root(path: &Path) -> bool {
+        mounts()
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|m| m.root == path)
+    }
+
+    /// 마운트한 묶음의 파일 목록 (`root`가 묶음 뿌리일 때).
+    #[must_use]
+    pub fn list(root: &Path) -> Option<Vec<PathBuf>> {
+        let all = mounts().read().unwrap_or_else(PoisonError::into_inner);
+        let m = all.iter().find(|m| m.root == root)?;
+        Some(m.entries.keys().map(|k| m.root.join(k)).collect())
+    }
+}
 
 pub mod thread {
     //! 이름 붙은 스레드 생성.

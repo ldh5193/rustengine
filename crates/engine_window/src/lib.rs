@@ -24,6 +24,8 @@ pub struct WindowSettings {
     pub width: u32,
     /// 논리 픽셀 높이.
     pub height: u32,
+    /// 창·작업 표시줄 아이콘 (너비, 높이, RGBA)
+    pub icon: Option<(u32, u32, Vec<u8>)>,
 }
 
 impl Default for WindowSettings {
@@ -32,6 +34,7 @@ impl Default for WindowSettings {
             title: "rustengine".to_owned(),
             width: 1280,
             height: 720,
+            icon: None,
         }
     }
 }
@@ -160,6 +163,7 @@ fn passes_when_consumed(input: &InputEvent) -> bool {
         | InputEvent::PadAxis { .. }
         | InputEvent::PadConnected { .. }
         | InputEvent::Text(_) => true,
+        InputEvent::Touch { phase, .. } => !matches!(phase, engine_input::TouchPhase::Started),
         InputEvent::MouseMoved(Some(_)) | InputEvent::Wheel(_) => false,
     }
 }
@@ -192,6 +196,16 @@ fn to_input(event: &WindowEvent) -> Option<InputEvent> {
             MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
         }),
         WindowEvent::Focused(false) => InputEvent::FocusLost,
+        WindowEvent::Touch(touch) => InputEvent::Touch {
+            id: u32::try_from(touch.id & u64::from(u32::MAX)).unwrap_or(0),
+            phase: match touch.phase {
+                winit::event::TouchPhase::Started => engine_input::TouchPhase::Started,
+                winit::event::TouchPhase::Moved => engine_input::TouchPhase::Moved,
+                winit::event::TouchPhase::Ended => engine_input::TouchPhase::Ended,
+                winit::event::TouchPhase::Cancelled => engine_input::TouchPhase::Cancelled,
+            },
+            position: Vec2::new(touch.location.x as f32, touch.location.y as f32),
+        },
         _ => return None,
     };
     Some(input)
@@ -208,8 +222,14 @@ impl ApplicationHandler for WindowRunner {
             .resource::<WindowSettings>()
             .cloned()
             .unwrap_or_default();
+        let icon = settings.icon.and_then(|(w, h, rgba)| {
+            winit::window::Icon::from_rgba(rgba, w, h)
+                .map_err(|e| tracing::warn!(error = %e, "창 아이콘을 쓸 수 없습니다"))
+                .ok()
+        });
         let attributes = Window::default_attributes()
             .with_title(settings.title)
+            .with_window_icon(icon)
             .with_inner_size(LogicalSize::new(settings.width, settings.height));
         match event_loop.create_window(attributes) {
             Ok(window) => {

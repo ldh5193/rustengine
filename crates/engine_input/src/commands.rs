@@ -349,8 +349,60 @@ impl Command for InputState {
             "actions_pressed": actions,
             "action_values": values,
             "gamepads": pads,
+            "touches": world.resource::<crate::Touches>().map(|t| t.active.iter().map(|(id, p)| json!({ "id": id, "at": [p.x, p.y] })).collect::<Vec<_>>()),
             "bindings": bindings,
             "capture": world.resource::<crate::InputCapture>().map(|c| json!({ "pointer": c.pointer, "keyboard": c.keyboard })),
         }))
+    }
+}
+
+/// 합성 터치: `phase`가 `Tap`(기본)이면 닿고 다음 프레임에 뗀다. `Start`·`Move`·`End`로 나눠 줄 수도 있다. 첫 손가락은 마우스 왼쪽 버튼처럼도 움직인다.
+#[derive(Reflect, Default)]
+pub struct InputTouch {
+    /// x (창 물리 픽셀)
+    x: f32,
+    /// y
+    y: f32,
+    /// 손가락 번호 (기본 0)
+    id: Option<u32>,
+    /// `Tap`, `Start`, `Move`, `End`
+    phase: Option<String>,
+}
+
+impl Command for InputTouch {
+    const NAME: &'static str = "input.touch";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        use crate::TouchPhase;
+        let id = self.id.unwrap_or(0);
+        let position = Vec2::new(self.x, self.y);
+        let phase = self.phase.as_deref().unwrap_or("Tap");
+        let touch = |phase| InputEvent::Touch {
+            id,
+            phase,
+            position,
+        };
+        let queue = queue(ctx)?;
+        match phase {
+            "Tap" => {
+                queue.push_synthetic(touch(TouchPhase::Started));
+                if let Some(pending) = ctx.world.resource_mut::<crate::PendingRelease>() {
+                    pending.requested.push(touch(TouchPhase::Ended));
+                }
+            }
+            "Start" => queue.push_synthetic(touch(TouchPhase::Started)),
+            "Move" => queue.push_synthetic(touch(TouchPhase::Moved)),
+            "End" => queue.push_synthetic(touch(TouchPhase::Ended)),
+            other => {
+                return Err(CommandError::new(
+                    codes::INVALID_VALUE,
+                    format!("phase `{other}` (Tap·Start·Move·End)"),
+                ));
+            }
+        }
+        Ok(
+            json!({ "touch": id, "phase": phase, "at": [self.x, self.y], "note": "다음 프레임에 들어간다" }),
+        )
     }
 }

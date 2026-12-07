@@ -27,6 +27,11 @@ pub(crate) fn to_json(event: InputEvent) -> Json {
         InputEvent::PadConnected { pad, connected } => {
             json!({ "pad": pad, "connected": connected })
         }
+        InputEvent::Touch {
+            id,
+            phase,
+            position,
+        } => json!({ "touch": id, "phase": format!("{phase:?}"), "at": [position.x, position.y] }),
     }
 }
 
@@ -39,6 +44,25 @@ pub(crate) fn from_json(value: &Json) -> Option<InputEvent> {
         .and_then(|p| u8::try_from(p).ok())
     {
         return pad_from_json(pad, value, down);
+    }
+    if let Some(id) = value
+        .get("touch")
+        .and_then(Json::as_u64)
+        .and_then(|i| u32::try_from(i).ok())
+    {
+        let phase = match value.get("phase").and_then(Json::as_str)? {
+            "Started" => crate::TouchPhase::Started,
+            "Moved" => crate::TouchPhase::Moved,
+            "Ended" => crate::TouchPhase::Ended,
+            _ => crate::TouchPhase::Cancelled,
+        };
+        #[expect(clippy::cast_possible_truncation, reason = "녹화한 값이 f32였다")]
+        let at = |i: usize| value["at"].get(i).and_then(Json::as_f64).map(|v| v as f32);
+        return Some(InputEvent::Touch {
+            id,
+            phase,
+            position: Vec2::new(at(0)?, at(1)?),
+        });
     }
     if let Some(key) = value.get("key").and_then(Json::as_str) {
         return Some(InputEvent::Key {

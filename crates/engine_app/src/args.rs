@@ -88,13 +88,21 @@ pub enum ArgsError {
         /// 받은 값.
         value: String,
     },
+    /// 에셋 묶음 파일을 읽지 못함.
+    #[error("에셋 묶음 {path}을 읽지 못했습니다: {error}")]
+    Pack {
+        /// 묶음 경로.
+        path: String,
+        /// 원인.
+        error: String,
+    },
 }
 
 impl AppArgs {
     /// 프로세스 명령줄에서 읽는다.
     ///
     /// # Errors
-    /// 값이 빠졌거나 숫자가 아니면 [`ArgsError`].
+    /// 값이 빠졌거나 숫자가 아니거나 에셋 묶음이 깨졌으면 [`ArgsError`].
     pub fn from_env() -> Result<Self, ArgsError> {
         let mut args = Self::parse(std::env::args().skip(1))?;
         // 탐색기에서 실행하면 작업 폴더가 실행 파일 폴더가 아닐 수 있다 (배포 묶음).
@@ -104,6 +112,18 @@ impl AppArgs {
             && engine_platform::fs::is_dir(&beside)
         {
             args.assets = beside;
+        }
+        if !engine_platform::fs::is_dir(&args.assets) {
+            let mut candidates = vec![args.assets.with_extension("pak")];
+            if let Some(dir) = engine_platform::fs::exe_dir() {
+                candidates.push(dir.join("assets.pak"));
+            }
+            if let Some(pack) = candidates.into_iter().find(|p| p.is_file()) {
+                engine_platform::pack::mount(&pack, &args.assets).map_err(|e| ArgsError::Pack {
+                    path: pack.display().to_string(),
+                    error: e.to_string(),
+                })?;
+            }
         }
         Ok(args)
     }

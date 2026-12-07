@@ -98,13 +98,14 @@ impl AssetIndex {
     /// # Errors
     /// 폴더를 읽을 수 없으면 I/O 에러 메시지.
     pub fn scan(root: &Path, create_missing: bool) -> Result<Self, String> {
+        let create_missing = create_missing && !engine_platform::pack::is_packed(root);
         let files = engine_platform::fs::list_files(root)
             .map_err(|e| format!("{}: {e}", root.display()))?;
         let mut index = Self::default();
         for file in &files {
             let rel = relative(root, file);
             if let Some(source) = rel.strip_suffix(".meta") {
-                if !root.join(source).is_file() {
+                if !engine_platform::fs::exists(&root.join(source)) {
                     index.issue(
                         &rel,
                         "원본 파일이 없는 .meta (원본을 옮기거나 지웠다면 .meta도 함께)",

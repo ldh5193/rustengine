@@ -13,6 +13,8 @@ engine = { workspace = true, features = ["render", "gamepad", "remote", "devtool
 [features]
 # `dx serve --hot-patch -p dodge --features hotpatch` (라이브 코딩 1단)
 hotpatch = ["engine/hotpatch"]
+# 출시용 묶음 (`rengine package dodge --ship`): 원격 제어·개발 도구 없음
+ship = ["engine/ship"]
 
 [dev-dependencies]
 egui.workspace = true

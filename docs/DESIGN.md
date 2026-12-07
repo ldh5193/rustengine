@@ -750,7 +750,8 @@ rustengine/
 | M40 ✅ 2D 그림자·노멀맵·블룸 | (`docs/plans/sprite-render.md` M40 절) `Light2d.shadows`+`LightOccluder2d`(스텐실 그림자 부피), `SpriteNormalMap`(노멀 텍스처 패스 `normals2d`, `Light2d.height`), `Bloom2d`(문턱·1/2~1/32 흐림·합치기) | AI가 스크린숏 픽셀로 그림자·노멀맵·블룸 확인 (`smoke-m40`) |
 | M41 ✅ 2D 물리 보강 | (`docs/plans/physics.md` M41 절) 볼록 다각형 `Collider::polygon`, `Joint2d`(막대·밧줄·핀·용수철, 위치 투영), 빠른 물체 `RigidBody.bullet`, `physics.joints` | AI가 쐐기·총알·관절 오차를 숫자로 확인 (`smoke-m41`) |
 | M42 ✅ 2D 제작 도구 | (`docs/plans/editor2d.md`) 타일 모양(경사·반 칸·충돌 없음), 사각형·채우기 붓 `editor.tile_fill`, Aseprite 가져오기 `rengine asset import-aseprite`, 시트 클립 `editor.sheet_clip`, 에셋 미리 보기 `editor.preview` | AI가 CLI·에디터 명령으로 확인 (`smoke-m42`) |
-| M43 계획 2D 완성 | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
+| M43 ✅ 출시 구성 | (`docs/plans/packaging.md` M43 절) `ship` 기능(원격 제어·개발 도구 제외), 에셋 묶음 `assets.pak`(`engine_platform::pack`, 읽기 전용 마운트), 창 아이콘 `icon.png`, 터치 `Touches`·`input.touch` | AI가 ship·묶음 패키지를 돌리고 터치로 버튼을 누름 (`smoke-m43`) |
+| M44~M53 계획 | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

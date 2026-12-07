@@ -27,8 +27,8 @@ use engine_time::Time;
 pub use glam::Vec2;
 
 pub use commands::{
-    InputGamepad, InputKey, InputMouse, InputState, InputText, synthesize_click, synthesize_tap,
-    synthesize_text,
+    InputGamepad, InputKey, InputMouse, InputState, InputText, InputTouch, synthesize_click,
+    synthesize_tap, synthesize_text,
 };
 pub use keys::{GamepadAxis, GamepadButton, KeyCode, MouseButton};
 
@@ -231,6 +231,15 @@ pub enum InputEvent {
     },
     /// 입력한 글자 하나 (키보드 배열·IME 반영, 제어 문자 제외).
     Text(char),
+    /// 터치 (손가락 번호, 단계, 창 물리 픽셀 위치).
+    Touch {
+        /// 손가락 번호
+        id: u32,
+        /// 단계
+        phase: TouchPhase,
+        /// 위치
+        position: Vec2,
+    },
     /// 게임패드 연결·끊김.
     PadConnected {
         /// 패드 번호
@@ -238,6 +247,46 @@ pub enum InputEvent {
         /// 연결됐으면 `true`
         connected: bool,
     },
+}
+
+/// 터치 단계.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchPhase {
+    /// 닿음
+    Started,
+    /// 움직임
+    Moved,
+    /// 뗌
+    Ended,
+    /// 취소 (시스템이 가져감)
+    Cancelled,
+}
+
+/// 터치 상태 리소스: 닿아 있는 손가락과 이번 프레임에 닿거나 뗀 손가락. 첫 손가락은 마우스 왼쪽 버튼처럼도 움직인다.
+#[derive(Debug, Clone, Default)]
+pub struct Touches {
+    /// 닿아 있는 손가락 → 위치 (창 물리 픽셀)
+    pub active: std::collections::BTreeMap<u32, Vec2>,
+    /// 이번 프레임에 닿은 손가락
+    pub started: Vec<u32>,
+    /// 이번 프레임에 뗀 손가락
+    pub ended: Vec<u32>,
+    /// 마우스처럼 움직이는 손가락
+    primary: Option<u32>,
+}
+
+impl Touches {
+    /// 닿아 있는 손가락 수.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.active.len()
+    }
+
+    /// 손가락 위치.
+    #[must_use]
+    pub fn position(&self, id: u32) -> Option<Vec2> {
+        self.active.get(&id).copied()
+    }
 }
 
 /// 게임 UI가 가져간 입력 리소스 (게임 UI가 매 프레임 정한다). 가져간 입력은 액션에 들어가지 않는다.
@@ -486,6 +535,7 @@ impl Plugin for InputPlugin {
             .insert_resource(Mouse::default())
             .insert_resource(Gamepads::default())
             .insert_resource(TextInput::default())
+            .insert_resource(Touches::default())
             .insert_resource(InputCapture::default())
             .insert_resource(InputQueue::default())
             .insert_resource(PendingRelease::default())
@@ -501,6 +551,7 @@ impl Plugin for InputPlugin {
             .register_command::<InputMouse>()
             .register_command::<InputGamepad>()
             .register_command::<InputText>()
+            .register_command::<InputTouch>()
             .register_command::<InputState>();
     }
 }
@@ -509,6 +560,7 @@ impl Plugin for InputPlugin {
 struct Scratch(Vec<(InputEvent, Origin)>);
 
 struct InputMut<'a> {
+    touches: &'a mut Touches,
     text: &'a mut TextInput,
     keys: &'a mut Keys,
     buttons: &'a mut MouseButtons,
@@ -518,6 +570,7 @@ struct InputMut<'a> {
 
 fn apply(event: InputEvent, input: &mut InputMut<'_>) {
     let InputMut {
+        touches,
         text,
         keys,
         buttons,
@@ -562,6 +615,38 @@ fn apply(event: InputEvent, input: &mut InputMut<'_>) {
             }
         }
         InputEvent::Text(c) => text.chars.push(c),
+        InputEvent::Touch {
+            id,
+            phase,
+            position,
+        } => match phase {
+            TouchPhase::Started => {
+                touches.active.insert(id, position);
+                touches.started.push(id);
+                if touches.primary.is_none() {
+                    touches.primary = Some(id);
+                    mouse.position = Some(position);
+                    buttons.press(MouseButton::Left);
+                }
+            }
+            TouchPhase::Moved => {
+                touches.active.insert(id, position);
+                if touches.primary == Some(id) {
+                    if let Some(old) = mouse.position {
+                        mouse.delta += position - old;
+                    }
+                    mouse.position = Some(position);
+                }
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                touches.active.remove(&id);
+                touches.ended.push(id);
+                if touches.primary == Some(id) {
+                    touches.primary = None;
+                    buttons.release(MouseButton::Left);
+                }
+            }
+        },
         InputEvent::PadAxis { pad, axis, value } => {
             pads.pad(pad).axes[axis_slot(axis)] = value.clamp(-1.0, 1.0);
         }
@@ -621,6 +706,10 @@ fn collect_input(world: &mut World) {
     world.insert_resource(scratch);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "입력 장치 리소스마다 매개변수 하나"
+)]
 fn update_input(
     mut pending: ResMut<PendingRelease>,
     scratch: Res<Scratch>,
@@ -629,8 +718,11 @@ fn update_input(
     mut mouse: ResMut<Mouse>,
     mut pads: ResMut<Gamepads>,
     mut text: ResMut<TextInput>,
+    mut touches: ResMut<Touches>,
 ) {
     text.chars.clear();
+    touches.started.clear();
+    touches.ended.clear();
     keys.clear_just();
     buttons.clear_just();
     for pad in pads.pads.values_mut() {
@@ -639,6 +731,7 @@ fn update_input(
     mouse.delta = Vec2::ZERO;
     mouse.wheel = 0.0;
     let mut input = InputMut {
+        touches: &mut touches,
         text: &mut text,
         keys: &mut keys,
         buttons: &mut buttons,

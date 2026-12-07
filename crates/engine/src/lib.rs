@@ -158,6 +158,15 @@ pub struct DefaultPlugins {
     diagnostics: bool,
 }
 
+/// 에셋 폴더(또는 묶음)의 `icon.png`.
+#[cfg(feature = "window")]
+fn window_icon(assets: &std::path::Path) -> Option<(u32, u32, Vec<u8>)> {
+    let bytes = engine_platform::fs::read_bytes(&assets.join("icon.png")).ok()?;
+    engine_asset::decode_png(bytes)
+        .map_err(|e| tracing::warn!(error = %e, "icon.png를 읽지 못했습니다"))
+        .ok()
+}
+
 impl DefaultPlugins {
     /// 명령줄 인자로 기본 플러그인을 구성한다.
     #[must_use]
@@ -216,6 +225,9 @@ impl Plugin for DefaultPlugins {
             log = %log_path.display(),
             "엔진 시작"
         );
+        if engine_platform::pack::is_packed(&args.assets) {
+            tracing::info!(assets = %args.assets.display(), "에셋 묶음에서 읽습니다");
+        }
 
         #[cfg(feature = "render")]
         app.insert_resource(engine_render::RenderPipeline {
@@ -261,11 +273,13 @@ impl Plugin for DefaultPlugins {
         #[cfg(feature = "ui")]
         app.add_plugins(engine_widgets::WidgetsPlugin);
         app.add_plugins(engine_live::LivePlugin);
-        #[cfg(feature = "remote")]
+        #[cfg(all(feature = "remote", not(feature = "ship")))]
         app.add_plugins(engine_remote::RemotePlugin);
-        #[cfg(not(feature = "remote"))]
+        #[cfg(any(not(feature = "remote"), feature = "ship"))]
         if args.remote.is_some() {
-            tracing::warn!("이 빌드에는 원격 제어(`remote` feature)가 없어 --remote를 무시합니다");
+            tracing::warn!(
+                "이 빌드에는 원격 제어가 없어 --remote를 무시합니다 (`remote` feature가 없거나 출시용 `ship` 빌드)"
+            );
         }
 
         let headless = args.headless || !cfg!(feature = "window");
@@ -310,13 +324,14 @@ impl DefaultPlugins {
                     title: self.title.clone(),
                     width: self.args.size.0,
                     height: self.args.size.1,
+                    icon: window_icon(&self.args.assets),
                 },
             });
         #[cfg(feature = "render")]
         app.add_plugins(engine_render::RenderPlugin::default());
         #[cfg(feature = "ui")]
         app.add_plugins(engine_ui::UiPlugin);
-        #[cfg(feature = "devtools")]
+        #[cfg(all(feature = "devtools", not(feature = "ship")))]
         app.add_plugins(engine_devtools::DevtoolsPlugin);
     }
 
@@ -329,7 +344,7 @@ impl DefaultPlugins {
         #[cfg(feature = "ui")]
         app.insert_resource(engine_ui::OffscreenUi { width, height })
             .add_plugins(engine_ui::UiPlugin);
-        #[cfg(feature = "devtools")]
+        #[cfg(all(feature = "devtools", not(feature = "ship")))]
         app.add_plugins(engine_devtools::DevtoolsPlugin);
     }
 
