@@ -1,15 +1,13 @@
 //! M50 AI 스모크: 에디터 3D 뷰에서 지형 표면 피킹, 지형 붓, 화면 점 아래 표면에 모델 놓기, 저장 때 높이 맵 PNG까지 쓰는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::{connect, copy_dir};
-use crate::mcp_smoke::{KillOnDrop, exe, wait_for};
 use crate::path_str;
+use crate::smoke_util::{Remote, copy_dir, game, spawn_remote};
 
 fn translation_y(state: &Value) -> f64 {
     let text = state["components"]["Transform"]
@@ -41,29 +39,17 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
     let before = std::fs::read(assets.join("terrain/valley_height.png")).unwrap_or_default();
-    let info = out.join("remote.json");
-    let editor = Command::new(exe(root, "rengine-editor"))
+    let mut editor = game(root, "rengine-editor");
+    editor
         .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args([
-            "--assets",
-            path_str(&assets)?,
-            "--game",
-            "third_person",
-            "--schema-refresh",
-            "--scene",
-            "scenes/terrain.scene.ron",
-        ])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("에디터 실행 실패")?;
-    let mut editor = KillOnDrop(editor);
-    wait_for(&info, Duration::from_secs(120))?;
-    let mut mcp = connect(root, &info, "xtask-m50")?;
+        .args(["--assets", path_str(&assets)?])
+        .args(["--game", "third_person", "--schema-refresh"])
+        .args(["--scene", "scenes/terrain.scene.ron"]);
+    let remote = Remote {
+        timeout: Duration::from_secs(120),
+        ..Remote::new("xtask-m50")
+    };
+    let (mut editor, mut mcp) = spawn_remote(&mut editor, root, &out, &remote)?;
     mcp.tool(
         "editor_view",
         &json!({ "mode": "3d", "x": 0.0, "y": 0.0, "z": 0.0, "distance": 40.0, "yaw": 0.0, "pitch": -50.0 }),

@@ -166,7 +166,7 @@ pub enum GraphError {
     },
 }
 
-fn shape(path: impl Into<String>, message: impl Into<String>) -> GraphError {
+pub(crate) fn shape(path: impl Into<String>, message: impl Into<String>) -> GraphError {
     GraphError::Shape {
         path: path.into(),
         message: message.into(),
@@ -284,13 +284,13 @@ impl GraphDoc {
         // String에 쓰는 write!는 실패하지 않는다.
         let mut out = String::new();
         let _ = writeln!(out, "(\n    version: {},", self.version);
-        let _ = writeln!(out, "    domain: {},", quoted(&self.domain));
+        let _ = writeln!(out, "    domain: {},", ron::quote(&self.domain));
         if self.variables.is_empty() {
             out.push_str("    variables: {},\n");
         } else {
             out.push_str("    variables: {\n");
             for (name, ty) in &self.variables {
-                let _ = writeln!(out, "        {}: {ty},", quoted(name));
+                let _ = writeln!(out, "        {}: {ty},", ron::quote(name));
             }
             out.push_str("    },\n");
         }
@@ -299,7 +299,7 @@ impl GraphDoc {
         } else {
             out.push_str("    nodes: {\n");
             for (id, node) in &self.nodes {
-                let key = quoted(id);
+                let key = ron::quote(id);
                 let indent = 8 + key.chars().count() + 2;
                 let _ = writeln!(
                     out,
@@ -320,8 +320,8 @@ impl GraphDoc {
                 let _ = writeln!(
                     out,
                     "        (from: {}, to: {}),",
-                    quoted(&edge.from.to_string()),
-                    quoted(&edge.to.to_string())
+                    ron::quote(&edge.from.to_string()),
+                    ron::quote(&edge.to.to_string())
                 );
             }
             out.push_str("    ],\n");
@@ -334,11 +334,6 @@ impl GraphDoc {
     pub fn normalize(&mut self) {
         self.edges.sort();
         self.edges.dedup();
-    }
-
-    /// 핀에 들어오는 엣지들 (`to`가 이 노드).
-    pub fn edges_into<'a>(&'a self, node: &'a str) -> impl Iterator<Item = &'a Edge> + 'a {
-        self.edges.iter().filter(move |e| e.to.node == node)
     }
 
     /// 핀에서 나가는 엣지들 (`from`이 이 노드), 정규 순서.
@@ -402,9 +397,4 @@ fn parse_edge(value: &Value, path: &str) -> Result<Edge, GraphError> {
         (Some(from), Some(to)) => Ok(Edge { from, to }),
         _ => Err(shape(path, "from과 to가 모두 필요합니다")),
     }
-}
-
-/// 문자열을 RON 따옴표 문자열로.
-fn quoted(s: &str) -> String {
-    ron::to_string(&Value::String(s.to_owned()))
 }

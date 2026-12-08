@@ -1,4 +1,4 @@
-//! M6 첫 2D 게임 "swarm": 몰려오는 적을 쏘아 버틴다 (`--serve`/`--connect`로 2인).
+//! 첫 2D 게임 "swarm": 몰려오는 적을 쏘아 버틴다 (`--serve`/`--connect`로 2인).
 
 use engine::prelude::*;
 use swarm::{SwarmClientPlugin, SwarmPlugin};

@@ -1,10 +1,16 @@
-//! 시간 안티에일리어싱 (TAA): 프레임마다 투영을 서브픽셀만큼 흔들고, 깊이 프리패스로 이전 프레임 위치를 찾아 이전 결과(이웃 색 범위로 자름)와 섞는다.
+//! 시간 안티에일리어싱 (TAA): 투영 흔들기와 이전 프레임 결과 섞기 패스.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec3};
 
+use crate::gpu;
 use crate::render3d::HDR_FORMAT;
 use crate::shaders;
+
+/// 섞을 때 지금 프레임 색의 비율.
+const CURRENT_WEIGHT: f32 = 0.1;
+/// 흔들기 주기 (프레임).
+const JITTER_PERIOD: u32 = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -18,7 +24,10 @@ struct TaaUniform {
 fn halton(mut index: u32, base: u32) -> f32 {
     let mut f = 1.0;
     let mut r = 0.0;
-    #[expect(clippy::cast_precision_loss, reason = "작은 정수")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "수열 번호는 흔들기 주기 이하라 f32로 정확히 표현된다"
+    )]
     while index > 0 {
         f /= base as f32;
         r += f * (index % base) as f32;
@@ -30,8 +39,11 @@ fn halton(mut index: u32, base: u32) -> f32 {
 /// `frame`번째 흔들기 (NDC 단위, 8프레임 주기).
 #[must_use]
 pub(crate) fn jitter(frame: u32, (width, height): (u32, u32)) -> (f32, f32) {
-    let i = frame % 8 + 1;
-    #[expect(clippy::cast_precision_loss, reason = "화면 크기")]
+    let i = frame % JITTER_PERIOD + 1;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "화면 픽셀 수는 f32로 정확히 표현된다"
+    )]
     let (w, h) = (width.max(1) as f32, height.max(1) as f32);
     (
         (halton(i, 2) - 0.5) * 2.0 / w,
@@ -39,17 +51,24 @@ pub(crate) fn jitter(frame: u32, (width, height): (u32, u32)) -> (f32, f32) {
     )
 }
 
-/// 이력 텍스처 둘, 그 뷰, 크기.
-type History = ([wgpu::Texture; 2], [wgpu::TextureView; 2], (u32, u32));
+/// 이력 텍스처 둘(번갈아 씀)과 그 뷰.
+struct History {
+    textures: [wgpu::Texture; 2],
+    views: [wgpu::TextureView; 2],
+    size: (u32, u32),
+}
 
-/// TAA 이력 텍스처 둘(번갈아 씀)과 섞기 패스.
+/// TAA 이력과 섞기 패스.
 pub(crate) struct Taa {
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
     history: Option<History>,
-    group: Option<wgpu::BindGroup>,
+    /// `groups[i]` = 이력 `i`에 쓸 때 묶는 그룹 (다른 쪽 이력을 읽는다)
+    groups: Option<[wgpu::BindGroup; 2]>,
+    /// 이번 프레임에 섞기 패스를 그린다
+    drawing: bool,
     /// 이번 프레임에 쓸 이력 번호
     current: usize,
     /// 이력이 유효한지 (처음·크기 바뀜·꺼졌다 켬이면 거짓)
@@ -66,92 +85,42 @@ pub(crate) struct Taa {
 
 impl Taa {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let float = wgpu::TextureSampleType::Float { filterable: true };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("taa3d layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                texture(1, float),
-                texture(2, float),
-                texture(3, wgpu::TextureSampleType::Depth),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+        let layout = gpu::layout(
+            device,
+            "taa3d layout",
+            &[
+                gpu::uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                gpu::texture_entry(1, gpu::FILTERABLE),
+                gpu::texture_entry(2, gpu::FILTERABLE),
+                gpu::texture_entry(3, wgpu::TextureSampleType::Depth),
+                gpu::sampler_entry(4, wgpu::SamplerBindingType::Filtering),
             ],
-        });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("taa3d"),
-            source: wgpu::ShaderSource::Wgsl(shaders::TAA.into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("taa3d"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("taa3d"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
+        let module = gpu::shader(
+            device,
+            "taa3d",
+            &[
+                shaders::FULLSCREEN_VS,
+                shaders::DEPTH_POSITION,
+                shaders::TAA,
+            ],
+        );
+        let target = gpu::color_target(HDR_FORMAT, None);
         Self {
+            pipeline: gpu::fullscreen_pipeline(
+                device,
+                "taa3d",
+                &[&layout],
+                &module,
+                "fs_main",
+                target,
+            ),
             layout,
-            pipeline,
-            uniform: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("taa3d"),
-                size: std::mem::size_of::<TaaUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("taa3d"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
+            uniform: gpu::uniform_for::<TaaUniform>(device, "taa3d"),
+            sampler: gpu::linear_sampler(device, "taa3d"),
             history: None,
-            group: None,
+            groups: None,
+            drawing: false,
             current: 0,
             valid: false,
             on: false,
@@ -161,12 +130,13 @@ impl Taa {
         }
     }
 
-    /// 켜져 있으면 투영을 흔들고(`view_proj`·`inv_view_proj`) 흔들지 않은 것을 기억한다.
+    /// 켜져 있으면 투영(`view_proj`·`inv_view_proj`)을 흔들고 흔들지 않은 것을 기억한다.
     pub(crate) fn jitter(
         &mut self,
         on: bool,
         eye: DVec3,
-        (view_proj, inv_view_proj): (&mut [[f32; 4]; 4], &mut [[f32; 4]; 4]),
+        view_proj: &mut [[f32; 4]; 4],
+        inv_view_proj: &mut [[f32; 4]; 4],
         size: (u32, u32),
     ) {
         if !on {
@@ -186,136 +156,114 @@ impl Taa {
         self.on = true;
     }
 
-    /// 이력 텍스처와 이번 프레임 바인드 그룹. `hdr` = 섞을 지금 색, `depth` = 깊이 프리패스.
+    /// `hdr`·깊이 프리패스 텍스처가 새로 만들어졌으면 부른다 (바인드 그룹을 다시 만든다).
+    pub(crate) fn reset(&mut self) {
+        self.groups = None;
+    }
+
+    fn history(device: &wgpu::Device, size: (u32, u32)) -> History {
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        let textures = ["taa3d history a", "taa3d history b"]
+            .map(|label| gpu::texture(device, label, size, 1, HDR_FORMAT, usage));
+        let views =
+            [0, 1].map(|i: usize| textures[i].create_view(&wgpu::TextureViewDescriptor::default()));
+        History {
+            textures,
+            views,
+            size,
+        }
+    }
+
+    fn groups(
+        &self,
+        device: &wgpu::Device,
+        history: &History,
+        hdr: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+    ) -> [wgpu::BindGroup; 2] {
+        [1, 0].map(|read: usize| {
+            gpu::bind_group(
+                device,
+                "taa3d",
+                &self.layout,
+                &[
+                    self.uniform.as_entire_binding(),
+                    wgpu::BindingResource::TextureView(hdr),
+                    wgpu::BindingResource::TextureView(&history.views[read]),
+                    wgpu::BindingResource::TextureView(depth),
+                    wgpu::BindingResource::Sampler(&self.sampler),
+                ],
+            )
+        })
+    }
+
+    /// 이력 텍스처와 이번 프레임 값을 맞춘다. `hdr` = 섞을 지금 색, `depth` = 깊이 프리패스.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (hdr, depth): (&wgpu::TextureView, &wgpu::TextureView),
+        hdr: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
         inv_view_proj: [[f32; 4]; 4],
         size: (u32, u32),
     ) {
-        if self.group.take().is_some() {
-            // 지난 프레임에 그렸다: 그 이력이 이제 "이전"
+        if std::mem::take(&mut self.drawing) {
             self.current = 1 - self.current;
             self.valid = true;
         }
         let Some((plain, eye)) = self.pending.take().filter(|_| self.on) else {
             return;
         };
-        if self.history.as_ref().is_none_or(|h| h.2 != size) {
-            let make = |label| {
-                device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width: size.0,
-                        height: size.1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: HDR_FORMAT,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                })
-            };
-            let textures = [make("taa3d history a"), make("taa3d history b")];
-            let views = [
-                textures[0].create_view(&wgpu::TextureViewDescriptor::default()),
-                textures[1].create_view(&wgpu::TextureViewDescriptor::default()),
-            ];
-            self.history = Some((textures, views, size));
+        if self.history.as_ref().is_none_or(|h| h.size != size) {
+            self.history = Some(Self::history(device, size));
+            self.groups = None;
             self.valid = false;
+        }
+        if let (None, Some(history)) = (&self.groups, &self.history) {
+            self.groups = Some(self.groups(device, history, hdr, depth));
         }
         let previous = self.previous.replace((plain, eye));
         let prev_view_proj = previous.map_or(plain, |(m, at)| {
             m * Mat4::from_translation((eye - at).as_vec3())
         });
-        #[expect(clippy::cast_precision_loss, reason = "화면 크기")]
+        let usable = self.valid && previous.is_some();
         let uniform = TaaUniform {
             inv_view_proj,
             prev_view_proj: prev_view_proj.to_cols_array_2d(),
-            params: [
-                0.1,
-                if self.valid && previous.is_some() {
-                    1.0
-                } else {
-                    0.0
-                },
-                size.0 as f32,
-                size.1 as f32,
-            ],
+            params: [CURRENT_WEIGHT, if usable { 1.0 } else { 0.0 }, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
-        let Some((_, views, _)) = &self.history else {
-            return;
-        };
-        let history = &views[1 - self.current];
-        self.group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("taa3d"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(hdr),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(history),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(depth),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        }));
+        self.drawing = true;
     }
 
     /// 그리기 수 (섞기 + 복사).
     pub(crate) fn draws(&self) -> u32 {
-        if self.group.is_some() { 2 } else { 0 }
+        if self.drawing { 2 } else { 0 }
     }
 
-    /// 섞은 결과를 이력에 쓰고 HDR 텍스처로 복사한다 (이력 바꾸기는 다음 `prepare`).
+    /// 섞은 결과를 이력에 쓰고 HDR 텍스처로 복사한다.
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, hdr: &wgpu::Texture) {
-        let (Some(group), Some((textures, views, size))) = (&self.group, &self.history) else {
+        let (Some(history), Some(groups), true) = (&self.history, &self.groups, self.drawing)
+        else {
             return;
         };
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("taa3d pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &views[self.current],
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        gpu::fullscreen_pass(
+            encoder,
+            "taa3d pass",
+            &history.views[self.current],
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            &self.pipeline,
+            &groups[self.current],
+            None,
+        );
         encoder.copy_texture_to_texture(
-            textures[self.current].as_image_copy(),
+            history.textures[self.current].as_image_copy(),
             hdr.as_image_copy(),
             wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
+                width: history.size.0,
+                height: history.size.1,
                 depth_or_array_layers: 1,
             },
         );

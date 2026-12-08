@@ -1,4 +1,4 @@
-//! M3/M4 데모 게임 "dodge"의 게임 로직.
+//! 데모 게임 "dodge"의 게임 로직.
 
 use engine::prelude::*;
 use engine::scene::load_scene_file;

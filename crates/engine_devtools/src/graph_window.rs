@@ -23,22 +23,18 @@ pub(crate) struct GraphWindow {
     frames: u64,
 }
 
-fn asset_path(world: &World, path: &str) -> std::path::PathBuf {
-    world.resource::<engine_asset::AssetServer>().map_or_else(
-        || std::path::PathBuf::from("assets").join(path),
-        |s| s.path(path),
-    )
-}
-
 fn load(world: &World, path: &str) -> Result<(GraphDoc, Layout, String), String> {
-    let text = engine_platform::fs::read_text(&asset_path(world, path))
-        .map_err(|e| format!("{path}: {e}"))?;
+    let text =
+        engine_platform::fs::read_text(&engine_asset::AssetServer::resolve_path(world, path))
+            .map_err(|e| format!("{path}: {e}"))?;
     let doc = GraphDoc::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-    let layout =
-        engine_platform::fs::read_text(&asset_path(world, &engine_graph::layout_path(path)))
-            .ok()
-            .and_then(|t| Layout::parse(&t).ok())
-            .unwrap_or_default();
+    let layout = engine_platform::fs::read_text(&engine_asset::AssetServer::resolve_path(
+        world,
+        &engine_graph::layout_path(path),
+    ))
+    .ok()
+    .and_then(|t| Layout::parse(&t).ok())
+    .unwrap_or_default();
     Ok((doc, layout, text))
 }
 
@@ -80,13 +76,16 @@ impl GraphWindow {
             .as_ref()
             .map_or(Ok(()), |text| {
                 engine_platform::fs::write_output_file(
-                    &asset_path(world, &graph.path),
+                    &engine_asset::AssetServer::resolve_path(world, &graph.path),
                     text.as_bytes(),
                 )
             })
             .and_then(|()| {
                 engine_platform::fs::write_output_file(
-                    &asset_path(world, &engine_graph::layout_path(&graph.path)),
+                    &engine_asset::AssetServer::resolve_path(
+                        world,
+                        &engine_graph::layout_path(&graph.path),
+                    ),
                     layout.to_ron().as_bytes(),
                 )
             });
@@ -171,7 +170,10 @@ pub(crate) fn graph_window(ctx: &egui::Context, world: &mut World, window: &mut 
     if window.frames.is_multiple_of(30)
         && let Some(graph) = &window.current
         && !graph.dirty
-        && let Ok(text) = engine_platform::fs::read_text(&asset_path(world, &graph.path))
+        && let Ok(text) = engine_platform::fs::read_text(&engine_asset::AssetServer::resolve_path(
+            world,
+            &graph.path,
+        ))
         && text != window.loaded_text
     {
         let path = graph.path.clone();

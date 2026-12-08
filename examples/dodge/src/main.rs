@@ -1,4 +1,4 @@
-//! M3/M4 데모 게임 "dodge": 우주선으로 슬라임을 피해 동전을 모은다.
+//! 데모 게임 "dodge": 우주선으로 슬라임을 피해 동전을 모은다.
 
 use dodge::DodgePlugin;
 use engine::prelude::*;

@@ -1,23 +1,12 @@
 //! M9 AI 스모크: MCP로 3D 뷰어의 렌더 그래프·glTF·그림자·조명을 확인한다.
 
-use std::io::BufReader;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
-use crate::path_str;
-
-fn rgba(path: &Path) -> Result<Vec<u8>> {
-    let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
-    let mut buffer = vec![0; reader.output_buffer_size().context("크기")?];
-    reader.next_frame(&mut buffer)?;
-    Ok(buffer)
-}
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 fn luma(p: &[u8]) -> f64 {
     0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])
@@ -25,10 +14,7 @@ fn luma(p: &[u8]) -> f64 {
 
 fn shot(mcp: &mut Mcp, dir: &Path, name: &str) -> Result<Vec<u8>> {
     let path = dir.join(format!("{name}.png"));
-    mcp.tool("render_screenshot", &json!({ "path": path_str(&path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(&path, Duration::from_secs(10))?;
-    rgba(&path)
+    Ok(crate::smoke_util::shot(mcp, &path, 1)?.1)
 }
 
 fn passes(graph: &Json) -> Vec<String> {
@@ -46,28 +32,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m9");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "viewer3d"))
-        .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("viewer3d 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m9", "version": "0" } }),
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "viewer3d",
+        "xtask-m9",
+        &["--headless", "--offscreen", "--size", "1280x720"],
     )?;
-    mcp.notify("notifications/initialized")?;
-    mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
 
     let graph = mcp.tool("render_graph", &json!({}))?;
@@ -105,7 +76,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
             "그림자: 켠 쪽이 어두운 픽셀 {darker}개 (3000 이상), 밝은 픽셀 {brighter}개 (50 이하)"
         );
     }
-    // M47부터 스폿·점광원도 그림자를 드리운다: 모두 끄면 그림자 패스가 빠진다.
     for (entity, component) in [("Spot", "SpotLight"), ("Lamp", "PointLight")] {
         mcp.tool(
             "component_set",

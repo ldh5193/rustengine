@@ -114,17 +114,19 @@ impl FrameStats {
     pub fn fps(&self) -> f64 {
         match self.avg_wall_ns() {
             0 => 0.0,
-            ns => 1e9 / ns_f64(ns),
+            ns => 1e9 / approx_f64(ns),
         }
     }
 }
 
+/// 표시용 실수 변환.
+#[must_use]
 #[expect(
     clippy::cast_precision_loss,
-    reason = "ns 값이 2^52(약 52일)를 넘을 때만 정밀도가 줄어든다 — 표시용으로 충분"
+    reason = "2^52(ns면 약 52일)를 넘을 때만 정밀도가 줄어든다 — 표시용으로 충분"
 )]
-fn ns_f64(ns: u64) -> f64 {
-    ns as f64
+pub fn approx_f64(value: u64) -> f64 {
+    value as f64
 }
 
 fn average(values: &[u64]) -> u64 {
@@ -240,6 +242,16 @@ pub struct TraceEvent {
 /// 렌더 스레드 구간의 트랙 번호 (`TraceEvent::thread`).
 pub const RENDER_THREAD: u32 = 998;
 
+/// 트랙 번호의 스레드 이름 (`main`, `render`, `worker-N`).
+#[must_use]
+pub fn thread_label(thread: u32) -> String {
+    match thread {
+        0 => "main".to_owned(),
+        RENDER_THREAD => "render".to_owned(),
+        n => format!("worker-{}", n - 1),
+    }
+}
+
 /// 진행 중인 프로파일 캡처 리소스. 넣으면 다음 프레임부터 구간을 모은다.
 #[derive(Debug)]
 pub struct ProfileCapture {
@@ -308,6 +320,7 @@ impl ProfileCapture {
             .filter(|&t| t > 0 && t != RENDER_THREAD)
             .collect();
         if self.events.iter().any(|e| e.thread == RENDER_THREAD) {
+            // String에 쓰는 것은 실패하지 않는다.
             let _ = write!(
                 out,
                 ",
@@ -318,21 +331,23 @@ impl ProfileCapture {
         workers.sort_unstable();
         workers.dedup();
         for worker in workers {
+            // String에 쓰는 것은 실패하지 않는다.
             let _ = write!(
                 out,
-                ",\n{{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":{},\"args\":{{\"name\":\"worker-{}\"}}}}",
+                ",\n{{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":{},\"args\":{{\"name\":\"{}\"}}}}",
                 worker + 1,
-                worker - 1
+                thread_label(worker)
             );
         }
         for event in &self.events {
+            // String에 쓰는 것은 실패하지 않는다.
             let _ = write!(
                 out,
                 ",\n{{\"name\":\"{}\",\"cat\":\"{}\",\"ph\":\"X\",\"ts\":{:.3},\"dur\":{:.3},\"pid\":1,\"tid\":{},\"args\":{{\"frame\":{}}}}}",
                 escape(event.name),
                 event.category,
-                ns_f64(event.start_ns) / 1000.0,
-                ns_f64(event.duration_ns) / 1000.0,
+                approx_f64(event.start_ns) / 1000.0,
+                approx_f64(event.duration_ns) / 1000.0,
                 event.thread + 1,
                 event.frame
             );
@@ -402,7 +417,9 @@ pub(crate) fn nanos(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-pub(crate) fn stage_name(stage: Stage) -> &'static str {
+/// 스테이지 이름.
+#[must_use]
+pub fn stage_name(stage: Stage) -> &'static str {
     match stage {
         Stage::Commands => "Commands",
         Stage::First => "First",

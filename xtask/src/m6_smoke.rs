@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{Remote, game, spawn_remote};
 use crate::{cargo, path_str};
 
 /// (프레임, 적, 점수).
@@ -45,9 +45,9 @@ fn doubles(kills: &[Kill]) -> Vec<(String, Vec<u64>)> {
 }
 
 fn swarm(root: &Path) -> Command {
-    let mut cmd = Command::new(exe(root, "swarm"));
-    cmd.args(["--headless", "--seed", "7"])
-        .current_dir(root)
+    let mut cmd = game(root, "swarm");
+    cmd.args(["--headless", "--seed", "7"]);
+    cmd.current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -62,23 +62,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     }
     let journal_dir = out.join("journal-live");
     let live_logs = out.join("logs-live");
-    let info = out.join("remote.json");
 
-    let game = swarm(root)
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&live_logs)?])
-        .args(["--journal-dir", path_str(&journal_dir)?])
-        .spawn()
-        .context("swarm 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m6", "version": "0" } }),
-    )?;
-    mcp.notify("notifications/initialized")?;
+    let remote = Remote {
+        logs: "logs-live",
+        journal: "journal-live",
+        ..Remote::new("xtask-m6")
+    };
+    let (mut game, mut mcp) = spawn_remote(&mut swarm(root), root, &out, &remote)?;
     mcp.request("tools/list", &json!({}))?;
     play(&mut mcp)?;
     let state = mcp.tool(

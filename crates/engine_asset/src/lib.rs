@@ -256,6 +256,15 @@ impl AssetServer {
         self.root.join(relative)
     }
 
+    /// 월드의 에셋 서버 기준 실제 경로 (서버가 없으면 `assets` 폴더).
+    #[must_use]
+    pub fn resolve_path(world: &World, relative: &str) -> PathBuf {
+        world.resource::<Self>().map_or_else(
+            || PathBuf::from("assets").join(relative),
+            |s| s.path(relative),
+        )
+    }
+
     /// 색인.
     #[must_use]
     pub fn index(&self) -> &AssetIndex {

@@ -1,4 +1,4 @@
-//! M7 2D 물리 샌드박스: 상자 쌓기, 피라미드, 공, 경사면, 움직이는 발판, 캐릭터(M27).
+//! 2D 물리 샌드박스: 상자 쌓기, 피라미드, 공, 경사면, 움직이는 발판, 캐릭터.
 
 use engine::physics::{
     CharacterController2d, PhysicsMaterial, PhysicsSettings, RigidBody, Velocity,

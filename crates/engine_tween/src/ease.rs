@@ -2,7 +2,7 @@
 
 use engine_reflect::Reflect;
 
-/// 0~1 진행을 0~1(넘칠 수 있음) 값으로 바꾸는 곡선 (DOTween·UE Ease 이름).
+/// 0~1 진행을 0~1(넘칠 수 있음) 값으로 바꾸는 곡선.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Ease {
     /// 일정한 속도

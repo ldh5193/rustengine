@@ -295,15 +295,6 @@ pub struct Skeletons {
 }
 
 impl Skeletons {
-    /// 읽기 오류 (있으면).
-    #[must_use]
-    pub fn error(&self, id: AssetId) -> Option<&str> {
-        self.files
-            .get(&id)
-            .and_then(|r| r.as_ref().err())
-            .map(String::as_str)
-    }
-
     fn load(&mut self, server: &mut AssetServer, models: &mut Assets<GltfModel>, id: AssetId) {
         let version = match self.files.get(&id) {
             Some(Ok((_, v))) => v + 1,
@@ -328,12 +319,6 @@ impl Skeletons {
     }
 }
 
-fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
-    world
-        .get::<engine_ecs::ChildOf>(entity)
-        .map(engine_ecs::ChildOf::parent)
-}
-
 fn despawn_parts(world: &mut World, root: Entity) {
     let all: Vec<Entity> = world
         .query::<(Entity, &SkeletonPart)>()
@@ -341,7 +326,7 @@ fn despawn_parts(world: &mut World, root: Entity) {
         .collect();
     let parts: Vec<Entity> = all
         .into_iter()
-        .filter(|e| parent_of(world, *e) == Some(root))
+        .filter(|e| world.parent(*e) == Some(root))
         .collect();
     for e in parts {
         world.despawn_recursive(e);
@@ -351,7 +336,8 @@ fn despawn_parts(world: &mut World, root: Entity) {
 fn spawn_parts(
     world: &mut World,
     root: Entity,
-    (skeleton, file): (&Skeleton2d, &Skeleton2dFile),
+    skeleton: &Skeleton2d,
+    file: &Skeleton2dFile,
 ) -> Vec<Option<Entity>> {
     let mut bones: Vec<Option<Entity>> = Vec::with_capacity(file.bones.len());
     for b in &file.bones {
@@ -393,6 +379,7 @@ fn spawn_parts(
             },
             Transient,
         ));
+        // 방금 만든 엔티티라 순환이 생길 수 없다.
         let _ = world.set_parent(piece, bone);
     }
     bones
@@ -434,7 +421,7 @@ pub(crate) fn expand_skeletons(world: &mut World) {
             continue;
         }
         despawn_parts(world, root);
-        let entities = spawn_parts(world, root, (&skeleton, file));
+        let entities = spawn_parts(world, root, &skeleton, file);
         world.insert(
             root,
             GltfNodes {

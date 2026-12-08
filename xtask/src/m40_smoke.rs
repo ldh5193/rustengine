@@ -1,50 +1,17 @@
 //! M40 AI 스모크: 블룸이 밝은 스프라이트 주변을 밝히는지, 그림자를 켠 빛이 가림막 뒤를 어둡게 하는지, 노멀맵이 빛 반대쪽 면을 어둡게 하는지 스크린숏 픽셀로 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
-
-type Shot = (u32, Vec<u8>);
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<Shot> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    crate::m19_smoke::rgba(path)
-}
-
-/// 월드 (x, y)의 밝기 합 (카메라 원점, 배율 3, 960×540).
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "화면 좌표"
-)]
-fn luma(image: &Shot, x: f64, y: f64) -> u32 {
-    let (sx, sy) = ((480.0 + x * 3.0) as usize, (270.0 - y * 3.0) as usize);
-    let i = (sy * image.0 as usize + sx) * 4;
-    u32::from(image.1[i]) + u32::from(image.1[i + 1]) + u32::from(image.1[i + 2])
-}
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch, luma, set_component, shot, world_pixel};
 
 fn spawn(mcp: &mut Mcp, name: &str, components: Value) -> Result<()> {
     mcp.tool(
         "entity_spawn",
         &json!({ "name": name, "components": components }),
-    )?;
-    Ok(())
-}
-
-fn set(mcp: &mut Mcp, entity: &str, component: &str, value: Value) -> Result<()> {
-    mcp.tool(
-        "component_set",
-        &json!({ "entity": entity, "component": component, "value": value }),
     )?;
     Ok(())
 }
@@ -56,30 +23,22 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m40");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "tiles"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("tiles 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m40")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "tiles",
+        "xtask-m40",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool(
         "component_remove",
         &json!({ "entity": "Camera", "component": "CameraFollow" }),
     )?;
-    set(
+    set_component(
         &mut mcp,
         "Camera",
         "Transform",
+        None,
         json!({ "translation": { "x": 0.0, "y": 0.0 } }),
     )?;
     spawn(
@@ -91,16 +50,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    let plain = shot(&mut mcp, &out.join("plain.png"))?;
-    set(
+    let plain = shot(&mut mcp, &out.join("plain.png"), 1)?;
+    set_component(
         &mut mcp,
         "Camera",
         "Bloom2d",
+        None,
         json!({ "intensity": 1.0, "threshold": 0.6 }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    let bloomed = shot(&mut mcp, &out.join("bloom.png"))?;
-    let halo = (luma(&plain, 100.0, -1.5), luma(&bloomed, 100.0, -1.5));
+    let bloomed = shot(&mut mcp, &out.join("bloom.png"), 1)?;
+    let halo = (
+        luma(&world_pixel(&plain, 100.0, -1.5)),
+        luma(&world_pixel(&bloomed, 100.0, -1.5)),
+    );
     mcp.tool(
         "component_remove",
         &json!({ "entity": "Camera", "component": "Bloom2d" }),
@@ -109,16 +72,22 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     night_props(&mut mcp)?;
     mcp.tool("input_key", &json!({ "key": "L" }))?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
-    let lit = shot(&mut mcp, &out.join("night.png"))?;
+    let lit = shot(&mut mcp, &out.join("night.png"), 1)?;
     let graph = mcp.tool("render_graph", &json!({}))?.to_string();
-    let shadow = (luma(&lit, -60.0, 50.0), luma(&lit, -42.0, 70.0));
+    let shadow = (
+        luma(&world_pixel(&lit, -60.0, 50.0)),
+        luma(&world_pixel(&lit, -42.0, 70.0)),
+    );
     mcp.tool(
         "component_remove",
         &json!({ "entity": "TestDome", "component": "SpriteNormalMap" }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    let flat = shot(&mut mcp, &out.join("flat.png"))?;
-    let away = (luma(&lit, 72.0, 50.0), luma(&flat, 72.0, 50.0));
+    let flat = shot(&mut mcp, &out.join("flat.png"), 1)?;
+    let away = (
+        luma(&world_pixel(&lit, 72.0, 50.0)),
+        luma(&world_pixel(&flat, 72.0, 50.0)),
+    );
     mcp.tool("engine_exit", &json!({}))?;
     let _ = game.0.wait();
     if halo.1 <= halo.0 + 30

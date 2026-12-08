@@ -1,4 +1,4 @@
-//! 트윈 (M28): 컴포넌트 필드를 이징 곡선으로 바꾼다. 반복·왕복·지연·상대값, 끝 이벤트, `tween.*` 명령.
+//! 트윈: 컴포넌트 필드를 이징 곡선으로 바꾼다. 반복·왕복·지연·상대값, 끝 이벤트, `tween.*` 명령.
 
 mod commands;
 mod ease;
@@ -162,7 +162,10 @@ impl TweenTrack {
         let cycles = if self.repeat < 0 {
             f32::INFINITY
         } else {
-            #[expect(clippy::cast_precision_loss, reason = "반복 횟수")]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "반복 횟수는 f32가 정확히 담는 작은 정수"
+            )]
             let n = self.repeat as f32 + 1.0;
             n
         };
@@ -170,7 +173,7 @@ impl TweenTrack {
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "반복 횟수"
+                reason = "cycles는 1 이상의 유한한 정수 값"
             )]
             let last = (cycles - 1.0) as u32;
             return (true, 1.0, self.yoyo && last % 2 == 1);
@@ -180,7 +183,7 @@ impl TweenTrack {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "회차"
+            reason = "t·d가 0 이상이라 내림한 회차도 0 이상"
         )]
         let odd = (cycle as u64) % 2 == 1;
         (false, local, self.yoyo && odd)

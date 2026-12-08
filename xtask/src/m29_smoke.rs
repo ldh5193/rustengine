@@ -1,39 +1,10 @@
 //! M29 AI 스모크: 9-슬라이스 테두리가 늘어나지 않는지, 2D 조명이 어두운 곳은 어둡게·빛 근처는 밝게 하는지 스크린숏 픽셀로 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use crate::smoke_util::{launch, luma, shot, world_pixel};
+use anyhow::{Result, bail};
 use serde_json::json;
-
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<(u32, Vec<u8>)> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    crate::m19_smoke::rgba(path)
-}
-
-/// 월드 (x, y)의 화면 픽셀 (카메라 원점, 배율 3, 960×540).
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "화면 좌표"
-)]
-fn pixel(image: &(u32, Vec<u8>), x: f64, y: f64) -> [u8; 3] {
-    let (sx, sy) = ((480.0 + x * 3.0) as usize, (270.0 - y * 3.0) as usize);
-    let i = (sy * image.0 as usize + sx) * 4;
-    [image.1[i], image.1[i + 1], image.1[i + 2]]
-}
-
-fn luma(c: [u8; 3]) -> u32 {
-    u32::from(c[0]) + u32::from(c[1]) + u32::from(c[2])
-}
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
@@ -42,22 +13,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m29");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "tiles"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("tiles 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m29")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "tiles",
+        "xtask-m29",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool(
         "entity_spawn",
         &json!({ "name": "Panel", "components": {
@@ -67,17 +29,17 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         } }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
-    let day = shot(&mut mcp, &out.join("day.png"))?;
+    let day = shot(&mut mcp, &out.join("day.png"), 1)?;
     // 패널: 왼쪽 끝 -60, 위 끝 78. 테두리 6 (늘리지 않음) → 3 안쪽은 테두리, 9 안쪽은 가운데.
     let border = [
-        pixel(&day, -57.0, 60.0),
-        pixel(&day, 57.0, 60.0),
-        pixel(&day, 0.0, 75.0),
+        world_pixel(&day, -57.0, 60.0),
+        world_pixel(&day, 57.0, 60.0),
+        world_pixel(&day, 0.0, 75.0),
     ];
     let inside = [
-        pixel(&day, -51.0, 60.0),
-        pixel(&day, 51.0, 60.0),
-        pixel(&day, 0.0, 69.0),
+        world_pixel(&day, -51.0, 60.0),
+        world_pixel(&day, 51.0, 60.0),
+        world_pixel(&day, 0.0, 69.0),
     ];
     let light = |c: [u8; 3]| c.iter().all(|&v| v > 180);
     let blue = |c: [u8; 3]| c[2] > 100 && c[0] < 80;
@@ -94,18 +56,18 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     );
     mcp.tool("input_key", &json!({ "key": "L" }))?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    let night = shot(&mut mcp, &out.join("night.png"))?;
+    let night = shot(&mut mcp, &out.join("night.png"), 1)?;
     let graph = mcp.tool("render_graph", &json!({}))?;
     mcp.tool("engine_exit", &json!({}))?;
     let _ = game.0.wait();
 
     let far = (
-        luma(pixel(&day, -150.0, 85.0)),
-        luma(pixel(&night, -150.0, 85.0)),
+        luma(&world_pixel(&day, -150.0, 85.0)),
+        luma(&world_pixel(&night, -150.0, 85.0)),
     );
     let near = (
-        luma(pixel(&day, bx, by + 10.0)),
-        luma(pixel(&night, bx, by + 10.0)),
+        luma(&world_pixel(&day, bx, by + 10.0)),
+        luma(&world_pixel(&night, bx, by + 10.0)),
     );
     let passes = graph.to_string();
     if far.1 * 2 > far.0 || near.1 <= far.1 * 3 || !passes.contains("light2d_apply") {

@@ -1,15 +1,12 @@
 //! M31 AI 스모크: 자동 타일이 이웃에 따라 프레임을 고르고 칠하면 이웃도 바뀌는지, 물 타일이 시간에 따라 도는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 /// 섬 칸 (x, y)의 지금 프레임 (섬 왼쪽 위 = 월드 (80, 88), 칸 16).
 fn frame(mcp: &mut Mcp, x: u32, y: u32) -> Result<i64> {
@@ -26,22 +23,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m31");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "tiles"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("tiles 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m31")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "tiles",
+        "xtask-m31",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
 
     let before = [

@@ -10,13 +10,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use engine_app::{App, AppArgs, Plugin, Stage};
 use engine_asset::{AssetId, AssetRef, AssetServer};
 use engine_command::CommandAppExt;
 use engine_ecs::{Component, Entity, World};
 use engine_input::Actions;
+use engine_platform::time::Instant;
 use engine_reflect::Reflect;
 use engine_scene::{SceneAppExt, TypeRegistry};
 use engine_time::Time;
@@ -474,6 +475,7 @@ impl ScriptRuntime {
         };
         for id in held {
             if live(world, id).is_none() {
+                // 이미 없는 엔티티의 상태를 지우는 것이라 실패해도 남는 것이 없다.
                 let _ = self.vm.forget.call::<()>(id);
             }
         }

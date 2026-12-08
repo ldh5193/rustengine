@@ -1,32 +1,12 @@
 //! M48 AI 스모크: viewer3d 숲 1만 그루로 컬링·LOD·인스턴싱 통계를, 후처리(블룸·비네트·채도·노출·자동 노출)와 3D 파티클을 숫자로 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
-
-type Shot = (u32, Vec<u8>);
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<Shot> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    crate::m19_smoke::rgba(path)
-}
-
-fn changed(a: &Shot, b: &Shot) -> usize {
-    a.1.chunks(4)
-        .zip(b.1.chunks(4))
-        .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 12))
-        .count()
-}
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{Shot, changed, launch, shot};
 
 #[expect(clippy::cast_precision_loss, reason = "평균 밝기")]
 fn mean(a: &Shot) -> f64 {
@@ -67,29 +47,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m48");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "viewer3d"))
-        .args([
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "viewer3d",
+        "xtask-m48",
+        &[
             "--headless",
             "--offscreen",
             "--size",
             "960x540",
             "--forest",
             "10000",
-        ])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("viewer3d 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m48")?;
-    mcp.tool("time_pause", &json!({}))?;
+        ],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
     let graph = mcp.tool("render_graph", &json!({}))?;
     let s = stats3d(&graph);
@@ -127,24 +98,24 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 fn post_checks(mcp: &mut Mcp, out: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let mut report = Vec::new();
     let mut failed = Vec::new();
-    let base = shot(mcp, &out.join("base.png"))?;
+    let base = shot(mcp, &out.join("base.png"), 1)?;
     for (label, path, off, on, needed) in [
         ("블룸", "bloom_intensity", json!(0.0), json!(0.35), 500),
         ("비네트", "vignette", json!(0.0), json!(0.25), 5_000),
         ("채도", "saturation", json!(0.0), json!(1.05), 20_000),
     ] {
         post(mcp, path, off)?;
-        let a = shot(mcp, &out.join(format!("{path}-off.png")))?;
+        let a = shot(mcp, &out.join(format!("{path}-off.png")), 1)?;
         post(mcp, path, on)?;
-        let b = shot(mcp, &out.join(format!("{path}-on.png")))?;
-        let pixels = changed(&a, &b);
+        let b = shot(mcp, &out.join(format!("{path}-on.png")), 1)?;
+        let pixels = changed(&a, &b, 12);
         report.push(format!("{label} {pixels}"));
         if pixels < needed {
             failed.push(format!("{label} {pixels} < {needed}"));
         }
     }
     post(mcp, "exposure_compensation", json!(1.0))?;
-    let bright = shot(mcp, &out.join("exposure-plus1.png"))?;
+    let bright = shot(mcp, &out.join("exposure-plus1.png"), 1)?;
     post(mcp, "exposure_compensation", json!(0.0))?;
     let camera = |mcp: &mut Mcp, ev: f64| -> Result<()> {
         mcp.tool(
@@ -155,12 +126,12 @@ fn post_checks(mcp: &mut Mcp, out: &Path) -> Result<(Vec<String>, Vec<String>)> 
         Ok(())
     };
     camera(mcp, 12.7)?;
-    let dark = shot(mcp, &out.join("ev-plus2.png"))?;
+    let dark = shot(mcp, &out.join("ev-plus2.png"), 1)?;
     post(mcp, "auto_exposure", json!(true))?;
     camera(mcp, 10.7)?;
-    let auto_a = shot(mcp, &out.join("auto-ev10.png"))?;
+    let auto_a = shot(mcp, &out.join("auto-ev10.png"), 1)?;
     camera(mcp, 12.7)?;
-    let auto_b = shot(mcp, &out.join("auto-ev12.png"))?;
+    let auto_b = shot(mcp, &out.join("auto-ev12.png"), 1)?;
     let (m0, m1, m2, a, b) = (
         mean(&base),
         mean(&bright),

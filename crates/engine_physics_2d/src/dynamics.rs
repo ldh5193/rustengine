@@ -613,10 +613,7 @@ impl Solver {
                     transform.translation.x = m.position.x;
                     transform.translation.y = m.position.y;
                     if m.angular != 0.0 {
-                        #[expect(
-                            clippy::cast_possible_truncation,
-                            reason = "Transform 회전은 f32 (설계 §4.13)"
-                        )]
+                        #[expect(clippy::cast_possible_truncation, reason = "Transform 회전은 f32")]
                         let rotation =
                             Quat::from_xyzw(0.0, 0.0, m.rotation.0 as f32, m.rotation.1 as f32);
                         transform.rotation = rotation;

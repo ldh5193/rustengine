@@ -269,16 +269,6 @@ pub fn from_bytes(bytes: &[u8], dict: &Dictionary) -> Result<Value, DecodeError>
     }
 }
 
-/// 바이트 앞부분에서 값 하나와 읽은 바이트 수를 돌려준다.
-///
-/// # Errors
-/// 깨졌거나 너무 깊으면 [`DecodeError`].
-pub fn decode_prefix(bytes: &[u8], dict: &Dictionary) -> Result<(Value, usize), DecodeError> {
-    let mut reader = Reader::new(bytes, dict);
-    let value = reader.value(0)?;
-    Ok((value, reader.pos))
-}
-
 /// 부호 없는 varint (LEB128)를 붙인다.
 pub fn write_varint(out: &mut Vec<u8>, mut v: u128) {
     loop {

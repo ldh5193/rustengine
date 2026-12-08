@@ -71,6 +71,14 @@ pub fn resolve_entity(world: &mut World, text: &str) -> Result<Entity, CommandEr
     }
 }
 
+/// 엔티티 이름 JSON (없으면 `null`).
+#[must_use]
+pub fn name_of(world: &World, entity: Entity) -> Json {
+    world
+        .get::<Name>(entity)
+        .map_or(Json::Null, |n| Json::from(n.as_str()))
+}
+
 /// 엔티티 요약 JSON (`id`, 있으면 `name`·`key`).
 #[must_use]
 pub fn describe_entity(world: &World, entity: Entity) -> Json {

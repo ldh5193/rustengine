@@ -2,19 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
-use engine_ecs::{Entity, Name, World};
+use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json, name_of};
+use engine_ecs::World;
 use engine_reflect::Reflect;
 use engine_scene::{TypeRegistry, WorldState, capture_state, restore_state};
 use glam::DVec2;
 
 use crate::{Collision, PhysicsSettings, PhysicsState, PhysicsWorld, WorldShape};
-
-fn name_of(world: &World, entity: Entity) -> Json {
-    world
-        .get::<Name>(entity)
-        .map_or(Json::Null, |n| Json::from(n.as_str()))
-}
 
 fn physics<'a>(ctx: &'a CommandContext<'_>) -> Result<&'a PhysicsWorld, CommandError> {
     ctx.world.resource::<PhysicsWorld>().ok_or_else(|| {
@@ -206,12 +200,6 @@ impl Command for PhysicsDebug {
 #[derive(Debug, Default)]
 pub struct SavedStates(pub BTreeMap<String, (WorldState, PhysicsState, u64)>);
 
-fn frame_of(world: &World) -> u64 {
-    world
-        .resource::<engine_time::Time>()
-        .map_or(0, engine_time::Time::frame)
-}
-
 /// 시뮬레이션 상태(등록된 컴포넌트 + 물리 내부 상태)를 메모리에 저장한다 (되감기).
 #[derive(Reflect, Default)]
 pub struct PhysicsSnapshot {
@@ -225,6 +213,7 @@ impl Command for PhysicsSnapshot {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let name = self.name.unwrap_or_else(|| "default".to_owned());
+        let frame = ctx.frame();
         let world = &mut *ctx.world;
         let registry = world.resource::<TypeRegistry>().ok_or_else(|| {
             CommandError::new(
@@ -236,7 +225,6 @@ impl Command for PhysicsSnapshot {
         let physics = world
             .resource::<PhysicsWorld>()
             .map_or_else(PhysicsState::default, PhysicsWorld::save_state);
-        let frame = frame_of(world);
         let entities = state.len();
         world
             .resource_mut::<SavedStates>()

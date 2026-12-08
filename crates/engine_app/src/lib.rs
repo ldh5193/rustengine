@@ -18,9 +18,9 @@ pub use rng::Rng;
 use schedule::{StageSchedule, SystemEntry};
 pub use stats::{
     BatchInfo, FrameStats, ProfileCapture, ScheduleInfo, StageBatches, SystemStats, SystemTiming,
-    TraceEvent,
+    TraceEvent, approx_f64, stage_name, thread_label,
 };
-use stats::{Recorder, nanos, stage_name};
+use stats::{Recorder, nanos};
 
 /// 프레임 안의 실행 단계. 선언 순서대로 실행된다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -196,7 +196,7 @@ impl App {
     /// 플러그인을 등록한다. 같은 이름의 플러그인을 두 번 넣으면 경고 후 무시한다.
     #[expect(
         clippy::needless_pass_by_value,
-        reason = "등록한 플러그인은 App 소유라는 API 의미를 유지 (bevy와 같은 모양)"
+        reason = "등록한 플러그인은 App 소유라는 API 의미를 유지"
     )]
     pub fn add_plugins<P: Plugin>(&mut self, plugin: P) -> &mut Self {
         let name = plugin.name().to_owned();
@@ -457,11 +457,6 @@ impl App {
             threads: self.threads,
             stages,
         });
-    }
-
-    /// 스테이지에 등록된 시스템 이름 (실행 순서대로).
-    pub fn system_names(&self, stage: Stage) -> impl Iterator<Item = &'static str> + '_ {
-        self.stages[stage.index()].systems.iter().map(|s| s.name)
     }
 
     /// 종료해야 하면 종료 상태를 돌려준다 (종료 요청 또는 프레임 제한 도달).

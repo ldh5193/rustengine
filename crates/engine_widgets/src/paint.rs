@@ -33,7 +33,6 @@ const ARROW: f32 = 22.0;
 #[derive(Default)]
 pub(crate) struct GameUi {
     ctx: egui::Context,
-    fonts_ready: bool,
     /// 에셋 → (egui 텍스처, 올린 버전).
     textures: HashMap<AssetId, (egui::TextureHandle, u32)>,
     /// 지금 글꼴 정의 (기본 + 한글 + 읽은 글꼴 에셋).
@@ -184,16 +183,15 @@ pub(crate) fn layout_and_paint(
 }
 
 fn begin(world: &World, ui: &mut GameUi, screen: Vec2, scale: f32) {
-    if !ui.fonts_ready {
+    if ui.fonts.is_none() {
         let (fonts, _) = engine_ui::cjk_font_definitions();
         ui.ctx.set_fonts(fonts.clone());
         ui.fonts = Some(fonts);
-        ui.fonts_ready = true;
     }
     #[expect(clippy::cast_precision_loss, reason = "프레임 수 → 초")]
-    let time = world
-        .resource::<engine_time::Time>()
-        .map_or(0.0, |t| t.frame() as f64 / 60.0);
+    let time = world.resource::<engine_time::Time>().map_or(0.0, |t| {
+        t.frame() as f64 / engine_time::Time::DEFAULT_FIXED_HZ as f64
+    });
     let mut input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             Pos2::ZERO,

@@ -1,15 +1,12 @@
 //! M46 AI 스모크: `third_person`에서 합성 입력으로 계단·경사로·점프·움직이는 발판을 지나고, 카메라 당김·목표 센서·관절·볼록 껍질 상자를 숫자로 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 fn character(mcp: &mut Mcp) -> Result<Value> {
     mcp.tool("physics3d_character", &json!({ "entity": "Player" }))
@@ -42,22 +39,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m46");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "third_person"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("third_person 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m46")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "third_person",
+        "xtask-m46",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
     let camera = mcp.tool("camera3d_status", &json!({}))?;
     hold(&mut mcp, "W", 240)?;

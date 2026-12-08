@@ -1,15 +1,12 @@
 //! M28 AI 스모크: 명령·Luau로 트윈을 걸고 프레임별 값이 곡선을 따르는지, 끝나면 멈추는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 fn coin_y(mcp: &mut Mcp) -> Result<f64> {
     mcp.tool("entity_get", &json!({ "entity": "coin_1" }))?["components"]["Transform"]
@@ -25,27 +22,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m28");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args([
-            "--headless",
-            "--remote",
-            "0",
-            "--remote-info",
-            path_str(&info)?,
-        ])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m28")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(root, &out, "dodge", "xtask-m28", &["--headless"])?;
 
     let y0 = coin_y(&mut mcp)?;
     mcp.tool(

@@ -133,9 +133,9 @@ fn ui_begin(world: &mut World) {
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
         let screen = egui::vec2(size.width as f32, size.height as f32);
         #[expect(clippy::cast_precision_loss, reason = "프레임 수 → 초")]
-        let time = world
-            .resource::<engine_time::Time>()
-            .map_or(0.0, |t| t.frame() as f64 / 60.0);
+        let time = world.resource::<engine_time::Time>().map_or(0.0, |t| {
+            t.frame() as f64 / engine_time::Time::DEFAULT_FIXED_HZ as f64
+        });
         context.0.all_styles_mut(|style| style.animation_time = 0.0);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),

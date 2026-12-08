@@ -137,8 +137,7 @@ fn solids(world: &World, physics: &PhysicsWorld, me: Entity, collider: &Collider
         .filter(|b| {
             b.entity != me
                 && !b.sensor
-                && b.layers & collider.mask != 0
-                && collider.layers & b.mask != 0
+                && b.interacts(collider.layers, collider.mask)
                 && world.parent(b.entity) != Some(me)
         })
         .map(|b| {
@@ -469,10 +468,7 @@ impl Command for PhysicsCharacter {
         let entity = ctx.resolve_entity(&self.entity)?;
         let world = &*ctx.world;
         let c = world.get::<CharacterController2d>(entity).ok_or_else(|| {
-            CommandError::new(
-                engine_command::codes::COMPONENT_MISSING,
-                "CharacterController2d가 없습니다",
-            )
+            CommandError::component_missing(&self.entity, "CharacterController2d")
         })?;
         let s = c.state;
         let position = world

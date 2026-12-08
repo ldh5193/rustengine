@@ -1,4 +1,4 @@
-//! M11 3D 물리 + 오디오 샌드박스.
+//! 3D 물리 + 오디오 샌드박스.
 
 use engine::prelude::*;
 use sandbox3d::Sandbox3dPlugin;

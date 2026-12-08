@@ -62,7 +62,7 @@ pub(crate) fn install(app: &mut App) {
                     _ => return Err("to: 수나 수 배열이 필요합니다".to_owned()),
                 };
                 crate::Target::parse(world, path)?;
-                #[expect(clippy::cast_possible_truncation, reason = "초")]
+                #[expect(clippy::cast_possible_truncation, reason = "스크립트 수(f64)로 받은 초, f32 정밀도면 충분")]
                 let duration = args.get(3).and_then(ScriptValue::as_number).unwrap_or(0.3) as f32;
                 let mut track = TweenTrack::to(path.clone(), to, duration);
                 if let Some(ScriptValue::String(name)) = args.get(4) {

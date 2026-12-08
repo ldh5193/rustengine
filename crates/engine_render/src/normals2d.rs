@@ -1,7 +1,8 @@
 //! 노멀맵 스프라이트 → 노멀 텍스처 (2D 조명이 픽셀마다 읽는다).
 
+use crate::gpu;
 use crate::light2d::{Lights2d, NORMAL_FORMAT};
-use crate::renderer::{INSTANCE_FLOATS, buffer, ensure_capacity, shader};
+use crate::renderer::SPRITE_ATTRIBUTES;
 use crate::shaders;
 
 pub(crate) struct Normals2d {
@@ -20,16 +21,12 @@ impl Normals2d {
         camera: &wgpu::BindGroupLayout,
         texture: &wgpu::BindGroupLayout,
     ) -> Self {
-        let module = shader(device, "normals2d", shaders::NORMALS2D);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("normals2d"),
-            bind_group_layouts: &[Some(camera), Some(texture)],
-            immediate_size: 0,
-        });
-        let attributes = wgpu::vertex_attr_array![
-            0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2,
-            4 => Float32x4, 5 => Float32x2, 6 => Float32x2
-        ];
+        let module = gpu::shader(
+            device,
+            "normals2d",
+            &[shaders::SPRITE_INPUT, shaders::NORMALS2D],
+        );
+        let layout = gpu::pipeline_layout(device, "normals2d", &[camera, texture]);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("normals2d"),
             layout: Some(&layout),
@@ -37,11 +34,10 @@ impl Normals2d {
                 module: &module,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: (INSTANCE_FLOATS * 4) as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &attributes,
-                })],
+                buffers: &[Some(gpu::packed_vertices(
+                    &SPRITE_ATTRIBUTES,
+                    wgpu::VertexStepMode::Instance,
+                ))],
             },
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: None,
@@ -50,18 +46,14 @@ impl Normals2d {
                 module: &module,
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: NORMAL_FORMAT,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[Some(gpu::color_target(NORMAL_FORMAT, None))],
             }),
             multiview_mask: None,
             cache: None,
         });
         Self {
             pipeline,
-            instances: buffer(device, "normal sprites", 1024, wgpu::BufferUsages::VERTEX),
+            instances: gpu::buffer(device, "normal sprites", 1024, wgpu::BufferUsages::VERTEX),
             data: Vec::new(),
             draws: Vec::new(),
             target: None,
@@ -80,27 +72,13 @@ impl Normals2d {
             return;
         }
         if self.target.as_ref().is_none_or(|t| t.2 != size) {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("2d normals"),
-                size: wgpu::Extent3d {
-                    width: size.0.max(1),
-                    height: size.1.max(1),
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: NORMAL_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let size_px = (size.0.max(1), size.1.max(1));
+            let view = gpu::target_view(device, "2d normals", size_px, NORMAL_FORMAT);
             let group = lights.normal_group(device, &view);
             self.target = Some((view, group, size));
         }
         let bytes: &[u8] = bytemuck::cast_slice(&self.data);
-        ensure_capacity(
+        gpu::ensure_capacity(
             device,
             &mut self.instances,
             bytes.len(),
@@ -131,20 +109,8 @@ impl Normals2d {
         let Some((view, ..)) = &self.target else {
             return;
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("normals2d pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            timestamp_writes: timestamps,
-            ..Default::default()
-        });
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+        let mut pass = gpu::color_pass(encoder, "normals2d pass", view, clear, timestamps);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, camera, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));

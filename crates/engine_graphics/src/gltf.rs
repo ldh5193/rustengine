@@ -63,6 +63,18 @@ pub struct GltfNode {
     pub children: Vec<usize>,
 }
 
+impl GltfNode {
+    /// 쉬는 자세 (위치, 회전, 크기).
+    #[must_use]
+    pub fn rest(&self) -> (Vec3, Quat, Vec3) {
+        (
+            Vec3::from(self.translation),
+            Quat::from_array(self.rotation),
+            Vec3::from(self.scale),
+        )
+    }
+}
+
 /// 스킨: 뼈 노드들과 바인드 자세의 역행렬 (열 우선).
 #[derive(Debug, Clone, Default)]
 pub struct GltfSkin {
@@ -719,10 +731,11 @@ fn spawn_node(
         );
         return;
     }
+    let (translation, rotation, scale) = data.rest();
     let transform = Transform {
-        translation: DVec3::from(Vec3::from(data.translation)),
-        rotation: Quat::from_array(data.rotation),
-        scale: Vec3::from(data.scale),
+        translation: DVec3::from(translation),
+        rotation,
+        scale,
     };
     let entity = world.spawn((
         Name::new(data.name.clone()),

@@ -1,4 +1,4 @@
-//! M44 2D 검증 게임 "lantern" (`--title`이면 타이틀부터).
+//! 2D 검증 게임 "lantern" (`--title`이면 타이틀부터).
 
 use engine::prelude::*;
 use lantern::LanternPlugin;

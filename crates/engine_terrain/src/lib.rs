@@ -1,4 +1,4 @@
-//! 지형 (M49): 높이 맵·스플랫 맵 PNG → 청크 메시(생성 메시)·구운 기본색·높이장 콜라이더, 붓 편집, `terrain.*` 명령.
+//! 지형: 높이 맵·스플랫 맵 PNG → 청크 메시(생성 메시)·구운 기본색·높이장 콜라이더, 붓 편집, `terrain.*` 명령.
 #![expect(
     clippy::many_single_char_names,
     reason = "격자 공식: x·z 좌표, n 한 변 정점 수, c 칸 크기, h 높이, t 지형"
@@ -50,7 +50,7 @@ impl Default for TerrainLayer {
     }
 }
 
-/// 지형 (Unity Terrain, UE Landscape). 엔티티 위치 = 지형의 (최소 x, 최소 z) 모서리, 높이 0.
+/// 지형. 엔티티 위치 = 지형의 (최소 x, 최소 z) 모서리, 높이 0.
 /// 높이 맵(회색 PNG, 16비트 권장) × `height`가 높이, 스플랫 맵(RGBA)이 레이어 넷의 비율.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
@@ -149,10 +149,13 @@ impl Terrain {
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "칸 번호"
+            reason = "음수는 0으로 잘리고 큰 값은 min이 격자 안으로 자른다"
         )]
         let (ix, iz) = ((fx as usize).min(n - 2), (fz as usize).min(n - 2));
-        #[expect(clippy::cast_precision_loss, reason = "칸 번호")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "칸 번호는 f32가 정확히 담는 작은 정수"
+        )]
         let (tx, tz) = (fx - ix as f32, fz - iz as f32);
         let h = |x: usize, z: usize| self.data.heights[z * n + x];
         let top = h(ix, iz) + (h(ix + 1, iz) - h(ix, iz)) * tx;
@@ -167,7 +170,10 @@ impl Terrain {
         let mut touched = 0;
         for iz in 0..n {
             for ix in 0..n {
-                #[expect(clippy::cast_precision_loss, reason = "칸 번호")]
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "칸 번호는 f32가 정확히 담는 작은 정수"
+                )]
                 let d = Vec2::new(ix as f32 * c.x - x, iz as f32 * c.y - z).length();
                 if d > radius {
                     continue;
@@ -192,7 +198,10 @@ impl Terrain {
         let mut touched = 0;
         for iz in 0..n {
             for ix in 0..n {
-                #[expect(clippy::cast_precision_loss, reason = "칸 번호")]
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "칸 번호는 f32가 정확히 담는 작은 정수"
+                )]
                 let d = Vec2::new(ix as f32 * c.x - x, iz as f32 * c.y - z).length();
                 if d > radius || layer > 3 {
                     continue;
@@ -446,7 +455,10 @@ fn chunk_mesh(t: &Terrain, chunk: (usize, usize), stride: usize) -> MeshData {
     let h = |x: usize, z: usize| t.data.heights[z * n + x] * t.height;
     let (xs, zs) = (picks(x0, x1, stride), picks(z0, z1, stride));
     let mut mesh = MeshData::default();
-    #[expect(clippy::cast_precision_loss, reason = "칸 번호")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "칸 번호는 f32가 정확히 담는 작은 정수"
+    )]
     let vertex = |mesh: &mut MeshData, x: usize, z: usize, drop: f32| {
         let (xl, xr) = (x.saturating_sub(1), (x + 1).min(n - 1));
         let (zd, zu) = (z.saturating_sub(1), (z + 1).min(n - 1));
@@ -703,6 +715,7 @@ fn rebuild(world: &mut World, entity: Entity, terrain: &Terrain) {
                 TerrainChunk { terrain: entity },
                 Transient,
             ));
+            // 방금 만든 엔티티라 순환이 생길 수 없다.
             let _ = world.set_parent(chunk, entity);
         }
     }

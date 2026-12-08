@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::extract::BatchData;
+use crate::gpu;
 
 /// GPU에 올린 묶음 하나.
 pub(crate) struct GpuBatch {
@@ -22,6 +23,9 @@ pub(crate) struct BatchCache {
     /// 올린 횟수 (`render.graph` 보고용).
     pub uploads: u64,
 }
+
+/// 새 묶음 버퍼의 최소 크기 (바이트).
+const MIN_BATCH_BYTES: u64 = 256;
 
 /// 이미지 정보: (너비, 높이, 선형 필터, 버전).
 pub(crate) type ImageInfo = ([f32; 2], bool, u32);
@@ -54,27 +58,22 @@ impl BatchCache {
                     gpu.count = count;
                 }
                 _ => {
-                    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("sprite batch"),
-                        size: (bytes.len() as u64).next_power_of_two().max(256),
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    });
+                    let buffer = gpu::buffer(
+                        device,
+                        "sprite batch",
+                        (bytes.len() as u64)
+                            .next_power_of_two()
+                            .max(MIN_BATCH_BYTES),
+                        wgpu::BufferUsages::VERTEX,
+                    );
                     queue.write_buffer(&buffer, 0, bytes);
-                    let camera = device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("sprite batch camera"),
-                        size: 16,
-                        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    });
-                    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("sprite batch camera"),
+                    let camera = gpu::uniform_for::<[f32; 4]>(device, "sprite batch camera");
+                    let group = gpu::bind_group(
+                        device,
+                        "sprite batch camera",
                         layout,
-                        entries: &[wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: camera.as_entire_binding(),
-                        }],
-                    });
+                        &[camera.as_entire_binding()],
+                    );
                     self.gpu.insert(
                         batch.key,
                         GpuBatch {

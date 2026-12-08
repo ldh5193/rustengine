@@ -2,14 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::{Mcp, wait_for};
 use crate::path_str;
+use crate::smoke_util::launch;
 
 /// (Update 평균 ms, 시스템 구간이 찍힌 스레드 수)
 fn summarize(path: &Path) -> Result<(f64, usize)> {
@@ -41,7 +41,6 @@ fn capture(mcp: &mut Mcp, threads: u32, path: &Path) -> Result<(f64, usize)> {
         "profile_capture",
         &json!({ "frames": 30, "path": path_str(path)? }),
     )?;
-    // 캡처가 끝난 뒤 실행되는 명령으로 기다린다.
     mcp.tool("stats_frame", &json!({}))?;
     wait_for(path, Duration::from_secs(60))?;
     summarize(path)
@@ -101,28 +100,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m12");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "crowd"))
-        .args(["--headless", "--agents", "20000"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("crowd 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m12", "version": "0" } }),
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "crowd",
+        "xtask-m12",
+        &["--headless", "--agents", "20000"],
     )?;
-    mcp.notify("notifications/initialized")?;
-    mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
 
     let (parallel, reason) = schedule(&mut mcp)?;

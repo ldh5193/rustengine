@@ -1,12 +1,25 @@
-//! 2D 조명: 조명 텍스처(환경광 + 점광원 더하기)를 그린 뒤 메인 텍스처에 곱한다. 그림자를 켠 빛은 가림막 뒤를 스텐실로 막고, 노멀맵이 있는 픽셀은 면 방향으로 빛을 받는다.
+//! 2D 조명: 조명 텍스처(환경광 + 점광원, 가림막 그림자)를 그려 메인 텍스처에 곱한다.
 
 use crate::extract::ExtractedFrame;
-use crate::renderer::{MAIN_FORMAT, buffer, ensure_capacity, shader};
+use crate::gpu;
+use crate::renderer::MAIN_FORMAT;
 use crate::shaders;
 
 const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
-const LIGHT_FLOATS: usize = 8;
+/// 조명 텍스처를 메인 텍스처 색에 곱하고 알파는 그대로 둔다.
+const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Dst,
+        dst_factor: wgpu::BlendFactor::Zero,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
 /// 노멀 텍스처 (조명 패스가 픽셀 좌표로 읽는다).
 pub(crate) const NORMAL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -78,48 +91,26 @@ impl Lights2d {
         camera: &wgpu::BindGroupLayout,
         texture: &wgpu::BindGroupLayout,
     ) -> Self {
-        let normal_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("2d light normals"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let empty = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("no normals"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: NORMAL_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
+        let normal_layout = gpu::layout(
+            device,
+            "2d light normals",
+            &[gpu::texture_entry(0, gpu::UNFILTERABLE)],
+        );
+        let empty = gpu::texture(
+            device,
+            "no normals",
+            (1, 1),
+            1,
+            NORMAL_FORMAT,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
         let empty_normals = normal_group(
             device,
             &normal_layout,
             &empty.create_view(&wgpu::TextureViewDescriptor::default()),
         );
-        let accumulate_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("light2d"),
-            bind_group_layouts: &[Some(camera), Some(&normal_layout)],
-            immediate_size: 0,
-        });
-        let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("light2d shadow"),
-            bind_group_layouts: &[Some(camera)],
-            immediate_size: 0,
-        });
+        let accumulate_layout = gpu::pipeline_layout(device, "light2d", &[camera, &normal_layout]);
+        let shadow_layout = gpu::pipeline_layout(device, "light2d shadow", &[camera]);
         Self {
             accumulate: accumulate_pipeline(
                 device,
@@ -143,8 +134,8 @@ impl Lights2d {
             apply: apply_pipeline(device, texture),
             normal_layout,
             empty_normals,
-            instances: buffer(device, "2d lights", 1024, wgpu::BufferUsages::VERTEX),
-            shadow_vertices: buffer(device, "2d shadows", 1024, wgpu::BufferUsages::VERTEX),
+            instances: gpu::buffer(device, "2d lights", 1024, wgpu::BufferUsages::VERTEX),
+            shadow_vertices: gpu::buffer(device, "2d shadows", 1024, wgpu::BufferUsages::VERTEX),
             data: Vec::new(),
             shadow_data: Vec::new(),
             draws: Vec::new(),
@@ -221,7 +212,7 @@ impl Lights2d {
             (&mut self.shadow_vertices, &self.shadow_data, "2d shadows"),
         ] {
             let bytes: &[u8] = bytemuck::cast_slice(data);
-            ensure_capacity(device, buf, bytes.len(), label, wgpu::BufferUsages::VERTEX);
+            gpu::ensure_capacity(device, buf, bytes.len(), label, wgpu::BufferUsages::VERTEX);
             queue.write_buffer(buf, 0, bytes);
         }
     }
@@ -238,20 +229,15 @@ impl Lights2d {
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("lights2d pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &texture.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: f64::from(a[0]),
-                        g: f64::from(a[1]),
-                        b: f64::from(a[2]),
-                        a: 1.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[Some(gpu::color_attachment(
+                &texture.view,
+                wgpu::LoadOp::Clear(wgpu::Color {
+                    r: f64::from(a[0]),
+                    g: f64::from(a[1]),
+                    b: f64::from(a[2]),
+                    a: 1.0,
+                }),
+            ))],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &texture.stencil,
                 depth_ops: None,
@@ -294,23 +280,15 @@ impl Lights2d {
         let Some(texture) = &self.texture else {
             return;
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("light2d apply pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: main,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            timestamp_writes: timestamps,
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.apply);
-        pass.set_bind_group(0, &texture.group, &[]);
-        pass.draw(0..3, 0..1);
+        gpu::fullscreen_pass(
+            encoder,
+            "light2d apply pass",
+            main,
+            wgpu::LoadOp::Load,
+            &self.apply,
+            &texture.group,
+            timestamps,
+        );
     }
 }
 
@@ -327,7 +305,10 @@ fn shadow_volumes(
         if corners.len() < 3 {
             continue;
         }
-        #[expect(clippy::cast_precision_loss, reason = "꼭짓점 수는 작다")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "가림막 꼭짓점 수는 f32로 정확히 표현되는 범위다"
+        )]
         let n = corners.len() as f32;
         let center = [
             corners.iter().map(|c| c[0]).sum::<f32>() / n,
@@ -369,14 +350,8 @@ fn normal_group(
     layout: &wgpu::BindGroupLayout,
     view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("2d light normals"),
-        layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(view),
-        }],
-    })
+    let resources = [wgpu::BindingResource::TextureView(view)];
+    gpu::bind_group(device, "2d light normals", layout, &resources)
 }
 
 fn light_texture(
@@ -385,46 +360,25 @@ fn light_texture(
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
 ) -> LightTexture {
-    let extent = wgpu::Extent3d {
-        width: width.max(1),
-        height: height.max(1),
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("2d light"),
-        size: extent,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: LIGHT_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let stencil = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("2d light stencil"),
-        size: extent,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: STENCIL_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("2d light source"),
+    let size = (width.max(1), height.max(1));
+    let view = gpu::target_view(device, "2d light", size, LIGHT_FORMAT);
+    let stencil = gpu::texture(
+        device,
+        "2d light stencil",
+        size,
+        1,
+        STENCIL_FORMAT,
+        wgpu::TextureUsages::RENDER_ATTACHMENT,
+    );
+    let group = gpu::bind_group(
+        device,
+        "2d light source",
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
+        &[
+            wgpu::BindingResource::TextureView(&view),
+            wgpu::BindingResource::Sampler(sampler),
         ],
-    });
+    );
     LightTexture {
         view,
         group,
@@ -438,14 +392,9 @@ fn accumulate_pipeline(
     layout: &wgpu::PipelineLayout,
     stencil: wgpu::DepthStencilState,
 ) -> wgpu::RenderPipeline {
-    let module = shader(device, "light2d", shaders::LIGHT2D);
+    let module = gpu::shader(device, "light2d", &[shaders::LIGHT2D]);
     let attributes =
         wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32, 2 => Float32, 3 => Float32x4];
-    let add = wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::One,
-        dst_factor: wgpu::BlendFactor::One,
-        operation: wgpu::BlendOperation::Add,
-    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("light2d"),
         layout: Some(layout),
@@ -453,11 +402,10 @@ fn accumulate_pipeline(
             module: &module,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: (LIGHT_FLOATS * 4) as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &attributes,
-            })],
+            buffers: &[Some(gpu::packed_vertices(
+                &attributes,
+                wgpu::VertexStepMode::Instance,
+            ))],
         },
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(stencil),
@@ -466,14 +414,7 @@ fn accumulate_pipeline(
             module: &module,
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: LIGHT_FORMAT,
-                blend: Some(wgpu::BlendState {
-                    color: add,
-                    alpha: add,
-                }),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[Some(gpu::color_target(LIGHT_FORMAT, Some(gpu::ADDITIVE)))],
         }),
         multiview_mask: None,
         cache: None,
@@ -481,7 +422,7 @@ fn accumulate_pipeline(
 }
 
 fn shadow_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> wgpu::RenderPipeline {
-    let module = shader(device, "light2d shadow", shaders::LIGHT2D_SHADOW);
+    let module = gpu::shader(device, "light2d shadow", &[shaders::LIGHT2D_SHADOW]);
     let attributes = wgpu::vertex_attr_array![0 => Float32x2];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("light2d shadow"),
@@ -490,11 +431,10 @@ fn shadow_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> wgpu
             module: &module,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: 8,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &attributes,
-            })],
+            buffers: &[Some(gpu::packed_vertices(
+                &attributes,
+                wgpu::VertexStepMode::Vertex,
+            ))],
         },
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(stencil(
@@ -519,48 +459,20 @@ fn shadow_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> wgpu
 }
 
 fn apply_pipeline(device: &wgpu::Device, texture: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
-    let module = shader(device, "light2d apply", shaders::LIGHT2D_APPLY);
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("light2d apply"),
-        bind_group_layouts: &[Some(texture)],
-        immediate_size: 0,
-    });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("light2d apply"),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: MAIN_FORMAT,
-                blend: Some(wgpu::BlendState {
-                    color: wgpu::BlendComponent {
-                        src_factor: wgpu::BlendFactor::Dst,
-                        dst_factor: wgpu::BlendFactor::Zero,
-                        operation: wgpu::BlendOperation::Add,
-                    },
-                    alpha: wgpu::BlendComponent {
-                        src_factor: wgpu::BlendFactor::Zero,
-                        dst_factor: wgpu::BlendFactor::One,
-                        operation: wgpu::BlendOperation::Add,
-                    },
-                }),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+    let module = gpu::shader(
+        device,
+        "light2d apply",
+        &[shaders::FULLSCREEN_UV_VS, shaders::LIGHT2D_APPLY],
+    );
+    let target = gpu::color_target(MAIN_FORMAT, Some(MULTIPLY));
+    gpu::fullscreen_pipeline(
+        device,
+        "light2d apply",
+        &[texture],
+        &module,
+        "fs_main",
+        target,
+    )
 }
 
 #[cfg(test)]

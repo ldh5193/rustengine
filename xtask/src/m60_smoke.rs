@@ -1,23 +1,17 @@
 //! M60 AI 스모크: viewer3d에 거울 구와 빨간 상자를 두고, 반사 프로브를 놓으면 거울에 빨간 상자가 비치는지(빨간 픽셀 증가), 다시 굽기 명령이 굽기 횟수를 올리는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch, rgba, shot_file};
 
 /// 거울 구가 보이는 자리(960×540 화면의 x 310..450, y 175..310)의 빨간 픽셀 수 (빨강이 초록·파랑보다 60 넘게 큰 것).
 fn reds(mcp: &mut Mcp, path: &Path) -> Result<usize> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    let (width, px) = crate::m19_smoke::rgba(path)?;
+    shot_file(mcp, path, 2)?;
+    let (width, px) = rgba(path)?;
     let w = width as usize;
     let mut count = 0;
     for y in 175..310 {
@@ -47,22 +41,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m60");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("viewer3d.json");
-    let child = Command::new(exe(root, "viewer3d"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("viewer3d 실행 실패")?;
-    let mut child = KillOnDrop(child);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m60")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut child, mut mcp) = launch(
+        root,
+        &out,
+        "viewer3d",
+        "xtask-m60",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
     mcp.tool(
         "entity_spawn",

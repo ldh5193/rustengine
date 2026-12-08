@@ -1,6 +1,6 @@
 //! 키보드·게임패드 포커스 이동, 글자 입력 칸 편집, 값 위젯 조작, 휠·스틱·막대 스크롤.
 
-use engine_ecs::{ChildOf, Entity, World};
+use engine_ecs::{Entity, World};
 use engine_input::{GamepadAxis, GamepadButton, Gamepads, KeyCode, Keys, Mouse, TextInput};
 use engine_time::Time;
 use glam::Vec2;
@@ -273,14 +273,8 @@ fn edit(world: &mut World, entity: Entity, typed: &[char], nav: &Nav) {
 }
 
 /// 엔티티를 감싼 가장 가까운 스크롤 영역.
-fn scroll_ancestor(world: &World, mut at: Entity) -> Option<Entity> {
-    for _ in 0..64 {
-        at = world.get::<ChildOf>(at)?.parent();
-        if world.has::<UiScroll>(at) {
-            return Some(at);
-        }
-    }
-    None
+fn scroll_ancestor(world: &World, entity: Entity) -> Option<Entity> {
+    world.ancestors(entity).find(|&e| world.has::<UiScroll>(e))
 }
 
 /// 포커스한 노드가 스크롤 영역 밖이면 보이도록 내린다.

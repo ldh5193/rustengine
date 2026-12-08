@@ -350,7 +350,7 @@ pub(crate) fn set_value_in(
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "번호"
+                reason = "0 이상으로 자른 선택 번호 (범위 밖은 as가 끝값으로 자른다)"
             )]
             let index = match value {
                 ControlValue::Choice(i) => *i,

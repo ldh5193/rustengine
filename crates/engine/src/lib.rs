@@ -158,10 +158,6 @@ pub mod prelude {
     pub use tracing::{debug, error, info, trace, warn};
 }
 
-/// 시드 리소스 (`--seed`). 같은 값으로 `Rng` 리소스도 초기화된다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Seed(pub u64);
-
 /// 기본 플러그인 묶음. 창 모드는 실제 시간, `--headless`는 프레임당 고정 1/60초로 돈다.
 #[derive(Debug, Clone)]
 pub struct DefaultPlugins {
@@ -246,7 +242,6 @@ impl Plugin for DefaultPlugins {
             enabled: args.render_thread,
         });
         app.insert_resource(args.clone())
-            .insert_resource(Seed(args.seed))
             .insert_resource(Rng::new(args.seed))
             .set_frame_limit(args.frames)
             .add_plugins(engine_scene::ScenePlugin)
@@ -307,7 +302,9 @@ impl Plugin for DefaultPlugins {
             if args.offscreen {
                 Self::add_offscreen(app, args.size);
             }
-        } else {
+        }
+        #[cfg(feature = "window")]
+        if !headless {
             self.add_presentation(app);
         }
     }
@@ -368,11 +365,4 @@ impl DefaultPlugins {
     fn add_offscreen(_app: &mut App, _size: (u32, u32)) {
         tracing::warn!("이 빌드에는 렌더 기능(`render` feature)이 없어 --offscreen을 무시합니다");
     }
-
-    #[cfg(not(feature = "window"))]
-    #[expect(
-        clippy::unused_self,
-        reason = "window 기능이 있는 빌드와 같은 시그니처 유지"
-    )]
-    fn add_presentation(&self, _app: &mut App) {}
 }

@@ -1,7 +1,6 @@
 //! `net.*` 명령.
 
-use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
-use engine_ecs::{Name, World};
+use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json, name_of};
 use engine_reflect::Reflect;
 
 use crate::{LinkConditioner, MemoryNetwork, NetClient, NetServer};
@@ -9,12 +8,6 @@ use crate::{LinkConditioner, MemoryNetwork, NetClient, NetServer};
 /// 프로세스 안 가상 네트워크 핸들. 있으면 `net.conditioner`가 쓴다.
 #[derive(Debug, Clone)]
 pub struct NetLink(pub MemoryNetwork);
-
-fn name_of(world: &World, entity: engine_ecs::Entity) -> Json {
-    world
-        .get::<Name>(entity)
-        .map_or(Json::Null, |n| Json::String(n.as_str().to_owned()))
-}
 
 /// 네트워크 상태: 역할, 연결, 왕복 지연(RTT), 손실, 대역폭, 복제 통계.
 #[derive(Reflect, Default)]

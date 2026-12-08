@@ -1,26 +1,17 @@
 //! M13 AI 스모크: MCP로 렌더 스레드를 켜고 끄며 프레임 시간·화면 동일·렌더러 유지를 확인한다.
 
-use std::io::BufReader;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::{Mcp, wait_for};
 use crate::path_str;
+use crate::smoke_util::{launch_running, rgba, shot_after};
 
 /// 트레이스의 render 트랙 tid (`RENDER_THREAD + 1`).
 const RENDER_TID: i64 = 999;
-
-fn rgba(path: &Path) -> Result<Vec<u8>> {
-    let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
-    let mut buffer = vec![0; reader.output_buffer_size().context("크기")?];
-    reader.next_frame(&mut buffer)?;
-    Ok(buffer)
-}
 
 /// (프레임 평균 ms, render 트랙 구간 수, render 트랙 평균 ms)
 fn summarize(path: &Path) -> Result<(f64, usize, f64)> {
@@ -59,12 +50,8 @@ fn capture(mcp: &mut Mcp, path: &Path) -> Result<(f64, usize, f64)> {
 }
 
 fn shot(mcp: &mut Mcp, path: &Path) -> Result<Vec<u8>> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    // 파일이 써진 뒤 실행되는 명령으로 기다린다 (time_step은 쓰지 않는다).
-    mcp.tool("stats_frame", &json!({}))?;
-    wait_for(path, Duration::from_secs(10))?;
-    rgba(path)
+    shot_after(mcp, path, false, "stats_frame", &json!({}))?;
+    Ok(rgba(path)?.1)
 }
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
@@ -74,29 +61,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m13");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let _ = std::fs::remove_file(&info);
-    let game = Command::new(exe(root, "crowd"))
-        .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--agents", "20000"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("crowd 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m13", "version": "0" } }),
+    let (mut game, mut mcp) = launch_running(
+        root,
+        &out,
+        "crowd",
+        "xtask-m13",
+        &[
+            "--headless",
+            "--offscreen",
+            "--size",
+            "1280x720",
+            "--agents",
+            "20000",
+        ],
     )?;
-    mcp.notify("notifications/initialized")?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
     mcp.tool("time_pause", &json!({}))?;
 

@@ -1,15 +1,14 @@
 //! M18 AI 스모크: MCP로 에디터 다중 선택·다중 편집과 패널 배치 저장을 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::m15_smoke::{connect, copy_dir, wait_state};
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::{KillOnDrop, Mcp};
 use crate::path_str;
+use crate::smoke_util::{Remote, copy_dir, game, spawn_remote, wait_state};
 
 fn speed(mcp: &mut Mcp, key: &str) -> Result<Option<f64>> {
     let state = mcp.tool("editor_state", &json!({ "entity": key }))?;
@@ -31,24 +30,17 @@ struct Editor {
 }
 
 fn launch(root: &Path, out: &Path, assets: &Path, run: &str) -> Result<Editor> {
-    let info = out.join(format!("{run}.json"));
-    let _ = std::fs::remove_file(&info);
-    let process = Command::new(exe(root, "rengine-editor"))
+    let mut editor = game(root, "rengine-editor");
+    editor
         .args(["--headless", "--offscreen", "--size", "1280x720"])
         .args(["--game", "dodge", "--scene", "scenes/dodge.scene.ron"])
-        .args(["--assets", path_str(assets)?])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("rengine-editor 실행 실패")?;
-    let process = KillOnDrop(process);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, &format!("xtask-m18-{run}"))?;
+        .args(["--assets", path_str(assets)?]);
+    let (info, client) = (format!("{run}.json"), format!("xtask-m18-{run}"));
+    let remote = Remote {
+        info: &info,
+        ..Remote::new(&client)
+    };
+    let (process, mut mcp) = spawn_remote(&mut editor, root, out, &remote)?;
     wait_state(&mut mcp, "dodge 열기", Duration::from_secs(180), |s| {
         s["log"].as_array().is_some_and(|l| {
             l.iter().any(|x| {

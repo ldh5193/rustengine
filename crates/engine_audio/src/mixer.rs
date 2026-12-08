@@ -177,7 +177,15 @@ impl AudioEngine {
         Some(engine)
     }
 
-    fn open(device: bool, ring: &SharedRing, gain: &SharedGain) -> Option<Output> {
+    fn open(
+        #[cfg_attr(
+            not(feature = "device"),
+            expect(unused_variables, reason = "장치 출력이 없는 빌드")
+        )]
+        device: bool,
+        ring: &SharedRing,
+        gain: &SharedGain,
+    ) -> Option<Output> {
         #[cfg(feature = "device")]
         if device {
             match AudioManager::<kira::backend::cpal::CpalBackend>::new(settings(
@@ -194,8 +202,6 @@ impl AudioEngine {
                 }
             }
         }
-        #[cfg(not(feature = "device"))]
-        let _ = device;
         let renderer: SharedRenderer = Arc::new(Mutex::new(None));
         match AudioManager::<ClockBackend>::new(settings(ring, gain, Arc::clone(&renderer))) {
             Ok(manager) => Some(Output::Clock(manager, renderer)),
@@ -541,11 +547,16 @@ pub fn audio_update(world: &mut World) {
         })
         .collect();
     sources.sort_by_key(|(e, ..)| e.to_bits());
-    let live: std::collections::HashSet<u64> = sources.iter().map(|(e, ..)| e.to_bits()).collect();
-    engine.sources.retain(|key, _| live.contains(key));
+    let find = |key: u64| {
+        sources
+            .binary_search_by_key(&key, |(e, ..)| e.to_bits())
+            .ok()
+            .map(|i| &sources[i])
+    };
+    engine.sources.retain(|key, _| find(*key).is_some());
     for voice in &mut engine.voices {
         if let Some(entity) = voice.entity
-            && !live.contains(&entity.to_bits())
+            && find(entity.to_bits()).is_none()
         {
             voice.handle.stop(Tween::default());
         }
@@ -578,14 +589,11 @@ pub fn audio_update(world: &mut World) {
             tracing::warn!(%error, "소리를 재생할 수 없습니다");
         }
     }
-    let positions: HashMap<u64, DVec3> = sources
-        .iter()
-        .filter_map(|(e, s, at)| s.spatial.then_some((e.to_bits(), (*at)?)))
-        .collect();
     let origin = engine.listener_at.map_or(DVec3::ZERO, |(_, p)| p);
     for voice in &mut engine.voices {
         if let Some(entity) = voice.entity
-            && let Some(at) = positions.get(&entity.to_bits())
+            && let Some((_, source, Some(at))) = find(entity.to_bits())
+            && source.spatial
         {
             voice.position = Some(*at);
         }
@@ -607,8 +615,8 @@ pub fn audio_update(world: &mut World) {
             }
         }
     }
-    if let Some(buses) = world.resource::<AudioBuses>().cloned() {
-        engine.apply_buses(&buses);
+    if let Some(buses) = world.resource::<AudioBuses>() {
+        engine.apply_buses(buses);
     }
     engine.render_until(elapsed);
     engine

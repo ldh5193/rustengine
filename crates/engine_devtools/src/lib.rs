@@ -460,9 +460,7 @@ fn highlight_selected(world: &mut World, state: &DevtoolsState) {
     };
     let size = world
         .get::<Sprite>(entity)
-        .map_or(glam_size(16.0, 16.0), |s| {
-            glam_size(f64::from(s.size.x), f64::from(s.size.y))
-        });
+        .map_or(engine_transform::DVec2::splat(16.0), |s| s.size.as_dvec2());
     let scaled = size * global.scale.truncate().as_dvec2();
     if let Some(draw) = world.resource_mut::<DebugDraw>() {
         draw.rect(
@@ -471,10 +469,6 @@ fn highlight_selected(world: &mut World, state: &DevtoolsState) {
             Color::rgba(0.3, 0.8, 1.0, 1.0),
         );
     }
-}
-
-fn glam_size(x: f64, y: f64) -> engine_transform::DVec2 {
-    engine_transform::DVec2::new(x, y)
 }
 
 fn console_panel(ui: &mut egui::Ui, state: &mut DevtoolsState, outbox: &mut Outbox) {
@@ -608,7 +602,10 @@ fn stats_overlay(ctx: &egui::Context, world: &mut World, state: &mut DevtoolsSta
         return;
     };
     let systems = read(world, "stats.systems", &json!({ "top": 5 }));
-    #[expect(clippy::cast_possible_truncation, reason = "그래프 표시용")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "프레임 시간(ms)은 그래프에 그릴 f32 정밀도면 충분"
+    )]
     let cpu = frame["cpu_ms"].as_f64().unwrap_or(0.0) as f32;
     if state.frame_ms.len() == GRAPH_FRAMES {
         state.frame_ms.pop_front();
@@ -678,10 +675,16 @@ fn frame_graph(ui: &mut egui::Ui, samples: &VecDeque<f32>) {
     painter.rect_filled(rect, 2.0, egui::Color32::from_black_alpha(120));
     let budget = 16.7_f32;
     let scale = rect.height() / (budget * 2.0);
-    #[expect(clippy::cast_precision_loss, reason = "그래프 표시용")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "프레임 번호는 GRAPH_FRAMES 이하의 작은 정수"
+    )]
     let width = rect.width() / GRAPH_FRAMES as f32;
     for (i, &ms) in samples.iter().enumerate() {
-        #[expect(clippy::cast_precision_loss, reason = "그래프 표시용")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "프레임 번호는 GRAPH_FRAMES 이하의 작은 정수"
+        )]
         let x = rect.left() + i as f32 * width;
         let h = (ms * scale).min(rect.height());
         let color = if ms > budget {

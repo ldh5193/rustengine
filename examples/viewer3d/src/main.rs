@@ -1,4 +1,4 @@
-//! M9 3D 뷰어.
+//! 3D 뷰어.
 
 use engine::prelude::*;
 use viewer3d::ViewerPlugin;

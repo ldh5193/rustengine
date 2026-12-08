@@ -6,6 +6,7 @@ use std::process::{Command, Output, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::path_str;
+use crate::smoke_util::edited;
 
 fn rengine(root: &Path, catalog: &Path, args: &[&str]) -> Result<Output> {
     Command::new(env!("CARGO"))
@@ -15,13 +16,6 @@ fn rengine(root: &Path, catalog: &Path, args: &[&str]) -> Result<Output> {
         .current_dir(root)
         .output()
         .context("rengine 실행 실패")
-}
-
-fn edited(text: &str, from: &str, to: &str) -> Result<String> {
-    if text.matches(from).count() != 1 {
-        bail!("guard.bt.ron에 {from:?}가 한 번 있어야 합니다");
-    }
-    Ok(text.replacen(from, to, 1))
 }
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {

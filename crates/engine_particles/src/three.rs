@@ -117,8 +117,26 @@ pub struct Sim3d {
     burst_done: bool,
 }
 
+/// 이미터가 뿜는 자리와 모양.
+#[derive(Debug, Clone, Copy)]
+struct Spout {
+    /// 기준점에서 본 위치
+    at: Vec3,
+    /// 뿜는 방향 (로컬 +Y를 돌린다)
+    up: Quat,
+    scale: f32,
+    /// 최대 회전 속도 (도/초, 0 = 회전 없음)
+    max_spin: f32,
+}
+
 impl Sim3d {
-    fn emit(&mut self, count: u32, at: Vec3, up: Quat, (scale, max_spin): (f32, f32)) {
+    fn emit(&mut self, count: u32, spout: Spout) {
+        let Spout {
+            at,
+            up,
+            scale,
+            max_spin,
+        } = spout;
         let e = Arc::clone(&self.effect);
         let half = (e.spread * 0.5).clamp(0.0, 180.0).to_radians();
         for _ in 0..count {
@@ -158,13 +176,13 @@ impl Sim3d {
     fn step(
         &mut self,
         dt: f32,
-        (playing, time): (bool, &mut f32),
-        at: Vec3,
-        (up, scale, spin): (Quat, f32, f32),
+        playing: bool,
+        time: &mut f32,
+        spout: Spout,
         floor: Option<(f32, f32)>,
     ) {
         let e = Arc::clone(&self.effect);
-        let gravity = Vec3::new(e.gravity.x, e.gravity.y, 0.0) * scale;
+        let gravity = Vec3::new(e.gravity.x, e.gravity.y, 0.0) * spout.scale;
         let damp = (1.0 - e.drag * dt).max(0.0);
         let mut i = 0;
         while i < self.age.len() {
@@ -200,7 +218,7 @@ impl Sim3d {
             return;
         }
         if !self.burst_done {
-            self.emit(e.burst, at, up, (scale, spin));
+            self.emit(e.burst, spout);
             self.burst_done = true;
         }
         self.carry += e.rate * dt;
@@ -211,7 +229,7 @@ impl Sim3d {
             clippy::cast_sign_loss,
             reason = "한 프레임에 뿜는 수 (0 이상, 작다)"
         )]
-        self.emit(whole as u32, at, up, (scale, spin));
+        self.emit(whole as u32, spout);
         *time += dt;
     }
 
@@ -273,8 +291,7 @@ pub(crate) fn update_particles_3d(world: &mut World, effects: &mut ParticleEffec
             continue;
         };
         let seed = if fresh {
-            let base = world.resource::<Rng>().map_or(0, |r| r.clone().next_u64());
-            base ^ entity.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            crate::emitter_seed(world, entity)
         } else {
             0
         };
@@ -303,15 +320,14 @@ pub(crate) fn update_particles_3d(world: &mut World, effects: &mut ParticleEffec
         let at = (global.translation - sim.anchor).as_vec3();
         let (scale, brightness) = (emitter.scale, emitter.brightness);
         let mesh = emitter.mesh.clone().map(|m| (m, emitter.material.clone()));
-        let spin = if mesh.is_some() { emitter.spin } else { 0.0 };
         let floor = emitter.floor.map(|f| (at.y + f, emitter.bounce));
-        sim.step(
-            dt,
-            (emitter.playing, &mut emitter.time),
+        let spout = Spout {
             at,
-            (global.rotation, scale, spin),
-            floor,
-        );
+            up: global.rotation,
+            scale,
+            max_spin: if mesh.is_some() { emitter.spin } else { 0.0 },
+        };
+        sim.step(dt, emitter.playing, &mut emitter.time, spout, floor);
         alive += sim.age.len();
         if sim.finished(emitter.time) && emitter.despawn_when_done {
             finished.push(entity);

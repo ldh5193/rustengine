@@ -328,6 +328,12 @@ fn batch_key(entity: Entity) -> u64 {
     h.finish()
 }
 
+/// 이미터마다 다른 시드 (게임 난수는 읽기만 해서 게임플레이가 바뀌지 않는다).
+pub(crate) fn emitter_seed(world: &World, entity: Entity) -> u64 {
+    let base = world.resource::<Rng>().map_or(0, |r| r.clone().next_u64());
+    base ^ entity.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
 /// 이미터 하나: 엔티티, 효과, 위치, 처음인지, 정렬 (레이어, 순서).
 type EmitterRow = (Entity, AssetRef, GlobalTransform, bool, (String, i32));
 
@@ -363,10 +369,8 @@ fn update_particles(world: &mut World) {
         else {
             continue;
         };
-        // 게임 난수를 소비하면 게임플레이가 바뀌므로 상태를 읽기만 한다.
         let seed = if fresh {
-            let base = world.resource::<Rng>().map_or(0, |r| r.clone().next_u64());
-            base ^ entity.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            emitter_seed(world, entity)
         } else {
             0
         };

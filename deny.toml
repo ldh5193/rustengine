@@ -1,4 +1,4 @@
-# cargo-deny 설정 (코딩 표준 §11). `cargo deny check`
+# cargo-deny 설정. `cargo deny check`
 
 [graph]
 all-features = false

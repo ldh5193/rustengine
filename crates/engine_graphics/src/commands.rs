@@ -313,12 +313,9 @@ impl Command for RenderInterpolation {
         use engine_transform::{GlobalTransform, Interpolate, Transform};
         let entity = ctx.resolve_entity(&self.entity)?;
         let world = &*ctx.world;
-        let interpolate = world.get::<Interpolate>(entity).ok_or_else(|| {
-            CommandError::new(
-                codes::COMPONENT_MISSING,
-                format!("{}에 Interpolate가 없습니다", self.entity),
-            )
-        })?;
+        let interpolate = world
+            .get::<Interpolate>(entity)
+            .ok_or_else(|| CommandError::component_missing(&self.entity, "Interpolate"))?;
         let xy = |v: glam::DVec3| [v.x, v.y];
         Ok(json!({
             "alpha": world.resource::<engine_time::Time>().map(engine_time::Time::fixed_overstep),

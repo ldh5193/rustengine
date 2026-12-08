@@ -95,6 +95,11 @@ impl World {
         self.get::<ChildOf>(entity).map(ChildOf::parent)
     }
 
+    /// 가까운 부모부터 루트까지의 조상 (계층이 깨져 있어도 엔티티 수만큼만 걷는다).
+    pub fn ancestors(&self, entity: Entity) -> impl Iterator<Item = Entity> + '_ {
+        std::iter::successors(self.parent(entity), |&e| self.parent(e)).take(self.entity_count())
+    }
+
     /// 자식 목록 (없으면 빈 슬라이스).
     #[must_use]
     pub fn children(&self, entity: Entity) -> &[Entity] {

@@ -1,29 +1,25 @@
 //! M21 AI 스모크: MCP로 파티클을 놓고 스크린숏·집계로 보고, 효과 파일을 고쳐 다시 읽히는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::m15_smoke::{connect, copy_dir};
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::Mcp;
 use crate::path_str;
+use crate::smoke_util::{copy_dir, edited, launch, rgba, shot_after};
 
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
 
 fn shot(mcp: &mut Mcp, path: &Path) -> Result<()> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("stats_frame", &json!({}))?;
-    wait_for(path, Duration::from_secs(10))
+    shot_after(mcp, path, false, "stats_frame", &json!({}))
 }
 
 /// 화면 가운데 (월드 (60, 60)) 주변 상자에서 밝은 노란 픽셀 수.
 fn sparks(path: &Path) -> Result<usize> {
-    let (width, rgba) = crate::m19_smoke::rgba(path)?;
+    let (width, rgba) = rgba(path)?;
     let (cx, cy) = (WIDTH / 2 + 120, HEIGHT / 2 - 120);
     let mut count = 0;
     for y in cy - 60..cy + 60 {
@@ -60,24 +56,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "swarm"))
-        .args(["--headless", "--offscreen"])
-        .args(["--size", &format!("{WIDTH}x{HEIGHT}")])
-        .args(["--assets", path_str(&assets)?])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("swarm 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m21")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "swarm",
+        "xtask-m21",
+        &[
+            "--headless",
+            "--offscreen",
+            "--size",
+            &format!("{WIDTH}x{HEIGHT}"),
+            "--assets",
+            path_str(&assets)?,
+        ],
+    )?;
 
     let before = out.join("before.png");
     shot(&mut mcp, &before)?;
@@ -103,7 +95,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 
     let file = assets.join(effect);
     let text = std::fs::read_to_string(&file)?;
-    std::fs::write(&file, text.replace("burst: 24", "burst: 40"))?;
+    std::fs::write(&file, edited(&text, "burst: 24", "burst: 40")?)?;
     let started = Instant::now();
     let reloaded = loop {
         let again = mcp.tool(

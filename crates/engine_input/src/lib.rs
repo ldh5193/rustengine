@@ -748,6 +748,9 @@ fn update_input(
     std::mem::swap(next, requested);
 }
 
+/// 액션이 눌린 것으로 치는 세기.
+const PRESS_THRESHOLD: f32 = 0.5;
+
 fn update_actions(
     map: Res<ActionMap>,
     keys: Res<Keys>,
@@ -767,7 +770,7 @@ fn update_actions(
             .iter()
             .map(|&b| map.strength(b, &view))
             .fold(0.0_f32, f32::max);
-        let pressed = value >= 0.5;
+        let pressed = value >= PRESS_THRESHOLD;
         let any_just_pressed = bindings.iter().any(|&b| match b {
             Binding::Key(k) => !capture.keyboard && keys.just_pressed(k),
             Binding::Mouse(m) => !capture.pointer && buttons.just_pressed(m),

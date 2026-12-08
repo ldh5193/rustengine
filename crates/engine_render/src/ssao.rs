@@ -1,11 +1,13 @@
-//! 화면 공간 주변광 차폐 (SSAO): 깊이 프리패스 → 반구 표본 → 깊이 인식 흐림. 결과는 PBR 환경광·하늘빛에 곱한다.
+//! 깊이 프리패스 텍스처와 화면 공간 주변광 차폐(SSAO) 패스.
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::gpu::{self, DEPTH_FORMAT};
 use crate::shaders;
 
 const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
-pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// 차폐 반지름 하한 (m).
+const MIN_RADIUS: f32 = 0.01;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -26,7 +28,8 @@ struct Targets {
 
 /// 깊이 프리패스 텍스처와 SSAO 패스 둘.
 pub(crate) struct Ssao {
-    layout: wgpu::BindGroupLayout,
+    ao_layout: wgpu::BindGroupLayout,
+    blur_layout: wgpu::BindGroupLayout,
     ao_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
@@ -38,79 +41,41 @@ pub(crate) struct Ssao {
 
 impl Ssao {
     pub(crate) fn new(device: &wgpu::Device, white: wgpu::TextureView) -> Self {
-        let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type,
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("ssao layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                texture(1, wgpu::TextureSampleType::Depth),
-                texture(2, wgpu::TextureSampleType::Float { filterable: false }),
+        let stage = wgpu::ShaderStages::FRAGMENT;
+        let depth = wgpu::TextureSampleType::Depth;
+        let ao_layout = gpu::layout(
+            device,
+            "ssao layout",
+            &[gpu::uniform_entry(0, stage), gpu::texture_entry(1, depth)],
+        );
+        let blur_layout = gpu::layout(
+            device,
+            "ssao blur layout",
+            &[
+                gpu::uniform_entry(0, stage),
+                gpu::texture_entry(1, depth),
+                gpu::texture_entry(2, gpu::UNFILTERABLE),
             ],
-        });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ssao"),
-            source: wgpu::ShaderSource::Wgsl(shaders::SSAO.into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("ssao"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = |entry: &str| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: AO_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+        );
+        let module = gpu::shader(
+            device,
+            "ssao",
+            &[
+                shaders::FULLSCREEN_VS,
+                shaders::DEPTH_POSITION,
+                shaders::SSAO,
+            ],
+        );
+        let pipeline = |entry: &str, layout: &wgpu::BindGroupLayout| {
+            let target = gpu::color_target(AO_FORMAT, None);
+            gpu::fullscreen_pipeline(device, entry, &[layout], &module, entry, target)
         };
         Self {
-            ao_pipeline: pipeline("fs_ao"),
-            blur_pipeline: pipeline("fs_blur"),
-            uniform: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("ssao"),
-                size: std::mem::size_of::<AoUniform>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            layout,
+            ao_pipeline: pipeline("fs_ao", &ao_layout),
+            blur_pipeline: pipeline("fs_blur", &blur_layout),
+            uniform: gpu::uniform_for::<AoUniform>(device, "ssao"),
+            ao_layout,
+            blur_layout,
             white,
             targets: None,
             on: false,
@@ -122,51 +87,26 @@ impl Ssao {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return false;
         }
-        let make = |label, format| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d {
-                        width: size.0,
-                        height: size.1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default())
-        };
-        let depth = make("scene depth", DEPTH_FORMAT);
-        let raw = make("ssao raw", AO_FORMAT);
-        let out = make("ssao", AO_FORMAT);
-        let group = |read: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("ssao"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&depth),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(read),
-                    },
-                ],
-            })
-        };
-        // 차폐 패스는 `out`을 읽는 척만 한다 (쓰는 `raw`와 겹치면 안 됨).
-        let ao_group = group(&out);
-        let blur_group = group(&raw);
+        let depth = gpu::target_view(device, "scene depth", size, DEPTH_FORMAT);
+        let raw = gpu::target_view(device, "ssao raw", size, AO_FORMAT);
+        let out = gpu::target_view(device, "ssao", size, AO_FORMAT);
+        let uniform = self.uniform.as_entire_binding();
+        let ao_group = gpu::bind_group(
+            device,
+            "ssao",
+            &self.ao_layout,
+            &[uniform.clone(), wgpu::BindingResource::TextureView(&depth)],
+        );
+        let blur_group = gpu::bind_group(
+            device,
+            "ssao blur",
+            &self.blur_layout,
+            &[
+                uniform,
+                wgpu::BindingResource::TextureView(&depth),
+                wgpu::BindingResource::TextureView(&raw),
+            ],
+        );
         self.targets = Some(Targets {
             depth,
             raw,
@@ -191,26 +131,22 @@ impl Ssao {
         }
     }
 
+    /// 이번 프레임 카메라 행렬과 차폐 반지름(m)·세기를 쓴다.
     pub(crate) fn prepare(
         &self,
         queue: &wgpu::Queue,
         view_proj: [[f32; 4]; 4],
         inv_view_proj: [[f32; 4]; 4],
-        (radius, intensity): (f32, f32),
+        radius: f32,
+        intensity: f32,
     ) {
-        let Some(t) = &self.targets else {
+        if self.targets.is_none() {
             return;
-        };
-        #[expect(clippy::cast_precision_loss, reason = "화면 크기")]
+        }
         let uniform = AoUniform {
             view_proj,
             inv_view_proj,
-            params: [
-                radius.max(0.01),
-                intensity,
-                t.size.0 as f32,
-                t.size.1 as f32,
-            ],
+            params: [radius.max(MIN_RADIUS), intensity, 0.0, 0.0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
     }
@@ -232,22 +168,8 @@ impl Ssao {
             (&t.raw, &self.ao_pipeline, &t.ao_group),
             (&t.out, &self.blur_pipeline, &t.blur_group),
         ] {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ssao3d pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..3, 0..1);
+            let clear = wgpu::LoadOp::Clear(wgpu::Color::WHITE);
+            gpu::fullscreen_pass(encoder, "ssao3d pass", target, clear, pipeline, group, None);
         }
     }
 }

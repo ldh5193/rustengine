@@ -1,16 +1,33 @@
-//! GPU 파티클: 입자 상태를 GPU 버퍼에 두고 컴퓨트 셰이더로 만들고 움직인다 (이미터마다 고리 버퍼). 그리기는 반투명 패스에서 카메라를 보는 사각형을 더해 그린다.
+//! GPU 파티클: 이미터마다 입자 버퍼를 컴퓨트 패스로 갱신하고 반투명 패스에서 그린다.
 
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 
 use crate::extract::GpuEmitterData;
+use crate::gpu::{self, DEPTH_FORMAT};
 use crate::render3d::HDR_FORMAT;
 use crate::shaders;
-use crate::ssao::DEPTH_FORMAT;
 
 /// 입자 하나 (위치·나이, 속도·수명) 32바이트.
 const PARTICLE_BYTES: u64 = 32;
+/// 이미터 하나의 입자 수 상한.
+const MAX_CAPACITY: u32 = 1 << 20;
+/// 컴퓨트 작업 그룹 하나가 맡는 입자 수 (셰이더의 `@workgroup_size`와 같다).
+const WORKGROUP: u32 = 64;
+/// 색은 알파만큼 더하고 대상의 알파는 그대로 둔다.
+const BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::SrcAlpha,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -38,7 +55,6 @@ struct EmitterUniform {
 }
 
 struct Emitter {
-    particles: wgpu::Buffer,
     uniform: wgpu::Buffer,
     compute_group: wgpu::BindGroup,
     draw_group: wgpu::BindGroup,
@@ -54,9 +70,74 @@ struct Emitter {
     anchor: glam::DVec3,
 }
 
+impl Emitter {
+    /// 이번 프레임에 뿜을 수를 정해 고리 버퍼 머리를 옮기고 셰이더 값을 만든다.
+    fn step(&mut self, data: &GpuEmitterData, view: &ParticleView) -> EmitterUniform {
+        self.carry += if data.playing {
+            data.rate * view.dt
+        } else {
+            0.0
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "뿜을 수는 0 이상이고 바로 용량으로 자른다"
+        )]
+        let count = (self.carry.floor() as u32).min(self.capacity);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "뿜을 수는 용량(2^20) 이하라 f32로 정확히 표현된다"
+        )]
+        {
+            self.carry -= count as f32;
+        }
+        let origin = (data.world - self.anchor).as_vec3();
+        let anchor = (self.anchor - view.eye).as_vec3();
+        let uniform = EmitterUniform {
+            origin: origin
+                .extend(f32::from_bits(data.seed ^ self.head))
+                .to_array(),
+            anchor: anchor.extend(0.0).to_array(),
+            axis: data.axis.extend(data.spread_cos).to_array(),
+            gravity: data.gravity.extend(data.drag).to_array(),
+            ranges: [
+                data.lifetime[0],
+                data.lifetime[1],
+                data.speed[0],
+                data.speed[1],
+            ],
+            look: [data.size[0], data.size[1], data.brightness, data.radius],
+            start_color: data.start_color,
+            end_color: data.end_color,
+            step: [view.dt.to_bits(), self.head, count, self.capacity],
+            right: view.right.extend(view.exposure).to_array(),
+            up: view.up.extend(0.0).to_array(),
+            view_proj: view.view_proj,
+        };
+        self.head = (self.head + count) % self.capacity;
+        self.emitted += u64::from(count);
+        uniform
+    }
+}
+
+/// 이번 프레임 카메라와 시간 (이미터 공통).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ParticleView {
+    /// 카메라 위치 (월드)
+    pub eye: glam::DVec3,
+    /// 지난 시간 (초)
+    pub dt: f32,
+    pub view_proj: [[f32; 4]; 4],
+    /// 카메라 오른쪽·위 (카메라 기준 월드 방향)
+    pub right: glam::Vec3,
+    pub up: glam::Vec3,
+    pub exposure: f32,
+}
+
 /// GPU 이미터 (엔티티 열쇠별)와 시뮬레이션·그리기 파이프라인.
 pub(crate) struct GpuParticles {
     layout: wgpu::BindGroupLayout,
+    draw_layout: wgpu::BindGroupLayout,
     simulate: wgpu::ComputePipeline,
     draw: Option<(wgpu::RenderPipeline, u32)>,
     emitters: HashMap<u64, Emitter>,
@@ -73,40 +154,28 @@ pub(crate) struct GpuEmitterStat {
 
 impl GpuParticles {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gpu particles"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+        let layout = gpu::layout(
+            device,
+            "gpu particles",
+            &[
+                gpu::uniform_entry(0, wgpu::ShaderStages::COMPUTE | wgpu::ShaderStages::VERTEX),
+                gpu::storage_entry(1, wgpu::ShaderStages::COMPUTE, false),
             ],
-        });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("gpu particles"),
-            source: wgpu::ShaderSource::Wgsl(shaders::GPU_PARTICLES.into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("gpu particles simulate"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
+        );
+        let draw_layout = gpu::layout(
+            device,
+            "gpu particles draw",
+            &[
+                gpu::uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                gpu::storage_entry(1, wgpu::ShaderStages::VERTEX, true),
+            ],
+        );
+        let shader = gpu::shader(
+            device,
+            "gpu particles",
+            &[shaders::GPU_PARTICLE_TYPES, shaders::GPU_PARTICLES],
+        );
+        let pipeline_layout = gpu::pipeline_layout(device, "gpu particles simulate", &[&layout]);
         let simulate = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("gpu particles simulate"),
             layout: Some(&pipeline_layout),
@@ -117,6 +186,7 @@ impl GpuParticles {
         });
         Self {
             layout,
+            draw_layout,
             simulate,
             draw: None,
             emitters: HashMap::new(),
@@ -124,49 +194,18 @@ impl GpuParticles {
         }
     }
 
-    fn draw_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gpu particles draw"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        })
-    }
-
     /// 그리기 파이프라인 (MSAA 표본 수가 바뀌면 다시 만든다).
     fn ensure_draw(&mut self, device: &wgpu::Device, samples: u32) {
         if self.draw.as_ref().is_some_and(|(_, s)| *s == samples) {
             return;
         }
-        let layout = Self::draw_layout(device);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("gpu particles draw"),
-            source: wgpu::ShaderSource::Wgsl(shaders::GPU_PARTICLES_DRAW.into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("gpu particles draw"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
+        let shader = gpu::shader(
+            device,
+            "gpu particles draw",
+            &[shaders::GPU_PARTICLE_TYPES, shaders::GPU_PARTICLES_DRAW],
+        );
+        let pipeline_layout =
+            gpu::pipeline_layout(device, "gpu particles draw", &[&self.draw_layout]);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gpu particles draw"),
             layout: Some(&pipeline_layout),
@@ -192,86 +231,34 @@ impl GpuParticles {
                 module: &shader,
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: Some(wgpu::BlendState {
-                        color: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::SrcAlpha,
-                            dst_factor: wgpu::BlendFactor::One,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                        alpha: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::Zero,
-                            dst_factor: wgpu::BlendFactor::One,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[Some(gpu::color_target(HDR_FORMAT, Some(BLEND)))],
             }),
             multiview_mask: None,
             cache: None,
         });
-        // 그리기 그룹은 이 레이아웃으로 다시 만들어야 한다.
-        for e in self.emitters.values_mut() {
-            e.draw_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("gpu particles draw"),
-                layout: &layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: e.uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: e.particles.as_entire_binding(),
-                    },
-                ],
-            });
-        }
         self.draw = Some((pipeline, samples));
     }
 
     /// 이미터 하나의 입자·값 버퍼와 그룹.
-    fn create(
-        &self,
-        device: &wgpu::Device,
-        draw_layout: &wgpu::BindGroupLayout,
-        capacity: u32,
-        world: glam::DVec3,
-    ) -> Emitter {
+    fn create(&self, device: &wgpu::Device, capacity: u32, world: glam::DVec3) -> Emitter {
         let particles = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("gpu particles"),
             size: PARTICLE_BYTES * u64::from(capacity),
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gpu particles emitter"),
-            size: std::mem::size_of::<EmitterUniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform = gpu::uniform_for::<EmitterUniform>(device, "gpu particles emitter");
         let group = |layout: &wgpu::BindGroupLayout| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("gpu particles"),
+            gpu::bind_group(
+                device,
+                "gpu particles",
                 layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: particles.as_entire_binding(),
-                    },
-                ],
-            })
+                &[uniform.as_entire_binding(), particles.as_entire_binding()],
+            )
         };
         let compute_group = group(&self.layout);
-        let draw_group = group(draw_layout);
+        let draw_group = group(&self.draw_layout);
         Emitter {
-            particles,
             uniform,
             compute_group,
             draw_group,
@@ -284,13 +271,13 @@ impl GpuParticles {
         }
     }
 
-    /// 이번 프레임 이미터 값을 쓰고 (새 이미터는 버퍼를 만들고, 사라진 것은 지운다).
+    /// 이번 프레임 이미터 값을 쓴다 (새 이미터는 버퍼를 만들고, 사라진 것은 지운다).
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (emitters, eye, dt): (&[GpuEmitterData], glam::DVec3, f32),
-        (view_proj, right, up, exposure): ([[f32; 4]; 4], glam::Vec3, glam::Vec3, f32),
+        emitters: &[GpuEmitterData],
+        view: &ParticleView,
         samples: u32,
     ) {
         for e in self.emitters.values_mut() {
@@ -302,9 +289,8 @@ impl GpuParticles {
             return;
         }
         self.ensure_draw(device, samples);
-        let draw_layout = Self::draw_layout(device);
         for data in emitters {
-            let capacity = data.capacity.clamp(1, 1 << 20);
+            let capacity = data.capacity.clamp(1, MAX_CAPACITY);
             if self
                 .emitters
                 .get(&data.key)
@@ -313,50 +299,15 @@ impl GpuParticles {
                 self.emitters.remove(&data.key);
             }
             if !self.emitters.contains_key(&data.key) {
-                let created = self.create(device, &draw_layout, capacity, data.world);
+                let created = self.create(device, capacity, data.world);
                 self.emitters.insert(data.key, created);
             }
             let Some(emitter) = self.emitters.get_mut(&data.key) else {
                 continue;
             };
             emitter.live = true;
-            emitter.carry += if data.playing { data.rate * dt } else { 0.0 };
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "한 프레임 뿜는 수"
-            )]
-            let count = (emitter.carry.floor() as u32).min(capacity);
-            #[expect(clippy::cast_precision_loss, reason = "작은 수")]
-            {
-                emitter.carry -= count as f32;
-            }
-            let origin = (data.world - emitter.anchor).as_vec3();
-            let anchor = (emitter.anchor - eye).as_vec3();
-            let uniform = EmitterUniform {
-                origin: origin
-                    .extend(f32::from_bits(data.seed ^ emitter.head))
-                    .to_array(),
-                anchor: anchor.extend(0.0).to_array(),
-                axis: data.axis.extend(data.spread_cos).to_array(),
-                gravity: data.gravity.extend(data.drag).to_array(),
-                ranges: [
-                    data.lifetime[0],
-                    data.lifetime[1],
-                    data.speed[0],
-                    data.speed[1],
-                ],
-                look: [data.size[0], data.size[1], data.brightness, data.radius],
-                start_color: data.start_color,
-                end_color: data.end_color,
-                step: [dt.to_bits(), emitter.head, count, capacity],
-                right: right.extend(exposure).to_array(),
-                up: up.extend(0.0).to_array(),
-                view_proj,
-            };
+            let uniform = emitter.step(data, view);
             queue.write_buffer(&emitter.uniform, 0, bytemuck::bytes_of(&uniform));
-            emitter.head = (emitter.head + count) % capacity;
-            emitter.emitted += u64::from(count);
             self.order.push(data.key);
         }
         self.emitters.retain(|_, e| e.live);
@@ -390,7 +341,7 @@ impl GpuParticles {
                 continue;
             };
             pass.set_bind_group(0, &e.compute_group, &[]);
-            pass.dispatch_workgroups(e.capacity.div_ceil(64), 1, 1);
+            pass.dispatch_workgroups(e.capacity.div_ceil(WORKGROUP), 1, 1);
         }
     }
 

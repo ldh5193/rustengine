@@ -1,18 +1,23 @@
 //! M44 AI 스모크: 2D 검증 게임 lantern을 묶음으로 패키징해 돌리고, 타이틀에서 시작 버튼을 눌러 AI 봇이 깃발까지 플레이한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::{Mcp, exe};
 use crate::path_str;
+use crate::smoke_util::{Remote, packaged, spawn_remote};
 
-/// 봇 결과: (틱, 점프 수, 동전, 목숨, 시간).
-type Run = (u32, u32, u64, u64, f64);
+/// 봇 결과.
+struct Run {
+    ticks: u32,
+    jumps: u32,
+    coins: u64,
+    hearts: u64,
+    time: f64,
+}
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
@@ -46,27 +51,25 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         );
     }
 
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "lantern"))
-        .args(["--headless", "--offscreen", "--size", "960x540", "--title"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("saved/logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("lantern 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m44")?;
+    let mut packed = packaged(&dist, "lantern");
+    packed.args(["--headless", "--offscreen", "--size", "960x540", "--title"]);
+    let remote = Remote {
+        logs: "saved/logs",
+        ..Remote::new("xtask-m44")
+    };
+    let (mut game, mut mcp) = spawn_remote(&mut packed, root, &out, &remote)?;
     mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
     mcp.tool("ui_click", &json!({ "node": "title/start" }))?;
     mcp.tool("time_step", &json!({ "frames": 60 }))?;
     let scene = mcp.tool("scene_status", &json!({}))?;
-    let (ticks, jumps, coins, hearts, time) = play(&mut mcp)?;
+    let Run {
+        ticks,
+        jumps,
+        coins,
+        hearts,
+        time,
+    } = play(&mut mcp)?;
     mcp.tool("time_step", &json!({ "frames": 5 }))?;
     let tree = mcp.tool("ui_tree", &json!({}))?.to_string();
     let state = mcp.tool("state_get", &json!({}))?["current"].clone();
@@ -116,13 +119,13 @@ fn play(mcp: &mut Mcp) -> Result<Run> {
                 ["LanternPlayer"]
                 .clone();
             let count = |v: &Value| v.as_u64().unwrap_or_default();
-            return Ok((
-                tick,
+            return Ok(Run {
+                ticks: tick,
                 jumps,
-                count(&p["coins"]),
-                count(&p["hearts"]),
-                num(&p["time"]),
-            ));
+                coins: count(&p["coins"]),
+                hearts: count(&p["hearts"]),
+                time: num(&p["time"]),
+            });
         }
     }
     bail!("봇이 400틱 안에 깃발에 닿지 못함")

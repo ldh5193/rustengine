@@ -5,6 +5,7 @@ mod bloom;
 mod decal;
 mod extract;
 mod fade;
+mod gpu;
 mod gpu_particles;
 mod graph;
 mod light2d;

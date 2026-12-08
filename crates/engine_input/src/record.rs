@@ -56,8 +56,7 @@ pub(crate) fn from_json(value: &Json) -> Option<InputEvent> {
             "Ended" => crate::TouchPhase::Ended,
             _ => crate::TouchPhase::Cancelled,
         };
-        #[expect(clippy::cast_possible_truncation, reason = "녹화한 값이 f32였다")]
-        let at = |i: usize| value["at"].get(i).and_then(Json::as_f64).map(|v| v as f32);
+        let at = |i: usize| value["at"].get(i).and_then(recorded_f32);
         return Some(InputEvent::Touch {
             id,
             phase,
@@ -77,11 +76,7 @@ pub(crate) fn from_json(value: &Json) -> Option<InputEvent> {
         });
     }
     if let Some(mouse) = value.get("mouse") {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "녹화한 값이 f32였다 (f32 → JSON f64 → f32는 같은 값)"
-        )]
-        let coord = |i: usize| mouse.get(i).and_then(Json::as_f64).map(|v| v as f32);
+        let coord = |i: usize| mouse.get(i).and_then(recorded_f32);
         return Some(InputEvent::MouseMoved(
             coord(0).zip(coord(1)).map(|(x, y)| Vec2::new(x, y)),
         ));
@@ -89,14 +84,21 @@ pub(crate) fn from_json(value: &Json) -> Option<InputEvent> {
     if let Some(text) = value.get("text").and_then(Json::as_str) {
         return text.chars().next().map(InputEvent::Text);
     }
-    if let Some(wheel) = value.get("wheel").and_then(Json::as_f64) {
-        #[expect(clippy::cast_possible_truncation, reason = "위와 같음")]
-        return Some(InputEvent::Wheel(wheel as f32));
+    if let Some(wheel) = value.get("wheel").and_then(recorded_f32) {
+        return Some(InputEvent::Wheel(wheel));
     }
     value
         .get("focus_lost")
         .is_some()
         .then_some(InputEvent::FocusLost)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "녹화한 값이 f32였다 (f32 → JSON f64 → f32는 같은 값)"
+)]
+fn recorded_f32(value: &Json) -> Option<f32> {
+    value.as_f64().map(|v| v as f32)
 }
 
 fn pad_from_json(pad: u8, value: &Json, down: bool) -> Option<InputEvent> {
@@ -108,8 +110,7 @@ fn pad_from_json(pad: u8, value: &Json, down: bool) -> Option<InputEvent> {
         });
     }
     if let Some(axis) = value.get("axis").and_then(Json::as_str) {
-        #[expect(clippy::cast_possible_truncation, reason = "녹화한 값이 f32였다")]
-        let v = value.get("value").and_then(Json::as_f64)? as f32;
+        let v = value.get("value").and_then(recorded_f32)?;
         return Some(InputEvent::PadAxis {
             pad,
             axis: GamepadAxis::from_name(axis)?,

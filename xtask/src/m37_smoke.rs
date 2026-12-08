@@ -1,15 +1,12 @@
 //! M37 AI 스모크: `physics_sandbox` Hero가 합성 입력으로 한쪽 발판에서 아래+점프로 내려가고, 계단을 걸어 오르고, 점프 키를 일찍 떼면 낮게 뛰는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 const FLOOR_Y: f64 = -300.0;
 
@@ -48,27 +45,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m37");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "physics_sandbox"))
-        .args([
-            "--headless",
-            "--remote",
-            "0",
-            "--remote-info",
-            path_str(&info)?,
-        ])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("physics_sandbox 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m37")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(root, &out, "physics_sandbox", "xtask-m37", &["--headless"])?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
     let floor = y(&hero(&mut mcp)?);
     let short = jump_peak(&mut mcp, 2)? - floor;

@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use engine_graphics::MaterialReport;
 
 use crate::extract::{ExtractedFrame, FxData, ShaderData};
-use crate::renderer::{INSTANCE_FLOATS, alpha_target, buffer, ensure_capacity, shader};
+use crate::gpu;
+use crate::renderer::{INSTANCE_FLOATS, SPRITE_ATTRIBUTES, alpha_target};
 use crate::shaders;
 
 /// 효과 인스턴스 하나의 f32 수 (기본 16 + 효과 24).
@@ -76,17 +77,17 @@ fn fx_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     label: &str,
-    source: &str,
+    material: &str,
     mode: MaskMode,
 ) -> wgpu::RenderPipeline {
-    let module = shader(device, label, source);
+    let parts = [shaders::SPRITE_FX_HEAD, material, shaders::SPRITE_FX_TAIL];
+    let module = gpu::shader(device, label, &parts);
     let attributes = wgpu::vertex_attr_array![
         0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2,
         4 => Float32x4, 5 => Float32x2, 6 => Float32x2,
         7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Float32x4,
         12 => Float32x4
     ];
-    let targets = alpha_target();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -94,11 +95,10 @@ fn fx_pipeline(
             module: &module,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: (FX_FLOATS * 4) as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &attributes,
-            })],
+            buffers: &[Some(gpu::packed_vertices(
+                &attributes,
+                wgpu::VertexStepMode::Instance,
+            ))],
         },
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(stencil_state(mode, false)),
@@ -107,7 +107,7 @@ fn fx_pipeline(
             module: &module,
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &targets,
+            targets: &[Some(alpha_target())],
         }),
         multiview_mask: None,
         cache: None,
@@ -115,11 +115,11 @@ fn fx_pipeline(
 }
 
 fn mask_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> wgpu::RenderPipeline {
-    let module = shader(device, "sprite mask", shaders::SPRITE_MASK);
-    let attributes = wgpu::vertex_attr_array![
-        0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2,
-        4 => Float32x4, 5 => Float32x2, 6 => Float32x2
-    ];
+    let module = gpu::shader(
+        device,
+        "sprite mask",
+        &[shaders::SPRITE_INPUT, shaders::SPRITE_MASK],
+    );
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprite mask"),
         layout: Some(layout),
@@ -127,11 +127,10 @@ fn mask_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> wgpu::
             module: &module,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: (INSTANCE_FLOATS * 4) as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &attributes,
-            })],
+            buffers: &[Some(gpu::packed_vertices(
+                &SPRITE_ATTRIBUTES,
+                wgpu::VertexStepMode::Instance,
+            ))],
         },
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(stencil_state(0, true)),
@@ -147,32 +146,19 @@ fn mask_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout) -> wgpu::
     })
 }
 
-fn source_of(material: &str) -> String {
-    format!(
-        "{}{}{}",
-        shaders::SPRITE_FX_HEAD,
-        material,
-        shaders::SPRITE_FX_TAIL
-    )
-}
-
 impl Materials2d {
     pub(crate) fn new(
         device: &wgpu::Device,
         camera: &wgpu::BindGroupLayout,
         texture: &wgpu::BindGroupLayout,
     ) -> Self {
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sprite fx"),
-            bind_group_layouts: &[Some(camera), Some(texture)],
-            immediate_size: 0,
-        });
-        let source = source_of(shaders::SPRITE_FX_DEFAULT);
+        let layout = gpu::pipeline_layout(device, "sprite fx", &[camera, texture]);
+        let source = shaders::SPRITE_FX_DEFAULT;
         let builtin = (0..3)
             .map(|mode| {
                 (
                     mode,
-                    fx_pipeline(device, &layout, "sprite fx", &source, mode),
+                    fx_pipeline(device, &layout, "sprite fx", source, mode),
                 )
             })
             .collect();
@@ -182,14 +168,14 @@ impl Materials2d {
             builtin,
             shaders: HashMap::new(),
             mask,
-            instances: buffer(
+            instances: gpu::buffer(
                 device,
                 "sprite fx instances",
                 1024,
                 wgpu::BufferUsages::VERTEX,
             ),
             data: Vec::new(),
-            masks: buffer(device, "sprite masks", 1024, wgpu::BufferUsages::VERTEX),
+            masks: gpu::buffer(device, "sprite masks", 1024, wgpu::BufferUsages::VERTEX),
             mask_data: Vec::new(),
             mask_draws: Vec::new(),
             stencil: None,
@@ -214,10 +200,9 @@ impl Materials2d {
             }
             let (pipelines, error) = match source {
                 Ok(source) => {
-                    let full = source_of(source);
                     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
                     let pipelines: HashMap<MaskMode, wgpu::RenderPipeline> = (0..3)
-                        .map(|mode| (mode, fx_pipeline(device, &self.layout, path, &full, mode)))
+                        .map(|mode| (mode, fx_pipeline(device, &self.layout, path, source, mode)))
                         .collect();
                     (
                         pipelines,
@@ -278,20 +263,14 @@ impl Materials2d {
         if self.stencil.as_ref().is_some_and(|(_, s)| *s == size) {
             return;
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("sprite stencil"),
-            size: wgpu::Extent3d {
-                width: size.0.max(1),
-                height: size.1.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: STENCIL_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
+        let texture = gpu::texture(
+            device,
+            "sprite stencil",
+            (size.0.max(1), size.1.max(1)),
+            1,
+            STENCIL_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        );
         self.stencil = Some((
             texture.create_view(&wgpu::TextureViewDescriptor::default()),
             size,
@@ -313,7 +292,7 @@ impl Materials2d {
     /// 버퍼에 올린다.
     pub(crate) fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let bytes: &[u8] = bytemuck::cast_slice(&self.data);
-        ensure_capacity(
+        gpu::ensure_capacity(
             device,
             &mut self.instances,
             bytes.len(),
@@ -322,7 +301,7 @@ impl Materials2d {
         );
         queue.write_buffer(&self.instances, 0, bytes);
         let bytes: &[u8] = bytemuck::cast_slice(&self.mask_data);
-        ensure_capacity(
+        gpu::ensure_capacity(
             device,
             &mut self.masks,
             bytes.len(),

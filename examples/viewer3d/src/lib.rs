@@ -1,4 +1,4 @@
-//! M9 3D 뷰어: 텍스트 씬의 도형·광원을 PBR과 그림자로 그린다.
+//! 3D 뷰어: 텍스트 씬의 도형·광원을 PBR과 그림자로 그린다.
 
 use engine::graphics::GltfScene;
 use engine::prelude::*;

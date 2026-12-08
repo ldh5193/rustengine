@@ -95,9 +95,7 @@ pub trait BtAction: Send + Sync + 'static {
     fn tick(&mut self, ctx: &mut BtContext<'_>) -> Status;
 
     /// 실행 중에 중단될 때. 기본은 아무것도 안 한다.
-    fn abort(&mut self, ctx: &mut BtContext<'_>) {
-        let _ = ctx;
-    }
+    fn abort(&mut self, _ctx: &mut BtContext<'_>) {}
 }
 
 /// 데코레이터 조건이 바뀔 때 무엇을 중단하는가.

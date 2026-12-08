@@ -12,7 +12,7 @@ use engine_scene::Transient;
 use engine_time::Time;
 use engine_transform::{DVec3, GlobalTransform, Transform, Vec3};
 
-/// 궤적 리본 (UE Niagara Ribbon, Unity Trail Renderer). 엔티티 위치(뿌리)와 로컬 +Y로 `width`만큼 간 끝점 사이의 띠.
+/// 궤적 리본. 엔티티 위치(뿌리)와 로컬 +Y로 `width`만큼 간 끝점 사이의 띠.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
 pub struct Trail3d {

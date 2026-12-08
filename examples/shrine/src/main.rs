@@ -1,4 +1,4 @@
-//! M52 3D 검증 게임 "shrine" (`--title`이면 타이틀부터).
+//! 3D 검증 게임 "shrine" (`--title`이면 타이틀부터).
 
 use engine::prelude::*;
 use shrine::ShrinePlugin;

@@ -1,4 +1,4 @@
-//! M10 경비병: 비헤이비어 트리로 순찰 → 추격 → 조사.
+//! 경비병: 비헤이비어 트리로 순찰 → 추격 → 조사.
 
 use engine::prelude::*;
 use guard::GuardPlugin;

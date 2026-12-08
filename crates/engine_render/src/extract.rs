@@ -342,7 +342,7 @@ pub(crate) struct ExtractedFrame {
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "카메라 기준 상대 좌표라 f32로 줄여도 화면 근처는 정밀하다 (설계 §4.13)"
+    reason = "카메라 기준 상대 좌표라 f32로 줄여도 화면 근처는 정밀하다"
 )]
 fn relative(position: DVec3, camera: DVec3) -> [f32; 2] {
     let d = position - camera;
@@ -450,7 +450,10 @@ pub(crate) fn extract_fx(world: &mut World) {
     frame.shaders.clear();
     frame.normal_sprites.clear();
     let mut images = world.remove_resource::<Assets<Image>>();
-    #[expect(clippy::cast_possible_truncation, reason = "셰이더 시간 (초)")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "셰이더에 넘기는 시간은 f32 정밀도면 충분하다"
+    )]
     let time = world
         .resource::<engine_time::Time>()
         .map_or(0.0, |t| t.elapsed_secs() as f32);
@@ -738,7 +741,10 @@ fn lod_source(
     let Some(levels) = world.get::<Lod3d>(entity) else {
         return Some(source);
     };
-    #[expect(clippy::cast_possible_truncation, reason = "카메라 거리")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "LOD를 고르는 거리는 f32 정밀도면 충분하다"
+    )]
     let distance = (global.translation - origin).length() as f32;
     let Some(picked) = levels.pick(&source, distance) else {
         lod.1 += 1;
@@ -1136,7 +1142,10 @@ fn fill_lights(
         mips: 1.0,
         lighting: s.lighting,
     });
-    #[expect(clippy::cast_possible_truncation, reason = "안개 높이")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "안개 밀도에 쓰는 카메라 높이는 f32 정밀도면 충분하다"
+    )]
     let camera_y = origin.y as f32;
     three.fog = world.query::<&Fog3d>().next().map(|f| Fog3dData {
         color: color(f.color) * f.brightness,
@@ -1145,6 +1154,25 @@ fn fill_lights(
         start: f.start.max(0.0),
         camera_y,
     });
+}
+
+/// 순서가 가장 높은 3D 카메라 값을 넣고 그 위치·방향을 돌려준다 (카메라가 없으면 3D를 끈다).
+fn fill_camera(world: &mut World, three: &mut Frame3d) -> Option<GlobalTransform> {
+    let found = world
+        .query::<(&Camera3d, &GlobalTransform)>()
+        .max_by_key(|(c, _)| c.order)
+        .map(|(c, t)| (*c, *t));
+    three.active = found.is_some();
+    let (camera, eye) = found?;
+    three.view = Mat4::from_quat(eye.rotation.inverse());
+    three.fov = camera.fov_degrees.to_radians();
+    three.near = camera.near.max(1e-4);
+    three.exposure = camera.exposure();
+    three.antialias = camera.antialias;
+    three.msaa = if camera.msaa > 1 { 4 } else { 1 };
+    three.taa = camera.taa;
+    three.eye = eye.translation;
+    Some(eye)
 }
 
 fn fill_3d(
@@ -1158,23 +1186,9 @@ fn fill_3d(
     three.suns.clear();
     three.locals.clear();
     three.lines.clear();
-    let Some((camera, eye)) = world
-        .query::<(&Camera3d, &GlobalTransform)>()
-        .max_by_key(|(c, _)| c.order)
-        .map(|(c, t)| (*c, *t))
-    else {
-        three.active = false;
+    let Some(eye) = fill_camera(world, three) else {
         return;
     };
-    three.active = true;
-    three.view = Mat4::from_quat(eye.rotation.inverse());
-    three.fov = camera.fov_degrees.to_radians();
-    three.near = camera.near.max(1e-4);
-    three.exposure = camera.exposure();
-    three.antialias = camera.antialias;
-    three.msaa = if camera.msaa > 1 { 4 } else { 1 };
-    three.taa = camera.taa;
-    three.eye = eye.translation;
     let origin = eye.translation;
     let found: Vec<(Entity, MeshSource, GlobalTransform)> = world
         .query::<(Entity, &Mesh3d, &GlobalTransform)>()

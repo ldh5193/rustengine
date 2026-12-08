@@ -39,7 +39,7 @@ pub use serde_json::{Value as Json, json};
 /// JSON 객체.
 pub type JsonMap = serde_json::Map<String, Json>;
 
-pub use entity_ref::{describe_entity, resolve_entity};
+pub use entity_ref::{describe_entity, name_of, resolve_entity};
 pub use error::{CommandError, codes};
 pub use journal::{Journal, JournalEntry, Replay};
 pub use queue::{

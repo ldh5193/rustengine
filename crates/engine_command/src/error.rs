@@ -62,6 +62,15 @@ impl CommandError {
         self
     }
 
+    /// 엔티티에 컴포넌트가 없다 (`COMPONENT_MISSING`).
+    #[must_use]
+    pub fn component_missing(entity: impl std::fmt::Display, component: &str) -> Self {
+        Self::new(
+            codes::COMPONENT_MISSING,
+            format!("{entity}에 {component} 컴포넌트가 없습니다"),
+        )
+    }
+
     /// JSON 모양 (`{"code", "message", "hint"}`).
     #[must_use]
     pub fn to_json(&self) -> Json {

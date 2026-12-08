@@ -8,7 +8,7 @@ use glam::Vec3;
 
 use crate::{Collider3d, Shape3d};
 
-/// 이 엔티티의 `Mesh3d`, 또는 glTF 모델(`GltfScene`)이면 모든 프리미티브에 메시 콜라이더를 붙인다 (Unity `MeshCollider`).
+/// 이 엔티티의 `Mesh3d`, 또는 glTF 모델(`GltfScene`)이면 모든 프리미티브에 메시 콜라이더를 붙인다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
 #[reflect(default)]
 pub struct MeshCollider3d {

@@ -1,14 +1,14 @@
 //! M8 AI 스모크: 실제 UDP로 swarm 서버 1 + 클라이언트 2를 MCP로 조사한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::{KillOnDrop, Mcp, wait_for};
 use crate::path_str;
+use crate::smoke_util::launch_running;
 
 struct Game {
     process: KillOnDrop,
@@ -16,28 +16,15 @@ struct Game {
 }
 
 fn launch(root: &Path, out: &Path, name: &str, net: &[&str]) -> Result<Game> {
-    let info = out.join(format!("{name}.json"));
-    let child = Command::new(exe(root, "swarm"))
-        .arg("--headless")
-        .args(net)
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join(name).join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join(name).join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("swarm {name} 실행 실패"))?;
-    let process = KillOnDrop(child);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": format!("xtask-m8-{name}"), "version": "0" } }),
+    let dir = out.join(name);
+    let client = format!("xtask-m8-{name}");
+    let (process, mcp) = launch_running(
+        root,
+        &dir,
+        "swarm",
+        &client,
+        &[&["--headless"], net].concat(),
     )?;
-    mcp.notify("notifications/initialized")?;
     Ok(Game { process, mcp })
 }
 

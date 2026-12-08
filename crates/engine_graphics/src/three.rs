@@ -126,7 +126,7 @@ impl Mesh3d {
     }
 }
 
-/// 3D 후처리 볼륨 (UE Post Process Volume). `extent`가 0이면 전역, 아니면 엔티티 둘레 상자 안에서 (가장자리 `blend_distance`만큼 섞으며) 적용.
+/// 3D 후처리 볼륨. `extent`가 0이면 전역, 아니면 엔티티 둘레 상자 안에서 (가장자리 `blend_distance`만큼 섞으며) 적용.
 /// 여럿이면 `priority` 낮은 것부터 차례로 덮는다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
@@ -214,7 +214,7 @@ pub struct GeneratedMesh {
     pub albedo: Option<u64>,
 }
 
-/// 코드로 만든 메시 (`MeshSource::Generated { key }`가 가리킨다). Unity `Mesh` API에 해당.
+/// 코드로 만든 메시 (`MeshSource::Generated { key }`가 가리킨다).
 #[derive(Debug, Clone, Default)]
 pub struct GeneratedMeshes {
     /// 열쇠 → 메시
@@ -236,7 +236,7 @@ impl GeneratedMeshes {
     }
 }
 
-/// GPU 파티클 이미터 (Unity VFX Graph, UE Niagara GPU): 입자 상태를 GPU에 두고 컴퓨트 셰이더로 움직인다 (수만 개). 로컬 +Y 원뿔로 뿜고, 더하기 섞기로 스스로 빛난다.
+/// GPU 파티클 이미터: 입자 상태를 GPU에 두고 컴퓨트 셰이더로 움직인다 (수만 개). 로컬 +Y 원뿔로 뿜고, 더하기 섞기로 스스로 빛난다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
 pub struct GpuParticles3d {

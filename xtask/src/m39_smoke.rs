@@ -1,15 +1,12 @@
 //! M39 AI 스모크: dodge 타이틀을 언어 드롭다운으로 영어로 바꾸면 `{@키}` 글자가 바뀌고, 빠진 키 없이 표가 맞는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 fn texts(mcp: &mut Mcp) -> Result<(Value, Value, Value)> {
     let tree = mcp.tool("ui_tree", &json!({}))?;
@@ -33,28 +30,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m39");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args([
-            "--headless",
-            "--title",
-            "--remote",
-            "0",
-            "--remote-info",
-            path_str(&info)?,
-        ])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m39")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(root, &out, "dodge", "xtask-m39", &["--headless", "--title"])?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
     let korean = texts(&mut mcp)?;
     mcp.tool(

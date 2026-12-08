@@ -1,4 +1,4 @@
-# unsafe 코드를 허용하는 크레이트 목록 (코딩 표준 §5).
+# unsafe 코드를 허용하는 크레이트 목록.
 # 추가하려면 docs/DESIGN.md에 이유를 기록할 것.
 engine_ecs
 engine_platform

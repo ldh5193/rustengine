@@ -140,6 +140,7 @@ fn serve(stream: TcpStream, sender: &CommandSender) -> io::Result<()> {
                     None,
                 );
                 let mut stream = writer.lock().unwrap_or_else(PoisonError::into_inner);
+                // 어차피 끊을 연결이라 못 보내도 된다.
                 let _ = writeln!(stream, "{text}").and_then(|()| stream.flush());
                 tracing::warn!(
                     max = MAX_LINE,

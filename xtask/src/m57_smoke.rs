@@ -1,15 +1,12 @@
 //! M57 AI 스모크: lantern에서 2D 뼈대 등불지기가 주인공이 가까우면 손을 흔들고 멀면 쉬는지(뼈 위치), 경사 칸이 삼각형 가림막이 되는지, 다각형 가림막이 그림자를 만드는지(픽셀) 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch, luma, shot};
 
 fn bone_y(mcp: &mut Mcp, bone: &str) -> Result<(f64, Value)> {
     let s = mcp.tool(
@@ -22,14 +19,6 @@ fn bone_y(mcp: &mut Mcp, bone: &str) -> Result<(f64, Value)> {
     ))
 }
 
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<Vec<u8>> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    Ok(crate::m19_smoke::rgba(path)?.1)
-}
-
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
         root,
@@ -37,22 +26,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m57");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("lantern.json");
-    let child = Command::new(exe(root, "lantern"))
-        .args(["--headless", "--offscreen", "--size", "640x360"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("lantern 실행 실패")?;
-    let mut child = KillOnDrop(child);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m57")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut child, mut mcp) = launch(
+        root,
+        &out,
+        "lantern",
+        "xtask-m57",
+        &["--headless", "--offscreen", "--size", "640x360"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
 
     let (hand_wave, wave) = bone_y(&mut mcp, "hand_r")?;
@@ -85,7 +65,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 
     move_player(&mut mcp, 56.0)?;
     mcp.tool("time_step", &json!({ "frames": 40 }))?;
-    let before = shot(&mut mcp, &out.join("no_triangle.png"))?;
+    let before = shot(&mut mcp, &out.join("no_triangle.png"), 2)?.1;
     mcp.tool(
         "entity_spawn",
         &json!({ "name": "Wedge", "components": {
@@ -94,17 +74,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         } }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    let after = shot(&mut mcp, &out.join("triangle.png"))?;
+    let after = shot(&mut mcp, &out.join("triangle.png"), 2)?.1;
     mcp.tool("engine_exit", &json!({}))?;
     let _ = child.0.wait();
     let darker = before
         .chunks(4)
         .zip(after.chunks(4))
-        .filter(|(a, b)| {
-            let la = u32::from(a[0]) + u32::from(a[1]) + u32::from(a[2]);
-            let lb = u32::from(b[0]) + u32::from(b[1]) + u32::from(b[2]);
-            la > lb + 30
-        })
+        .filter(|(a, b)| luma(a) > luma(b) + 30)
         .count();
 
     if wave != json!("wave")

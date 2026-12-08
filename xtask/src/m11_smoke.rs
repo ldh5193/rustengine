@@ -1,30 +1,13 @@
 //! M11 AI 스모크: MCP로 3D 물리(탑·광선·되감기)와 소리 방향을 확인한다.
 
-use std::io::BufReader;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::Mcp;
 use crate::path_str;
-
-fn rgba(path: &Path) -> Result<Vec<u8>> {
-    let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
-    let mut buffer = vec![0; reader.output_buffer_size().context("크기")?];
-    reader.next_frame(&mut buffer)?;
-    Ok(buffer)
-}
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<Vec<u8>> {
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    rgba(path)
-}
+use crate::smoke_util::{launch, shot};
 
 fn top(mcp: &mut Mcp) -> Result<[f64; 3]> {
     let e = mcp.tool("entity_get", &json!({ "entity": "Box9" }))?;
@@ -90,28 +73,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m11");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "sandbox3d"))
-        .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("sandbox3d 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m11", "version": "0" } }),
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "sandbox3d",
+        "xtask-m11",
+        &["--headless", "--offscreen", "--size", "1280x720"],
     )?;
-    mcp.notify("notifications/initialized")?;
-    mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
 
     let (drift, after, hum) = tower_and_hum(&mut mcp)?;
@@ -135,9 +103,9 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         bail!("충돌음이 들려야 함: {crash}");
     }
 
-    let plain = shot(&mut mcp, &out.join("plain.png"))?;
+    let plain = shot(&mut mcp, &out.join("plain.png"), 1)?.1;
     mcp.tool("physics3d_debug", &json!({ "colliders": true }))?;
-    let debug = shot(&mut mcp, &out.join("colliders.png"))?;
+    let debug = shot(&mut mcp, &out.join("colliders.png"), 1)?.1;
     mcp.tool("physics3d_debug", &json!({ "colliders": false }))?;
     let changed = plain
         .chunks(4)

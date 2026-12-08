@@ -8,33 +8,9 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
 use crate::m3_smoke::pixel;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
 use crate::path_str;
-
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
-fn init(mcp: &mut Mcp) -> Result<()> {
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m5", "version": "0" } }),
-    )?;
-    mcp.notify("notifications/initialized")?;
-    mcp.request("tools/list", &json!({}))?;
-    Ok(())
-}
+use crate::smoke_util::{Remote, connect, copy_dir, game, spawn_remote};
 
 fn eval(mcp: &mut Mcp, code: &str) -> Result<Json> {
     Ok(mcp.tool("script_eval", &json!({ "code": code }))?["result"].clone())
@@ -50,23 +26,15 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 }
 
 fn script_reload(root: &Path, out: &Path, assets: &Path) -> Result<()> {
-    let info = out.join("remote-a.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args(["--headless", "--offscreen", "--remote", "0"])
-        .args(["--assets", path_str(assets)?])
-        .args(["--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    init(&mut mcp)?;
+    let mut dodge = game(root, "dodge");
+    dodge
+        .args(["--headless", "--offscreen"])
+        .args(["--assets", path_str(assets)?]);
+    let remote = Remote {
+        info: "remote-a.json",
+        ..Remote::new("xtask-m5")
+    };
+    let (mut game, mut mcp) = spawn_remote(&mut dodge, root, out, &remote)?;
     mcp.tool("time_pause", &json!({}))?;
     let (x, y) = (640, 360 - 40 * 3);
     let before_shot = out.join("script-before.png");
@@ -144,8 +112,7 @@ fn live_restart(root: &Path, out: &Path, assets: &Path) -> Result<()> {
     let mut supervisor = KillOnDrop(supervisor);
     wait_for(&info, Duration::from_secs(120))?;
     let first = pid(&info).context("pid")?;
-    let mut mcp = start_bridge(root, &info)?;
-    init(&mut mcp)?;
+    let mut mcp = connect(root, &info, "xtask-m5")?;
     retry(&mut mcp, "time_pause", &json!({}))?;
     mcp.tool("input_key", &json!({ "key": "D", "mode": "Press" }))?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;

@@ -1,4 +1,4 @@
-//! M44 2D 검증 게임 "lantern": 등불을 든 주인공이 밤의 들판을 지나 깃발까지 간다.
+//! 2D 검증 게임 "lantern": 등불을 든 주인공이 밤의 들판을 지나 깃발까지 간다.
 
 use engine::command::{Access, Command, CommandContext, CommandError, Json, json};
 use engine::flow::save_slot;

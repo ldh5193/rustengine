@@ -101,9 +101,7 @@ impl WindowRunner {
     fn world(&mut self) -> &mut World {
         self.app.world_mut()
     }
-}
 
-impl WindowRunner {
     fn run_hooks(&mut self, event: &WindowEvent) -> bool {
         let Some(window) = self.window.clone() else {
             return false;
@@ -133,9 +131,7 @@ impl WindowRunner {
             queue.push(input);
         }
     }
-}
 
-impl WindowRunner {
     fn forward_text(&mut self, event: &WindowEvent) {
         let text: Option<&str> = match event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -168,6 +164,9 @@ fn passes_when_consumed(input: &InputEvent) -> bool {
     }
 }
 
+/// 픽셀 단위 휠 이동을 줄 수로 바꾸는 나눗수.
+const PIXELS_PER_WHEEL_LINE: f64 = 40.0;
+
 #[expect(
     clippy::cast_possible_truncation,
     reason = "커서 좌표·휠 픽셀(f64)은 f32로 충분하다"
@@ -193,7 +192,7 @@ fn to_input(event: &WindowEvent) -> Option<InputEvent> {
         WindowEvent::CursorLeft { .. } => InputEvent::MouseMoved(None),
         WindowEvent::MouseWheel { delta, .. } => InputEvent::Wheel(match delta {
             MouseScrollDelta::LineDelta(_, y) => *y,
-            MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
+            MouseScrollDelta::PixelDelta(p) => (p.y / PIXELS_PER_WHEEL_LINE) as f32,
         }),
         WindowEvent::Focused(false) => InputEvent::FocusLost,
         WindowEvent::Touch(touch) => InputEvent::Touch {

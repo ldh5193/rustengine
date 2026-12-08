@@ -101,7 +101,11 @@ impl Journal {
             match engine_platform::fs::create_output_file(&path) {
                 Ok(file) => {
                     let mut file = BufWriter::new(file);
-                    let _ = writeln!(file, "{}", self.header);
+                    if let Err(error) = writeln!(file, "{}", self.header) {
+                        tracing::warn!(path = %path.display(), %error, "명령 저널 머리말 쓰기 실패 — 기록을 멈춥니다");
+                        self.failed = true;
+                        return false;
+                    }
                     tracing::info!(path = %path.display(), "명령 저널 기록 시작");
                     self.file = Some(file);
                     self.path = Some(path);

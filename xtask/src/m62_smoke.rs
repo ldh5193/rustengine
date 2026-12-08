@@ -1,15 +1,12 @@
 //! M62 AI 스모크: viewer3d Hero에서 2D 블렌드 스페이스(점 위에서는 그 클립만, 사이에서는 이웃끼리)와 루트 모션(클립의 골반 이동만큼 엔티티가 앞으로, 골반은 제자리)을 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 fn set(mcp: &mut Mcp, param: &str, value: Option<f64>) -> Result<()> {
     let mut args = json!({ "entity": "Hero", "param": param });
@@ -47,22 +44,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m62");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("viewer3d.json");
-    let child = Command::new(exe(root, "viewer3d"))
-        .args(["--headless", "--offscreen", "--size", "640x360"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("viewer3d 실행 실패")?;
-    let mut child = KillOnDrop(child);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m62")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut child, mut mcp) = launch(
+        root,
+        &out,
+        "viewer3d",
+        "xtask-m62",
+        &["--headless", "--offscreen", "--size", "640x360"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
 
     set(&mut mcp, "strafe", None)?;

@@ -89,12 +89,6 @@ impl CameraFollow {
             ..Self::default()
         }
     }
-
-    /// 지금 따라가는 엔티티.
-    #[must_use]
-    pub fn target_entity(&self) -> Option<Entity> {
-        self.cache.target
-    }
 }
 
 /// 카메라 흔들림 (트라우마 방식): 트라우마² × 진폭만큼 매끄러운 잡음으로 흔들고, 트라우마는 시간에 따라 준다.

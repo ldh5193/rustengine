@@ -31,7 +31,7 @@ pub enum GizmoMode {
 /// 에디터 카메라 상태 (씬 카메라와 별개, 문서에 저장되지 않음).
 #[derive(Debug, Clone)]
 pub struct EditorCamera {
-    /// 2D/3D.
+    /// 보기 방식 (2D 또는 3D).
     pub mode: ViewMode,
     /// 2D 화면 가운데 월드 좌표.
     pub center: DVec2,
@@ -147,7 +147,7 @@ pub fn drive_camera(world: &mut World) {
 pub struct Projection {
     /// 화면 크기 (포인트).
     pub screen: egui::Vec2,
-    /// 2D/3D.
+    /// 보기 방식 (2D 또는 3D).
     pub mode: ViewMode,
     /// 2D 화면 가운데 월드 좌표.
     center: DVec2,

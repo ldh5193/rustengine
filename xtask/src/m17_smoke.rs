@@ -1,15 +1,15 @@
 //! M17 AI 스모크: 에디터의 "프리팹에 적용"이 실행 중인 게임에 핫 리로드로 반영된다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::m15_smoke::{connect, copy_dir, wait_state};
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::{Mcp, exe};
 use crate::path_str;
+use crate::smoke_util::{Remote, copy_dir, game, spawn_remote, wait_state};
 
 /// (Chaser 속도, Sprite 크기 x, 엔티티 전체)
 fn slime(mcp: &mut Mcp, name: &str) -> Result<(Option<f64>, Option<f64>, Json)> {
@@ -42,27 +42,28 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
-    let spawn = |exe_name: &str, info: &Path, extra: &[&str], logs: &str| -> Result<KillOnDrop> {
-        let child = Command::new(exe(root, exe_name))
-            .args(extra)
-            .args(["--assets", path_str(&assets)?])
-            .args(["--remote", "0", "--remote-info", path_str(info)?])
-            .args(["--log-dir", path_str(&out.join(logs))?])
-            .args(["--journal-dir", path_str(&out.join(logs))?])
-            .current_dir(root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .with_context(|| format!("{exe_name} 실행 실패"))?;
-        Ok(KillOnDrop(child))
+    let spawn = |exe_name: &str, client: &str, info: &str, extra: &[&str], logs: &str| {
+        let mut command = game(root, exe_name);
+        command.args(extra).args(["--assets", path_str(&assets)?]);
+        let remote = Remote {
+            info,
+            logs,
+            journal: logs,
+            ..Remote::new(client)
+        };
+        spawn_remote(&mut command, root, &out, &remote)
     };
-    let game_info = out.join("game.json");
-    let editor_info = out.join("editor.json");
-    let mut game_proc = spawn("dodge", &game_info, &["--headless"], "game-logs")?;
-    let mut editor_proc = spawn(
+    let (mut game_proc, mut game) = spawn(
+        "dodge",
+        "xtask-m17-game",
+        "game.json",
+        &["--headless"],
+        "game-logs",
+    )?;
+    let (mut editor_proc, mut editor) = spawn(
         "rengine-editor",
-        &editor_info,
+        "xtask-m17-editor",
+        "editor.json",
         &[
             "--headless",
             "--offscreen",
@@ -75,10 +76,6 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         ],
         "editor-logs",
     )?;
-    wait_for(&game_info, Duration::from_secs(30))?;
-    wait_for(&editor_info, Duration::from_secs(30))?;
-    let mut game = connect(root, &game_info, "xtask-m17-game")?;
-    let mut editor = connect(root, &editor_info, "xtask-m17-editor")?;
 
     game.tool("time_pause", &json!({}))?;
     let (a_speed, a_size, _) = slime(&mut game, "Slime A")?;

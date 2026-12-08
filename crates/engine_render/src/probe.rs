@@ -1,13 +1,15 @@
-//! 반사 프로브: 프로브 위치에서 큐브맵 6면을 그려(불투명·하늘, 노출 1) 밉을 만들고, PBR이 상자 안에서 하늘 대신 정반사·확산에 쓴다 (큐브 배열 4칸).
+//! 반사 프로브가 굽는 큐브 배열 텍스처와 그 밉 만들기 패스.
 
 use glam::{Mat4, Vec3};
 
+use crate::gpu::{self, DEPTH_FORMAT};
 use crate::render3d::HDR_FORMAT;
 use crate::shaders;
-use crate::ssao::DEPTH_FORMAT;
 
 /// 프로브 칸 수.
 pub(crate) const PROBES: usize = 4;
+/// 큐브 면 수.
+pub(crate) const CUBE_FACES: usize = 6;
 /// 큐브 배열 층 수 (칸 × 6면).
 const LAYERS: u32 = 24;
 /// 면 한 변 (텍셀).
@@ -16,7 +18,7 @@ pub(crate) const PROBE_SIZE: u32 = 128;
 pub(crate) const PROBE_MIPS: u32 = 8;
 
 /// 큐브 면 (+X, -X, +Y, -Y, +Z, -Z): 보는 방향과 위.
-const FACES: [(Vec3, Vec3); 6] = [
+const FACES: [(Vec3, Vec3); CUBE_FACES] = [
     (Vec3::X, Vec3::Y),
     (Vec3::NEG_X, Vec3::Y),
     (Vec3::Y, Vec3::NEG_Z),
@@ -73,75 +75,12 @@ fn cube_view(texture: &wgpu::Texture) -> wgpu::TextureView {
     })
 }
 
-/// 위 밉을 쌍선형으로 읽어 아래 밉에 쓰는 파이프라인.
-fn mip_pipeline(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("probe3d mip"),
-        source: wgpu::ShaderSource::Wgsl(shaders::BLIT.into()),
-    });
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("probe3d mip"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("probe3d mip"),
-        layout: Some(&pipeline_layout),
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: HDR_FORMAT,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
 impl ProbeTargets {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let texture = cube_array(device, "probe3d", PROBE_SIZE, PROBE_MIPS);
         let dummy = cube_view(&cube_array(device, "probe3d none", 1, 1));
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("probe3d mip"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("probe3d mip"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let layout = gpu::texture_layout(device, "probe3d mip");
+        let sampler = gpu::linear_sampler(device, "probe3d mip");
         let faces: Vec<Vec<wgpu::TextureView>> = (0..LAYERS)
             .map(|layer| {
                 (0..PROBE_MIPS)
@@ -164,41 +103,41 @@ impl ProbeTargets {
                 mips.iter()
                     .take(PROBE_MIPS as usize - 1)
                     .map(|view| {
-                        device.create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("probe3d mip"),
-                            layout: &layout,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: wgpu::BindingResource::TextureView(view),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: wgpu::BindingResource::Sampler(&sampler),
-                                },
+                        gpu::bind_group(
+                            device,
+                            "probe3d mip",
+                            &layout,
+                            &[
+                                wgpu::BindingResource::TextureView(view),
+                                wgpu::BindingResource::Sampler(&sampler),
                             ],
-                        })
+                        )
                     })
                     .collect()
             })
             .collect();
-        let mip_pipeline = mip_pipeline(device, &layout);
-        let depth = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("probe3d depth"),
-                size: wgpu::Extent3d {
-                    width: PROBE_SIZE,
-                    height: PROBE_SIZE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: DEPTH_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            })
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let module = gpu::shader(
+            device,
+            "probe3d mip",
+            &[shaders::FULLSCREEN_UV_VS, shaders::BLIT],
+        );
+        let mip_pipeline = gpu::fullscreen_pipeline(
+            device,
+            "probe3d mip",
+            &[&layout],
+            &module,
+            "fs_main",
+            gpu::color_target(HDR_FORMAT, None),
+        );
+        let depth = gpu::texture(
+            device,
+            "probe3d depth",
+            (PROBE_SIZE, PROBE_SIZE),
+            1,
+            DEPTH_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        )
+        .create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             array: cube_view(&texture),
             dummy,
@@ -211,30 +150,23 @@ impl ProbeTargets {
 
     /// 칸 `slot`의 면 `face` 밉 0 뷰 (캡처 대상).
     pub(crate) fn face(&self, slot: usize, face: usize) -> &wgpu::TextureView {
-        &self.faces[slot * 6 + face][0]
+        &self.faces[slot * CUBE_FACES + face][0]
     }
 
     /// 칸 `slot`의 밉을 차례로 줄여 만든다 (면마다 위 밉을 쌍선형으로).
     pub(crate) fn build_mips(&self, encoder: &mut wgpu::CommandEncoder, slot: usize) {
-        for face in 0..6 {
-            let layer = slot * 6 + face;
+        for face in 0..CUBE_FACES {
+            let layer = slot * CUBE_FACES + face;
             for mip in 1..PROBE_MIPS as usize {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("probe3d mip pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &self.faces[layer][mip],
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-                pass.set_pipeline(&self.mip_pipeline);
-                pass.set_bind_group(0, &self.reads[layer][mip - 1], &[]);
-                pass.draw(0..3, 0..1);
+                gpu::fullscreen_pass(
+                    encoder,
+                    "probe3d mip pass",
+                    &self.faces[layer][mip],
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    &self.mip_pipeline,
+                    &self.reads[layer][mip - 1],
+                    None,
+                );
             }
         }
     }

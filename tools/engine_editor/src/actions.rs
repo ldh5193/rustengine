@@ -92,7 +92,7 @@ pub enum Action {
     PlaceAsset {
         /// 경로.
         path: String,
-        /// UID.
+        /// 에셋 UID (씬 참조에 적는다).
         uid: String,
         /// 임포터 (`image`, `gltf`).
         importer: String,
@@ -103,9 +103,9 @@ pub enum Action {
     FrameSelected,
     /// 보기 방식 바꾸기.
     SetMode(ViewMode),
-    /// Play.
+    /// 문서를 임시 씬으로 써서 게임을 실행한다.
     Play,
-    /// Stop.
+    /// 실행 중인 게임을 끝낸다.
     Stop,
     /// 실행 중인 게임 일시정지 ↔ 재개.
     TogglePause,
@@ -356,10 +356,7 @@ pub fn apply_now(world: &mut World, action: Action) {
 }
 
 fn apply_one(world: &mut World, action: Action) {
-    let schema = world
-        .resource::<EditorSchema>()
-        .cloned()
-        .unwrap_or_default();
+    let schema = EditorSchema::of(world);
     apply_action(world, &schema, action);
     ensure_prefabs(world);
 }
@@ -1308,7 +1305,7 @@ fn save(world: &mut World, path: Option<PathBuf>) {
     for key in edited {
         let entity = world
             .resource::<crate::preview::Preview>()
-            .and_then(|p| p.entities.get(&key).copied());
+            .and_then(|p| p.entity(&key));
         let result = entity.map_or_else(
             || Err("미리 보기에 없음".to_owned()),
             |e| engine_terrain::save(world, e),
@@ -1418,10 +1415,7 @@ fn frame_selected(world: &mut World) {
 
 /// 카메라를 엔티티로. `from_scene_camera`면 씬 카메라 자리·방향에서 본다.
 fn frame_key(world: &mut World, key: &str, from_scene_camera: bool) {
-    let schema = world
-        .resource::<EditorSchema>()
-        .cloned()
-        .unwrap_or_default();
+    let schema = EditorSchema::of(world);
     let Some(doc) = world.resource::<EditorDoc>() else {
         return;
     };
@@ -1432,7 +1426,7 @@ fn frame_key(world: &mut World, key: &str, from_scene_camera: bool) {
         .unwrap_or_default();
     let global = world
         .resource::<preview::Preview>()
-        .and_then(|p| p.entities.get(key).copied())
+        .and_then(|p| p.entity(key))
         .and_then(|e| world.get::<engine_transform::GlobalTransform>(e).copied());
     let position = global.map_or(transform.translation, |g| g.translation);
     let rotation = global.map_or(transform.rotation, |g| g.rotation);

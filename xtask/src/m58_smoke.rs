@@ -1,15 +1,10 @@
 //! M58 AI 스모크: shrine 골짜기 초목(종류별 개수, 다시 흩뿌려도 같음, 먼 초목 컬링)과 지형 LOD(먼 청크가 성긴 메시, 끄면 삼각형이 는다)를 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use crate::smoke_util::launch;
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
-
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, exe, wait_for};
-use crate::path_str;
 
 /// `stats3d` 설명에서 "이름 N" 숫자.
 fn stat(graph: &Value, name: &str) -> u64 {
@@ -36,22 +31,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m58");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("shrine.json");
-    let child = Command::new(exe(root, "shrine"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("shrine 실행 실패")?;
-    let mut child = KillOnDrop(child);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m58")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut child, mut mcp) = launch(
+        root,
+        &out,
+        "shrine",
+        "xtask-m58",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
 
     let first = mcp.tool("terrain_foliage", &json!({ "entity": "Valley" }))?;

@@ -1,4 +1,4 @@
-//! M52 3D 검증 게임 "shrine": 골짜기에 흩어진 불씨 셋을 골렘을 피하거나 베어 내며 모아 가운데 사당에 가져간다.
+//! 3D 검증 게임 "shrine": 골짜기에 흩어진 불씨 셋을 골렘을 피하거나 베어 내며 모아 가운데 사당에 가져간다.
 
 use engine::command::{Access, Command, CommandContext, CommandError, Json, json};
 use engine::flow::save_slot;

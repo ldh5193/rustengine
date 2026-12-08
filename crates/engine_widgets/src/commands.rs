@@ -104,10 +104,7 @@ impl Command for UiType {
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let entity = ctx.resolve_entity(&self.node)?;
         if !ctx.world.has::<crate::UiTextInput>(entity) {
-            return Err(CommandError::new(
-                codes::COMPONENT_MISSING,
-                format!("{}에 UiTextInput이 없습니다", self.node),
-            ));
+            return Err(CommandError::component_missing(&self.node, "UiTextInput"));
         }
         if let Some(state) = ctx.world.resource_mut::<UiState>() {
             state.focused = Some(entity);
@@ -284,7 +281,7 @@ impl Command for UiSet {
                 #[expect(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
-                    reason = "번호"
+                    reason = "0 이상으로 자르고 반올림한 선택 번호"
                 )]
                 let index = n.max(0.0).round() as u32;
                 ControlValue::Choice(index)

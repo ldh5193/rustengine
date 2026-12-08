@@ -20,7 +20,7 @@ pub use commands::{
 };
 pub use loading::{LoadPhase, Loading, SceneChange, SceneProgress};
 
-/// 씬을 바꿔도 남는 엔티티 (자식 포함). Unity의 `DontDestroyOnLoad`.
+/// 씬을 바꿔도 남는 엔티티 (자식 포함).
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Default)]
 pub struct Persistent;
 
@@ -36,7 +36,7 @@ enum Request {
     Unload(String),
 }
 
-/// 씬 바꾸기·덧붙이기. 요청은 프레임 끝에 처리한다 (UE `OpenLevel`·레벨 스트리밍).
+/// 씬 바꾸기·덧붙이기. 요청은 프레임 끝에 처리한다.
 #[derive(Debug, Default)]
 pub struct SceneFlow {
     /// 바꿔 넣은 씬 (에셋 폴더 기준 경로)
@@ -59,12 +59,6 @@ impl SceneFlow {
     /// 페이드·백그라운드 읽기·로딩 화면을 정해 씬을 바꾼다 (`SceneChange::to(path).fade(0.6)`).
     pub fn change(&mut self, change: SceneChange) {
         self.pending.push(Request::Change(change));
-    }
-
-    /// 바꾸는 중인지 (페이드·읽기).
-    #[must_use]
-    pub fn is_loading(&self) -> bool {
-        self.loading.is_some()
     }
 
     /// 지금 씬에 `path`를 덧붙인다 (메뉴·결과 화면).
@@ -128,7 +122,7 @@ impl GameState {
     }
 }
 
-/// 저장 파일 버전과 옛 버전 파일을 고치는 함수 (UE `SaveGame` 버전·유니티 마이그레이션).
+/// 저장 파일 버전과 옛 버전 파일을 고치는 함수.
 #[derive(Debug, Clone)]
 pub struct SaveVersion {
     /// 지금 게임이 쓰는 버전
@@ -229,24 +223,10 @@ fn advance_state(world: &mut World) {
     }
 }
 
-pub(crate) fn asset_path(world: &World, path: &str) -> PathBuf {
-    world
-        .resource::<AssetServer>()
-        .map_or_else(|| PathBuf::from("assets").join(path), |a| a.path(path))
-}
-
 fn kept(world: &World, entity: Entity) -> bool {
-    let mut cursor = Some(entity);
-    for _ in 0..=world.entity_count() {
-        let Some(e) = cursor else {
-            return false;
-        };
-        if world.has::<Persistent>(e) {
-            return true;
-        }
-        cursor = world.parent(e);
-    }
-    false
+    std::iter::once(entity)
+        .chain(world.ancestors(entity))
+        .any(|e| world.has::<Persistent>(e))
 }
 
 /// 씬 요청을 처리한다 (`Last`, 독점 시스템).
@@ -289,7 +269,7 @@ pub fn apply_scene_requests(world: &mut World) {
 }
 
 fn load(world: &mut World, path: &str) -> Result<(), String> {
-    let file = asset_path(world, path);
+    let file = AssetServer::resolve_path(world, path);
     let text =
         engine_platform::fs::read_text(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     replace_scene(world, path, &text)
@@ -352,7 +332,7 @@ pub(crate) fn replace_scene(world: &mut World, path: &str, text: &str) -> Result
 }
 
 fn add(world: &mut World, path: &str) -> Result<(), String> {
-    let file = asset_path(world, path);
+    let file = AssetServer::resolve_path(world, path);
     let report = engine_scene::load_scene_file(world, &file)?;
     if let Some(flow) = world.resource_mut::<SceneFlow>() {
         flow.added.insert(

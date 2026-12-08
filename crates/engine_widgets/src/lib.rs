@@ -464,12 +464,6 @@ pub struct OpenList {
 }
 
 impl UiState {
-    /// 이 엔티티가 이번 프레임에 클릭됐는지.
-    #[must_use]
-    pub fn was_clicked(&self, entity: Entity) -> bool {
-        self.clicked.contains(&entity)
-    }
-
     /// 점 위에서 가장 위에 있는 노드 (`button_only`면 누를 수 있는 것만).
     #[must_use]
     pub fn hit(&self, point: Vec2, button_only: bool) -> Option<&DrawnNode> {

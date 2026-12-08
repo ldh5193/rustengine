@@ -1,44 +1,19 @@
 //! M4 AI 스모크: 텍스처를 옮겨도 씬 참조가 유지되고, 핫 리로드와 `rengine asset check --fix`가 동작한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
 use crate::m3_smoke::pixel;
-use crate::mcp_smoke::{KillOnDrop, exe, start_bridge, wait_for};
+use crate::mcp_smoke::exe;
 use crate::path_str;
+use crate::smoke_util::{SCREEN_ZOOM, copy_dir, launch_running, screen};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
-
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "화면 좌표 (0..해상도)"
-)]
-fn screen(x: f64, y: f64) -> (u32, u32) {
-    (
-        (f64::from(WIDTH) / 2.0 + x * 3.0) as u32,
-        (f64::from(HEIGHT) / 2.0 - y * 3.0) as u32,
-    )
-}
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
@@ -68,28 +43,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         assets.join("images/hero/ship_v2.png.meta"),
     )?;
 
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args(["--headless", "--offscreen", "--remote", "0"])
-        .args(["--assets", path_str(&assets)?])
-        .args(["--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m4", "version": "0" } }),
+    let (mut game, mut mcp) = launch_running(
+        root,
+        &out,
+        "dodge",
+        "xtask-m4",
+        &["--headless", "--offscreen", "--assets", path_str(&assets)?],
     )?;
-    mcp.notify("notifications/initialized")?;
     mcp.request("tools/list", &json!({}))?;
     mcp.tool("time_pause", &json!({}))?;
     let shot1 = out.join("renamed.png");
@@ -102,8 +62,18 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
             .as_f64()
             .unwrap_or(0.0)
     };
-    let ship_px = screen(pos(&player, "x"), pos(&player, "y"));
-    let slime_px = screen(pos(&slime, "x"), pos(&slime, "y"));
+    let ship_px = screen(
+        (WIDTH, HEIGHT),
+        SCREEN_ZOOM,
+        pos(&player, "x"),
+        pos(&player, "y"),
+    );
+    let slime_px = screen(
+        (WIDTH, HEIGHT),
+        SCREEN_ZOOM,
+        pos(&slime, "x"),
+        pos(&slime, "y"),
+    );
 
     std::fs::copy(
         assets.join("images/coin.png"),

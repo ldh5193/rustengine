@@ -142,6 +142,9 @@ fn tree_for(world: &mut World, id: AssetId, reload: bool) -> Option<Arc<Compiled
     entry.tree.clone()
 }
 
+/// `Time`이 없을 때 쓰는 틱 간격 (초).
+const FALLBACK_TICK_SECS: f64 = 1.0 / 60.0;
+
 fn run_trees(world: &mut World) {
     let mut targets: Vec<(Entity, AssetRef)> = world
         .query::<(Entity, &BehaviorTree)>()
@@ -166,7 +169,7 @@ fn run_trees(world: &mut World) {
     targets.sort_by_key(|(e, _)| e.to_bits());
     let dt = world
         .resource::<engine_time::Time>()
-        .map_or(1.0 / 60.0, engine_time::Time::fixed_delta_secs_f64);
+        .map_or(FALLBACK_TICK_SECS, engine_time::Time::fixed_delta_secs_f64);
     for (entity, asset) in targets {
         let Some(id) = world
             .resource_mut::<AssetServer>()

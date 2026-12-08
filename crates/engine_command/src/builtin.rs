@@ -634,11 +634,8 @@ impl Command for ComponentRemove {
         let removed = component(&types, &self.component).map(|r| r.remove(world, entity));
         world.insert_resource(types);
         if !removed? {
-            return Err(CommandError::new(
-                codes::COMPONENT_MISSING,
-                format!("{entity}에 {} 컴포넌트가 없습니다", self.component),
-            )
-            .hint("entity.get으로 붙은 컴포넌트를 확인하세요"));
+            return Err(CommandError::component_missing(entity, &self.component)
+                .hint("entity.get으로 붙은 컴포넌트를 확인하세요"));
         }
         Ok(json!({ "entity": describe_entity(world, entity), "removed": self.component }))
     }
@@ -803,6 +800,9 @@ pub struct LogTail {
     contains: Option<String>,
 }
 
+/// `log.tail`이 돌려주는 최대 줄 수 (로그 링 버퍼 크기).
+const LOG_TAIL_MAX: u32 = 1024;
+
 fn level_rank(level: &str) -> u8 {
     match level.to_ascii_uppercase().as_str() {
         "ERROR" => 5,
@@ -818,9 +818,9 @@ impl Command for LogTail {
     const ACCESS: Access = Access::Read;
 
     fn run(self, _ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let n = self.n.unwrap_or(50).min(1024) as usize;
+        let n = self.n.unwrap_or(50).min(LOG_TAIL_MAX) as usize;
         let min_level = self.level.as_deref().map_or(0, level_rank);
-        let mut logs: Vec<Json> = engine_diag::recent_logs(1024)
+        let mut logs: Vec<Json> = engine_diag::recent_logs(LOG_TAIL_MAX as usize)
             .into_iter()
             .filter(|r| level_rank(r.level) >= min_level)
             .filter(|r| {
@@ -832,9 +832,8 @@ impl Command for LogTail {
             .filter(|r| {
                 self.contains.as_ref().is_none_or(|needle| {
                     r.message.contains(needle.as_str())
-                        || Json::Object(r.fields.clone())
-                            .to_string()
-                            .contains(needle.as_str())
+                        || serde_json::to_string(&r.fields)
+                            .is_ok_and(|fields| fields.contains(needle.as_str()))
                 })
             })
             .filter_map(|r| serde_json::to_value(r).ok())

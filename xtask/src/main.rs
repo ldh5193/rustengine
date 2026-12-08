@@ -72,6 +72,7 @@ mod m8_smoke;
 mod m9_smoke;
 mod mcp_smoke;
 mod policy;
+mod smoke_util;
 mod sounds;
 
 use std::path::{Path, PathBuf};
@@ -169,7 +170,9 @@ fn main() -> Result<()> {
         "budget" => step("budget", || budget::check(&root)),
         "gen-sounds" => step("gen-sounds", || sounds::run(&root)),
         _ => {
-            eprintln!("사용법: cargo xtask <check|policy|smoke|budget>");
+            eprintln!(
+                "사용법: cargo xtask <check|policy|smoke|smoke-m3..smoke-m63|dist|budget|gen-sounds>"
+            );
             bail!("알 수 없는 명령: `{task}`")
         }
     }
@@ -273,14 +276,14 @@ fn smoke(root: &Path) -> Result<()> {
     let log = single_file(&logs)?;
     let text = std::fs::read_to_string(&log)?;
     let last = text.lines().last().context("로그가 비어 있음")?;
-    let value: serde_like::Line = serde_like::parse(last)?;
-    if value.frame != 120 || value.message != "종료" {
+    let value: serde_json::Value = serde_json::from_str(last)?;
+    if value["frame"] != 120 || value["message"] != "종료" {
         bail!("마지막 로그가 예상과 다름: {last}");
     }
     println!(
         "    정상 실행: 종료 코드 0, 로그 {}줄, 마지막 frame={}",
         text.lines().count(),
-        value.frame
+        value["frame"]
     );
 
     let status = hello(&["--crash-at-frame", "30"])?;
@@ -336,15 +339,6 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
             saved.exists()
         );
     }
-    let rengine = |args: &[&str]| -> Result<std::process::Output> {
-        Command::new(env!("CARGO"))
-            .args(["run", "--quiet", "-p", "engine_cli", "--"])
-            .args(args)
-            .args(["--schema", path_str(&schema)?])
-            .current_dir(root)
-            .output()
-            .context("rengine 실행 실패")
-    };
     check_with_game_schema(root, out, "dodge", "assets/scenes/dodge.scene.ron")?;
     check_with_game_schema(root, out, "swarm", "assets/scenes/swarm.scene.ron")?;
     check_with_game_schema(root, out, "viewer3d", "assets/scenes/viewer3d.scene.ron")?;
@@ -359,19 +353,27 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
         "third_person",
         "assets/scenes/third_person.scene.ron",
     )?;
-    let check = rengine(&["asset", "check", "assets/scenes/demo.scene.ron"])?;
+    let check = rengine(
+        root,
+        &schema,
+        &["asset", "check", "assets/scenes/demo.scene.ron"],
+    )?;
     if !check.status.success() {
         bail!(
             "rengine asset check 실패:\n{}",
             String::from_utf8_lossy(&check.stdout)
         );
     }
-    let diff = rengine(&[
-        "asset",
-        "diff",
-        "assets/scenes/demo.scene.ron",
-        path_str(&saved)?,
-    ])?;
+    let diff = rengine(
+        root,
+        &schema,
+        &[
+            "asset",
+            "diff",
+            "assets/scenes/demo.scene.ron",
+            path_str(&saved)?,
+        ],
+    )?;
     let diff_text = String::from_utf8_lossy(&diff.stdout);
     if diff_text.trim() != "~ slime  Health.current: 30.0 → 21.999893" {
         bail!("씬 diff가 예상과 다름:\n{diff_text}");
@@ -381,6 +383,17 @@ fn scene_smoke(root: &Path, out: &Path) -> Result<()> {
         diff_text.trim()
     );
     Ok(())
+}
+
+/// 게임 스키마로 `rengine`을 돌린다.
+fn rengine(root: &Path, schema: &Path, args: &[&str]) -> Result<std::process::Output> {
+    Command::new(env!("CARGO"))
+        .args(["run", "--quiet", "-p", "engine_cli", "--"])
+        .args(args)
+        .args(["--schema", path_str(schema)?])
+        .current_dir(root)
+        .output()
+        .context("rengine 실행 실패")
 }
 
 fn check_with_game_schema(root: &Path, out: &Path, game: &str, scene: &str) -> Result<()> {
@@ -402,21 +415,7 @@ fn check_with_game_schema(root: &Path, out: &Path, game: &str, scene: &str) -> R
         .stderr(std::process::Stdio::null())
         .status()
         .with_context(|| format!("{game} 실행 실패"))?;
-    let check = Command::new(env!("CARGO"))
-        .args([
-            "run",
-            "--quiet",
-            "-p",
-            "engine_cli",
-            "--",
-            "asset",
-            "check",
-            scene,
-        ])
-        .args(["--schema", path_str(&schema)?])
-        .current_dir(root)
-        .output()
-        .context("rengine 실행 실패")?;
+    let check = rengine(root, &schema, &["asset", "check", scene])?;
     if !status.success() || !check.status.success() {
         bail!(
             "{scene} 검사 실패 ({game} {status}):\n{}",
@@ -439,30 +438,4 @@ fn single_file(dir: &Path) -> Result<PathBuf> {
         bail!("{}에 파일이 {}개 (1개 예상)", dir.display(), files.len());
     }
     files.pop().context("파일 없음")
-}
-
-mod serde_like {
-    use anyhow::{Context, Result};
-
-    pub struct Line {
-        pub frame: u64,
-        pub message: String,
-    }
-
-    fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-        let start = line.find(&format!("\"{key}\":"))? + key.len() + 3;
-        let rest = &line[start..];
-        if let Some(stripped) = rest.strip_prefix('"') {
-            stripped.split('"').next()
-        } else {
-            rest.split([',', '}']).next()
-        }
-    }
-
-    pub fn parse(line: &str) -> Result<Line> {
-        Ok(Line {
-            frame: field(line, "frame").context("frame 없음")?.parse()?,
-            message: field(line, "message").context("message 없음")?.to_owned(),
-        })
-    }
 }

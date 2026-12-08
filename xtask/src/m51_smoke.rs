@@ -1,15 +1,12 @@
 //! M51 AI 스모크: `third_person` 아레나에서 내비메시를 굽고(두 번 = 같은 결과), 계단 위·경사로 위로 길을 찾고, 가파른 경사 위는 길이 없고, NPC가 실제로 걸어 올라가는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 fn walk(mcp: &mut Mcp, to: [f64; 3]) -> Result<(Value, Value)> {
     mcp.tool("nav3d_move", &json!({ "entity": "Guide", "to": to }))?;
@@ -32,22 +29,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m51");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "third_person"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("third_person 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m51")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "third_person",
+        "xtask-m51",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 5 }))?;
     let first = mcp.tool("nav3d_bake", &json!({}))?["navmeshes"][0].clone();
     let second = mcp.tool("nav3d_bake", &json!({}))?["navmeshes"][0].clone();

@@ -455,7 +455,10 @@ impl Tilemap {
     /// 칸 (x, y)의 가운데 (맵 기준, 스케일 전).
     #[must_use]
     pub fn cell_center(&self, x: usize, y: usize) -> DVec2 {
-        #[expect(clippy::cast_precision_loss, reason = "칸 좌표")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "칸 좌표는 f32·f64가 정확히 담는 작은 정수"
+        )]
         let (x, y) = (x as f64, y as f64);
         DVec2::new(
             (x + 0.5) * f64::from(self.tile_size.x),
@@ -635,14 +638,16 @@ fn update_tilemaps(world: &mut World) {
             } else {
                 rects
             };
-            let made = rebuild_colliders(
-                world,
-                entity,
-                (&global, tile),
-                old,
-                (&rects, &shaped),
-                (one_way, occluders),
-            );
+            let job = ChunkColliders {
+                map: entity,
+                global: &global,
+                tile,
+                rects: &rects,
+                shaped: &shaped,
+                one_way,
+                occluders,
+            };
+            let made = rebuild_colliders(world, old, &job);
             if let Some(state) = world
                 .get_mut::<Tilemap>(entity)
                 .and_then(|m| m.cache.0.as_deref_mut())
@@ -713,7 +718,13 @@ fn rebuild_dirty(
         if !dirty.is_empty() || !retint.is_empty() {
             layer.published = None;
         }
-        let frames = (state.tiles.as_slice(), state.ticks.as_slice());
+        let style = ChunkStyle {
+            tiles: &state.tiles,
+            ticks: &state.ticks,
+            sheet,
+            size: tile * scale,
+            color,
+        };
         let legend_shapes = state.shapes.as_slice();
         let full = |c: u16| {
             legend_shapes
@@ -731,9 +742,7 @@ fn rebuild_dirty(
                 .chunks
                 .remove(&chunk)
                 .map_or_else(Vec::new, |c| c.colliders);
-            if let Some(mut built) =
-                build_chunk(&layer.grid, chunk, frames, sheet, (tile, scale), color)
-            {
+            if let Some(mut built) = build_chunk(&layer.grid, chunk, &style) {
                 built.colliders = colliders;
                 layer.chunks.insert(chunk, built);
             }
@@ -743,7 +752,7 @@ fn rebuild_dirty(
                 .chunks
                 .remove(&chunk)
                 .map_or_else(Vec::new, |c| c.colliders);
-            let built = build_chunk(&layer.grid, chunk, frames, sheet, (tile, scale), color);
+            let built = build_chunk(&layer.grid, chunk, &style);
             if collision || !old.is_empty() {
                 let (rects, shaped) = if collision {
                     (
@@ -821,15 +830,28 @@ fn batch_key(entity: Entity, layer: usize, cx: usize, cy: usize) -> u64 {
     h.finish()
 }
 
+/// 청크 스프라이트를 만드는 데 쓰는 맵 값.
+struct ChunkStyle<'a> {
+    tiles: &'a [TileFrames],
+    ticks: &'a [u64],
+    sheet: &'a SpriteSheet,
+    /// 칸 하나의 월드 크기
+    size: Vec2,
+    color: Color,
+}
+
 fn build_chunk(
     grid: &Grid,
     (cx, cy): (usize, usize),
-    (tiles, ticks): (&[TileFrames], &[u64]),
-    sheet: &SpriteSheet,
-    (tile, scale): (Vec2, Vec2),
-    color: Color,
+    style: &ChunkStyle<'_>,
 ) -> Option<ChunkState> {
-    let size = tile * scale;
+    let ChunkStyle {
+        tiles,
+        ticks,
+        sheet,
+        size,
+        color,
+    } = *style;
     let rects = sheet.frames();
     let mut sprites = Vec::new();
     let mut animated = false;
@@ -846,7 +868,10 @@ fn build_chunk(
                 continue;
             };
             animated |= moving;
-            #[expect(clippy::cast_precision_loss, reason = "칸 좌표")]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "칸 좌표는 f32·f64가 정확히 담는 작은 정수"
+            )]
             let (fx, fy) = (x as f32, y as f32);
             sprites.push(BatchSprite {
                 center: Vec2::new((fx + 0.5) * size.x, -(fy + 0.5) * size.y),
@@ -859,7 +884,10 @@ fn build_chunk(
     if sprites.is_empty() {
         return None;
     }
-    #[expect(clippy::cast_precision_loss, reason = "칸 좌표")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "칸 좌표는 f32·f64가 정확히 담는 작은 정수"
+    )]
     let (x0, y0, span) = ((cx * CHUNK) as f32, (cy * CHUNK) as f32, CHUNK as f32);
     Some(ChunkState {
         revision: REVISION.fetch_add(1, Ordering::Relaxed),
@@ -885,24 +913,37 @@ fn remove_old_colliders(world: &mut World, map: Entity) {
     }
 }
 
-/// 청크 콜라이더 재료: 합친 사각형(x, y, 너비, 높이)과 모양 칸.
-type ChunkShapes<'a> = (
-    &'a [(usize, usize, usize, usize)],
-    &'a [(usize, usize, TileShape)],
-);
+/// 청크 하나의 콜라이더 재료.
+#[cfg_attr(
+    not(feature = "physics"),
+    expect(dead_code, reason = "physics 기능이 없으면 콜라이더를 만들지 않는다")
+)]
+struct ChunkColliders<'a> {
+    map: Entity,
+    global: &'a GlobalTransform,
+    tile: Vec2,
+    /// 합친 사각형 (x, y, 너비, 높이)
+    rects: &'a [(usize, usize, usize, usize)],
+    /// 모양 칸
+    shaped: &'a [(usize, usize, TileShape)],
+    one_way: bool,
+    occluders: bool,
+}
 
 #[cfg(feature = "physics")]
-fn rebuild_colliders(
-    world: &mut World,
-    map: Entity,
-    (global, tile): (&GlobalTransform, Vec2),
-    old: Vec<Entity>,
-    (rects, shaped): ChunkShapes<'_>,
-    (one_way, occluders): (bool, bool),
-) -> Vec<Entity> {
+fn rebuild_colliders(world: &mut World, old: Vec<Entity>, job: &ChunkColliders<'_>) -> Vec<Entity> {
     use engine_physics_2d::{Collider, RigidBody};
     use engine_scene::Transient;
     use engine_transform::Transform;
+    let ChunkColliders {
+        map,
+        global,
+        tile,
+        rects,
+        shaped,
+        one_way,
+        occluders,
+    } = *job;
     for e in old {
         world.despawn_recursive(e);
     }
@@ -915,7 +956,10 @@ fn rebuild_colliders(
         .map(|&(x, y, w, h)| (x, y, w, h, None))
         .chain(cells)
         .map(|(left, top, width, height, shape)| {
-            #[expect(clippy::cast_precision_loss, reason = "칸 좌표")]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "칸 좌표는 f32·f64가 정확히 담는 작은 정수"
+            )]
             let (left, top, width, height) = (left as f64, top as f64, width as f64, height as f64);
             let local =
                 Transform::from_xyz((left + width / 2.0) * tw, -(top + height / 2.0) * th, 0.0);
@@ -966,11 +1010,8 @@ fn rebuild_colliders(
 #[cfg(not(feature = "physics"))]
 fn rebuild_colliders(
     world: &mut World,
-    _map: Entity,
-    _place: (&GlobalTransform, Vec2),
     old: Vec<Entity>,
-    _cells: ChunkShapes<'_>,
-    _flags: (bool, bool),
+    _job: &ChunkColliders<'_>,
 ) -> Vec<Entity> {
     for e in old {
         world.despawn_recursive(e);

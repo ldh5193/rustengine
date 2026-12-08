@@ -204,7 +204,7 @@ fn image_refs(value: &Value, out: &mut Vec<AssetRef>) {
 }
 
 fn start_reading(world: &World, loading: &mut Loading) {
-    let file = crate::asset_path(world, &loading.change.path);
+    let file = engine_asset::AssetServer::resolve_path(world, &loading.change.path);
     let headless = world
         .resource::<engine_app::AppArgs>()
         .is_none_or(|a| a.headless && a.remote.is_none());
@@ -301,7 +301,7 @@ fn show_loading_screen(world: &mut World, loading: &mut Loading) {
     let Some(screen) = loading.change.loading_screen.clone() else {
         return;
     };
-    let file = crate::asset_path(world, &screen);
+    let file = engine_asset::AssetServer::resolve_path(world, &screen);
     match engine_scene::load_scene_file(world, &file) {
         Ok(report) => {
             loading.screen = report.entities.into_iter().map(|(_, e)| e).collect();

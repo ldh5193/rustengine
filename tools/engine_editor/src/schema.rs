@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use engine_ecs::World;
 use engine_reflect::{Value, ron};
 use engine_scene::schema::{FieldSchema, KindSchema, TypeSchema};
 use engine_scene::{Schema, fill_defaults, strip_defaults};
@@ -14,6 +15,14 @@ pub struct EditorSchema {
     defaults: BTreeMap<String, Value>,
     /// 어디서 읽었는지 (표시용).
     pub source: String,
+}
+
+impl EditorSchema {
+    /// 월드에 올라간 스키마의 사본 (없으면 빈 스키마).
+    #[must_use]
+    pub fn of(world: &World) -> Self {
+        world.resource::<Self>().cloned().unwrap_or_default()
+    }
 }
 
 impl Default for EditorSchema {

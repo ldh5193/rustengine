@@ -1,15 +1,15 @@
 //! M26 AI 스모크: tiles 카메라가 굴러가는 공을 맵 안에서 따라가고, 화면 좌표 변환이 실제 픽셀과 맞고, 흔들림이 사라지는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{SCREEN_CENTER, launch, rgba, shot_file};
+
+/// 이 스모크가 카메라에 주는 배율.
+const FOLLOW_ZOOM: f64 = 6.0;
 
 fn translation(mcp: &mut Mcp, name: &str) -> Result<(f64, f64)> {
     let t = mcp.tool("entity_get", &json!({ "entity": name }))?["components"]["Transform"]
@@ -30,7 +30,7 @@ fn pair(v: &Json) -> (f64, f64) {
 
 /// 화면 (x, y) 둘레 5×5 픽셀 중 동전 노랑(빨강·초록 높고 파랑 낮음)의 수.
 fn yellow_near(path: &Path, at_x: f64, at_y: f64) -> Result<usize> {
-    let (width, rgba) = crate::m19_smoke::rgba(path)?;
+    let (width, rgba) = rgba(path)?;
     let width = i64::from(width);
     #[expect(clippy::cast_possible_truncation, reason = "화면 좌표")]
     let (cx, cy) = (at_x.round() as i64, at_y.round() as i64);
@@ -54,25 +54,16 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m26");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "tiles"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("tiles 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m26")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "tiles",
+        "xtask-m26",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool(
         "component_set",
-        &json!({ "entity": "Camera", "component": "Camera2d", "value": { "zoom": 6.0 } }),
+        &json!({ "entity": "Camera", "component": "Camera2d", "value": { "zoom": FOLLOW_ZOOM } }),
     )?;
     let mut start = None;
     let mut last = (0.0, 0.0);
@@ -93,16 +84,17 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 
     let (rx, ry) = translation(&mut mcp, "Roller")?;
     let shot = out.join("follow.png");
-    mcp.tool("render_screenshot", &json!({ "path": path_str(&shot)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(&shot, Duration::from_secs(10))?;
+    shot_file(&mut mcp, &shot, 1)?;
     let status = mcp.tool("camera_status", &json!({}))?;
     let cam = pair(&status["position"]);
-    // 스크린숏은 진행 전 프레임: 그때 공 위치를 화면 좌표로 (배율 6, 화면 가운데 = 카메라).
-    let sx = 480.0 + (rx - cam.0) * 6.0;
-    let sy = 270.0 - (ry - cam.1) * 6.0;
+    let sx = SCREEN_CENTER.0 + (rx - cam.0) * FOLLOW_ZOOM;
+    let sy = SCREEN_CENTER.1 - (ry - cam.1) * FOLLOW_ZOOM;
     let hit = yellow_near(&shot, sx, sy)?;
-    let picked = mcp.tool("camera_status", &json!({ "x": 480.0, "y": 270.0 }))?["world_at"].clone();
+    let picked = mcp.tool(
+        "camera_status",
+        &json!({ "x": SCREEN_CENTER.0, "y": SCREEN_CENTER.1 }),
+    )?["world_at"]
+        .clone();
 
     mcp.tool("camera_shake", &json!({ "trauma": 1.0 }))?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;

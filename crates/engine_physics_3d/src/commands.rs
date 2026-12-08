@@ -2,19 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
-use engine_ecs::{Entity, Name, World};
+use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json, name_of};
+use engine_ecs::{Entity, World};
 use engine_reflect::Reflect;
 use engine_scene::{TypeRegistry, WorldState, capture_state, restore_state};
 use glam::{DVec3, Vec3};
 
 use crate::{Collision3d, PhysicsSettings3d, PhysicsState3d, PhysicsWorld3d, Shape3d};
-
-fn name_of(world: &World, entity: Entity) -> Json {
-    world
-        .get::<Name>(entity)
-        .map_or(Json::Null, |n| Json::from(n.as_str()))
-}
 
 fn physics<'a>(ctx: &'a CommandContext<'_>) -> Result<&'a PhysicsWorld3d, CommandError> {
     ctx.world.resource::<PhysicsWorld3d>().ok_or_else(|| {
@@ -26,7 +20,7 @@ fn physics<'a>(ctx: &'a CommandContext<'_>) -> Result<&'a PhysicsWorld3d, Comman
 }
 
 fn v3(v: Vec3) -> Json {
-    json!([v.x, v.y, v.z])
+    d3(v.as_dvec3())
 }
 
 fn d3(v: DVec3) -> Json {
@@ -216,12 +210,6 @@ impl Command for Physics3dDebug {
 #[derive(Debug, Default)]
 pub struct SavedStates3d(pub BTreeMap<String, (WorldState, PhysicsState3d, u64)>);
 
-fn frame_of(world: &World) -> u64 {
-    world
-        .resource::<engine_time::Time>()
-        .map_or(0, engine_time::Time::frame)
-}
-
 /// 3D 시뮬레이션 상태(등록된 컴포넌트 + rapier 내부 상태)를 메모리에 저장한다 (되감기).
 #[derive(Reflect, Default)]
 pub struct Physics3dSnapshot {
@@ -235,6 +223,7 @@ impl Command for Physics3dSnapshot {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let name = self.name.unwrap_or_else(|| "default".to_owned());
+        let frame = ctx.frame();
         let world = &mut *ctx.world;
         let registry = world.resource::<TypeRegistry>().ok_or_else(|| {
             CommandError::new(
@@ -246,7 +235,6 @@ impl Command for Physics3dSnapshot {
         let physics = world
             .resource::<PhysicsWorld3d>()
             .map_or_else(PhysicsState3d::default, PhysicsWorld3d::save_state);
-        let frame = frame_of(world);
         let entities = state.len();
         world
             .resource_mut::<SavedStates3d>()

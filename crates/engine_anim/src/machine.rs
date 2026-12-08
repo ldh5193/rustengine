@@ -1,4 +1,4 @@
-//! 스프라이트 애니메이션 상태 머신: 시트 파일 안의 상태·전이·매개변수.
+//! 애니메이션 상태 머신 (`SpriteAnimator`·`Animator3d` 공용): 상태·전이·매개변수.
 
 use engine_reflect::Reflect;
 
@@ -177,13 +177,14 @@ impl AnimState {
             .collect()
     }
 
-    /// 가장 많이 섞인 클립 (2D 스프라이트 블렌드).
-    #[must_use]
-    pub fn primary_clip_xy(&self, x: f32, y: f32) -> &str {
-        self.weights_xy(x, y)
-            .into_iter()
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map_or(self.clip.as_str(), |(c, _)| c)
+    /// 재생 속도 배율 (`speed` × 속도 매개변수 값, 매개변수가 없으면 `speed`).
+    pub fn playback_speed(&self, param: impl FnOnce(&str) -> f32) -> f32 {
+        let scale = if self.speed_param.is_empty() {
+            1.0
+        } else {
+            param(&self.speed_param)
+        };
+        self.speed.max(0.0) * scale
     }
 
     /// 가장 많이 섞인 클립 (1D).
@@ -220,6 +221,24 @@ pub struct AnimParam {
     pub name: String,
     /// 기본값
     pub value: f32,
+}
+
+/// 매개변수 값을 정한다 (없으면 새로 넣는다).
+pub(crate) fn set_param(params: &mut Vec<AnimParam>, name: &str, value: f32) {
+    match params.iter_mut().find(|p| p.name == name) {
+        Some(p) => p.value = value,
+        None => params.push(AnimParam {
+            name: name.to_owned(),
+            value,
+        }),
+    }
+}
+
+/// 트리거를 켠다 (이미 켜져 있으면 그대로).
+pub(crate) fn set_trigger(triggers: &mut Vec<String>, name: &str) {
+    if !triggers.iter().any(|t| t == name) {
+        triggers.push(name.to_owned());
+    }
 }
 
 /// 시트의 상태 머신 (`states`가 비면 없음).

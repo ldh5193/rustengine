@@ -62,7 +62,8 @@ AI 에이전트를 붙이려면 저장소 폴더에서 Claude Code를 연 뒤 �
 ## 더 알아보기
 
 - [설계 문서](docs/DESIGN.md): 구조, 결정과 그 이유, 마일스톤, 언리얼 ↔ rustengine 대응표
-- [AGENTS.md](AGENTS.md): 엔진을 다루는 사람과 AI 에이전트를 위한 작업 안내 (명령, 결과 읽는 법, 규칙)
+- [AGENTS.md](AGENTS.md): 사람과 AI 에이전트 공용 작업 규칙
+- [docs/REFERENCE.md](docs/REFERENCE.md): 기능별 사용법·결과 파일 형식·크레이트 구조
 - [코딩 표준](docs/CODING_STANDARD.md)
 
 ## 라이선스

@@ -1,6 +1,6 @@
-//! 3인칭 카메라: 대상 둘레를 마우스·오른쪽 스틱으로 돌고, 벽에 막히면 당겨 온다 (UE Spring Arm, Unity Cinemachine Orbital Follow).
+//! 3인칭 카메라: 대상 둘레를 마우스·오른쪽 스틱으로 돌고, 벽에 막히면 당겨 온다.
 
-use engine_ecs::{Component, Entity, Name, World};
+use engine_ecs::{Component, Entity, World};
 use engine_input::{GamepadAxis, Gamepads, Mouse, MouseButton, MouseButtons};
 use engine_reflect::Reflect;
 use engine_time::Time;
@@ -89,13 +89,6 @@ impl CameraFollow3d {
     }
 }
 
-fn find(world: &mut World, name: &str) -> Option<Entity> {
-    world
-        .query::<(Entity, &Name)>()
-        .find(|(_, n)| n.as_str() == name)
-        .map(|(e, _)| e)
-}
-
 /// 카메라를 돌리고 옮긴다 (`Update`, 대상의 지난 위치 기준).
 pub(crate) fn follow_cameras(world: &mut World) {
     let dt = world.resource::<Time>().map_or(0.0, Time::delta_secs);
@@ -116,7 +109,7 @@ pub(crate) fn follow_cameras(world: &mut World) {
         .map(|(e, c)| (e, c.clone()))
         .collect();
     for (camera, mut follow) in cameras {
-        let Some(target) = find(world, &follow.target) else {
+        let Some(target) = world.find_named(&follow.target) else {
             continue;
         };
         let Some(at) = target_position(world, target) else {

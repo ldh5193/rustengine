@@ -1,15 +1,12 @@
 //! M32 AI 스모크: dodge 타이틀 메뉴를 게임패드·글자 입력·휠로만 다룬다 (포커스 이동, 이름 입력 → 바인딩, 스크롤, South로 시작).
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch, shot_file};
 
 fn node(tree: &Json, key: &str) -> Json {
     tree["nodes"]
@@ -32,22 +29,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m32");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args(["--headless", "--offscreen", "--size", "1280x720", "--title"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m32")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "dodge",
+        "xtask-m32",
+        &["--headless", "--offscreen", "--size", "1280x720", "--title"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
     let start = mcp.tool("ui_tree", &json!({}))?["focused"].clone();
     let up = pad(&mut mcp, "DPadUp")?["focused"].clone();
@@ -76,9 +64,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         .as_f64()
         .unwrap_or_default();
     let shot = out.join("title.png");
-    mcp.tool("render_screenshot", &json!({ "path": path_str(&shot)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(&shot, Duration::from_secs(10))?;
+    shot_file(&mut mcp, &shot, 1)?;
 
     let down = pad(&mut mcp, "DPadDown")?["focused"].clone();
     pad(&mut mcp, "South")?;

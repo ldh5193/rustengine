@@ -1,7 +1,7 @@
 # rustengine 시작하기
 
 처음 쓰는 사람을 위한 안내다. 게임 하나를 만들어 에디터로 꾸미고, 스크립트로 움직이고, 배포 묶음까지 만든다.
-자세한 명령 목록은 저장소 맨 위 `AGENTS.md`, 설계는 `docs/DESIGN.md`.
+기능별 사용법은 `docs/REFERENCE.md`, 작업 규칙은 `AGENTS.md`, 설계는 `docs/DESIGN.md`.
 
 ## 1. 설치
 

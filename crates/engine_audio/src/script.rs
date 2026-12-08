@@ -43,7 +43,10 @@ pub(crate) fn install(app: &mut App) {
         "(name: string, db: number, fade: number?) -> ()",
         |world, args| {
             let name = text(args, 0, "name")?;
-            #[expect(clippy::cast_possible_truncation, reason = "dB·초 값")]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "스크립트 수(f64)로 받은 dB·초, f32 정밀도면 충분"
+            )]
             let (db, fade) = (
                 number(args, 1, "db")? as f32,
                 args.get(2).and_then(ScriptValue::as_number).unwrap_or(0.0) as f32,
@@ -66,7 +69,10 @@ pub(crate) fn install(app: &mut App) {
                 number(args, 2, "y")?,
                 number(args, 3, "z")?,
             );
-            #[expect(clippy::cast_possible_truncation, reason = "dB 값")]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "스크립트 수(f64)로 받은 dB, f32 정밀도면 충분"
+            )]
             let volume = args.get(4).and_then(ScriptValue::as_number).unwrap_or(0.0) as f32;
             world
                 .resource_mut::<Audio>()

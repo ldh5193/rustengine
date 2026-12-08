@@ -1,24 +1,10 @@
 //! M56 AI 스모크: shrine에서 데칼(시작 룬)이 땅에 찍히는지(켬·끔 픽셀), 칼에 맞은 골렘에서 메시 파편이 튀어 땅 높이에 멈추는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use crate::smoke_util::{launch, shot};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
-
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<(usize, Vec<u8>)> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    let (w, px) = crate::m19_smoke::rgba(path)?;
-    Ok((w as usize, px))
-}
 
 fn debris(stats: &Value) -> Option<Value> {
     stats["emitters3d"]
@@ -35,32 +21,24 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m56");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("shrine.json");
-    let child = Command::new(exe(root, "shrine"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("shrine 실행 실패")?;
-    let mut child = KillOnDrop(child);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m56")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut child, mut mcp) = launch(
+        root,
+        &out,
+        "shrine",
+        "xtask-m56",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
 
-    let (w, on) = shot(&mut mcp, &out.join("rune_on.png"))?;
+    let (w, on) = shot(&mut mcp, &out.join("rune_on.png"), 2)?;
+    let w = w as usize;
     let graph = mcp.tool("render_graph", &json!({}))?;
     mcp.tool(
         "component_set",
         &json!({ "entity": "StartRune", "component": "Decal3d", "path": "color", "value": { "r": 0.35, "g": 0.85, "b": 1.0, "a": 0.0 } }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    let (_, off) = shot(&mut mcp, &out.join("rune_off.png"))?;
+    let (_, off) = shot(&mut mcp, &out.join("rune_off.png"), 2)?;
     let mut changed = 0;
     for y in 250..330 {
         for x in 400..560 {

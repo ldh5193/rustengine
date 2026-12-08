@@ -180,12 +180,6 @@ impl Collider3d {
         self.sensor = true;
         self
     }
-
-    /// 두 콜라이더가 서로 보는지 (레이어 검사).
-    #[must_use]
-    pub fn interacts(&self, other: &Self) -> bool {
-        self.layers & other.mask != 0 && other.layers & self.mask != 0
-    }
 }
 
 /// 강체 종류.

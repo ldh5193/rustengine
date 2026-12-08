@@ -1,24 +1,12 @@
 //! M61 AI 스모크: shrine 사당 위 GPU 파티클(컴퓨트 패스·뿜은 수·끄면 사라지는 픽셀)과 칼 궤적 리본(공격하면 생기고 끝나면 사라짐)을 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<(usize, Vec<u8>)> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    let (w, px) = crate::m19_smoke::rgba(path)?;
-    Ok((w as usize, px))
-}
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch, luma, shot};
 
 fn resource(graph: &Value, name: &str) -> String {
     graph["resources"]
@@ -44,22 +32,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m61");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("shrine.json");
-    let child = Command::new(exe(root, "shrine"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("shrine 실행 실패")?;
-    let mut child = KillOnDrop(child);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m61")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut child, mut mcp) = launch(
+        root,
+        &out,
+        "shrine",
+        "xtask-m61",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
     mcp.tool(
         "component_set",
@@ -67,7 +46,8 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     mcp.tool("time_step", &json!({ "frames": 90 }))?;
     let graph = mcp.tool("render_graph", &json!({}))?;
-    let (w, on) = shot(&mut mcp, &out.join("sparks.png"))?;
+    let (w, on) = shot(&mut mcp, &out.join("sparks.png"), 2)?;
+    let w = w as usize;
 
     let before = trails(&mut mcp)?;
     mcp.tool("input_key", &json!({ "key": "J" }))?;
@@ -81,15 +61,14 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         &json!({ "entity": "Sparks", "component": "GpuParticles3d", "path": "playing", "value": false }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 300 }))?;
-    let (_, off) = shot(&mut mcp, &out.join("no_sparks.png"))?;
+    let (_, off) = shot(&mut mcp, &out.join("no_sparks.png"), 2)?;
     mcp.tool("engine_exit", &json!({}))?;
     let _ = child.0.wait();
     let mut brighter = 0;
     for y in 60..280 {
         for x in 380..580 {
             let i = (y * w + x) * 4;
-            let lum = |p: &[u8]| u32::from(p[i]) + u32::from(p[i + 1]) + u32::from(p[i + 2]);
-            if lum(&on) > lum(&off) + 40 {
+            if luma(&on[i..]) > luma(&off[i..]) + 40 {
                 brighter += 1;
             }
         }

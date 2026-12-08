@@ -1,6 +1,6 @@
 //! 두 뼈 IK(팔·다리를 목표 쪽으로 굽힘)와 발 IK(다리를 땅 높이에 맞춤). 애니메이션이 뼈를 쓴 뒤에 돈다.
 
-use engine_command::{Access, Command, CommandContext, CommandError, codes};
+use engine_command::{Access, Command, CommandContext, CommandError};
 use engine_ecs::{Component, Entity, World};
 use engine_graphics::GltfNodes;
 use engine_reflect::Reflect;
@@ -167,22 +167,12 @@ struct Pose {
     rot: Quat,
 }
 
-fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
-    world
-        .get::<engine_ecs::ChildOf>(entity)
-        .map(engine_ecs::ChildOf::parent)
-}
-
 /// 로컬 `Transform`을 부모 쪽으로 곱해 이번 프레임 월드 자세를 구한다.
 fn world_pose(world: &World, entity: Entity) -> Pose {
-    let mut chain = Vec::new();
-    let mut at = Some(entity);
-    while let Some(e) = at {
-        if let Some(t) = world.get::<Transform>(e) {
-            chain.push(*t);
-        }
-        at = parent_of(world, e);
-    }
+    let chain: Vec<Transform> = std::iter::once(entity)
+        .chain(world.ancestors(entity))
+        .filter_map(|e| world.get::<Transform>(e).copied())
+        .collect();
     let mut pose = Pose {
         pos: DVec3::ZERO,
         rot: Quat::IDENTITY,
@@ -274,7 +264,10 @@ fn solve(
     distance(end_of(world, bones, chain), target)
 }
 
-#[expect(clippy::cast_possible_truncation, reason = "뼈 거리 (m)")]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "뼈 사이 거리(m)는 f32 정밀도면 충분"
+)]
 fn distance(a: DVec3, b: DVec3) -> f32 {
     (a - b).length() as f32
 }
@@ -292,10 +285,7 @@ pub(crate) fn two_bone_ik(world: &mut World) {
         let target = if ik.target.is_empty() {
             Some(ik.point)
         } else {
-            let found = world
-                .query::<(Entity, &engine_ecs::Name)>()
-                .find(|(_, n)| n.as_str() == ik.target)
-                .map(|(e, _)| e);
+            let found = world.find_named(&ik.target);
             found.map(|e| world_pose(world, e).pos)
         };
         if let (Some(target), Some(b)) = (target, bones(world, &nodes, &ik.chain)) {
@@ -331,12 +321,10 @@ impl Command for Anim3dIk {
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let entity = ctx.resolve_entity(&self.entity)?;
         if let (Some(x), Some(y), Some(z)) = (self.x, self.y, self.z) {
-            let ik = ctx.world.get_mut::<TwoBoneIk3d>(entity).ok_or_else(|| {
-                CommandError::new(
-                    codes::INVALID_ARGS,
-                    format!("`{}`에 TwoBoneIk3d가 없습니다", self.entity),
-                )
-            })?;
+            let ik = ctx
+                .world
+                .get_mut::<TwoBoneIk3d>(entity)
+                .ok_or_else(|| CommandError::component_missing(&self.entity, "TwoBoneIk3d"))?;
             ik.target.clear();
             ik.point = DVec3::new(x, y, z);
         }
@@ -357,9 +345,9 @@ impl Command for Anim3dIk {
             })
         });
         if two.is_none() && foot.is_none() {
-            return Err(CommandError::new(
-                codes::INVALID_ARGS,
-                format!("`{}`에 TwoBoneIk3d·FootIk3d가 없습니다", self.entity),
+            return Err(CommandError::component_missing(
+                &self.entity,
+                "TwoBoneIk3d·FootIk3d",
             ));
         }
         Ok(json!({ "entity": entity.to_string(), "two_bone": two, "foot": foot }))
@@ -411,7 +399,10 @@ pub(crate) fn foot_ik(world: &mut World) {
             ground.push(hit);
             targets.push(DVec3::new(foot.x, desired, foot.z));
         }
-        #[expect(clippy::cast_possible_truncation, reason = "골반 높이")]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "max_drop(f32) 안으로 자른 값"
+        )]
         let want = (lowest.max(-f64::from(ik.max_drop)) as f32) * ik.weight.clamp(0.0, 1.0);
         let follow = 1.0 - (-ik.smoothing.max(0.0) * dt).exp();
         let drop = if dt > 0.0 && ik.smoothing > 0.0 {
@@ -422,7 +413,7 @@ pub(crate) fn foot_ik(world: &mut World) {
         let mut moved = vec![hips];
         moved.extend(legs.iter().flat_map(|(b, _)| [b.upper, b.lower]));
         let before = Touched::capture(world, &moved);
-        if let Some(parent) = parent_of(world, hips) {
+        if let Some(parent) = world.parent(hips) {
             let parent_rot = world_pose(world, parent).rot;
             if let Some(t) = world.get_mut::<Transform>(hips) {
                 t.translation += (parent_rot.inverse() * Vec3::new(0.0, drop, 0.0)).as_dvec3();

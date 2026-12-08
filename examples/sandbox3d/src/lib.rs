@@ -1,4 +1,4 @@
-//! M11 3D 물리 + 오디오 샌드박스: 상자 탑, 경사면 공, 발전기 반복음, 던지는 공과 충돌음.
+//! 3D 물리 + 오디오 샌드박스: 상자 탑, 경사면 공, 발전기 반복음, 던지는 공과 충돌음.
 
 use engine::physics3d::PhysicsSettings3d;
 use engine::prelude::*;

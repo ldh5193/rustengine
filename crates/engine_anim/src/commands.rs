@@ -1,7 +1,7 @@
 //! `anim.*` 명령.
 
-use engine_command::{Access, Command, CommandContext, CommandError, codes};
-use engine_ecs::{Entity, Name, World};
+use engine_command::{Access, Command, CommandContext, CommandError, codes, name_of};
+use engine_ecs::{Entity, World};
 use engine_reflect::Reflect;
 use serde_json::{Value as Json, json};
 
@@ -118,14 +118,14 @@ impl Command for AnimStatus {
                 .collect();
             rows.sort_by_key(|(e, _)| e.to_bits());
             for (e, row) in &mut rows {
-                row["name"] = json!(ctx.world.get::<Name>(*e).map(|n| n.0.clone()));
+                row["name"] = name_of(ctx.world, *e);
             }
             return Ok(
                 json!({ "animators": rows.into_iter().map(|(_, r)| r).collect::<Vec<_>>() }),
             );
         };
         let entity = ctx.resolve_entity(&text)?;
-        let a = animator(ctx.world, entity, &text)?.clone();
+        let a = animator(ctx.world, entity, &text)?;
         let mut out = json!({
             "entity": entity.to_string(),
             "sheet": a.sheet.path,
@@ -193,8 +193,5 @@ fn animator<'w>(
 }
 
 fn missing(text: &str) -> CommandError {
-    CommandError::new(
-        codes::COMPONENT_MISSING,
-        format!("{text}에 SpriteAnimator가 없습니다"),
-    )
+    CommandError::component_missing(text, "SpriteAnimator")
 }

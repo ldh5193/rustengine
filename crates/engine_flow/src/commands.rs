@@ -13,7 +13,7 @@ fn flow<'a>(ctx: &'a mut CommandContext<'_>) -> Result<&'a mut SceneFlow, Comman
 }
 
 fn exists(ctx: &CommandContext<'_>, path: &str) -> Result<(), CommandError> {
-    let file = crate::asset_path(ctx.world, path);
+    let file = engine_asset::AssetServer::resolve_path(ctx.world, path);
     if engine_platform::fs::exists(&file) {
         Ok(())
     } else {

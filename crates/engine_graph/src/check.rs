@@ -330,6 +330,14 @@ fn type_label(ty: &ParamType) -> &'static str {
     }
 }
 
+/// 순환 검사에서 노드의 방문 상태 (맵에 없으면 아직 안 감).
+enum Visit {
+    /// 자손을 보는 중
+    Open,
+    /// 자손까지 다 봄
+    Done,
+}
+
 /// 핀 방향.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -566,29 +574,28 @@ impl Checker<'_> {
                 .or_default()
                 .push(edge.to.node.as_str());
         }
-        // 0 = 미방문, 1 = 방문 중, 2 = 끝
-        let mut state: BTreeMap<&str, u8> = BTreeMap::new();
+        let mut state: BTreeMap<&str, Visit> = BTreeMap::new();
         let mut reported = false;
         for start in doc.nodes.keys() {
-            if reported || state.get(start.as_str()).copied().unwrap_or(0) != 0 {
+            if reported || state.contains_key(start.as_str()) {
                 continue;
             }
             let mut stack: Vec<(&str, usize)> = vec![(start.as_str(), 0)];
             let mut trail: Vec<&str> = vec![start.as_str()];
-            state.insert(start.as_str(), 1);
+            state.insert(start.as_str(), Visit::Open);
             while let Some((node, i)) = stack.last().copied() {
                 let children = next.get(node).map_or(&[][..], Vec::as_slice);
                 if let Some(child) = children.get(i) {
                     if let Some(top) = stack.last_mut() {
                         top.1 += 1;
                     }
-                    match state.get(child).copied().unwrap_or(0) {
-                        0 => {
-                            state.insert(child, 1);
+                    match state.get(child) {
+                        None => {
+                            state.insert(child, Visit::Open);
                             stack.push((child, 0));
                             trail.push(child);
                         }
-                        1 => {
+                        Some(Visit::Open) => {
                             let from = trail.iter().position(|n| n == child).unwrap_or(0);
                             let mut cycle: Vec<&str> = trail[from..].to_vec();
                             cycle.push(child);
@@ -596,10 +603,10 @@ impl Checker<'_> {
                             reported = true;
                             break;
                         }
-                        _ => {}
+                        Some(Visit::Done) => {}
                     }
                 } else {
-                    state.insert(node, 2);
+                    state.insert(node, Visit::Done);
                     stack.pop();
                     trail.pop();
                 }

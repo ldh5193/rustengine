@@ -1,4 +1,4 @@
-//! 라이브 코딩: 스냅샷 재시작(2단)과 핫패치(1단)로 게임을 끄지 않고 코드 수정을 반영한다.
+//! 라이브 코딩: 스냅샷 재시작과 핫패치로 게임을 끄지 않고 코드 수정을 반영한다.
 
 mod commands;
 #[cfg(feature = "hotpatch")]
@@ -272,11 +272,11 @@ pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport,
     let doc = SceneDoc::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let expanded = engine_scene::prefab::expand_in_world(world, &doc)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    let meta: Json = engine_platform::fs::read_text(&meta_path(path))
+    let mut meta: Json = engine_platform::fs::read_text(&meta_path(path))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(Json::Null);
-    let before: SchemaFields = serde_json::from_value(meta["schema"].clone()).unwrap_or_default();
+    let before: SchemaFields = serde_json::from_value(meta["schema"].take()).unwrap_or_default();
     let registry = world
         .remove_resource::<TypeRegistry>()
         .ok_or_else(|| "TypeRegistry가 없습니다".to_owned())?;
@@ -366,6 +366,7 @@ fn restore_pending(world: &mut World) {
     match restore_snapshot(world, &path) {
         Ok(report) => {
             if delete {
+                // 한 번 쓰는 임시 파일이라 못 지워도 복원 결과는 같다.
                 let _ = engine_platform::fs::remove_file(&path);
                 let _ = engine_platform::fs::remove_file(&meta_path(&path));
             }

@@ -1,5 +1,4 @@
 //! derive 매크로: `#[derive(Component)]`, `#[derive(Reflect)]` (필드 속성 `#[reflect(skip)]`).
-//! 제네릭 타입은 지원하지 않는다.
 
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
@@ -238,6 +237,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
                     },
                 ),
                 Fields::Unnamed(_) => {
+                    // 튜플 구조체는 필드 이름을 쓰지 않는다.
                     let _ = named;
                     (
                         quote!(#r::TypeKind::TupleStruct(&[#(#infos),*])),
@@ -251,6 +251,7 @@ fn reflect(input: &DeriveInput) -> syn::Result<Tokens> {
                 Fields::Unit => (
                     quote!(#r::TypeKind::Unit),
                     quote!(#r::Value::Unit),
+                    // 필드가 없어 값을 읽지 않는다.
                     quote! {
                         let _ = value;
                         ::core::result::Result::Ok(Self)
@@ -371,6 +372,7 @@ fn reflect_enum(
     let to_value = quote! {
         match self { #(#to_arms),* }
     };
+    // 값 없는 변형만 있으면 `__data`를 읽지 않는다.
     let from_value = quote! {
         let (__variant, __data) = #r::__private::enum_parts(value)?;
         let _ = __data;

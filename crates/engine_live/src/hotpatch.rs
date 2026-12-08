@@ -1,13 +1,13 @@
-//! 1단 핫패치: dx 개발 서버의 패치를 받아 프레임 경계에서 적용한다.
+//! 핫패치: dx 개발 서버의 패치를 받아 프레임 경계에서 적용한다.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, PoisonError};
-use std::time::Instant;
 
 use dioxus_devtools::DevserverMsg;
 use engine_app::{App, Stage};
 use engine_ecs::World;
+use engine_platform::time::Instant;
 use engine_reflect::TypeInfo;
 use engine_scene::{SaveBlock, TypeRegistry};
 use engine_time::Time;
@@ -49,6 +49,7 @@ pub(crate) fn install(app: &mut App) {
             DevserverMsg::FullReloadFailed => Msg::RestartFailed,
             _ => return,
         };
+        // 받는 쪽이 없으면 앱이 끝난 것이라 버린다.
         let _ = tx.send(msg);
     });
     app.insert_resource(Inbox(Mutex::new(rx)))
@@ -101,6 +102,7 @@ fn receive(world: &mut World) {
                 tracing::info!(target: "live", "dx 전체 재빌드 중 — 월드를 저장하고 멈춥니다 (새 실행 파일에서 이어서 시작)");
             }
             Msg::RestartFailed => {
+                // 남은 스냅샷은 다음 재시작이 덮어쓴다.
                 let _ = engine_platform::fs::remove_file(Path::new(DX_SNAPSHOT));
                 if let Some(PausedForRestart(true)) = world.remove_resource::<PausedForRestart>()
                     && let Some(time) = world.resource_mut::<Time>()

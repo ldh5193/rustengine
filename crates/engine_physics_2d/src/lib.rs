@@ -182,12 +182,6 @@ impl Collider {
         self
     }
 
-    /// 두 콜라이더가 서로 보는지 (레이어 검사).
-    #[must_use]
-    pub fn interacts(&self, other: &Self) -> bool {
-        self.layers & other.mask != 0 && other.layers & self.mask != 0
-    }
-
     /// 월드 위치·회전·스케일을 적용한 도형.
     #[must_use]
     pub fn world_shape(&self, translation: DVec3, rotation: Quat, scale: Vec3) -> WorldShape {
@@ -367,6 +361,14 @@ pub struct Body {
     pub sensor: bool,
     /// 한쪽 방향 발판인지
     pub one_way: bool,
+}
+
+impl Body {
+    /// 이 레이어·마스크와 서로 보는지 (레이어 검사).
+    #[must_use]
+    pub fn interacts(&self, layers: u32, mask: u32) -> bool {
+        self.layers & mask != 0 && layers & self.mask != 0
+    }
 }
 
 impl Body {
@@ -656,7 +658,7 @@ impl PhysicsWorld {
             else {
                 continue;
             };
-            if a.layers & b.mask == 0 || b.layers & a.mask == 0 {
+            if !a.interacts(b.layers, b.mask) {
                 continue;
             }
             if self.related(world, i as usize, j as usize) {
@@ -755,35 +757,22 @@ impl PhysicsWorld {
 }
 
 fn is_ancestor(world: &World, ancestor: Entity, entity: Entity) -> bool {
-    let mut cursor = world.parent(entity);
-    for _ in 0..=world.entity_count() {
-        match cursor {
-            Some(e) if e == ancestor => return true,
-            Some(e) => cursor = world.parent(e),
-            None => return false,
-        }
-    }
-    false
+    world.ancestors(entity).any(|e| e == ancestor)
 }
 
 /// 자식 콜라이더가 따라가는 가장 가까운 강체 조상이 움직이는 중인지.
 fn carrier_moving(world: &World, entity: Entity) -> Option<bool> {
-    let mut cursor = world.parent(entity);
-    for _ in 0..=world.entity_count() {
-        let e = cursor?;
-        if let Some(rigid) = world.get::<RigidBody>(e) {
-            if rigid.kind == BodyKind::Static {
-                return None;
-            }
-            let asleep = world.get::<SleepState>(e).is_some_and(|s| s.asleep);
-            let moving = world
-                .get::<Velocity>(e)
-                .is_some_and(|v| v.linear != DVec2::ZERO || v.angular != 0.0);
-            return Some(moving && !asleep);
-        }
-        cursor = world.parent(e);
+    let (e, rigid) = world
+        .ancestors(entity)
+        .find_map(|e| world.get::<RigidBody>(e).map(|rigid| (e, rigid)))?;
+    if rigid.kind == BodyKind::Static {
+        return None;
     }
-    None
+    let asleep = world.get::<SleepState>(e).is_some_and(|s| s.asleep);
+    let moving = world
+        .get::<Velocity>(e)
+        .is_some_and(|v| v.linear != DVec2::ZERO || v.angular != 0.0);
+    Some(moving && !asleep)
 }
 
 /// `FixedUpdate`: 겹침을 판정해 이벤트를 쌓고 강체를 한 틱 움직인다.
@@ -801,6 +790,7 @@ pub fn physics_step(world: &mut World) {
     let dt = world
         .resource::<engine_time::Time>()
         .map_or(0.0, engine_time::Time::fixed_delta_secs_f64);
+    #[cfg(feature = "script")]
     let (started_before, ended_before) = (events.started.len(), events.ended.len());
     Solver::prepare(world);
     physics.gather(world);
@@ -834,8 +824,6 @@ pub fn physics_step(world: &mut World) {
         &events.started[started_before..],
         &events.ended[ended_before..],
     );
-    #[cfg(not(feature = "script"))]
-    let _ = (started_before, ended_before);
     world.insert_resource(events);
     world.insert_resource(physics);
 }
@@ -864,12 +852,7 @@ fn sweep_bullets(motions: &mut [dynamics::Motion], bodies: &[Body]) {
             let at = delta * (f64::from(k) / f64::from(parts));
             let moved = shape.translated(at);
             for (j, other) in bodies.iter().enumerate() {
-                if j == i
-                    || other.sensor
-                    || me.sensor
-                    || other.layers & me.mask == 0
-                    || me.layers & other.mask == 0
-                {
+                if j == i || other.sensor || me.sensor || !me.interacts(other.layers, other.mask) {
                     continue;
                 }
                 if moved.aabb().overlaps(&other.shape.aabb())

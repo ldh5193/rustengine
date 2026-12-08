@@ -22,7 +22,7 @@ pub enum TypeKind {
     TupleStruct(&'static [FieldInfo]),
     /// 필드 없음: `struct Marker;`.
     Unit,
-    /// enum.
+    /// 변형 중 하나: `enum Mood { Calm, Angry }`.
     Enum(&'static [VariantInfo]),
     /// 기본 타입 (`f32`, `String` ..).
     Primitive,

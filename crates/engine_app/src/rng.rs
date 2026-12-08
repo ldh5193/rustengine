@@ -44,11 +44,6 @@ impl Rng {
         let span = u64::from(max - min);
         min + u32::try_from(self.next_u64() % span).unwrap_or(0)
     }
-
-    /// 확률 `p`로 `true`.
-    pub fn chance(&mut self, p: f32) -> bool {
-        self.next_f32() < p
-    }
 }
 
 #[cfg(test)]

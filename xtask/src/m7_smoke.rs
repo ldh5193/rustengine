@@ -1,15 +1,13 @@
 //! M7 AI 스모크: MCP로 물리 샌드박스의 접촉·광선·콜라이더 표시·되감기를 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
 use crate::m3_smoke::pixel;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch_running, shot_file};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
@@ -28,33 +26,19 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m7");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
     let shot = out.join("colliders.png");
-    let game = Command::new(exe(root, "physics_sandbox"))
-        .args([
+    let (mut game, mut mcp) = launch_running(
+        root,
+        &out,
+        "physics_sandbox",
+        "xtask-m7",
+        &[
             "--headless",
             "--offscreen",
             "--size",
             &format!("{WIDTH}x{HEIGHT}"),
-        ])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("physics_sandbox 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m7", "version": "0" } }),
+        ],
     )?;
-    mcp.notify("notifications/initialized")?;
     mcp.request("tools/list", &json!({}))?;
 
     mcp.tool("time_pause", &json!({}))?;
@@ -100,9 +84,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 fn check_colliders(mcp: &mut Mcp, shot: &Path, ray: &serde_json::Value) -> Result<u32> {
     mcp.tool("physics_debug", &json!({ "colliders": true }))?;
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    mcp.tool("render_screenshot", &json!({ "path": path_str(shot)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(shot, Duration::from_secs(10))?;
+    shot_file(mcp, shot, 1)?;
     let center_y = ray["hit"]["point"][1].as_f64().unwrap_or(0.0) - 10.0;
     #[expect(
         clippy::cast_possible_truncation,

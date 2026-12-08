@@ -35,8 +35,11 @@ impl Default for Time {
 }
 
 impl Time {
-    /// 기본 고정 틱 간격: 60Hz.
-    pub const DEFAULT_FIXED_STEP_NANOS: u64 = 1_000_000_000 / 60;
+    /// 기본 고정 틱 수 (초당).
+    pub const DEFAULT_FIXED_HZ: u64 = 60;
+
+    /// 기본 고정 틱 간격 (ns).
+    pub const DEFAULT_FIXED_STEP_NANOS: u64 = 1_000_000_000 / Self::DEFAULT_FIXED_HZ;
 
     /// 기본 고정 틱 간격을 `Duration`으로.
     pub const DEFAULT_FIXED_STEP: Duration = Duration::from_nanos(Self::DEFAULT_FIXED_STEP_NANOS);

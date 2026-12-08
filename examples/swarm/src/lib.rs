@@ -1,4 +1,4 @@
-//! M6 첫 2D 게임 "swarm": 몰려오는 적을 쏘아 버티는 탑다운 슈팅.
+//! 첫 2D 게임 "swarm": 몰려오는 적을 쏘아 버티는 탑다운 슈팅.
 
 use engine::net::{NetClient, NetServer, Owner, PredictionAppExt, ReplicationAppExt};
 use engine::physics::PhysicsWorld;

@@ -116,6 +116,32 @@ fn state_json(world: &World) -> Json {
     })
 }
 
+/// 문서의 타일맵, 고른 층 번호, 칠할 글자 (`tile`이 없으면 지우개).
+fn tile_target(
+    world: &World,
+    key: &str,
+    layer: Option<&str>,
+    tile: Option<&str>,
+) -> Result<(engine::tilemap::Tilemap, usize, char), CommandError> {
+    let schema = EditorSchema::of(world);
+    let doc = world
+        .resource::<EditorDoc>()
+        .ok_or_else(|| missing("EditorDoc"))?;
+    let stored = doc.component(key, "Tilemap").ok_or_else(|| {
+        CommandError::new(
+            codes::COMPONENT_MISSING,
+            format!("`{key}`에 Tilemap이 없습니다"),
+        )
+    })?;
+    let map = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored))
+        .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
+    let layer = map
+        .layer_index(layer.unwrap_or_default())
+        .ok_or_else(|| CommandError::new(codes::INVALID_VALUE, "층이 없습니다"))?;
+    let symbol = tile.and_then(|t| t.chars().next()).unwrap_or('.');
+    Ok((map, layer, symbol))
+}
+
 /// 문서의 타일맵 칸을 칠한다 (Undo 한 칸). `tile`을 빼면 지운다.
 #[derive(Reflect, Default)]
 pub struct EditorTilePaint {
@@ -134,31 +160,12 @@ impl Command for EditorTilePaint {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let schema = ctx
-            .world
-            .resource::<EditorSchema>()
-            .cloned()
-            .unwrap_or_default();
-        let doc = ctx
-            .world
-            .resource::<EditorDoc>()
-            .ok_or_else(|| missing("EditorDoc"))?;
-        let stored = doc.component(&self.key, "Tilemap").ok_or_else(|| {
-            CommandError::new(
-                codes::COMPONENT_MISSING,
-                format!("`{}`에 Tilemap이 없습니다", self.key),
-            )
-        })?;
-        let map = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored))
-            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
-        let layer = map
-            .layer_index(self.layer.as_deref().unwrap_or_default())
-            .ok_or_else(|| CommandError::new(codes::INVALID_VALUE, "층이 없습니다"))?;
-        let symbol = self
-            .tile
-            .as_deref()
-            .and_then(|t| t.chars().next())
-            .unwrap_or('.');
+        let (_, layer, symbol) = tile_target(
+            ctx.world,
+            &self.key,
+            self.layer.as_deref(),
+            self.tile.as_deref(),
+        )?;
         let cells = self
             .cells
             .iter()
@@ -203,26 +210,12 @@ impl Command for EditorTileFill {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let schema = ctx
-            .world
-            .resource::<EditorSchema>()
-            .cloned()
-            .unwrap_or_default();
-        let doc = ctx
-            .world
-            .resource::<EditorDoc>()
-            .ok_or_else(|| missing("EditorDoc"))?;
-        let stored = doc.component(&self.key, "Tilemap").ok_or_else(|| {
-            CommandError::new(
-                codes::COMPONENT_MISSING,
-                format!("`{}`에 Tilemap이 없습니다", self.key),
-            )
-        })?;
-        let map = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored))
-            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
-        let layer = map
-            .layer_index(self.layer.as_deref().unwrap_or_default())
-            .ok_or_else(|| CommandError::new(codes::INVALID_VALUE, "층이 없습니다"))?;
+        let (map, layer, symbol) = tile_target(
+            ctx.world,
+            &self.key,
+            self.layer.as_deref(),
+            self.tile.as_deref(),
+        )?;
         let (x, y) = (self.x as usize, self.y as usize);
         let cells = match self.mode.as_deref().unwrap_or("rect") {
             "fill" => map.flood_cells(layer, x, y),
@@ -240,11 +233,6 @@ impl Command for EditorTileFill {
                 ));
             }
         };
-        let symbol = self
-            .tile
-            .as_deref()
-            .and_then(|t| t.chars().next())
-            .unwrap_or('.');
         let count = cells.len();
         let mut out = run_action(
             ctx,
@@ -362,6 +350,21 @@ impl Command for EditorSheetClip {
     }
 }
 
+/// `Action` 하나를 그대로 실행하는 쓰기 명령의 `Command` 구현.
+macro_rules! action_command {
+    ($type:ty, $name:literal, |$this:ident| $action:expr) => {
+        impl Command for $type {
+            const NAME: &'static str = $name;
+            const ACCESS: Access = Access::Write;
+
+            fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+                let $this = self;
+                run_action(ctx, $action)
+            }
+        }
+    };
+}
+
 fn run_action(ctx: &mut CommandContext<'_>, action: Action) -> Result<Json, CommandError> {
     if ctx.world.resource::<EditorDoc>().is_none() {
         return Err(missing("EditorDoc"));
@@ -398,11 +401,7 @@ impl Command for EditorStateCommand {
                 .world
                 .resource::<EditorDoc>()
                 .ok_or_else(|| missing("EditorDoc"))?;
-            let schema = ctx
-                .world
-                .resource::<EditorSchema>()
-                .cloned()
-                .unwrap_or_default();
+            let schema = EditorSchema::of(ctx.world);
             let entity = doc.entity(&key).ok_or_else(|| {
                 CommandError::new(
                     codes::ENTITY_NOT_FOUND,
@@ -524,11 +523,7 @@ impl Command for EditorSet {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let schema = ctx
-            .world
-            .resource::<EditorSchema>()
-            .cloned()
-            .unwrap_or_default();
+        let schema = EditorSchema::of(ctx.world);
         let doc = ctx
             .world
             .resource::<EditorDoc>()
@@ -728,25 +723,14 @@ pub struct EditorReparent {
     parent: Option<String>,
 }
 
-impl Command for EditorReparent {
-    const NAME: &'static str = "editor.reparent";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let label = format!("`{}` 부모 변경", self.key);
-        run_action(
-            ctx,
-            Action::Edit {
-                label,
-                op: EditOp::SetParent {
-                    key: self.key,
-                    parent: self.parent,
-                },
-                gesture: None,
-            },
-        )
-    }
-}
+action_command!(EditorReparent, "editor.reparent", |this| Action::Edit {
+    label: format!("`{}` 부모 변경", this.key),
+    op: EditOp::SetParent {
+        key: this.key,
+        parent: this.parent,
+    },
+    gesture: None,
+});
 
 /// 에셋을 장면에 놓는다: 이미지 → Sprite, glTF → `GltfScene`, `.prefab.ron` → 프리팹 인스턴스(위치만 덮어씀).
 /// 3D 뷰에서 `screen_x`·`screen_y`(화면 포인트)를 주면 그 아래 표면(메시·지형) 위에 놓는다.
@@ -892,7 +876,7 @@ impl Command for EditorTerrain {
         let entity = ctx
             .world
             .resource::<crate::preview::Preview>()
-            .and_then(|p| p.entities.get(&key).copied())
+            .and_then(|p| p.entity(&key))
             .ok_or_else(|| {
                 CommandError::new(
                     codes::INVALID_ARGS,
@@ -937,27 +921,13 @@ impl Command for EditorTerrain {
 #[derive(Reflect, Default)]
 pub struct EditorUndo {}
 
-impl Command for EditorUndo {
-    const NAME: &'static str = "editor.undo";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(ctx, Action::Undo)
-    }
-}
+action_command!(EditorUndo, "editor.undo", |_this| Action::Undo);
 
 /// 되돌린 편집을 다시 한다.
 #[derive(Reflect, Default)]
 pub struct EditorRedo {}
 
-impl Command for EditorRedo {
-    const NAME: &'static str = "editor.redo";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(ctx, Action::Redo)
-    }
-}
+action_command!(EditorRedo, "editor.redo", |_this| Action::Redo);
 
 /// 문서를 저장한다 (경로를 주면 다른 이름으로).
 #[derive(Reflect, Default)]
@@ -966,40 +936,21 @@ pub struct EditorSave {
     path: Option<String>,
 }
 
-impl Command for EditorSave {
-    const NAME: &'static str = "editor.save";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(ctx, Action::Save(self.path.map(Into::into)))
-    }
-}
+action_command!(EditorSave, "editor.save", |this| Action::Save(
+    this.path.map(Into::into)
+));
 
 /// 편집 중인 문서로 게임을 실행한다 (빌드 포함, 백그라운드). `editor.state`의 `play`가 Running이 되면 실행 중.
 #[derive(Reflect, Default)]
 pub struct EditorPlay {}
 
-impl Command for EditorPlay {
-    const NAME: &'static str = "editor.play";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(ctx, Action::Play)
-    }
-}
+action_command!(EditorPlay, "editor.play", |_this| Action::Play);
 
 /// 실행 중인 게임을 끝낸다 (문서는 Play 전 그대로).
 #[derive(Reflect, Default)]
 pub struct EditorStop {}
 
-impl Command for EditorStop {
-    const NAME: &'static str = "editor.stop";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(ctx, Action::Stop)
-    }
-}
+action_command!(EditorStop, "editor.stop", |_this| Action::Stop);
 
 /// 에디터 카메라: 보기 방식(2d/3d), 2D 가운데·배율, 3D 중심·거리·각, 또는 선택한 엔티티로 맞추기.
 #[derive(Reflect, Default)]
@@ -1026,7 +977,7 @@ pub struct EditorView {
 
 impl Command for EditorView {
     const NAME: &'static str = "editor.view";
-    const ACCESS: Access = Access::Read;
+    const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         if let Some(mode) = &self.mode {
@@ -1085,20 +1036,12 @@ pub struct EditorPrefabCreate {
     path: Option<String>,
 }
 
-impl Command for EditorPrefabCreate {
-    const NAME: &'static str = "editor.prefab_create";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(
-            ctx,
-            Action::MakePrefab {
-                key: self.key,
-                path: self.path,
-            },
-        )
+action_command!(EditorPrefabCreate, "editor.prefab_create", |this| {
+    Action::MakePrefab {
+        key: this.key,
+        path: this.path,
     }
-}
+});
 
 /// 프리팹 인스턴스를 보통 엔티티로 푼다 (덮어쓴 값 반영, 안쪽 프리팹까지). Undo 한 칸.
 #[derive(Reflect, Default)]
@@ -1107,14 +1050,9 @@ pub struct EditorPrefabUnpack {
     key: String,
 }
 
-impl Command for EditorPrefabUnpack {
-    const NAME: &'static str = "editor.prefab_unpack";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(ctx, Action::UnpackPrefab { key: self.key })
-    }
-}
+action_command!(EditorPrefabUnpack, "editor.prefab_unpack", |this| {
+    Action::UnpackPrefab { key: this.key }
+});
 
 /// 프리팹에서 온 엔티티의 덮어쓰기를 지워 프리팹 값으로 되돌린다.
 #[derive(Reflect, Default)]
@@ -1124,6 +1062,13 @@ pub struct EditorRevert {
     /// 컴포넌트 (없으면 이 엔티티의 덮어쓰기 전부)
     component: Option<String>,
 }
+
+action_command!(EditorRevert, "editor.revert", |this| {
+    Action::RevertOverride {
+        key: this.key,
+        component: this.component,
+    }
+});
 
 /// 프리팹 안 엔티티의 덮어쓰기를 프리팹 파일에 써 넣는다. 다른 인스턴스·실행 중 게임도 따라온다.
 /// Undo는 이 문서의 덮어쓰기만 되살린다.
@@ -1135,32 +1080,9 @@ pub struct EditorPrefabApply {
     component: Option<String>,
 }
 
-impl Command for EditorPrefabApply {
-    const NAME: &'static str = "editor.prefab_apply";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(
-            ctx,
-            Action::ApplyOverride {
-                key: self.key,
-                component: self.component,
-            },
-        )
+action_command!(EditorPrefabApply, "editor.prefab_apply", |this| {
+    Action::ApplyOverride {
+        key: this.key,
+        component: this.component,
     }
-}
-
-impl Command for EditorRevert {
-    const NAME: &'static str = "editor.revert";
-    const ACCESS: Access = Access::Write;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        run_action(
-            ctx,
-            Action::RevertOverride {
-                key: self.key,
-                component: self.component,
-            },
-        )
-    }
-}
+});

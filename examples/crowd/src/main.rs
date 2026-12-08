@@ -1,4 +1,4 @@
-//! M12 잡 시스템 시연: 2만 에이전트 크라우드.
+//! 잡 시스템 시연: 2만 에이전트 크라우드.
 
 use crowd::CrowdPlugin;
 use engine::prelude::*;

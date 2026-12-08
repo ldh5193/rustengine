@@ -1,11 +1,11 @@
 //! 오디오: `kira` 믹서, 효과음·반복음, 3D 공간 음향, 녹음 탭.
 //!
 //! ```ignore
-//! // 한 번 재생 (UE PlaySound2D / PlaySoundAtLocation)
+//! // 한 번 재생
 //! fn shoot(mut audio: ResMut<Audio>) { audio.play("audio/shot.wav"); }
 //! fn hit(mut audio: ResMut<Audio>, at: DVec3) { audio.play_at("audio/hit.wav", at, -6.0); }
 //!
-//! // 엔티티에 붙은 소리 (UE Audio 컴포넌트): 생기면 재생, 지우면 멈춤, 위치를 따라간다
+//! // 엔티티에 붙은 소리: 생기면 재생, 지우면 멈춤, 위치를 따라간다
 //! world.spawn((Transform::from_xyz(3.0, 1.0, 0.0), AudioSource::looping("audio/hum.wav")));
 //! world.spawn((Camera3d::default(), AudioListener, Transform::default()));   // 귀 = 카메라
 //! ```
@@ -15,8 +15,6 @@ mod mixer;
 #[cfg(feature = "script")]
 mod script;
 pub mod tap;
-#[cfg(test)]
-mod tests;
 
 use engine_app::{App, AppArgs, Plugin, Stage};
 use engine_asset::AssetRef;
@@ -323,3 +321,6 @@ impl Plugin for AudioPlugin {
         script::install(app);
     }
 }
+
+#[cfg(test)]
+mod tests;

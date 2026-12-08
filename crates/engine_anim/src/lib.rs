@@ -1,4 +1,4 @@
-//! 애니메이션: 스프라이트 시트 플립북 (`SpriteAnimator` + `*.sheet.ron`).
+//! 애니메이션: 스프라이트 시트 플립북·2D 뼈대, 3D 스켈레탈(`Animator3d`)·IK, 공용 상태 머신.
 
 mod commands;
 mod ik;
@@ -119,21 +119,12 @@ impl SpriteAnimator {
 
     /// 상태 머신 매개변수를 정한다 (참·거짓은 1·0).
     pub fn set(&mut self, param: &str, value: f32) {
-        if let Some(p) = self.params.iter_mut().find(|p| p.name == param) {
-            p.value = value;
-        } else {
-            self.params.push(AnimParam {
-                name: param.to_owned(),
-                value,
-            });
-        }
+        machine::set_param(&mut self.params, param, value);
     }
 
     /// 상태 머신 트리거를 켠다 (그 트리거를 쓰는 전이가 일어나면 꺼진다).
     pub fn trigger(&mut self, name: &str) {
-        if !self.cache.triggers.iter().any(|t| t == name) {
-            self.cache.triggers.push(name.to_owned());
-        }
+        machine::set_trigger(&mut self.cache.triggers, name);
     }
 
     /// 켜져 있는 트리거.
@@ -386,6 +377,9 @@ fn bind(
     true
 }
 
+/// 한 프레임에 넘길 수 있는 클립 프레임 수 (길이가 0에 가까운 프레임에서 멈추지 않게).
+const MAX_STEPS_PER_FRAME: u32 = 1024;
+
 struct Playhead {
     step: u32,
     time: f32,
@@ -452,14 +446,9 @@ fn run_machine(
         let clip = s.primary_clip(value(animator, &s.blend_param)).to_owned();
         animator.play(&clip);
     }
-    machine.state(&animator.state).map_or(1.0, |s| {
-        let param = if s.speed_param.is_empty() {
-            1.0
-        } else {
-            value(animator, &s.speed_param).max(0.0)
-        };
-        s.speed.max(0.0) * param
-    })
+    machine
+        .state(&animator.state)
+        .map_or(1.0, |s| s.playback_speed(|p| value(animator, p).max(0.0)))
 }
 
 impl Playhead {
@@ -475,7 +464,7 @@ impl Playhead {
         }
         let steps = clip.steps();
         self.time += dt;
-        for _ in 0..1024 {
+        for _ in 0..MAX_STEPS_PER_FRAME {
             let step = self.step as usize;
             let length = clip.duration(clip.frame_at(step));
             if self.time < length {

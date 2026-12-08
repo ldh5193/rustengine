@@ -1,6 +1,6 @@
 //! `audio.*` 명령: 소리 상태 조사, 재생, 캡처(WAV + 크기), 볼륨.
 
-use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json};
+use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json, name_of};
 use engine_ecs::Name;
 use engine_reflect::Reflect;
 use glam::DVec3;
@@ -62,7 +62,7 @@ impl Command for AudioStatus {
             "muted": muted,
             "listener": engine.listener_at.map(|(e, p)| json!({
                 "entity": e.to_string(),
-                "name": world.get::<Name>(e).map(|n| n.as_str().to_owned()),
+                "name": name_of(world, e),
                 "position": [p.x, p.y, p.z],
             })),
             "voices": voices,

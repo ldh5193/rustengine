@@ -1,17 +1,11 @@
 //! `bt.*` 명령: 비헤이비어 트리 조사.
 
 use engine_asset::AssetServer;
-use engine_command::{Access, Command, CommandContext, CommandError, Json, json};
-use engine_ecs::{Entity, Name, World};
+use engine_command::{Access, Command, CommandContext, CommandError, Json, json, name_of};
+use engine_ecs::Entity;
 use engine_reflect::Reflect;
 
 use crate::{BehaviorTree, Blackboard, BtRunner, BtTrees};
-
-fn name_of(world: &World, entity: Entity) -> Json {
-    world
-        .get::<Name>(entity)
-        .map_or(Json::Null, |n| Json::from(n.as_str()))
-}
 
 /// 비헤이비어 트리 상태: 실행 경로, 노드별 마지막 결과, 블랙보드, 최근 전이, 컴파일 오류.
 /// 엔티티를 주지 않으면 트리가 붙은 엔티티 목록.
@@ -50,11 +44,8 @@ impl Command for BtStatus {
             .get::<BehaviorTree>(entity)
             .map(|b| b.asset.clone())
             .ok_or_else(|| {
-                CommandError::new(
-                    engine_command::codes::COMPONENT_MISSING,
-                    format!("{text}에 BehaviorTree가 없습니다"),
-                )
-                .hint("bt.status를 인자 없이 실행하면 트리가 붙은 엔티티 목록이 나옵니다")
+                CommandError::component_missing(&text, "BehaviorTree")
+                    .hint("bt.status를 인자 없이 실행하면 트리가 붙은 엔티티 목록이 나옵니다")
             })?;
         let error = world
             .resource_mut::<AssetServer>()

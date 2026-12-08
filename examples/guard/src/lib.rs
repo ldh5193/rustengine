@@ -1,4 +1,4 @@
-//! M10 경비병 예제: 비헤이비어 트리 `assets/ai/guard.bt.ron`으로 순찰 → 추격 → 조사.
+//! 경비병 예제: 비헤이비어 트리 `assets/ai/guard.bt.ron`으로 순찰 → 추격 → 조사.
 
 use std::f64::consts::PI;
 

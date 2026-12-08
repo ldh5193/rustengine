@@ -36,10 +36,7 @@ pub fn editor_ui(world: &mut World) {
         install_fonts(&ctx);
         state.fonts_installed = true;
     }
-    let schema = world
-        .resource::<EditorSchema>()
-        .cloned()
-        .unwrap_or_default();
+    let schema = EditorSchema::of(world);
     let (undo_labels, redo_labels) = world.resource::<History>().map_or_default(|h| {
         let (u, r) = h.labels();
         (
@@ -822,11 +819,10 @@ fn viewport_panel(
     paint_grid(&painter, proj, camera);
     viewport::paint_markers(&painter, world, proj);
 
-    let preview_entity = state.selected.as_ref().and_then(|k| {
-        world
-            .resource::<Preview>()
-            .and_then(|p| p.entities.get(k).copied())
-    });
+    let preview_entity = state
+        .selected
+        .as_ref()
+        .and_then(|k| world.resource::<Preview>().and_then(|p| p.entity(k)));
     if let Some(entity) = preview_entity {
         viewport::paint_selection(&painter, world, proj, entity);
     }
@@ -836,7 +832,7 @@ fn viewport_panel(
         .filter_map(|k| {
             world
                 .resource::<Preview>()
-                .and_then(|p| p.entities.get(k).copied())
+                .and_then(|p| p.entity(k))
                 .map(|e| (k.clone(), e))
         })
         .collect();
@@ -1046,11 +1042,7 @@ fn terrain_brush(
     let Some(entity) = state
         .selected
         .as_ref()
-        .and_then(|k| {
-            world
-                .resource::<Preview>()
-                .and_then(|p| p.entities.get(k).copied())
-        })
+        .and_then(|k| world.resource::<Preview>().and_then(|p| p.entity(k)))
         .filter(|e| world.get::<engine_terrain::Terrain>(*e).is_some())
     else {
         return false;
@@ -1105,9 +1097,7 @@ fn tile_brush(
     let Some(key) = state.selected.clone() else {
         return false;
     };
-    let entity = world
-        .resource::<Preview>()
-        .and_then(|p| p.entities.get(&key).copied());
+    let entity = world.resource::<Preview>().and_then(|p| p.entity(&key));
     let found = entity.and_then(|e| {
         Some((
             world.get::<engine::tilemap::Tilemap>(e)?,

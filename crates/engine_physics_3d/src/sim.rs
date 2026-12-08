@@ -36,7 +36,7 @@ fn quat_from_r(q: RQuat) -> Quat {
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "rapier는 f32 (계획 §2: 원점에서 수 km 안은 충분)"
+    reason = "rapier는 f32 (원점에서 수 km 안은 충분)"
 )]
 fn pose(translation: DVec3, rotation: Quat) -> rapier3d::math::Pose {
     rapier3d::math::Pose::from_parts(
@@ -107,16 +107,7 @@ impl rp::PhysicsHooks for FamilyFilter<'_> {
 }
 
 fn ancestors_of(world: &World, entity: Entity) -> Vec<u64> {
-    let mut out = Vec::new();
-    let mut cursor = world.parent(entity);
-    while let Some(e) = cursor {
-        if out.len() > world.entity_count() {
-            break;
-        }
-        out.push(e.to_bits());
-        cursor = world.parent(e);
-    }
-    out
+    world.ancestors(entity).map(Entity::to_bits).collect()
 }
 
 /// rapier에 넣은 관절과 그때의 설정 (바뀌거나 몸이 다시 만들어지면 다시 넣는다).
@@ -456,7 +447,10 @@ impl PhysicsWorld3d {
 
     /// 광선을 쏴서 가장 가까운 물체 (센서도 맞는다).
     #[must_use]
-    #[expect(clippy::cast_possible_truncation, reason = "rapier는 f32 (계획 §2)")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "rapier는 f32 (원점에서 수 km 안은 충분)"
+    )]
     pub fn raycast(&self, origin: DVec3, dir: Vec3, max: f32, mask: u32) -> Option<RayHit3d> {
         let dir = dir.try_normalize()?;
         let ray = rp::Ray::new(
@@ -477,7 +471,10 @@ impl PhysicsWorld3d {
 
     /// 센서와 `except`(그 몸)를 빼고 광선을 쏜다 (카메라·캐릭터 시야).
     #[must_use]
-    #[expect(clippy::cast_possible_truncation, reason = "rapier는 f32 (계획 §2)")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "rapier는 f32 (원점에서 수 km 안은 충분)"
+    )]
     pub fn raycast_except(
         &self,
         origin: DVec3,
@@ -508,7 +505,10 @@ impl PhysicsWorld3d {
 
     /// 고정 몸만 맞는 광선 (센서·동적·키네마틱 제외, 안에서 쏘면 빠져나가는 면). 내비메시 굽기용.
     #[must_use]
-    #[expect(clippy::cast_possible_truncation, reason = "rapier는 f32 (계획 §2)")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "rapier는 f32 (원점에서 수 km 안은 충분)"
+    )]
     pub fn raycast_static(&self, origin: DVec3, dir: Vec3, max: f32) -> Option<RayHit3d> {
         let dir = dir.try_normalize()?;
         let ray = rp::Ray::new(
@@ -767,12 +767,7 @@ impl PhysicsWorld3d {
             .into_iter()
             .map(|(key, j)| {
                 let other = (!j.other.is_empty())
-                    .then(|| {
-                        world
-                            .query::<(Entity, &engine_ecs::Name)>()
-                            .find(|(_, n)| n.as_str() == j.other)
-                            .map(|(e, _)| e)
-                    })
+                    .then(|| world.find_named(&j.other))
                     .flatten();
                 (key, j, other)
             })
@@ -883,8 +878,7 @@ impl PhysicsWorld3d {
         if movers.is_empty() {
             return;
         }
-        // rapier 컨트롤러는 키네마틱 바닥 위에서 바닥을 떠오르게 하는 보정을 지워 멈춘다.
-        // 캐릭터 질의에서는 키네마틱 몸을 고정 몸으로 보이게 하고, 발판 이동은 아래에서 직접 더한다.
+        // rapier 컨트롤러는 키네마틱 바닥 위에서 멈추므로 질의 동안만 고정 몸으로 보이게 한다.
         let mut solid = self.rapier.bodies.clone();
         for (_, body) in solid.iter_mut() {
             if body.is_kinematic() {
@@ -1249,7 +1243,6 @@ pub(crate) fn draw_wire(draw: &mut DebugDraw, wire: &WireShape, color: Color) {
         | Shape3d::TriMesh {
             vertices: points, ..
         } => {
-            // 메시는 경계 상자만 그린다.
             let (lo, hi) = points.iter().fold(
                 (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
                 |(lo, hi), p| (lo.min(*p), hi.max(*p)),

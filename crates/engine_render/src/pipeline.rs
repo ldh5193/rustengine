@@ -150,6 +150,7 @@ fn render_loop(mut renderer: Renderer, jobs: &Receiver<ToRender>, done: &Sender<
             break;
         }
     }
+    // 메인 쪽이 먼저 사라졌으면 돌려줄 곳이 없으니 버린다.
     let _ = done.send(FromRender::Stopped(Box::new(Stopped {
         renderer,
         ui: ui_carry,
@@ -230,6 +231,7 @@ pub(crate) fn stop(world: &mut World) {
     };
     wait(world, &mut thread);
     if let Some(jobs) = &thread.jobs {
+        // 렌더 스레드가 이미 끝났으면 멈추라고 알릴 필요가 없다.
         let _ = jobs.send(ToRender::Stop);
     }
     let stopped = thread.done.lock().ok().and_then(|rx| {

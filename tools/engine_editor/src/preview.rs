@@ -22,6 +22,12 @@ pub struct Preview {
 }
 
 impl Preview {
+    /// 문서 키 → 엔티티.
+    #[must_use]
+    pub fn entity(&self, key: &str) -> Option<Entity> {
+        self.entities.get(key).copied()
+    }
+
     /// 엔티티 → 문서 키.
     #[must_use]
     pub fn key_of(&self, entity: Entity) -> Option<&str> {

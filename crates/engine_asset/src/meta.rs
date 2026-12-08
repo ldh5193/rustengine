@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine_reflect::{Reflect, ReflectError, Value, ron};
 
+use crate::index;
+
 /// `.meta` 형식 버전.
 pub const META_FORMAT: u32 = 1;
 
@@ -56,108 +58,47 @@ impl MetaFile {
             .extension()
             .and_then(|e| e.to_str())
             .map_or_else(String::new, str::to_ascii_lowercase);
-        if crate::index::GRAPH_SUFFIXES
-            .iter()
-            .any(|s| path.ends_with(s))
-        {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("gph", path),
-                importer: "graph".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if path.ends_with(crate::index::STRINGS_SUFFIX) {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("str", path),
-                importer: "strings".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if extension == "ttf" || extension == "otf" {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("fnt", path),
-                importer: "font".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if path.ends_with(crate::index::PARTICLE_SUFFIX) {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("ptc", path),
-                importer: "particle".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if path.ends_with(crate::index::SKELETON_SUFFIX) {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("skl", path),
-                importer: "skeleton".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if path.ends_with(crate::index::SHEET_SUFFIX) {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("sht", path),
-                importer: "sheet".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if path.ends_with(crate::index::PREFAB_SUFFIX) {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("pfb", path),
-                importer: "prefab".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if extension == "wav" || extension == "ogg" {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("snd", path),
-                importer: "audio".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if extension == "gltf" || extension == "glb" {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("mdl", path),
-                importer: "gltf".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if extension == "wgsl" {
-            return Self {
-                format: META_FORMAT,
-                uid: new_uid("shd", path),
-                importer: "shader".to_owned(),
-                settings: ImageSettings::default(),
-            };
-        }
-        if extension == "luau" {
-            Self {
-                format: META_FORMAT,
-                uid: new_uid("scr", path),
-                importer: "script".to_owned(),
-                settings: ImageSettings::default(),
-            }
+        let ext = |names: &[&str]| names.contains(&extension.as_str());
+        let suffix = |s: &str| path.ends_with(s);
+        let (prefix, importer) = if index::GRAPH_SUFFIXES.iter().any(|s| suffix(s)) {
+            ("gph", "graph")
+        } else if suffix(index::STRINGS_SUFFIX) {
+            ("str", "strings")
+        } else if ext(&["ttf", "otf"]) {
+            ("fnt", "font")
+        } else if suffix(index::PARTICLE_SUFFIX) {
+            ("ptc", "particle")
+        } else if suffix(index::SKELETON_SUFFIX) {
+            ("skl", "skeleton")
+        } else if suffix(index::SHEET_SUFFIX) {
+            ("sht", "sheet")
+        } else if suffix(index::PREFAB_SUFFIX) {
+            ("pfb", "prefab")
+        } else if ext(&["wav", "ogg"]) {
+            ("snd", "audio")
+        } else if ext(&["gltf", "glb"]) {
+            ("mdl", "gltf")
+        } else if ext(&["wgsl"]) {
+            ("shd", "shader")
+        } else if ext(&["luau"]) {
+            ("scr", "script")
         } else {
-            Self::new_image(path)
-        }
+            ("img", "image")
+        };
+        Self::with_importer(prefix, importer, path)
     }
 
     /// 새 이미지 메타 (새 UID).
     #[must_use]
     pub fn new_image(seed: &str) -> Self {
+        Self::with_importer("img", "image", seed)
+    }
+
+    fn with_importer(prefix: &str, importer: &str, seed: &str) -> Self {
         Self {
             format: META_FORMAT,
-            uid: new_uid("img", seed),
-            importer: "image".to_owned(),
+            uid: new_uid(prefix, seed),
+            importer: importer.to_owned(),
             settings: ImageSettings::default(),
         }
     }

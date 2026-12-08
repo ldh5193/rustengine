@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use engine_reflect::{Value, ron};
 
-use crate::doc::{GraphDoc, GraphError};
+use crate::doc::{GraphDoc, GraphError, shape};
 
 /// 가로 간격 (깊이 한 단계).
 pub const COLUMN: f32 = 260.0;
@@ -26,13 +26,6 @@ pub fn layout_path(graph_path: &str) -> String {
         || format!("{graph_path}.layout.ron"),
         |stem| format!("{stem}.layout.ron"),
     )
-}
-
-fn shape(path: &str, message: &str) -> GraphError {
-    GraphError::Shape {
-        path: path.to_owned(),
-        message: message.to_owned(),
-    }
 }
 
 fn number(value: &Value) -> Option<f32> {
@@ -68,7 +61,7 @@ impl Layout {
                 _ => None,
             };
             let Some((x, y)) = pos else {
-                return Err(shape(&format!("nodes.{id}"), "(x, y) 실수 두 개"));
+                return Err(shape(format!("nodes.{id}"), "(x, y) 실수 두 개"));
             };
             layout.nodes.insert(id.to_owned(), [x, y]);
         }
@@ -80,10 +73,11 @@ impl Layout {
     pub fn to_ron(&self) -> String {
         let mut out = String::from("(\n    version: 1,\n    nodes: {\n");
         for (id, [x, y]) in &self.nodes {
+            // String에 쓰는 것은 실패하지 않는다.
             let _ = writeln!(
                 out,
                 "        {}: ({:.1}, {:.1}),",
-                ron::to_string(&Value::String(id.clone())),
+                ron::quote(id),
                 x.round(),
                 y.round()
             );

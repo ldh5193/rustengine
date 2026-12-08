@@ -1,32 +1,13 @@
 //! M49 AI 스모크: 지형 위 캐릭터, `terrain.raise`로 언덕을 만들어 높이·광선·걸어 오르기, `terrain.paint`로 화면 변화, `terrain.flatten`·`terrain.save`를 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::{connect, copy_dir};
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::Mcp;
 use crate::path_str;
-
-type Shot = (u32, Vec<u8>);
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<Shot> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    crate::m19_smoke::rgba(path)
-}
-
-fn changed(a: &Shot, b: &Shot) -> usize {
-    a.1.chunks(4)
-        .zip(b.1.chunks(4))
-        .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 12))
-        .count()
-}
+use crate::smoke_util::{changed, copy_dir, launch, shot};
 
 fn height(mcp: &mut Mcp, x: f64, z: f64) -> Result<f64> {
     let h = mcp.tool(
@@ -54,30 +35,22 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
     let before = std::fs::read(assets.join("terrain/valley_height.png")).unwrap_or_default();
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "third_person"))
-        .args([
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "third_person",
+        "xtask-m49",
+        &[
             "--headless",
             "--offscreen",
             "--size",
             "960x540",
             "--scene",
             "scenes/terrain.scene.ron",
-        ])
-        .args(["--assets", path_str(&assets)?])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("third_person 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m49")?;
-    mcp.tool("time_pause", &json!({}))?;
+            "--assets",
+            path_str(&assets)?,
+        ],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 10 }))?;
     let standing = mcp.tool("physics3d_character", &json!({ "entity": "Player" }))?;
     let ground = height(&mut mcp, 0.0, 10.0)?;
@@ -98,13 +71,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     mcp.tool("input_key", &json!({ "key": "W", "mode": "Release" }))?;
     mcp.tool("time_step", &json!({ "frames": 5 }))?;
     let climbed = mcp.tool("physics3d_character", &json!({ "entity": "Player" }))?;
-    let plain = shot(&mut mcp, &out.join("plain.png"))?;
+    let plain = shot(&mut mcp, &out.join("plain.png"), 1)?;
     brush(
         &mut mcp,
         "terrain_paint",
         json!({ "x": 0.0, "z": 0.0, "radius": 10.0, "layer": 2 }),
     )?;
-    let painted = shot(&mut mcp, &out.join("painted.png"))?;
+    let painted = shot(&mut mcp, &out.join("painted.png"), 1)?;
     brush(
         &mut mcp,
         "terrain_flatten",
@@ -116,7 +89,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = game.0.wait();
     let after = std::fs::read(assets.join("terrain/valley_height.png")).unwrap_or_default();
     let pos_y = |v: &Value| v["position"][1].as_f64().unwrap_or_default();
-    let pixels = changed(&plain, &painted);
+    let pixels = changed(&plain, &painted, 12);
     if standing["ground_name"] != json!("Valley")
         || (pos_y(&standing) - ground).abs() > 0.05
         || (raised - flat - 3.0).abs() > 0.05

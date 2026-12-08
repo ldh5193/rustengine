@@ -1,15 +1,12 @@
 //! M35 AI 스모크: swarm 배경 음악(music 버스)의 크기를 버스 명령으로 바꾸고, 효과음이 날 때 덕킹되는지를 `audio_capture` RMS와 `audio_status`로 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::launch;
 
 fn rms(mcp: &mut Mcp) -> Result<f64> {
     let heard = mcp.tool("audio_capture", &json!({ "seconds": 0.3 }))?;
@@ -31,27 +28,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m35");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "swarm"))
-        .args([
-            "--headless",
-            "--remote",
-            "0",
-            "--remote-info",
-            path_str(&info)?,
-        ])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("swarm 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m35")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(root, &out, "swarm", "xtask-m35", &["--headless"])?;
     mcp.tool("time_step", &json!({ "frames": 30 }))?;
     let status = mcp.tool("audio_status", &json!({}))?;
     let music = bus(&status, "music");

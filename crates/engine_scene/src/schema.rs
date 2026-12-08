@@ -62,7 +62,7 @@ pub enum KindSchema {
     },
     /// 필드 없음.
     Unit,
-    /// enum.
+    /// 변형 중 하나.
     Enum {
         /// 변형 목록.
         variants: Vec<VariantSchema>,

@@ -1,41 +1,14 @@
 //! M36 AI 스모크: 스프라이트 번쩍임·디졸브·마스크를 스크린숏 픽셀로, 사용자 셰이더 오류·핫 리로드를 `render_materials`로, 발광 스프라이트가 밤 조명에도 밝은지를 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::{connect, copy_dir};
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::Mcp;
 use crate::path_str;
-
-type Shot = (u32, Vec<u8>);
-
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<Shot> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    crate::m19_smoke::rgba(path)
-}
-
-/// 월드 (x, y)의 픽셀 (카메라 원점, 배율 3, 960×540).
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "화면 좌표"
-)]
-fn px(image: &Shot, x: f64, y: f64) -> [u8; 3] {
-    let (sx, sy) = ((480.0 + x * 3.0) as usize, (270.0 - y * 3.0) as usize);
-    let i = (sy * image.0 as usize + sx) * 4;
-    [image.1[i], image.1[i + 1], image.1[i + 2]]
-}
-
-fn luma(c: [u8; 3]) -> u32 {
-    u32::from(c[0]) + u32::from(c[1]) + u32::from(c[2])
-}
+use crate::smoke_util::{copy_dir, edited, launch, luma, shot, world_pixel};
 
 fn sprite(name: &str, x: f64, y: f64, size: (f64, f64), rgb: [f32; 3], extra: &Value) -> Value {
     let mut components = json!({
@@ -68,23 +41,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "tiles"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--assets", path_str(&assets)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("tiles 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m36")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "tiles",
+        "xtask-m36",
+        &[
+            "--headless",
+            "--offscreen",
+            "--size",
+            "960x540",
+            "--assets",
+            path_str(&assets)?,
+        ],
+    )?;
     mcp.tool(
         "component_remove",
         &json!({ "entity": "Camera", "component": "CameraFollow" }),
@@ -107,7 +77,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 /// 번쩍임·디졸브·마스크 픽셀 (번쩍임, 디졸브, 마스크 안).
 fn effects(mcp: &mut Mcp, out: &Path) -> Result<([u8; 3], [u8; 3], [u8; 3])> {
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    let before = shot(mcp, &out.join("before.png"))?;
+    let before = shot(mcp, &out.join("before.png"), 1)?;
     for spawn in [
         sprite(
             "Flash",
@@ -145,17 +115,17 @@ fn effects(mcp: &mut Mcp, out: &Path) -> Result<([u8; 3], [u8; 3], [u8; 3])> {
         mcp.tool("entity_spawn", &spawn)?;
     }
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    let after = shot(mcp, &out.join("after.png"))?;
+    let after = shot(mcp, &out.join("after.png"), 1)?;
     let (flash, gone, inside, outside) = (
-        px(&after, -40.0, 0.0),
-        px(&after, 0.0, 0.0),
-        px(&after, 35.0, 0.0),
-        px(&after, 55.0, 0.0),
+        world_pixel(&after, -40.0, 0.0),
+        world_pixel(&after, 0.0, 0.0),
+        world_pixel(&after, 35.0, 0.0),
+        world_pixel(&after, 55.0, 0.0),
     );
     if flash != [255, 0, 0]
-        || gone != px(&before, 0.0, 0.0)
+        || gone != world_pixel(&before, 0.0, 0.0)
         || inside != [0, 255, 0]
-        || outside != px(&before, 55.0, 0.0)
+        || outside != world_pixel(&before, 55.0, 0.0)
     {
         bail!(
             "효과·마스크 픽셀이 어긋남: 번쩍임 {flash:?}, 디졸브 {gone:?}, 마스크 안 {inside:?}, 밖 {outside:?}"
@@ -170,7 +140,10 @@ fn shader_reload(mcp: &mut Mcp, assets: &Path) -> Result<()> {
     let ok = material_error(mcp)?;
     let shader = assets.join("shaders/pulse.wgsl");
     let original = std::fs::read_to_string(&shader)?;
-    std::fs::write(&shader, original.replace("sample(m.uv)", "sample(m.nope)"))?;
+    std::fs::write(
+        &shader,
+        edited(&original, "sample(m.uv)", "sample(m.nope)")?,
+    )?;
     std::thread::sleep(Duration::from_millis(1200));
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
     let broken = material_error(mcp)?;
@@ -197,16 +170,19 @@ fn emissive(mcp: &mut Mcp, out: &Path) -> Result<((u32, u32), (u32, u32))> {
         &json!({ "entity": "Crystal", "component": "SpriteMaterial", "value": { "params": [0.6, 0.9, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0] } }),
     )?;
     mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    let day = shot(mcp, &out.join("day.png"))?;
+    let day = shot(mcp, &out.join("day.png"), 1)?;
     mcp.tool("input_key", &json!({ "key": "L" }))?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
-    let night = shot(mcp, &out.join("night.png"))?;
+    let night = shot(mcp, &out.join("night.png"), 1)?;
     let graph = mcp.tool("render_graph", &json!({}))?.to_string();
     mcp.tool("engine_exit", &json!({}))?;
-    let glow = (luma(px(&day, cx, cy)), luma(px(&night, cx, cy)));
+    let glow = (
+        luma(&world_pixel(&day, cx, cy)),
+        luma(&world_pixel(&night, cx, cy)),
+    );
     let ground = (
-        luma(px(&day, cx, cy - 12.0)),
-        luma(px(&night, cx, cy - 12.0)),
+        luma(&world_pixel(&day, cx, cy - 12.0)),
+        luma(&world_pixel(&night, cx, cy - 12.0)),
     );
     if glow.1 * 10 < glow.0 * 8 || ground.1 * 2 > ground.0 || !graph.contains("emissive2d") {
         bail!("발광 스프라이트가 어긋남: 수정 {glow:?}, 아래 땅 {ground:?}, 그래프 {graph}");

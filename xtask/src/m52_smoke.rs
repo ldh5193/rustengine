@@ -1,15 +1,14 @@
 //! M52 AI 스모크: 3D 검증 게임 shrine을 묶음으로 패키징해 돌리고, 타이틀에서 시작해 AI 봇이 내비메시 길로 불씨 셋을 모으고 골렘을 베며 사당까지 플레이한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::{Mcp, exe};
 use crate::path_str;
+use crate::smoke_util::{Remote, packaged, spawn_remote};
 
 /// 봇 결과.
 struct Run {
@@ -60,21 +59,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
             String::from_utf8_lossy(&package.stdout)
         );
     }
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "shrine"))
-        .args(["--headless", "--offscreen", "--size", "960x540", "--title"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("saved/logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("shrine 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m52")?;
+    let mut packed = packaged(&dist, "shrine");
+    packed.args(["--headless", "--offscreen", "--size", "960x540", "--title"]);
+    let remote = Remote {
+        logs: "saved/logs",
+        ..Remote::new("xtask-m52")
+    };
+    let (mut game, mut mcp) = spawn_remote(&mut packed, root, &out, &remote)?;
     mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
     mcp.tool("ui_click", &json!({ "node": "title/start" }))?;

@@ -1,58 +1,15 @@
 //! M15 AI 스모크: MCP로 프리팹 놓기·덮어쓰기·되돌리기·만들기와 프리팹 수정 반영을 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::{Mcp, exe, wait_for};
 use crate::path_str;
-
-pub(crate) fn connect(root: &Path, info: &Path, name: &str) -> Result<Mcp> {
-    let mut mcp = start_bridge(root, info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": name, "version": "0" } }),
-    )?;
-    mcp.notify("notifications/initialized")?;
-    Ok(mcp)
-}
-
-pub(crate) fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn wait_state(
-    mcp: &mut Mcp,
-    what: &str,
-    timeout: Duration,
-    done: impl Fn(&Json) -> bool,
-) -> Result<Json> {
-    let started = Instant::now();
-    loop {
-        let state = mcp.tool("editor_state", &json!({}))?;
-        if done(&state) {
-            return Ok(state);
-        }
-        if started.elapsed() > timeout {
-            bail!("{what}: {timeout:?} 안에 되지 않음 — {state}");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
+use crate::smoke_util::{connect, copy_dir, edited, launch_running, wait_state};
 
 fn component(mcp: &mut Mcp, key: &str, name: &str) -> Result<(String, Json)> {
     let state = mcp.tool("editor_state", &json!({ "entity": key }))?;
@@ -90,23 +47,24 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
-    let info = out.join("remote.json");
-    let editor = Command::new(exe(root, "rengine-editor"))
-        .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--game", "dodge", "--scene", "scenes/dodge.scene.ron"])
-        .args(["--assets", path_str(&assets)?])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("rengine-editor 실행 실패")?;
-    let mut editor = KillOnDrop(editor);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m15")?;
+    let (mut editor, mut mcp) = launch_running(
+        root,
+        &out,
+        "rengine-editor",
+        "xtask-m15",
+        &[
+            "--headless",
+            "--offscreen",
+            "--size",
+            "1280x720",
+            "--game",
+            "dodge",
+            "--scene",
+            "scenes/dodge.scene.ron",
+            "--assets",
+            path_str(&assets)?,
+        ],
+    )?;
 
     wait_state(
         &mut mcp,
@@ -217,7 +175,11 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let prefab = std::fs::read_to_string(&prefab_file)?;
     std::fs::write(
         &prefab_file,
-        prefab.replace("\"Chaser\": (speed: 16.0)", "\"Chaser\": (speed: 40.0)"),
+        edited(
+            &prefab,
+            "\"Chaser\": (speed: 16.0)",
+            "\"Chaser\": (speed: 40.0)",
+        )?,
     )?;
     mcp.tool("editor_open", &json!({ "path": "scenes/dodge.scene.ron" }))?;
     let speeds: Vec<Option<f64>> = ["slime_a", "slime_b", new_key.as_str()]

@@ -1,15 +1,14 @@
 //! M43 AI 스모크: dodge를 ship + 에셋 묶음으로 패키징해 원격 제어 없이 묶음만으로 도는지, 터치 탭으로 타이틀 버튼을 누르는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, exe, wait_for};
+use crate::mcp_smoke::exe;
 use crate::path_str;
+use crate::smoke_util::launch;
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
@@ -48,28 +47,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     run_ship(&game_dir, &out)?;
     let pak_kb = std::fs::metadata(&pak).map_or(0, |m| m.len() / 1024);
 
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args([
-            "--headless",
-            "--title",
-            "--remote",
-            "0",
-            "--remote-info",
-            path_str(&info)?,
-        ])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m43")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(root, &out, "dodge", "xtask-m43", &["--headless", "--title"])?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
     let tree = mcp.tool("ui_tree", &json!({}))?;
     let rect = tree["nodes"]

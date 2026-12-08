@@ -1,11 +1,29 @@
-//! 데칼 패스: 불투명 물체 뒤, 반투명 앞에서 상자마다 이미지를 표면에 투영한다 (깊이 프리패스 사용).
+//! 데칼 패스: 불투명 물체 위에 상자마다 이미지를 투영한다.
 
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 
 use crate::extract::Decal3dData;
+use crate::gpu;
+use crate::render3d::HDR_FORMAT;
 use crate::shaders;
+
+/// 처음 만드는 버퍼에 들어가는 데칼 수.
+const INITIAL_DECALS: u64 = 16;
+/// 색은 알파로 섞고 대상의 알파는 그대로 둔다.
+const BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::SrcAlpha,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -18,6 +36,7 @@ struct DecalUniform {
 
 /// 데칼 파이프라인·버퍼·이미지 바인드 그룹.
 pub(crate) struct Decals {
+    frame_layout: wgpu::BindGroupLayout,
     data_layout: wgpu::BindGroupLayout,
     image_layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
@@ -35,21 +54,17 @@ fn pipeline(
     layouts: [&wgpu::BindGroupLayout; 3],
     samples: u32,
 ) -> wgpu::RenderPipeline {
-    let source = format!(
-        "{}{}{}",
-        shaders::FRAME3D,
-        shaders::PBR_LIGHT,
-        shaders::DECAL
+    let shader = gpu::shader(
+        device,
+        "decal3d",
+        &[
+            shaders::FRAME3D,
+            shaders::PBR_LIGHT,
+            shaders::DEPTH_POSITION,
+            shaders::DECAL,
+        ],
     );
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("decal3d"),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("decal3d"),
-        bind_group_layouts: &[Some(layouts[0]), Some(layouts[1]), Some(layouts[2])],
-        immediate_size: 0,
-    });
+    let layout = gpu::pipeline_layout(device, "decal3d", &layouts);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("decal3d"),
         layout: Some(&layout),
@@ -73,22 +88,7 @@ fn pipeline(
             module: &shader,
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format: crate::render3d::HDR_FORMAT,
-                blend: Some(wgpu::BlendState {
-                    color: wgpu::BlendComponent {
-                        src_factor: wgpu::BlendFactor::SrcAlpha,
-                        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                        operation: wgpu::BlendOperation::Add,
-                    },
-                    alpha: wgpu::BlendComponent {
-                        src_factor: wgpu::BlendFactor::Zero,
-                        dst_factor: wgpu::BlendFactor::One,
-                        operation: wgpu::BlendOperation::Add,
-                    },
-                }),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[Some(gpu::color_target(HDR_FORMAT, Some(BLEND)))],
         }),
         multiview_mask: None,
         cache: None,
@@ -97,65 +97,28 @@ fn pipeline(
 
 impl Decals {
     pub(crate) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Self {
-        let fragment = wgpu::ShaderStages::VERTEX_FRAGMENT;
-        let data_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("decal3d data"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: fragment,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+        let data_layout = gpu::layout(
+            device,
+            "decal3d data",
+            &[
+                gpu::storage_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, true),
+                gpu::texture_entry(1, wgpu::TextureSampleType::Depth),
             ],
-        });
-        let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("decal3d image"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
+        );
+        let image_layout = gpu::texture_layout(device, "decal3d image");
         let pipeline = pipeline(device, [frame_layout, &data_layout, &image_layout], 1);
         Self {
+            frame_layout: frame_layout.clone(),
             data_layout,
             image_layout,
             pipeline,
             samples: 1,
-            buffer: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("decal3d"),
-                size: 160 * 16,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            buffer: gpu::buffer(
+                device,
+                "decal3d",
+                std::mem::size_of::<DecalUniform>() as u64 * INITIAL_DECALS,
+                wgpu::BufferUsages::STORAGE,
+            ),
             data_group: None,
             images: HashMap::new(),
             generation: 0,
@@ -168,13 +131,14 @@ impl Decals {
         u32::try_from(self.list.len()).unwrap_or(u32::MAX)
     }
 
-    /// 이번 프레임 데칼을 버퍼에 쓴다. `depth` = 깊이 프리패스.
+    /// 이번 프레임 데칼을 버퍼에 쓴다. `depth` = 깊이 프리패스, `samples` = 그릴 대상의 MSAA 표본 수.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        (decals, depth): (&[Decal3dData], Option<&wgpu::TextureView>),
-        (frame_layout, samples): (&wgpu::BindGroupLayout, u32),
+        decals: &[Decal3dData],
+        depth: Option<&wgpu::TextureView>,
+        samples: u32,
     ) {
         self.list.clear();
         self.data_group = None;
@@ -184,7 +148,7 @@ impl Decals {
         if samples != self.samples {
             self.pipeline = pipeline(
                 device,
-                [frame_layout, &self.data_layout, &self.image_layout],
+                [&self.frame_layout, &self.data_layout, &self.image_layout],
                 samples,
             );
             self.samples = samples;
@@ -200,36 +164,32 @@ impl Decals {
             .collect();
         let bytes: &[u8] = bytemuck::cast_slice(&data);
         if self.buffer.size() < bytes.len() as u64 {
-            self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("decal3d"),
-                size: (bytes.len() as u64).next_power_of_two(),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            self.buffer = gpu::buffer(
+                device,
+                "decal3d",
+                (bytes.len() as u64).next_power_of_two(),
+                wgpu::BufferUsages::STORAGE,
+            );
         }
         queue.write_buffer(&self.buffer, 0, bytes);
-        self.data_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("decal3d data"),
-            layout: &self.data_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(depth),
-                },
+        self.data_group = Some(gpu::bind_group(
+            device,
+            "decal3d data",
+            &self.data_layout,
+            &[
+                self.buffer.as_entire_binding(),
+                wgpu::BindingResource::TextureView(depth),
             ],
-        }));
-        self.list = decals.iter().map(|d| d.image).collect();
+        ));
+        self.list.extend(decals.iter().map(|d| d.image));
     }
 
     /// 이미지 바인드 그룹 (`generation`이 바뀌면 = 텍스처를 다시 올렸으면 비운다).
     pub(crate) fn prepare_images<'a>(
         &mut self,
         device: &wgpu::Device,
-        (generation, sampler): (u64, &wgpu::Sampler),
+        generation: u64,
+        sampler: &wgpu::Sampler,
         view: impl Fn(u64) -> Option<&'a wgpu::TextureView>,
         white: &wgpu::TextureView,
     ) {
@@ -246,20 +206,15 @@ impl Decals {
             } else {
                 view(*key).unwrap_or(white)
             };
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("decal3d image"),
-                layout: &self.image_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(texture),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(sampler),
-                    },
+            let group = gpu::bind_group(
+                device,
+                "decal3d image",
+                &self.image_layout,
+                &[
+                    wgpu::BindingResource::TextureView(texture),
+                    wgpu::BindingResource::Sampler(sampler),
                 ],
-            });
+            );
             self.images.insert(*key, group);
         }
     }
@@ -278,19 +233,8 @@ impl Decals {
         let Some(data) = &self.data_group else {
             return;
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("decal3d pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+        let load = wgpu::LoadOp::Load;
+        let mut pass = gpu::color_pass(encoder, "decal3d pass", target, load, None);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, frame_group, &[]);
         pass.set_bind_group(1, data, &[]);

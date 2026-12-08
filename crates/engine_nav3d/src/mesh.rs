@@ -181,11 +181,20 @@ struct Scratch {
     from: Vec<u32>,
     stamp: Vec<u32>,
     generation: u32,
+    heap: BinaryHeap<Open>,
+    around: Vec<u32>,
 }
 
 thread_local! {
     static SCRATCH: RefCell<Scratch> = const {
-        RefCell::new(Scratch { cost: Vec::new(), from: Vec::new(), stamp: Vec::new(), generation: 0 })
+        RefCell::new(Scratch {
+            cost: Vec::new(),
+            from: Vec::new(),
+            stamp: Vec::new(),
+            generation: 0,
+            heap: BinaryHeap::new(),
+            around: Vec::new(),
+        })
     };
 }
 
@@ -373,7 +382,9 @@ impl NavData3d {
                 s.generation = 1;
             }
             let generation = s.generation;
-            let mut heap = BinaryHeap::new();
+            let heap = &mut s.heap;
+            heap.clear();
+            let around = &mut s.around;
             let mut order = 0u32;
             let h0 = (Self::center(nav, min, &self.spans[start as usize]) - goal_p).length();
             s.cost[start as usize] = 0.0;
@@ -386,7 +397,6 @@ impl NavData3d {
                 span: start,
             });
             let mut visited = 0;
-            let mut around = Vec::with_capacity(8);
             while let Some(Open { f, h, span, .. }) = heap.pop() {
                 let g = s.cost[span as usize];
                 if f - h > g + 1e-9 {
@@ -404,8 +414,8 @@ impl NavData3d {
                     return Some((path, visited));
                 }
                 let here = Self::center(nav, min, &self.spans[span as usize]);
-                self.neighbors(span, nav.max_climb, &mut around);
-                for &next in &around {
+                self.neighbors(span, nav.max_climb, around);
+                for &next in around.iter() {
                     let p = Self::center(nav, min, &self.spans[next as usize]);
                     let cost = g + (p - here).length();
                     let i = next as usize;

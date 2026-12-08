@@ -1,23 +1,17 @@
 //! M33 AI 스모크: 정렬 레이어·y 정렬·순서가 겹친 스프라이트의 앞뒤를 바꾸는지(스크린숏 픽셀), 픽셀 퍼펙트 배율, 렌더 보간 상태를 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch, rgba, shot_file};
 
 /// 화면 가운데 픽셀 (카메라 원점).
 fn center(mcp: &mut Mcp, path: &Path) -> Result<[u8; 3]> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))?;
-    let (width, data) = crate::m19_smoke::rgba(path)?;
+    shot_file(mcp, path, 1)?;
+    let (width, data) = rgba(path)?;
     let i = (270 * width as usize + 480) * 4;
     Ok([data[i], data[i + 1], data[i + 2]])
 }
@@ -49,22 +43,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m33");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "tiles"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("tiles 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m33")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "tiles",
+        "xtask-m33",
+        &["--headless", "--offscreen", "--size", "960x540"],
+    )?;
     mcp.tool(
         "component_remove",
         &json!({ "entity": "Camera", "component": "CameraFollow" }),

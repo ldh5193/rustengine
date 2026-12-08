@@ -1,26 +1,15 @@
 //! M14 AI 스모크: MCP로 독립 에디터를 조작한다 (열기·선택·편집·Undo·놓기·저장·Play).
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
 use crate::m3_smoke::pixel;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::{Mcp, wait_for};
 use crate::path_str;
-
-fn connect(root: &Path, info: &Path, name: &str) -> Result<Mcp> {
-    let mut mcp = start_bridge(root, info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": name, "version": "0" } }),
-    )?;
-    mcp.notify("notifications/initialized")?;
-    Ok(mcp)
-}
+use crate::smoke_util::{connect, launch_running, shot_after, wait_state};
 
 fn keys(state: &Json) -> Vec<String> {
     state["entities"].as_array().map_or_default(|a| {
@@ -30,33 +19,8 @@ fn keys(state: &Json) -> Vec<String> {
     })
 }
 
-fn wait_state(
-    mcp: &mut Mcp,
-    what: &str,
-    timeout: Duration,
-    done: impl Fn(&Json) -> bool,
-) -> Result<Json> {
-    let started = Instant::now();
-    loop {
-        let state = mcp.tool("editor_state", &json!({}))?;
-        if done(&state) {
-            return Ok(state);
-        }
-        if started.elapsed() > timeout {
-            bail!("{what}: {timeout:?} 안에 되지 않음 — {state}");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
 fn shot(mcp: &mut Mcp, path: &Path) -> Result<()> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool(
-        "render_screenshot",
-        &json!({ "path": path_str(path)?, "ui": true }),
-    )?;
-    mcp.tool("editor_state", &json!({}))?; // 한 프레임 흘려보냄
-    wait_for(path, Duration::from_secs(10))
+    shot_after(mcp, path, true, "editor_state", &json!({}))
 }
 
 #[expect(clippy::too_many_lines, reason = "시나리오 한 편")]
@@ -80,23 +44,21 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let original = std::fs::read_to_string(root.join("assets/scenes/dodge.scene.ron"))?;
     let scene = out.join("dodge.scene.ron");
     std::fs::write(&scene, &original)?;
-    let info = out.join("remote.json");
-    let _ = std::fs::remove_file(&info);
-    let editor = Command::new(exe(root, "rengine-editor"))
-        .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--game", "dodge", "--schema-refresh"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("rengine-editor 실행 실패")?;
-    let mut editor = KillOnDrop(editor);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m14")?;
+    let (mut editor, mut mcp) = launch_running(
+        root,
+        &out,
+        "rengine-editor",
+        "xtask-m14",
+        &[
+            "--headless",
+            "--offscreen",
+            "--size",
+            "1280x720",
+            "--game",
+            "dodge",
+            "--schema-refresh",
+        ],
+    )?;
 
     wait_state(
         &mut mcp,

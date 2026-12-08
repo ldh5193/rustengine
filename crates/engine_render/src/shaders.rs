@@ -1,7 +1,7 @@
 //! WGSL 셰이더.
 
-/// 스프라이트: 인스턴스 하나 = 사각형 하나 (정점 버퍼 없음).
-pub const SPRITE: &str = r"
+/// 스프라이트 셰이더의 입력: 카메라, 이미지, 인스턴스 (사각형 하나).
+pub const SPRITE_INPUT: &str = r"
 struct Camera {
     // 월드 단위(카메라 기준) → 클립 좌표 배율: (2·zoom/너비, 2·zoom/높이)
     scale: vec2<f32>,
@@ -21,7 +21,10 @@ struct Instance {
     @location(5) uv_min: vec2<f32>,
     @location(6) uv_max: vec2<f32>,
 };
+";
 
+/// 스프라이트를 이미지 × 색으로 그린다. [`SPRITE_INPUT`] 뒤에 붙인다.
+pub const SPRITE: &str = r"
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -108,7 +111,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 2D 점광원: 인스턴스 하나 = 빛 하나, 반지름 안에서 (1 - d²)²로 줄어드는 빛을 더한다.
+/// 2D 점광원: 인스턴스 하나 = 빛 하나, 반지름 안에서 줄어드는 빛을 더한다.
 pub const LIGHT2D: &str = r"
 struct Camera {
     scale: vec2<f32>,
@@ -162,11 +165,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 조명 텍스처를 메인 텍스처에 곱한다 (화면 전체 삼각형, 블렌드 = 대상 × 원본).
-pub const LIGHT2D_APPLY: &str = r"
-@group(0) @binding(0) var light: texture_2d<f32>;
-@group(0) @binding(1) var light_sampler: sampler;
+/// 화면을 덮는 삼각형 하나의 정점 셰이더 (위치만).
+pub const FULLSCREEN_VS: &str = r"
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+";
 
+/// 화면을 덮는 삼각형 하나의 정점 셰이더 (위치와 텍스처 좌표 `VsOut.uv`).
+pub const FULLSCREEN_UV_VS: &str = r"
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -180,6 +189,12 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
     out.uv = uv;
     return out;
 }
+";
+
+/// 조명 텍스처를 메인 텍스처에 곱한다. [`FULLSCREEN_UV_VS`]와 함께 쓴다.
+pub const LIGHT2D_APPLY: &str = r"
+@group(0) @binding(0) var light: texture_2d<f32>;
+@group(0) @binding(1) var light_sampler: sampler;
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
@@ -187,24 +202,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 메인 텍스처 → 창 서피스 복사 (화면 전체 삼각형 하나).
+/// 텍스처를 그대로 복사한다. [`FULLSCREEN_UV_VS`]와 함께 쓴다.
 pub const BLIT: &str = r"
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
-
-struct VsOut {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> VsOut {
-    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
-    var out: VsOut;
-    out.position = vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-    out.uv = uv;
-    return out;
-}
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
@@ -267,8 +268,8 @@ fn sky_color(dir: vec3<f32>, lod: f32) -> vec3<f32> {
 }
 ";
 
-/// 3D PBR: 금속성·거칠기, Cook-Torrance + 램버트, 노멀·차폐·발광 텍스처, 알파, 그림자(캐스케이드·스폿·점), 하늘빛(IBL 근사), 안개. 출력은 노출을 곱한 선형 HDR.
-pub const PBR: &str = r"
+/// 3D 물체 버퍼와 인스턴스 → 물체 번호 표 (그룹 1).
+pub const OBJECT3D: &str = r"
 struct Object {
     model: mat4x4<f32>,
     normal: mat4x4<f32>,
@@ -283,6 +284,10 @@ struct Object {
 };
 @group(1) @binding(0) var<storage, read> objects: array<Object>;
 @group(1) @binding(1) var<storage, read> instances: array<u32>;
+";
+
+/// 3D 물체를 PBR로 칠한다 (출력은 노출을 곱한 선형 HDR). `FRAME3D`·`PBR_LIGHT`·`OBJECT3D` 뒤에 붙인다.
+pub const PBR: &str = r"
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var mr_tex: texture_2d<f32>;
 @group(2) @binding(2) var normal_tex: texture_2d<f32>;
@@ -510,9 +515,7 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
     }
     color *= mix(1.0, ssao, frame.ao_params.x);
     let nov = clamp(abs(dot(n, v)), 1e-4, 1.0);
-    // 고른 환경광: 확산 + 간단한 정반사 근사
     color += frame.ambient.rgb * (diffuse + f0 * (1.0 - roughness) * 0.5) * occlusion;
-    // 반사 프로브: 상자 안이면 (가장자리 1 m에서 섞임) 상자 투영한 정반사
     let r = reflect(-v, n);
     var covered = 0.0;
     var probe_light = vec3(0.0);
@@ -532,7 +535,6 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
         covered += w;
     }
     color += probe_light * occlusion;
-    // 하늘빛 (IBL 근사): 확산은 법선 쪽 하늘을 흐리게, 반사는 거칠기만큼 흐린 밉 (프로브 안이면 반사는 프로브가)
     if (frame.sky_info.w > 0.0) {
         let mips = max(frame.sky_info.z - 1.0, 0.0);
         let irradiance = sky_color(n, mips);
@@ -569,24 +571,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 그림자 맵: 깊이만 쓴다 (층마다 빛 시점 투영).
+/// 깊이만 쓴다 (그림자 층·깊이 프리패스). `OBJECT3D` 뒤에 붙인다.
 pub const SHADOW: &str = r"
 struct Shadow { view_proj: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> shadow: Shadow;
-struct Object {
-    model: mat4x4<f32>,
-    normal: mat4x4<f32>,
-    base_color: vec4<f32>,
-    emissive: vec4<f32>,
-    params: vec4<f32>,
-    extra: vec4<f32>,
-    pad0: vec4<f32>,
-    pad1: vec4<f32>,
-    pad2: vec4<f32>,
-    pad3: vec4<f32>,
-};
-@group(1) @binding(0) var<storage, read> objects: array<Object>;
-@group(1) @binding(1) var<storage, read> instances: array<u32>;
 
 @vertex
 fn vs_main(@location(0) position: vec3<f32>, @builtin(instance_index) instance: u32) -> @builtin(position) vec4<f32> {
@@ -594,7 +582,7 @@ fn vs_main(@location(0) position: vec3<f32>, @builtin(instance_index) instance: 
 }
 ";
 
-/// 톤매핑: HDR × 노출 보정 × 자동 노출 → 색온도 → ACES 근사 → 채도·대비 → 비네트, sRGB 메인 텍스처에 알파 합성.
+/// HDR를 톤매핑·색 보정해 메인 텍스처에 합성한다. [`FULLSCREEN_VS`]와 함께 쓴다.
 pub const TONEMAP: &str = r"
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var adapted: texture_2d<f32>;
@@ -604,13 +592,6 @@ struct Post {
     size: vec4<f32>,       // xy = 화면 크기, z = FXAA
 };
 @group(0) @binding(2) var<uniform> post: Post;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    // 화면을 덮는 삼각형 하나
-    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
-}
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
@@ -640,7 +621,7 @@ fn luma_of(c: vec3<f32>) -> f32 {
     return sqrt(dot(c, vec3(0.299, 0.587, 0.114)));
 }
 
-/// FXAA (가장자리 끝 찾기 없는 빠른 판): 둘레 밝기 대비로 가장자리를 찾고, 가로·세로 중 경사가 큰 쪽 이웃과 섞는다.
+/// 밝기 대비가 큰 가장자리 픽셀을 이웃과 섞는다 (FXAA).
 fn fxaa(p: vec2<i32>, s: f32, center: vec3<f32>) -> vec3<f32> {
     let n = graded(p + vec2(0, -1), s);
     let so = graded(p + vec2(0, 1), s);
@@ -692,15 +673,9 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 자동 노출: HDR → 64×64 로그 휘도 → 16 → 4 → 1 평균, 그리고 적응 텍스처로 복사(섞기는 블렌드 상수).
+/// 자동 노출용 화면 평균 휘도를 구한다. [`FULLSCREEN_VS`]와 함께 쓴다.
 pub const EXPOSURE3D: &str = r"
 @group(0) @binding(0) var src: texture_2d<f32>;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
-}
 
 @fragment
 fn fs_first(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
@@ -808,11 +783,11 @@ struct MaterialInput {
     uv: vec2<f32>,
     /// 스프라이트 사각형 안 위치 (0~1, 왼쪽 아래 0)
     local: vec2<f32>,
-    /// Sprite.color
+    /// 스프라이트 색 (`Sprite.color`)
     color: vec4<f32>,
-    /// SpriteMaterial.params[0..4]
+    /// 머티리얼 매개변수 앞 넷 (`SpriteMaterial.params[0..4]`)
     params0: vec4<f32>,
-    /// SpriteMaterial.params[4..8]
+    /// 머티리얼 매개변수 뒤 넷 (`SpriteMaterial.params[4..8]`)
     params1: vec4<f32>,
     /// 게임 시간 (초)
     time: f32,
@@ -884,26 +859,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 스프라이트 마스크: 알파 0.5 이상인 곳에 스텐실 1을 쓴다 (색은 쓰지 않음).
+/// 스프라이트 마스크: 알파 0.5 이상인 곳에 스텐실 1을 쓴다 (색은 쓰지 않음). [`SPRITE_INPUT`] 뒤에 붙인다.
 pub const SPRITE_MASK: &str = r"
-struct Camera {
-    scale: vec2<f32>,
-    offset: vec2<f32>,
-};
-@group(0) @binding(0) var<uniform> camera: Camera;
-@group(1) @binding(0) var image: texture_2d<f32>;
-@group(1) @binding(1) var image_sampler: sampler;
-
-struct Instance {
-    @location(0) center: vec2<f32>,
-    @location(1) size: vec2<f32>,
-    @location(2) axis: vec2<f32>,
-    @location(3) anchor: vec2<f32>,
-    @location(4) color: vec4<f32>,
-    @location(5) uv_min: vec2<f32>,
-    @location(6) uv_max: vec2<f32>,
-};
-
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -935,18 +892,12 @@ fn fs_main(in: VsOut) {
 }
 ";
 
-/// 화면 페이드: 화면을 덮는 삼각형 하나에 색 하나.
+/// 화면 전체를 색 하나로 덮는다. [`FULLSCREEN_VS`]와 함께 쓴다.
 pub const FADE: &str = r"
 struct Fade {
     color: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> fade: Fade;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let p = vec2(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
 
 @fragment
 fn fs_main() -> @location(0) vec4<f32> {
@@ -1043,26 +994,8 @@ fn fs_main() -> @location(0) vec4<f32> {
 }
 ";
 
-/// 노멀맵 스프라이트를 노멀 텍스처에 그린다 (회전·좌우 뒤집기 반영).
+/// 노멀맵 스프라이트를 노멀 텍스처에 그린다 (회전·좌우 뒤집기 반영). [`SPRITE_INPUT`] 뒤에 붙인다.
 pub const NORMALS2D: &str = r"
-struct Camera {
-    scale: vec2<f32>,
-    offset: vec2<f32>,
-};
-@group(0) @binding(0) var<uniform> camera: Camera;
-@group(1) @binding(0) var image: texture_2d<f32>;
-@group(1) @binding(1) var image_sampler: sampler;
-
-struct Instance {
-    @location(0) center: vec2<f32>,
-    @location(1) size: vec2<f32>,
-    @location(2) axis: vec2<f32>,
-    @location(3) anchor: vec2<f32>,
-    @location(4) color: vec4<f32>,
-    @location(5) uv_min: vec2<f32>,
-    @location(6) uv_max: vec2<f32>,
-};
-
 struct VsOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -1105,50 +1038,54 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 화면 공간 주변광 차폐 (SSAO): 깊이 프리패스로 위치·법선을 되살려 반구 표본 16개, 다음 패스에서 깊이를 보며 흐린다.
-pub const SSAO: &str = r"
-struct Ao {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    params: vec4<f32>,          // x = 반지름(m), y = 세기, z·w = 화면 크기
-};
-@group(0) @binding(0) var<uniform> ao: Ao;
-@group(0) @binding(1) var depth_tex: texture_depth_2d;
-@group(0) @binding(2) var raw_tex: texture_2d<f32>;
-
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+/// 깊이 프리패스(`scene_depth`)에서 카메라 기준 위치와 면 방향을 되살린다. 쓰는 쪽이 `scene_depth`와 `inv_view_proj()`를 선언한다.
+pub const DEPTH_POSITION: &str = r"
+fn depth_texel(p: vec2<i32>) -> vec2<i32> {
+    return clamp(p, vec2(0), vec2<i32>(textureDimensions(scene_depth)) - 1);
 }
 
-fn texel(p: vec2<i32>) -> vec2<i32> {
-    return clamp(p, vec2(0), vec2<i32>(textureDimensions(depth_tex)) - 1);
-}
-
-// 카메라 기준 월드 위치 (카메라 = 원점). 하늘(깊이 0)은 아주 먼 점.
 fn position_at(p: vec2<i32>) -> vec3<f32> {
-    let c = texel(p);
-    let d = max(textureLoad(depth_tex, c, 0), 1e-7);
-    let uv = (vec2<f32>(c) + 0.5) / vec2<f32>(textureDimensions(depth_tex));
-    let w = ao.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    let c = depth_texel(p);
+    let d = max(textureLoad(scene_depth, c, 0), 1e-7);
+    let uv = (vec2<f32>(c) + 0.5) / vec2<f32>(textureDimensions(scene_depth));
+    let w = inv_view_proj() * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     return w.xyz / w.w;
 }
 
-@fragment
-fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = vec2<i32>(frag.xy);
-    if (textureLoad(depth_tex, texel(c), 0) <= 0.0) {
-        return vec4(1.0);
-    }
-    let p = position_at(c);
+fn face_cross(c: vec2<i32>, p: vec3<f32>) -> vec3<f32> {
     let l = position_at(c - vec2(1, 0));
     let r = position_at(c + vec2(1, 0));
     let u = position_at(c - vec2(0, 1));
     let d = position_at(c + vec2(0, 1));
     let dx = select(p - l, r - p, length(r - p) < length(p - l));
     let dy = select(p - u, d - p, length(d - p) < length(p - u));
-    var n = cross(dy, dx);
+    return cross(dy, dx);
+}
+";
+
+/// 화면 공간 주변광 차폐와 그 흐림. [`FULLSCREEN_VS`]·[`DEPTH_POSITION`]과 함께 쓴다.
+pub const SSAO: &str = r"
+struct Ao {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    params: vec4<f32>,          // x = 반지름(m), y = 세기
+};
+@group(0) @binding(0) var<uniform> ao: Ao;
+@group(0) @binding(1) var scene_depth: texture_depth_2d;
+@group(0) @binding(2) var raw_tex: texture_2d<f32>;
+
+fn inv_view_proj() -> mat4x4<f32> {
+    return ao.inv_view_proj;
+}
+
+@fragment
+fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(frag.xy);
+    if (textureLoad(scene_depth, depth_texel(c), 0) <= 0.0) {
+        return vec4(1.0);
+    }
+    let p = position_at(c);
+    var n = face_cross(c, p);
     if (dot(n, n) < 1e-12) {
         return vec4(1.0);
     }
@@ -1164,7 +1101,7 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let b0 = cross(n, t0);
     let t = t0 * cos(angle) + b0 * sin(angle);
     let b = cross(n, t);
-    let size = vec2<f32>(textureDimensions(depth_tex));
+    let size = vec2<f32>(textureDimensions(scene_depth));
     let origin = p + n * (0.02 * radius);
     let dist = length(origin);
     var occlusion = 0.0;
@@ -1214,7 +1151,7 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 데칼: 단위 상자(±0.5)의 뒷면을 그려, 깊이 프리패스에서 되살린 표면이 상자 안이면 이미지를 PBR 조명으로 칠한다. `FRAME3D`·`PBR_LIGHT` 뒤에 붙인다.
+/// 상자 안 표면에 데칼 이미지를 칠한다. `FRAME3D`·`PBR_LIGHT`·[`DEPTH_POSITION`]과 함께 쓴다.
 pub const DECAL: &str = r"
 struct Decal {
     model: mat4x4<f32>,
@@ -1242,16 +1179,8 @@ fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u
     return out;
 }
 
-fn depth_texel(p: vec2<i32>) -> vec2<i32> {
-    return clamp(p, vec2(0), vec2<i32>(textureDimensions(scene_depth)) - 1);
-}
-
-fn surface_at(p: vec2<i32>) -> vec3<f32> {
-    let c = depth_texel(p);
-    let d = max(textureLoad(scene_depth, c, 0), 1e-7);
-    let uv = (vec2<f32>(c) + 0.5) / vec2<f32>(textureDimensions(scene_depth));
-    let w = frame.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
-    return w.xyz / w.w;
+fn inv_view_proj() -> mat4x4<f32> {
+    return frame.inv_view_proj;
 }
 
 @fragment
@@ -1261,18 +1190,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (textureLoad(scene_depth, depth_texel(c), 0) <= 0.0) {
         discard;
     }
-    let p = surface_at(c);
+    let p = position_at(c);
     let local = (decal.inv_model * vec4(p, 1.0)).xyz;
     if (any(abs(local) > vec3(0.5))) {
         discard;
     }
-    let l = surface_at(c - vec2(1, 0));
-    let r = surface_at(c + vec2(1, 0));
-    let u = surface_at(c - vec2(0, 1));
-    let d = surface_at(c + vec2(0, 1));
-    let dx = select(p - l, r - p, length(r - p) < length(p - l));
-    let dy = select(p - u, d - p, length(d - p) < length(p - u));
-    var n = normalize(cross(dy, dx));
+    var n = normalize(face_cross(c, p));
     if (dot(n, -p) < 0.0) {
         n = -n;
     }
@@ -1295,12 +1218,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// TAA: 깊이로 이전 프레임 위치를 찾아 이전 결과를 읽고, 지금 픽셀 이웃 3×3 색 범위로 잘라 10%씩 섞는다 (밝기 가중으로 반짝임 억제).
+/// 지금 색을 이전 프레임 결과와 섞는 시간 안티에일리어싱. [`FULLSCREEN_VS`]·[`DEPTH_POSITION`]과 함께 쓴다.
 pub const TAA: &str = r"
 struct Taa {
     inv_view_proj: mat4x4<f32>,
     prev_view_proj: mat4x4<f32>,
-    params: vec4<f32>,          // x = 지금 비율, y = 이력 유효, z·w = 화면 크기
+    params: vec4<f32>,          // x = 지금 비율, y = 이력 유효
 };
 @group(0) @binding(0) var<uniform> taa: Taa;
 @group(0) @binding(1) var current: texture_2d<f32>;
@@ -1308,10 +1231,8 @@ struct Taa {
 @group(0) @binding(3) var scene_depth: texture_depth_2d;
 @group(0) @binding(4) var samp: sampler;
 
-@vertex
-fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+fn inv_view_proj() -> mat4x4<f32> {
+    return taa.inv_view_proj;
 }
 
 fn weight(c: vec3<f32>) -> f32 {
@@ -1335,11 +1256,7 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             hi = max(hi, c);
         }
     }
-    let size = taa.params.zw;
-    let uv = (frag.xy) / size;
-    let d = max(textureLoad(scene_depth, clamp(p, vec2(0), vec2<i32>(textureDimensions(scene_depth)) - 1), 0), 1e-7);
-    let world = taa.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
-    let prev = taa.prev_view_proj * vec4(world.xyz / world.w, 1.0);
+    let prev = taa.prev_view_proj * vec4(position_at(p), 1.0);
     let prev_uv = vec2(prev.x / prev.w * 0.5 + 0.5, 0.5 - prev.y / prev.w * 0.5);
     if (prev.w <= 0.0 || any(prev_uv < vec2(0.0)) || any(prev_uv > vec2(1.0))) {
         return center;
@@ -1352,8 +1269,8 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 }
 ";
 
-/// GPU 파티클 시뮬레이션: 고리 버퍼에서 [시작, 시작 + 수) 칸은 새로 뿜고 (해시 난수), 나머지 산 입자는 중력·끌림으로 움직인다.
-pub const GPU_PARTICLES: &str = r"
+/// GPU 파티클의 이미터 값과 입자 구조 (그룹 0 바인딩 0).
+pub const GPU_PARTICLE_TYPES: &str = r"
 struct Emitter {
     origin: vec4<f32>,       // 뿜는 자리 (기준점에서), w = 시드 (비트)
     anchor: vec4<f32>,       // 기준점 (카메라 기준)
@@ -1373,6 +1290,10 @@ struct Particle {
     vel_life: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> em: Emitter;
+";
+
+/// GPU 파티클을 뿜고 움직이는 컴퓨트 셰이더. [`GPU_PARTICLE_TYPES`] 뒤에 붙인다.
+pub const GPU_PARTICLES: &str = r"
 @group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
 
 fn hash(x: u32) -> u32 {
@@ -1424,27 +1345,8 @@ fn simulate(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 ";
 
-/// GPU 파티클 그리기: 인스턴스 = 입자, 카메라를 보는 사각형 (죽은 입자는 화면 밖), 둥근 가장자리, 더하기 섞기.
+/// GPU 파티클을 카메라를 보는 사각형으로 그린다. [`GPU_PARTICLE_TYPES`] 뒤에 붙인다.
 pub const GPU_PARTICLES_DRAW: &str = r"
-struct Emitter {
-    origin: vec4<f32>,       // 뿜는 자리 (기준점에서), w = 시드 (비트)
-    anchor: vec4<f32>,       // 기준점 (카메라 기준)
-    axis: vec4<f32>,         // 뿜는 축, w = 퍼짐 cos
-    gravity: vec4<f32>,      // 중력, w = 끌림
-    ranges: vec4<f32>,       // 수명 최소·최대, 속도 최소·최대
-    look: vec4<f32>,         // 크기 시작·끝, 밝기, 반지름
-    start_color: vec4<f32>,
-    end_color: vec4<f32>,
-    step: vec4<u32>,         // dt (비트), 뿜기 시작 번호, 뿜을 수, 용량
-    right: vec4<f32>,        // 카메라 오른쪽, w = 노출
-    up: vec4<f32>,
-    view_proj: mat4x4<f32>,
-};
-struct Particle {
-    pos_age: vec4<f32>,
-    vel_life: vec4<f32>,
-};
-@group(0) @binding(0) var<uniform> em: Emitter;
 @group(0) @binding(1) var<storage, read> particles: array<Particle>;
 
 struct VsOut {

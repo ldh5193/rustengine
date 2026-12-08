@@ -14,6 +14,7 @@ use engine_graphics::{PassReport, RenderGraphReport};
 
 use crate::batches::{self, BatchCache};
 use crate::extract::{BatchData, ExtractedFrame, SpriteData};
+use crate::gpu;
 use crate::graph::{Pass, schedule};
 use crate::render3d::{Renderer3d, frame_uniform};
 use crate::shaders;
@@ -38,6 +39,13 @@ pub(crate) const MAIN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Un
 pub(crate) const INSTANCE_FLOATS: usize = 16;
 /// 선 정점 하나의 f32 개수.
 const LINE_FLOATS: usize = 6;
+/// 스프라이트 인스턴스 속성 (`INSTANCE_FLOATS`개 값).
+pub(crate) const SPRITE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2,
+    4 => Float32x4, 5 => Float32x2, 6 => Float32x2
+];
+/// 새 인스턴스·선 버퍼의 처음 크기 (바이트).
+const INITIAL_VERTEX_BYTES: u64 = 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RenderError {
@@ -90,6 +98,9 @@ struct GpuTimer {
     latest_ns: Option<u64>,
 }
 
+/// 타임스탬프 둘(패스 시작·끝, u64)의 크기.
+const TIMER_BYTES: u64 = 16;
+
 /// 읽기 버퍼 상태: 비어 있음 → 복사 기록됨 → 매핑 중 → 읽을 수 있음.
 const FREE: u8 = 0;
 const RESOLVED: u8 = 1;
@@ -121,6 +132,8 @@ pub(crate) struct Renderer {
     textures: HashMap<u64, (GpuTexture, u32)>,
     /// 텍스처를 다시 올린 횟수 (3D 머티리얼 바인드 그룹을 새로 만들 때)
     texture_generation: u64,
+    /// 이번 프레임 3D가 쓰는 이미지 번호 (프레임마다 다시 채움)
+    texture_keys: Vec<u64>,
     linear_sampler: wgpu::Sampler,
     instances: wgpu::Buffer,
     line_pipeline: wgpu::RenderPipeline,
@@ -158,39 +171,19 @@ pub(crate) enum TargetKind {
 
 impl Renderer {
     pub(crate) async fn new(kind: TargetKind) -> Result<Self, RenderError> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = match &kind {
-            TargetKind::Window(window, ..) => Some(instance.create_surface(Arc::clone(&window.0))?),
-            TargetKind::Offscreen(..) => None,
-        };
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: surface.as_ref(),
-                ..Default::default()
-            })
-            .await?;
-        let (adapter_name, timestamps) = describe_adapter(&adapter);
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("engine device"),
-                required_features: if timestamps {
-                    wgpu::Features::TIMESTAMP_QUERY
-                } else {
-                    wgpu::Features::empty()
-                },
-                ..Default::default()
-            })
-            .await?;
-
+        let Opened {
+            surface,
+            adapter,
+            device,
+            queue,
+            name,
+            timestamps,
+        } = open_device(&kind).await?;
         let (target, width, height) = make_target(kind, surface, &adapter, &device)?;
 
         let (camera, camera_layout, camera_group) = camera_resources(&device);
-        let texture_layout = texture_layout(&device, "sprite texture layout");
+        let texture_layout = gpu::texture_layout(&device, "sprite texture layout");
         let sampler = sprite_sampler(&device);
-        let sprite_pipeline = sprite_pipeline(&device, &camera_layout, &texture_layout);
-        let line_pipeline = line_pipeline(&device, &camera_layout);
         let white = upload_texture(
             &device,
             &queue,
@@ -200,60 +193,65 @@ impl Renderer {
             true,
             &[255; 4],
         );
-        let linear_sampler = device_linear_sampler(&device);
-        let main = MainTexture::new(&device, width, height);
-        let timer = timestamps.then(|| GpuTimer::new(&device, &queue));
-        let three = Renderer3d::new(&device, &queue);
-        let lights2d = crate::light2d::Lights2d::new(&device, &camera_layout, &texture_layout);
-        let materials =
-            crate::material2d::Materials2d::new(&device, &camera_layout, &texture_layout);
-        let fade = crate::fade::Fade::new(&device);
-        let normals = crate::normals2d::Normals2d::new(&device, &camera_layout, &texture_layout);
-        let bloom = crate::bloom::Bloom::new(&device, MAIN_FORMAT);
+        let vertices = |label| {
+            gpu::buffer(
+                &device,
+                label,
+                INITIAL_VERTEX_BYTES,
+                wgpu::BufferUsages::VERTEX,
+            )
+        };
 
         let mut renderer = Self {
-            instances: buffer(
+            instances: vertices("sprite instances"),
+            lines: vertices("debug lines"),
+            main: MainTexture::new(&device, width, height),
+            sprite_pipeline: sprite_pipeline(&device, &camera_layout, &texture_layout),
+            line_pipeline: line_pipeline(
                 &device,
-                "sprite instances",
-                1024,
-                wgpu::BufferUsages::VERTEX,
+                "lines",
+                shaders::LINES,
+                &camera_layout,
+                &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                crate::material2d::stencil_state(0, false),
             ),
-            lines: buffer(&device, "debug lines", 1024, wgpu::BufferUsages::VERTEX),
+            linear_sampler: gpu::linear_sampler(&device, "linear sampler"),
+            timer: timestamps.then(|| GpuTimer::new(&device, &queue)),
+            three: Renderer3d::new(&device, &queue),
+            lights2d: crate::light2d::Lights2d::new(&device, &camera_layout, &texture_layout),
+            materials: crate::material2d::Materials2d::new(
+                &device,
+                &camera_layout,
+                &texture_layout,
+            ),
+            fade: crate::fade::Fade::new(&device),
+            normals: crate::normals2d::Normals2d::new(&device, &camera_layout, &texture_layout),
+            bloom: crate::bloom::Bloom::new(&device, MAIN_FORMAT),
             device,
             queue,
             target,
-            main,
             camera,
             camera_layout,
             camera_group,
-            sprite_pipeline,
             texture_layout,
             sampler,
             white,
             textures: HashMap::new(),
             texture_generation: 0,
-            linear_sampler,
-            line_pipeline,
-            timer,
+            texture_keys: Vec::new(),
             instance_data: Vec::new(),
             line_data: Vec::new(),
             draws: Vec::new(),
             emissive_draws: Vec::new(),
             pieces: Vec::new(),
-            materials,
-            fade,
-            normals,
-            bloom,
             batch_cache: BatchCache::default(),
             present_wait_ns: 0,
             #[cfg(feature = "ui")]
             ui: None,
             #[cfg(feature = "ui")]
             game_ui: None,
-            three,
-            lights2d,
             report: RenderGraphReport::default(),
-            adapter: adapter_name,
+            adapter: name,
         };
         renderer.rebind_blit();
         Ok(renderer)
@@ -283,20 +281,15 @@ impl Renderer {
 
     fn rebind_blit(&mut self) {
         if let Target::Surface { blit, .. } = &mut self.target {
-            blit.bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("blit source"),
-                layout: &blit.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&self.main.view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
+            blit.bind_group = Some(gpu::bind_group(
+                &self.device,
+                "blit source",
+                &blit.layout,
+                &[
+                    wgpu::BindingResource::TextureView(&self.main.view),
+                    wgpu::BindingResource::Sampler(&self.sampler),
                 ],
-            }));
+            ));
         }
     }
 
@@ -393,7 +386,10 @@ impl Renderer {
             .filter(|s| s.image != 0)
             .and_then(|s| images.get(AssetId(s.image)).map(|i| (s.image, i)));
         let mips = self.three.prepare_sky(&self.device, &self.queue, sky_image);
-        #[expect(clippy::cast_precision_loss, reason = "밉 수는 작다")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "밉 수는 32 이하라 f32로 정확히 표현된다"
+        )]
         let mips = mips as f32;
         uniform.sky_info[2] = mips;
         let objects = self.three.prepare(
@@ -404,11 +400,15 @@ impl Renderer {
             &uniform,
             (width, height),
         );
-        let mut keys: Vec<u64> = self.three.draws.iter().flat_map(|d| d.material).collect();
-        keys.extend(self.three.decal_images());
-        for key in keys {
+        let mut keys = std::mem::take(&mut self.texture_keys);
+        keys.clear();
+        keys.extend(self.three.draws.iter().flat_map(|d| d.material));
+        keys.extend_from_slice(self.three.decal_images());
+        for &key in &keys {
+            // 올리기만 한다: 뷰는 아래에서 `textures`로 읽는다.
             let _ = self.texture_for(key, images);
         }
+        self.texture_keys = keys;
         let textures = &self.textures;
         self.three.prepare_materials(
             &self.device,
@@ -677,7 +677,7 @@ impl Renderer {
     /// 스프라이트·효과 인스턴스를 GPU 버퍼에 올린다.
     fn upload_instances(&mut self) {
         let bytes: &[u8] = bytemuck::cast_slice(&self.instance_data);
-        ensure_capacity(
+        gpu::ensure_capacity(
             &self.device,
             &mut self.instances,
             bytes.len(),
@@ -720,7 +720,7 @@ impl Renderer {
             }
         }
         let bytes: &[u8] = bytemuck::cast_slice(&self.line_data);
-        ensure_capacity(
+        gpu::ensure_capacity(
             &self.device,
             &mut self.lines,
             bytes.len(),
@@ -1093,16 +1093,16 @@ impl Renderer {
                     pass.draw(0..6, start..end);
                 }
                 Draw::Batch(key, image) => {
-                    let Some(gpu) = self.batch_cache.gpu.get(&key) else {
+                    let Some(batch) = self.batch_cache.gpu.get(&key) else {
                         continue;
                     };
                     if !matches!(bound, Bound::Sprites | Bound::Batch) {
                         pass.set_pipeline(&self.sprite_pipeline);
                     }
-                    pass.set_bind_group(0, &gpu.group, &[]);
-                    pass.set_vertex_buffer(0, gpu.buffer.slice(..));
+                    pass.set_bind_group(0, &batch.group, &[]);
+                    pass.set_vertex_buffer(0, batch.buffer.slice(..));
                     pass.set_bind_group(1, &self.texture(image).bind_group, &[]);
-                    pass.draw(0..6, 0..gpu.count);
+                    pass.draw(0..6, 0..batch.count);
                     bound = Bound::Batch;
                 }
                 Draw::Fancy(fx, key, start, end) => {
@@ -1130,15 +1130,10 @@ impl Renderer {
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("main2d pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.main.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[Some(gpu::color_attachment(
+                &self.main.view,
+                clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+            ))],
             depth_stencil_attachment: self.stencil_attachment(clear_stencil),
             timestamp_writes: timestamps,
             ..Default::default()
@@ -1186,15 +1181,10 @@ impl Renderer {
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("emissive2d pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.main.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[Some(gpu::color_attachment(
+                &self.main.view,
+                wgpu::LoadOp::Load,
+            ))],
             depth_stencil_attachment: self.stencil_attachment(false),
             timestamp_writes: timestamps,
             ..Default::default()
@@ -1230,27 +1220,16 @@ impl Renderer {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("blit to surface"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            timestamp_writes: self
-                .timer
-                .as_ref()
-                .map(|t| wgpu::RenderPassTimestampWrites {
-                    query_set: &t.queries,
-                    beginning_of_pass_write_index: None,
-                    end_of_pass_write_index: Some(1),
-                }),
-            ..Default::default()
-        });
+        let end = self
+            .timer
+            .as_ref()
+            .map(|t| wgpu::RenderPassTimestampWrites {
+                query_set: &t.queries,
+                beginning_of_pass_write_index: None,
+                end_of_pass_write_index: Some(1),
+            });
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        let mut pass = gpu::color_pass(encoder, "blit to surface", &view, clear, end);
         if let Some(group) = &blit.bind_group {
             pass.set_pipeline(&blit.pipeline);
             pass.set_bind_group(0, group, &[]);
@@ -1292,19 +1271,7 @@ impl Renderer {
             ..Default::default()
         });
         {
-            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ui"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
+            let pass = gpu::color_pass(encoder, "ui", &view, wgpu::LoadOp::Load, None);
             renderer.render(&mut pass.forget_lifetime(), &ui.primitives, &screen);
         }
         for id in &delta.free {
@@ -1360,19 +1327,7 @@ impl Renderer {
             format: Some(MAIN_FORMAT.remove_srgb_suffix()),
             ..Default::default()
         });
-        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("ui_game pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+        let pass = gpu::color_pass(encoder, "ui_game pass", &view, wgpu::LoadOp::Load, None);
         renderer.render(
             &mut pass.forget_lifetime(),
             &game.primitives,
@@ -1431,12 +1386,12 @@ impl Renderer {
         let unpadded = self.main.width * 4;
         let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("screenshot readback"),
-            size: u64::from(padded) * u64::from(self.main.height),
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buffer = gpu::buffer(
+            &self.device,
+            "screenshot readback",
+            u64::from(padded) * u64::from(self.main.height),
+            wgpu::BufferUsages::MAP_READ,
+        );
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.main.texture,
@@ -1460,6 +1415,7 @@ impl Renderer {
     fn save_readback(&self, buffer: &wgpu::Buffer, padded: u32, path: &Path) -> Result<(), String> {
         let (tx, rx) = std::sync::mpsc::channel();
         buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            // 받는 쪽이 먼저 오류로 돌아갔으면 결과를 버려도 된다.
             let _ = tx.send(result);
         });
         self.device
@@ -1491,6 +1447,7 @@ impl Renderer {
         let Some(timer) = &mut self.timer else {
             return;
         };
+        // 매핑 콜백만 돌린다: 실패하면 읽기 버퍼가 READY가 되지 않아 이번 측정을 건너뛸 뿐이다.
         let _ = self.device.poll(wgpu::PollType::Poll);
         for (buffer, state) in &timer.readbacks {
             if state.load(Ordering::Acquire) != READY {
@@ -1535,7 +1492,7 @@ impl Renderer {
             return;
         };
         encoder.resolve_query_set(&timer.queries, 0..2, &timer.resolve, 0);
-        encoder.copy_buffer_to_buffer(&timer.resolve, 0, buffer, 0, 16);
+        encoder.copy_buffer_to_buffer(&timer.resolve, 0, buffer, 0, TIMER_BYTES);
         state.store(RESOLVED, Ordering::Release);
     }
 
@@ -1595,40 +1552,18 @@ impl MainTexture {
 
 impl Blit {
     fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let layout = texture_layout(device, "blit layout");
-        let module = shader(device, "blit", shaders::BLIT);
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("blit"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("blit"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let layout = gpu::texture_layout(device, "blit layout");
+        let module = gpu::shader(device, "blit", &[shaders::FULLSCREEN_UV_VS, shaders::BLIT]);
+        let target = gpu::color_target(format, None);
         Self {
-            pipeline,
+            pipeline: gpu::fullscreen_pipeline(
+                device,
+                "blit",
+                &[&layout],
+                &module,
+                "fs_main",
+                target,
+            ),
             layout,
             bind_group: None,
         }
@@ -1640,10 +1575,10 @@ impl GpuTimer {
         let readbacks = (0..3)
             .map(|_| {
                 (
-                    buffer(
+                    gpu::buffer(
                         device,
                         "gpu timer readback",
-                        16,
+                        TIMER_BYTES,
                         wgpu::BufferUsages::MAP_READ,
                     ),
                     Arc::new(AtomicU8::new(FREE)),
@@ -1658,7 +1593,7 @@ impl GpuTimer {
             }),
             resolve: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("gpu timer resolve"),
-                size: 16,
+                size: TIMER_BYTES,
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
@@ -1667,6 +1602,54 @@ impl GpuTimer {
             latest_ns: None,
         }
     }
+}
+
+/// 고른 어댑터와 연 장치.
+struct Opened {
+    surface: Option<wgpu::Surface<'static>>,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    /// 어댑터 이름·백엔드
+    name: String,
+    /// GPU 시간 측정 가능
+    timestamps: bool,
+}
+
+async fn open_device(kind: &TargetKind) -> Result<Opened, RenderError> {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let surface = match kind {
+        TargetKind::Window(window, ..) => Some(instance.create_surface(Arc::clone(&window.0))?),
+        TargetKind::Offscreen(..) => None,
+    };
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface.as_ref(),
+            ..Default::default()
+        })
+        .await?;
+    let (name, timestamps) = describe_adapter(&adapter);
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            label: Some("engine device"),
+            required_features: if timestamps {
+                wgpu::Features::TIMESTAMP_QUERY
+            } else {
+                wgpu::Features::empty()
+            },
+            ..Default::default()
+        })
+        .await?;
+    Ok(Opened {
+        surface,
+        adapter,
+        device,
+        queue,
+        name,
+        timestamps,
+    })
 }
 
 fn make_target(
@@ -1706,102 +1689,24 @@ fn make_target(
 fn camera_resources(
     device: &wgpu::Device,
 ) -> (wgpu::Buffer, wgpu::BindGroupLayout, wgpu::BindGroup) {
-    let camera = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("camera"),
-        size: 16,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("camera layout"),
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }],
-    });
-    let camera_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("camera"),
-        layout: &camera_layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: camera.as_entire_binding(),
-        }],
-    });
+    let camera = gpu::uniform_for::<[f32; 4]>(device, "camera");
+    let camera_layout = gpu::layout(
+        device,
+        "camera layout",
+        &[gpu::uniform_entry(0, wgpu::ShaderStages::VERTEX)],
+    );
+    let camera_group = gpu::bind_group(
+        device,
+        "camera",
+        &camera_layout,
+        &[camera.as_entire_binding()],
+    );
     (camera, camera_layout, camera_group)
 }
 
-pub(crate) fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
-    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    })
-}
-
-pub(crate) fn buffer(
-    device: &wgpu::Device,
-    label: &str,
-    size: u64,
-    usage: wgpu::BufferUsages,
-) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size,
-        usage: usage | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
-}
-
-pub(crate) fn ensure_capacity(
-    device: &wgpu::Device,
-    buf: &mut wgpu::Buffer,
-    needed: usize,
-    label: &str,
-    usage: wgpu::BufferUsages,
-) {
-    let needed = needed as u64;
-    if buf.size() >= needed {
-        return;
-    }
-    let size = needed.next_power_of_two().max(1024);
-    *buf = buffer(device, label, size, usage);
-}
-
-fn texture_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some(label),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-        ],
-    })
-}
-
-pub(crate) fn alpha_target() -> [Option<wgpu::ColorTargetState>; 1] {
-    [Some(wgpu::ColorTargetState {
-        format: MAIN_FORMAT,
-        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-        write_mask: wgpu::ColorWrites::ALL,
-    })]
+/// 메인 텍스처에 알파로 섞는 색 대상.
+pub(crate) fn alpha_target() -> wgpu::ColorTargetState {
+    gpu::color_target(MAIN_FORMAT, Some(wgpu::BlendState::ALPHA_BLENDING))
 }
 
 /// 어댑터 이름(백엔드 포함)과 GPU 시간 측정 가능 여부를 알리고 돌려준다.
@@ -1832,17 +1737,8 @@ fn sprite_pipeline(
     camera: &wgpu::BindGroupLayout,
     texture: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
-    let module = shader(device, "sprite", shaders::SPRITE);
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("sprite"),
-        bind_group_layouts: &[Some(camera), Some(texture)],
-        immediate_size: 0,
-    });
-    let attributes = wgpu::vertex_attr_array![
-        0 => Float32x2, 1 => Float32x2, 2 => Float32x2, 3 => Float32x2,
-        4 => Float32x4, 5 => Float32x2, 6 => Float32x2
-    ];
-    let targets = alpha_target();
+    let module = gpu::shader(device, "sprite", &[shaders::SPRITE_INPUT, shaders::SPRITE]);
+    let layout = gpu::pipeline_layout(device, "sprite", &[camera, texture]);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sprite"),
         layout: Some(&layout),
@@ -1850,11 +1746,10 @@ fn sprite_pipeline(
             module: &module,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: (INSTANCE_FLOATS * 4) as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &attributes,
-            })],
+            buffers: &[Some(gpu::packed_vertices(
+                &SPRITE_ATTRIBUTES,
+                wgpu::VertexStepMode::Instance,
+            ))],
         },
         primitive: wgpu::PrimitiveState::default(),
         depth_stencil: Some(crate::material2d::stencil_state(0, false)),
@@ -1863,46 +1758,47 @@ fn sprite_pipeline(
             module: &module,
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &targets,
+            targets: &[Some(alpha_target())],
         }),
         multiview_mask: None,
         cache: None,
     })
 }
 
-fn line_pipeline(device: &wgpu::Device, camera: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
-    let module = shader(device, "lines", shaders::LINES);
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("lines"),
-        bind_group_layouts: &[Some(camera)],
-        immediate_size: 0,
-    });
-    let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4];
-    let targets = alpha_target();
+/// 디버그 선 파이프라인 (메인 텍스처에 알파로 섞는다). `attributes` = 정점 한 줄.
+pub(crate) fn line_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    source: &str,
+    camera: &wgpu::BindGroupLayout,
+    attributes: &[wgpu::VertexAttribute],
+    depth_stencil: wgpu::DepthStencilState,
+) -> wgpu::RenderPipeline {
+    let module = gpu::shader(device, label, &[source]);
+    let layout = gpu::pipeline_layout(device, label, &[camera]);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("lines"),
+        label: Some(label),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: (LINE_FLOATS * 4) as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &attributes,
-            })],
+            buffers: &[Some(gpu::packed_vertices(
+                attributes,
+                wgpu::VertexStepMode::Vertex,
+            ))],
         },
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::LineList,
             ..Default::default()
         },
-        depth_stencil: Some(crate::material2d::stencil_state(0, false)),
+        depth_stencil: Some(depth_stencil),
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("fs_main"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &targets,
+            targets: &[Some(alpha_target())],
         }),
         multiview_mask: None,
         cache: None,
@@ -1918,55 +1814,20 @@ fn upload_texture(
     srgb: bool,
     rgba: &[u8],
 ) -> GpuTexture {
-    let size = wgpu::Extent3d {
-        width,
-        height,
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sprite image"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: if srgb {
-            wgpu::TextureFormat::Rgba8UnormSrgb
-        } else {
-            wgpu::TextureFormat::Rgba8Unorm
-        },
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(width * 4),
-            rows_per_image: Some(height),
-        },
-        size,
-    );
+    let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+    let size = (width, height);
+    let texture = gpu::texture(device, "sprite image", size, 1, gpu::rgba8(srgb), usage);
+    gpu::write_rgba8(queue, &texture, 0, size, rgba);
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("sprite image"),
+    let bind_group = gpu::bind_group(
+        device,
+        "sprite image",
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
+        &[
+            wgpu::BindingResource::TextureView(&view),
+            wgpu::BindingResource::Sampler(sampler),
         ],
-    });
+    );
     GpuTexture {
         bind_group,
         view,
@@ -1976,7 +1837,6 @@ fn upload_texture(
     }
 }
 
-/// 영역의 크기와 UV `[u0, v0, u1, v1]`. 선형 필터는 이웃 프레임이 번지지 않게 반 텍셀 안쪽으로.
 /// 인스턴스 한 줄 (`INSTANCE_FLOATS`개).
 fn instance(
     sprite: &SpriteData,
@@ -2066,6 +1926,7 @@ fn nine_slice(
     out
 }
 
+/// 영역의 크기와 UV `[u0, v0, u1, v1]`. 선형 필터는 이웃 프레임이 번지지 않게 반 텍셀 안쪽으로.
 pub(crate) fn sprite_uv(rect: [f32; 4], image: [f32; 2], linear: bool) -> ([f32; 2], [f32; 4]) {
     let [x, y, w, h] = rect;
     if w <= 0.0 || h <= 0.0 {
@@ -2081,15 +1942,6 @@ pub(crate) fn sprite_uv(rect: [f32; 4], image: [f32; 2], linear: bool) -> ([f32;
             (y + h - inset) / image[1],
         ],
     )
-}
-
-fn device_linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
-    device.create_sampler(&wgpu::SamplerDescriptor {
-        label: Some("linear sampler"),
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    })
 }
 
 #[cfg(feature = "ui")]

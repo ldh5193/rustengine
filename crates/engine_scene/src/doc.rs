@@ -132,10 +132,6 @@ pub enum SceneError {
     Hierarchy(#[from] HierarchyError),
 }
 
-fn quoted(text: &str) -> String {
-    ron::to_string(&Value::String(text.to_owned()))
-}
-
 fn shape(path: impl Into<String>, message: impl Into<String>) -> SceneError {
     SceneError::Shape {
         path: path.into(),
@@ -283,9 +279,9 @@ impl SceneDoc {
         let mut out = String::new();
         let _ = writeln!(out, "(\n    format: {FORMAT},\n    entities: {{");
         for entity in &self.entities {
-            let _ = writeln!(out, "        {}: (", quoted(&entity.key));
+            let _ = writeln!(out, "        {}: (", ron::quote(&entity.key));
             if let Some(parent) = &entity.parent {
-                let _ = writeln!(out, "            parent: {},", quoted(parent));
+                let _ = writeln!(out, "            parent: {},", ron::quote(parent));
             }
             if let Some(prefab) = &entity.prefab {
                 out.push_str("            ");
@@ -296,7 +292,7 @@ impl SceneDoc {
             } else {
                 out.push_str("            components: {\n");
                 for (name, value) in &entity.components {
-                    let key = quoted(name);
+                    let key = ron::quote(name);
                     let indent = 16 + key.chars().count() + 2;
                     let _ = writeln!(
                         out,

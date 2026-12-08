@@ -118,7 +118,10 @@ impl NavGrid {
     /// 칸 가운데 (월드).
     #[must_use]
     pub fn center(&self, x: usize, y: usize) -> DVec2 {
-        #[expect(clippy::cast_precision_loss, reason = "칸 좌표")]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "칸 좌표는 f32·f64가 정확히 담는 작은 정수"
+        )]
         let (x, y) = (x as f64, y as f64);
         DVec2::new(
             self.origin.x + (x + 0.5) * self.cell.x,
@@ -317,7 +320,10 @@ impl NavGrid {
             let point = from + (to - from) * (i as f64 / steps as f64);
             let x = ((point.x - self.origin.x) / self.cell.x).floor();
             let y = ((self.origin.y - point.y) / self.cell.y).floor();
-            #[expect(clippy::cast_possible_truncation, reason = "칸 좌표")]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "내림한 칸 좌표, 범위 밖은 as가 i64 끝값으로 자른다"
+            )]
             !self.is_blocked(x as i64, y as i64)
         })
     }

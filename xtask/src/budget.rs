@@ -1,7 +1,7 @@
 //! 경량성 예산 검사: 릴리스 크기·의존성 수(초과 시 실패)와 프레임 비용(보고만).
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -27,10 +27,7 @@ pub fn check(root: &Path) -> Result<()> {
 
     for package in ["server", "hello"] {
         crate::cargo(root, &["build", "--quiet", "--release", "-p", package])?;
-        let exe = root
-            .join("target")
-            .join("release")
-            .join(format!("{package}{}", std::env::consts::EXE_SUFFIX));
+        let exe = release_exe(root, package);
         let bytes = std::fs::metadata(&exe)
             .with_context(|| format!("{} 없음", exe.display()))?
             .len();
@@ -102,16 +99,33 @@ fn dependency_count(root: &Path, package: &str) -> Result<u32> {
     Ok(u32::try_from(unique.len().saturating_sub(1))?)
 }
 
-fn headless_frame_cost(root: &Path) -> Result<f64> {
-    let exe = root
-        .join("target")
+/// 릴리스로 빌드된 실행 파일 경로.
+fn release_exe(root: &Path, package: &str) -> PathBuf {
+    root.join("target")
         .join("release")
-        .join(format!("server{}", std::env::consts::EXE_SUFFIX));
-    let out_dir = root.join("target").join("budget");
+        .join(format!("{package}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// 명령을 세 번 돌려 가장 빨랐던 실행 시간 (초).
+fn best_of_three(name: &str, command: impl Fn() -> Command) -> Result<f64> {
     let mut best = f64::MAX;
     for _ in 0..3 {
         let started = Instant::now();
-        let status = Command::new(&exe)
+        let status = command().stderr(Stdio::null()).status()?;
+        if !status.success() {
+            bail!("{name} 실행 실패: {status}");
+        }
+        best = best.min(started.elapsed().as_secs_f64());
+    }
+    Ok(best)
+}
+
+fn headless_frame_cost(root: &Path) -> Result<f64> {
+    let exe = release_exe(root, "server");
+    let out_dir = root.join("target").join("budget");
+    let seconds = best_of_three("server", || {
+        let mut command = Command::new(&exe);
+        command
             .args([
                 "--frames",
                 &FRAMES.to_string(),
@@ -119,15 +133,10 @@ fn headless_frame_cost(root: &Path) -> Result<f64> {
                 "warn",
                 "--log-dir",
             ])
-            .arg(&out_dir)
-            .stderr(Stdio::null())
-            .status()?;
-        if !status.success() {
-            bail!("server 실행 실패: {status}");
-        }
-        best = best.min(started.elapsed().as_secs_f64() * 1e9 / f64::from(FRAMES));
-    }
-    Ok(best)
+            .arg(&out_dir);
+        command
+    })?;
+    Ok(seconds * 1e9 / f64::from(FRAMES))
 }
 
 fn physics_frame_cost(root: &Path) -> Result<f64> {
@@ -135,30 +144,21 @@ fn physics_frame_cost(root: &Path) -> Result<f64> {
         root,
         &["build", "--quiet", "--release", "-p", "physics_sandbox"],
     )?;
-    let exe = root
-        .join("target")
-        .join("release")
-        .join(format!("physics_sandbox{}", std::env::consts::EXE_SUFFIX));
+    let exe = release_exe(root, "physics_sandbox");
     let out_dir = root.join("target").join("budget");
-    let mut best = f64::MAX;
-    for _ in 0..3 {
-        let started = Instant::now();
-        let status = Command::new(&exe)
+    let seconds = best_of_three("physics_sandbox", || {
+        let mut command = Command::new(&exe);
+        command
             .args(["--headless", "--frames", &PHYSICS_FRAMES.to_string()])
             .args(["--bodies", &PHYSICS_BODIES.to_string(), "--log", "warn"])
             .arg("--log-dir")
             .arg(&out_dir)
             .arg("--journal-dir")
             .arg(&out_dir)
-            .current_dir(root)
-            .stderr(Stdio::null())
-            .status()?;
-        if !status.success() {
-            bail!("physics_sandbox 실행 실패: {status}");
-        }
-        best = best.min(started.elapsed().as_secs_f64() * 1e6 / f64::from(PHYSICS_FRAMES));
-    }
-    Ok(best)
+            .current_dir(root);
+        command
+    })?;
+    Ok(seconds * 1e6 / f64::from(PHYSICS_FRAMES))
 }
 
 const CUBES: u32 = 1000;
@@ -166,16 +166,12 @@ const RENDER_FRAMES: u32 = 300;
 
 fn render3d_frame_cost(root: &Path) -> Result<(f64, f64)> {
     crate::cargo(root, &["build", "--quiet", "--release", "-p", "viewer3d"])?;
-    let exe = root
-        .join("target")
-        .join("release")
-        .join(format!("viewer3d{}", std::env::consts::EXE_SUFFIX));
+    let exe = release_exe(root, "viewer3d");
     let out_dir = root.join("target").join("budget");
     let run = |cubes: u32, frames: u32| -> Result<f64> {
-        let mut best = f64::MAX;
-        for _ in 0..3 {
-            let started = Instant::now();
-            let status = Command::new(&exe)
+        let seconds = best_of_three("viewer3d", || {
+            let mut command = Command::new(&exe);
+            command
                 .args(["--headless", "--offscreen", "--size", "1280x720"])
                 .args(["--frames", &frames.to_string(), "--log", "warn"])
                 .args(["--cubes", &cubes.to_string()])
@@ -183,15 +179,10 @@ fn render3d_frame_cost(root: &Path) -> Result<(f64, f64)> {
                 .arg(&out_dir)
                 .arg("--journal-dir")
                 .arg(&out_dir)
-                .current_dir(root)
-                .stderr(Stdio::null())
-                .status()?;
-            if !status.success() {
-                bail!("viewer3d 실행 실패: {status}");
-            }
-            best = best.min(started.elapsed().as_secs_f64() * 1e6);
-        }
-        Ok(best)
+                .current_dir(root);
+            command
+        })?;
+        Ok(seconds * 1e6)
     };
     let per_frame = |cubes: u32| -> Result<f64> {
         let short = run(cubes, 10)?;

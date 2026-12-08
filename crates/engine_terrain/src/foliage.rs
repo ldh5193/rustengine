@@ -50,7 +50,7 @@ impl Default for FoliageLayer {
     }
 }
 
-/// 지형 초목 (Unity Terrain Details·Trees, UE Foliage). `Terrain`과 같은 엔티티에. 지형을 고치면 다시 흩뿌린다.
+/// 지형 초목. `Terrain`과 같은 엔티티에. 지형을 고치면 다시 흩뿌린다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
 #[reflect(default)]
 pub struct TerrainFoliage {
@@ -85,22 +85,6 @@ pub struct FoliageInstance {
     pub terrain: Entity,
 }
 
-/// 작은 결정적 난수 (splitmix64).
-struct Mix(u64);
-
-impl Mix {
-    fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        #[expect(clippy::cast_precision_loss, reason = "24비트 난수")]
-        let unit = (z >> 40) as f32 / (1u64 << 24) as f32;
-        unit
-    }
-}
-
 /// 한 종류의 자리 (지형 로컬 x, 높이, z, y 회전, 크기). 격자 칸마다 한 번 흔들어 놓는다.
 pub(crate) fn scatter(t: &Terrain, layer: &FoliageLayer, seed: u64) -> Vec<(Vec3, f32, f32)> {
     let n = t.data.side;
@@ -117,15 +101,23 @@ pub(crate) fn scatter(t: &Terrain, layer: &FoliageLayer, seed: u64) -> Vec<(Vec3
         (t.size.x / spacing).floor() as usize,
         (t.size.y / spacing).floor() as usize,
     );
-    let mut rng = Mix(seed);
+    let mut rng = engine_app::Rng::new(seed);
     let cell = t.cell();
     let max_cos = layer.max_slope.clamp(0.0, 90.0).to_radians().cos();
     let mut out = Vec::new();
     for iz in 0..nz {
         for ix in 0..nx {
-            let (jx, jz, keep, turn, size) =
-                (rng.next(), rng.next(), rng.next(), rng.next(), rng.next());
-            #[expect(clippy::cast_precision_loss, reason = "칸 번호")]
+            let (jx, jz, keep, turn, size) = (
+                rng.next_f32(),
+                rng.next_f32(),
+                rng.next_f32(),
+                rng.next_f32(),
+                rng.next_f32(),
+            );
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "칸 번호는 f32가 정확히 담는 작은 정수"
+            )]
             let (x, z) = ((ix as f32 + jx) * spacing, (iz as f32 + jz) * spacing);
             #[expect(
                 clippy::cast_possible_truncation,
@@ -214,6 +206,7 @@ pub(crate) fn update_foliage(world: &mut World) {
                     FoliageInstance { terrain: entity },
                     Transient,
                 ));
+                // 방금 만든 엔티티라 순환이 생길 수 없다.
                 let _ = world.set_parent(e, entity);
             }
         }

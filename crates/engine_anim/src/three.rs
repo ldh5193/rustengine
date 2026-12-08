@@ -1,7 +1,7 @@
 //! 3D 스켈레탈 애니메이션: glTF 클립 재생·크로스페이드·상태 머신(`AnimMachine` 공유), 뼈에 붙이기.
 
 use engine_asset::Assets;
-use engine_command::{Access, Command, CommandContext, CommandError, codes};
+use engine_command::{Access, Command, CommandContext, CommandError};
 use engine_ecs::{Component, Entity, World};
 use engine_graphics::{ChannelPath, GltfAnimation, GltfModel, GltfNodes};
 use engine_reflect::Reflect;
@@ -61,7 +61,7 @@ impl Default for Animator3d {
 /// `Animator3d`의 실행 중 상태.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Animator3dCache {
-    /// 지금 재생 중인 클립과 시간
+    /// 지금 재생 중인 클립 이름
     pub playing: String,
     /// 지금 클립 시간 (초)
     pub time: f32,
@@ -102,13 +102,7 @@ impl Animator3d {
 
     /// 매개변수를 정한다.
     pub fn set(&mut self, name: &str, value: f32) {
-        match self.params.iter_mut().find(|p| p.name == name) {
-            Some(p) => p.value = value,
-            None => self.params.push(AnimParam {
-                name: name.to_owned(),
-                value,
-            }),
-        }
+        crate::machine::set_param(&mut self.params, name, value);
     }
 
     /// 매개변수 값 (없으면 머신 기본값, 그것도 없으면 0).
@@ -124,9 +118,7 @@ impl Animator3d {
 
     /// 트리거를 켠다 (전이에 쓰이면 꺼진다).
     pub fn trigger(&mut self, name: &str) {
-        if !self.cache.triggers.iter().any(|t| t == name) {
-            self.cache.triggers.push(name.to_owned());
-        }
+        crate::machine::set_trigger(&mut self.cache.triggers, name);
     }
 
     /// 지금 클립의 섞기 가중치 (1 = 지금 클립만).
@@ -314,16 +306,13 @@ fn resolve(animator: &Animator3d, model: &GltfModel, name: &str) -> Resolved {
     }
 }
 
-/// 클립 시간을 진행하고 바뀐 클립이면 섞기를 시작한다. 반환: 지금 클립의 재생 속도.
+/// 클립 시간을 진행하고 바뀐 클립이면 섞기를 시작한다.
 fn advance(animator: &mut Animator3d, model: &GltfModel, dt: f32) {
-    let speed = animator.machine.state(&animator.state).map_or(1.0, |s| {
-        let param = if s.speed_param.is_empty() {
-            1.0
-        } else {
-            animator.get(&s.speed_param)
-        };
-        s.speed.max(0.0) * param
-    }) * animator.speed;
+    let speed = animator
+        .machine
+        .state(&animator.state)
+        .map_or(1.0, |s| s.playback_speed(|p| animator.get(p)))
+        * animator.speed;
     let cache = &mut animator.cache;
     if cache.playing != animator.clip {
         let old = std::mem::replace(&mut cache.playing, animator.clip.clone());
@@ -398,9 +387,9 @@ pub(crate) fn animate_3d(world: &mut World) {
             });
         let weight = animator.weight();
         let root = root_step(animator, model);
-        apply_pose(world, model, &nodes, (&current, &previous), weight);
-        if let Some((node, rest, cur, delta)) = root {
-            apply_root_motion(world, entity, &nodes, (node, rest, cur, delta), dt);
+        apply_pose(world, model, &nodes, &current, &previous, weight);
+        if let Some(step) = root {
+            apply_root_motion(world, entity, &nodes, &step, dt);
         }
     }
     world.insert_resource(models);
@@ -435,8 +424,19 @@ fn blended(model: &GltfModel, set: &[ClipSample], node: usize, rest: Pose) -> Po
     )
 }
 
-/// 루트 모션 뼈의 이번 프레임 위치와 이동 (한 바퀴 넘어가면 끝까지 + 처음부터). (노드, 쉬는 위치, 지금, 이동)
-fn root_step(animator: &Animator3d, model: &GltfModel) -> Option<(usize, Vec3, Vec3, Vec3)> {
+/// 루트 모션 뼈의 이번 프레임 값.
+struct RootStep {
+    node: usize,
+    /// 쉬는 위치
+    rest: Vec3,
+    /// 지금 위치
+    cur: Vec3,
+    /// 이번 프레임 이동
+    delta: Vec3,
+}
+
+/// 루트 모션 뼈의 이번 프레임 위치와 이동 (한 바퀴 넘어가면 끝까지 + 처음부터).
+fn root_step(animator: &Animator3d, model: &GltfModel) -> Option<RootStep> {
     if !animator.root_motion {
         return None;
     }
@@ -445,11 +445,7 @@ fn root_step(animator: &Animator3d, model: &GltfModel) -> Option<(usize, Vec3, V
         .iter()
         .position(|n| n.name == animator.root_bone)?;
     let data = &model.nodes[node];
-    let rest = (
-        Vec3::from(data.translation),
-        Quat::from_array(data.rotation),
-        Vec3::from(data.scale),
-    );
+    let rest = data.rest();
     let now = resolve(animator, model, &animator.cache.playing);
     let at = |time: f32| blended(model, &now.samples(model, time), node, rest).0;
     let cur = at(animator.cache.time);
@@ -458,7 +454,12 @@ fn root_step(animator: &Animator3d, model: &GltfModel) -> Option<(usize, Vec3, V
         Some(last) => cur - last,
         None => Vec3::ZERO,
     };
-    Some((node, rest.0, cur, delta))
+    Some(RootStep {
+        node,
+        rest: rest.0,
+        cur,
+        delta,
+    })
 }
 
 /// 뼈를 수평 제자리로 돌리고, 이동을 모델 회전·크기로 월드에 옮겨 맨 위 부모를 움직인다 (캐릭터 컨트롤러면 속도로).
@@ -466,9 +467,19 @@ fn apply_root_motion(
     world: &mut World,
     entity: Entity,
     nodes: &GltfNodes,
-    (node, rest, cur, delta): (usize, Vec3, Vec3, Vec3),
+    step: &RootStep,
+    #[cfg_attr(
+        not(feature = "physics3d"),
+        expect(unused_variables, reason = "속도로 옮기는 캐릭터 컨트롤러가 없는 빌드")
+    )]
     dt: f32,
 ) {
+    let RootStep {
+        node,
+        rest,
+        cur,
+        delta,
+    } = *step;
     if let Some(Some(bone)) = nodes.entities.get(node)
         && let Some(t) = world.get_mut::<Transform>(*bone)
     {
@@ -484,10 +495,7 @@ fn apply_root_motion(
         a.cache.root_last = Some(cur);
         a.cache.root_delta = moved;
     }
-    let mut top = entity;
-    while let Some(parent) = world_parent(world, top) {
-        top = parent;
-    }
+    let top = world.ancestors(entity).last().unwrap_or(entity);
     #[cfg(feature = "physics3d")]
     if dt > 0.0
         && let Some(c) = world.get_mut::<engine_physics_3d::CharacterController3d>(top)
@@ -496,7 +504,6 @@ fn apply_root_motion(
         c.velocity.z = moved.z / dt;
         return;
     }
-    let _ = dt;
     if let Some(t) = world.get_mut::<Transform>(top) {
         t.translation += moved.as_dvec3();
     }
@@ -506,7 +513,8 @@ fn apply_pose(
     world: &mut World,
     model: &GltfModel,
     nodes: &GltfNodes,
-    (current, previous): (&[ClipSample], &[ClipSample]),
+    current: &[ClipSample],
+    previous: &[ClipSample],
     weight: f32,
 ) {
     let mut touched: Vec<usize> = Vec::new();
@@ -522,11 +530,7 @@ fn apply_pose(
         else {
             continue;
         };
-        let rest = (
-            Vec3::from(data.translation),
-            Quat::from_array(data.rotation),
-            Vec3::from(data.scale),
-        );
+        let rest = data.rest();
         let now = blended(model, current, node, rest);
         let (t, r, s) = match previous {
             [_, ..] if weight < 1.0 => {
@@ -554,7 +558,7 @@ pub(crate) fn attach_to_bones(world: &mut World) {
         .map(|(e, b)| (e, b.clone()))
         .collect();
     for (entity, attachment) in pending {
-        let parent = world_parent(world, entity);
+        let parent = world.parent(entity);
         let model = if attachment.model.is_empty() {
             parent.filter(|p| world.get::<GltfNodes>(*p).is_some())
         } else {
@@ -577,12 +581,6 @@ pub(crate) fn attach_to_bones(world: &mut World) {
     }
 }
 
-fn world_parent(world: &World, entity: Entity) -> Option<Entity> {
-    world
-        .get::<engine_ecs::ChildOf>(entity)
-        .map(engine_ecs::ChildOf::parent)
-}
-
 /// 3D 애니메이터 상태: 상태·클립·시간·섞기 가중치·매개변수, `bone`을 주면 그 뼈의 월드 위치.
 #[derive(Reflect, Default)]
 pub struct Anim3dStatus {
@@ -598,16 +596,14 @@ impl Command for Anim3dStatus {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let entity = ctx.resolve_entity(&self.entity)?;
-        let a = ctx
-            .world
+        let world = &*ctx.world;
+        let a = world
             .get::<Animator3d>(entity)
-            .cloned()
             .ok_or_else(|| missing(&self.entity))?;
-        let nodes = ctx.world.get::<GltfNodes>(entity).cloned();
+        let nodes = world.get::<GltfNodes>(entity);
         let clips: Vec<Json> = nodes
-            .as_ref()
             .and_then(|n| {
-                ctx.world
+                world
                     .resource::<Assets<GltfModel>>()
                     .and_then(|m| m.get(n.asset))
             })
@@ -618,8 +614,8 @@ impl Command for Anim3dStatus {
                     .collect()
             });
         let bone = self.bone.as_deref().and_then(|name| {
-            let e = nodes.as_ref()?.find(ctx.world, name)?;
-            let g = ctx.world.get::<engine_transform::GlobalTransform>(e)?;
+            let e = nodes?.find(world, name)?;
+            let g = world.get::<engine_transform::GlobalTransform>(e)?;
             Some(json!([g.translation.x, g.translation.y, g.translation.z]))
         });
         Ok(json!({
@@ -629,7 +625,7 @@ impl Command for Anim3dStatus {
             "weight": a.weight(),
             "fading_from": a.cache.previous.as_ref().map(|(c, _)| c.clone()),
             "root_delta": a.root_motion.then_some([a.cache.root_delta.x, a.cache.root_delta.y, a.cache.root_delta.z]),
-            "blend": blend_weights(&a, &a.cache.playing).map(|w| {
+            "blend": blend_weights(a, &a.cache.playing).map(|w| {
                 w.into_iter()
                     .map(|(clip, weight)| json!({ "clip": clip, "weight": weight }))
                     .collect::<Vec<_>>()
@@ -710,11 +706,8 @@ impl Command for Anim3dPlay {
 }
 
 fn missing(entity: &str) -> CommandError {
-    CommandError::new(
-        codes::INVALID_VALUE,
-        format!("`{entity}`에 Animator3d가 없습니다"),
-    )
-    .hint("glTF 모델(`GltfScene`)이 붙은 엔티티에 `Animator3d`를 붙이세요")
+    CommandError::component_missing(entity, "Animator3d")
+        .hint("glTF 모델(`GltfScene`)이 붙은 엔티티에 `Animator3d`를 붙이세요")
 }
 
 #[cfg(test)]
@@ -956,7 +949,7 @@ mod tests {
         let mut moved = 0.0;
         for _ in 0..3 {
             advance(&mut a, &model, 0.4);
-            let (_, _, cur, delta) = root_step(&a, &model).expect("루트 모션");
+            let RootStep { cur, delta, .. } = root_step(&a, &model).expect("루트 모션");
             a.cache.root_last = Some(cur);
             moved += delta.z;
         }

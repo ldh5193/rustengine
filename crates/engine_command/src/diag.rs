@@ -2,44 +2,26 @@
 
 use std::path::PathBuf;
 
-use engine_app::{FrameStats, JobSettings, ProfileCapture, ScheduleInfo, Stage, SystemStats};
+use engine_app::{
+    FrameStats, JobSettings, ProfileCapture, ScheduleInfo, Stage, SystemStats, approx_f64,
+    stage_name, thread_label,
+};
 use engine_ecs::World;
 use engine_reflect::Reflect;
 use serde_json::{Value as Json, json};
 
 use crate::{Access, Command, CommandBarrier, CommandContext, CommandError, codes};
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "표시용 변환: 2^52(ns면 약 52일)를 넘을 때만 정밀도가 줄어든다"
-)]
-fn to_f64(value: u64) -> f64 {
-    value as f64
-}
-
 fn ms(ns: u64) -> f64 {
-    to_f64(ns / 1_000) / 1_000.0
+    approx_f64(ns / 1_000) / 1_000.0
 }
 
 fn us(ns: u64) -> f64 {
-    to_f64(ns) / 1_000.0
+    approx_f64(ns) / 1_000.0
 }
 
 fn mib(bytes: u64) -> f64 {
-    (to_f64(bytes) / 1_048_576.0 * 100.0).round() / 100.0
-}
-
-fn stage_label(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Commands => "Commands",
-        Stage::First => "First",
-        Stage::FixedUpdate => "FixedUpdate",
-        Stage::Update => "Update",
-        Stage::PostUpdate => "PostUpdate",
-        Stage::Extract => "Extract",
-        Stage::Render => "Render",
-        Stage::Last => "Last",
-    }
+    (approx_f64(bytes) / 1_048_576.0 * 100.0).round() / 100.0
 }
 
 /// 프레임 시간 통계: 마지막·최근 120프레임 평균·최대 CPU 시간(vsync 대기 제외), FPS, 스테이지별 시간.
@@ -59,7 +41,7 @@ impl Command for StatsFrame {
         for stage in Stage::ALL {
             let ns = stats.stage_ns[stage as usize];
             if ns > 0 {
-                stages.insert(stage_label(stage).to_owned(), json!(ms(ns)));
+                stages.insert(stage_name(stage).to_owned(), json!(ms(ns)));
             }
         }
         Ok(json!({
@@ -110,7 +92,7 @@ impl Command for StatsSystems {
             .map(|s| {
                 json!({
                     "name": s.name,
-                    "stage": stage_label(s.stage),
+                    "stage": stage_name(s.stage),
                     "avg_us": us(s.avg_ns),
                     "last_us": us(s.last_ns),
                     "max_us": us(s.max_ns),
@@ -121,13 +103,6 @@ impl Command for StatsSystems {
             })
             .collect();
         Ok(json!({ "count": systems.len(), "systems": rows }))
-    }
-}
-
-fn thread_label(thread: u32) -> String {
-    match thread {
-        0 => "main".to_owned(),
-        n => format!("worker-{}", n - 1),
     }
 }
 
@@ -159,7 +134,7 @@ impl Command for StatsSchedule {
         let mut batch_count = 0;
         let mut parallel = 0;
         for stage in &info.stages {
-            let label = stage_label(stage.stage);
+            let label = stage_name(stage.stage);
             if self
                 .stage
                 .as_deref()

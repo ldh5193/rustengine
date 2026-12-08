@@ -1,15 +1,10 @@
 //! M38 AI 스모크: dodge 타이틀에서 시작을 누르면 페이드 아웃 → 로딩 화면 → 게임 씬 → 페이드 인이 프레임별로 일어나는지, 옛 버전 저장이 고쳐져 읽히는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use crate::smoke_util::launch;
+use anyhow::{Result, bail};
 use serde_json::json;
-
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, exe, wait_for};
-use crate::path_str;
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
@@ -18,23 +13,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m38");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let logs = out.join("logs");
-    let game = Command::new(exe(root, "dodge"))
-        .args(["--headless", "--offscreen", "--size", "960x540", "--title"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&logs)?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m38")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "dodge",
+        "xtask-m38",
+        &["--headless", "--offscreen", "--size", "960x540", "--title"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
     mcp.tool("ui_click", &json!({ "node": "title/start" }))?;
     let mut phases: Vec<String> = Vec::new();

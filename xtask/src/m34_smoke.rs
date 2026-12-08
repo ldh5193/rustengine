@@ -1,15 +1,12 @@
 //! M34 AI 스모크: dodge 타이틀 설정 메뉴의 슬라이더·토글·드롭다운을 명령·마우스·키로 조작해 게임 값과 소리 크기가 따라오는지, 줄바꿈과 UI 입력 차단을 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use crate::m15_smoke::connect;
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
-use crate::path_str;
+use crate::mcp_smoke::Mcp;
+use crate::smoke_util::{launch, shot_file};
 
 fn node(tree: &Value, key: &str) -> Value {
     tree["nodes"]
@@ -33,23 +30,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m34");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args(["--headless", "--offscreen", "--size", "960x540"])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .arg("--title")
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m34")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "dodge",
+        "xtask-m34",
+        &["--headless", "--offscreen", "--size", "960x540", "--title"],
+    )?;
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
 
     mcp.tool(
@@ -96,9 +83,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     mcp.tool("time_step", &json!({ "frames": 3 }))?;
     let opened = mcp.tool("ui_tree", &json!({}))?["open"].clone();
     let shot = out.join("menu.png");
-    mcp.tool("render_screenshot", &json!({ "path": path_str(&shot)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(&shot, Duration::from_secs(10))?;
+    shot_file(&mut mcp, &shot, 1)?;
     mcp.tool("input_key", &json!({ "key": "ArrowDown" }))?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
     mcp.tool("input_key", &json!({ "key": "Enter" }))?;

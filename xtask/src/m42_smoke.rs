@@ -1,15 +1,14 @@
 //! M42 AI 스모크: Aseprite JSON에서 시트를 만들고, 에디터 명령으로 타일 사각형·채우기·Undo·시트 클립 저장·에셋 미리 보기를 하는지 확인한다.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::m15_smoke::{connect, copy_dir};
-use crate::mcp_smoke::{KillOnDrop, exe, wait_for};
+use crate::mcp_smoke::exe;
 use crate::path_str;
+use crate::smoke_util::{copy_dir, launch_running};
 
 const ASEPRITE: &str = r#"{"frames": [
  {"filename": "a 0", "frame": {"x": 0, "y": 0, "w": 16, "h": 16}, "duration": 100},
@@ -39,17 +38,14 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     copy_dir(&root.join("assets"), &assets)?;
     import_aseprite(root, &assets)?;
 
-    let info = out.join("remote.json");
-    let editor = Command::new(exe(root, "rengine-editor"))
-        .args([
+    let (mut editor, mut mcp) = launch_running(
+        root,
+        &out,
+        "rengine-editor",
+        "xtask-m42",
+        &[
             "--headless",
             "--offscreen",
-            "--remote",
-            "0",
-            "--remote-info",
-            path_str(&info)?,
-        ])
-        .args([
             "--assets",
             path_str(&assets)?,
             "--game",
@@ -57,17 +53,8 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
             "--schema-refresh",
             "--scene",
             "scenes/tiles.scene.ron",
-        ])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("에디터 실행 실패")?;
-    let mut editor = KillOnDrop(editor);
-    wait_for(&info, Duration::from_secs(60))?;
-    let mut mcp = connect(root, &info, "xtask-m42")?;
+        ],
+    )?;
     let rect = mcp.tool(
         "editor_tile_fill",
         &json!({ "key": "level", "x": 1, "y": 1, "w": 3, "h": 2, "tile": "#" }),

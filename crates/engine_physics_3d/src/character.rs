@@ -4,7 +4,7 @@ use engine_ecs::{Component, Entity};
 use engine_reflect::Reflect;
 use glam::Vec3;
 
-/// 키네마틱 캐릭터 (UE `CharacterMovement`·Unity `CharacterController`). 강체 없이 `Collider3d`(보통 캡슐)와 함께, 부모 없는 엔티티에.
+/// 키네마틱 캐릭터. 강체 없이 `Collider3d`(보통 캡슐)와 함께, 부모 없는 엔티티에.
 /// 게임은 `velocity`의 x·z를 정하고 `request_jump`를 부른다. y는 엔진이 중력·점프로 바꾼다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]

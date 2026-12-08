@@ -134,7 +134,9 @@ fn float<T: std::fmt::Display>(v: T, nan: bool, inf: bool, negative: bool) -> St
     s
 }
 
-fn quote(s: &str) -> String {
+/// 문자열을 RON 따옴표 문자열로.
+#[must_use]
+pub fn quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {

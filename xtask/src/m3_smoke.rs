@@ -2,14 +2,12 @@
 
 use std::io::BufReader;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::mcp_smoke::{KillOnDrop, exe, start_bridge, wait_for};
 use crate::path_str;
+use crate::smoke_util::launch_running;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
@@ -21,34 +19,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     )?;
     let out = out.join("m3");
     let _ = std::fs::remove_dir_all(&out);
-    let info = out.join("remote.json");
     let before_png = out.join("before.png");
     let after_png = out.join("after.png");
-    let game = Command::new(exe(root, "dodge"))
-        .args([
+    let (mut game, mut mcp) = launch_running(
+        root,
+        &out,
+        "dodge",
+        "xtask-m3",
+        &[
             "--headless",
             "--offscreen",
             "--size",
             &format!("{WIDTH}x{HEIGHT}"),
-        ])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m3", "version": "0" } }),
+        ],
     )?;
-    mcp.notify("notifications/initialized")?;
     mcp.request("tools/list", &json!({}))?;
 
     mcp.tool("time_pause", &json!({}))?;

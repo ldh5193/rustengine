@@ -14,7 +14,7 @@ use crate::actions::Action;
 pub struct AssetPayload {
     /// 에셋 폴더 기준 경로.
     pub path: String,
-    /// UID.
+    /// 에셋 UID (씬 참조에 적는다).
     pub uid: String,
     /// 임포터.
     pub importer: String,

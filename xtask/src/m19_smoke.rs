@@ -1,41 +1,17 @@
 //! M19 AI 스모크: MCP로 스프라이트 애니메이션을 재생·확인하고, 시트 핫 리로드와 검사까지.
 
-use std::io::BufReader;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 
-use crate::m15_smoke::{connect, copy_dir};
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, wait_for};
+use crate::mcp_smoke::{Mcp, exe};
 use crate::path_str;
-
-const WIDTH: u32 = 960;
-const HEIGHT: u32 = 540;
-const ZOOM: f64 = 3.0;
-
-pub(crate) fn rgba(path: &Path) -> Result<(u32, Vec<u8>)> {
-    let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
-    let mut buffer = vec![0; reader.output_buffer_size().context("크기")?];
-    let info = reader.next_frame(&mut buffer)?;
-    buffer.truncate(info.buffer_size());
-    Ok((info.width, buffer))
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "화면 좌표 (0..해상도)"
-)]
-fn screen(x: f64, y: f64) -> (u32, u32) {
-    (
-        (f64::from(WIDTH) / 2.0 + x * ZOOM) as u32,
-        (f64::from(HEIGHT) / 2.0 - y * ZOOM) as u32,
-    )
-}
+use crate::smoke_util::{
+    SCREEN_SIZE, SCREEN_ZOOM, copy_dir, edited, launch, rgba, screen, shot_file,
+};
 
 /// 중심 주변 상자 안에서 두 스크린숏의 다른 픽셀 수.
 fn changed_pixels(a: &Path, b: &Path, center: (u32, u32), half: u32) -> Result<usize> {
@@ -63,13 +39,6 @@ fn status(mcp: &mut Mcp) -> Result<(String, u64)> {
     ))
 }
 
-fn shot(mcp: &mut Mcp, path: &Path) -> Result<()> {
-    let _ = std::fs::remove_file(path);
-    mcp.tool("render_screenshot", &json!({ "path": path_str(path)? }))?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(path, Duration::from_secs(10))
-}
-
 #[expect(clippy::too_many_lines, reason = "시나리오 한 편")]
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
@@ -89,24 +58,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "dodge"))
-        .args(["--headless", "--offscreen"])
-        .args(["--size", &format!("{WIDTH}x{HEIGHT}")])
-        .args(["--assets", path_str(&assets)?])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("dodge 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = connect(root, &info, "xtask-m19")?;
-    mcp.tool("time_pause", &json!({}))?;
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "dodge",
+        "xtask-m19",
+        &[
+            "--headless",
+            "--offscreen",
+            "--size",
+            "960x540",
+            "--assets",
+            path_str(&assets)?,
+        ],
+    )?;
 
     let clips = mcp.tool("anim_status", &json!({ "entity": "Player" }))?["clips"].clone();
     let names: Vec<&str> = clips.as_array().map_or_else(Vec::new, |c| {
@@ -125,13 +90,13 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
             .as_f64()
             .unwrap_or(0.0)
     };
-    let center = screen(pos("x"), pos("y"));
+    let center = screen(SCREEN_SIZE, SCREEN_ZOOM, pos("x"), pos("y"));
     let a = out.join("idle0.png");
-    shot(&mut mcp, &a)?;
+    shot_file(&mut mcp, &a, 1)?;
     mcp.tool("time_step", &json!({ "frames": 15 }))?;
     let second = status(&mut mcp)?;
     let b = out.join("idle1.png");
-    shot(&mut mcp, &b)?;
+    shot_file(&mut mcp, &b, 1)?;
     if (first.1, second.1) != (0, 1) {
         bail!("4fps 대기 클립이 0 → 1로 넘어가지 않음: {first:?} → {second:?}");
     }
@@ -161,7 +126,11 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let original = std::fs::read_to_string(&sheet)?;
     std::fs::write(
         &sheet,
-        original.replace("frames: [2, 3], fps: 12.0", "frames: [3, 2], fps: 12.0"),
+        edited(
+            &original,
+            "frames: [2, 3], fps: 12.0",
+            "frames: [3, 2], fps: 12.0",
+        )?,
     )?;
     let started = Instant::now();
     let reloaded = loop {

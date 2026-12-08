@@ -14,12 +14,9 @@ fn map_of<'w>(
     entity: Entity,
     text: &str,
 ) -> Result<&'w mut Tilemap, CommandError> {
-    world.get_mut::<Tilemap>(entity).ok_or_else(|| {
-        CommandError::new(
-            codes::COMPONENT_MISSING,
-            format!("{text}에 Tilemap이 없습니다"),
-        )
-    })
+    world
+        .get_mut::<Tilemap>(entity)
+        .ok_or_else(|| CommandError::component_missing(text, "Tilemap"))
 }
 
 fn layer_of(map: &Tilemap, layer: Option<&str>) -> Result<usize, CommandError> {

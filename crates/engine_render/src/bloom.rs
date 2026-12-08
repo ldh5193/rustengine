@@ -1,6 +1,6 @@
-//! 2D 블룸: 밝은 부분을 뽑아(문턱) 절반 해상도부터 줄여 가며 흐리게 한 뒤 다시 키워 더하고, 메인에 더한다.
+//! 블룸: 밝은 부분을 흐리게 번지게 해 대상 텍스처에 더한다.
 
-use crate::renderer::{buffer, shader};
+use crate::gpu;
 use crate::shaders;
 
 const BLOOM_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -27,133 +27,30 @@ pub(crate) struct Bloom {
     settings: Option<(f32, f32)>,
 }
 
-fn pipeline(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    module: &wgpu::ShaderModule,
-    entry: &str,
-    format: wgpu::TextureFormat,
-    additive: bool,
-) -> wgpu::RenderPipeline {
-    let add = wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::One,
-        dst_factor: wgpu::BlendFactor::One,
-        operation: wgpu::BlendOperation::Add,
-    };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(entry),
-        layout: Some(layout),
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("vs_main"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: additive.then_some(wgpu::BlendState {
-                    color: add,
-                    alpha: add,
-                }),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
-
 impl Bloom {
     pub(crate) fn new(device: &wgpu::Device, target: wgpu::TextureFormat) -> Self {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("bloom"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+        let layout = gpu::layout(
+            device,
+            "bloom",
+            &[
+                gpu::texture_entry(0, gpu::FILTERABLE),
+                gpu::sampler_entry(1, wgpu::SamplerBindingType::Filtering),
+                gpu::uniform_entry(2, wgpu::ShaderStages::FRAGMENT),
             ],
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("bloom"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            ..Default::default()
-        });
-        let uniform = buffer(device, "bloom settings", 16, wgpu::BufferUsages::UNIFORM);
-        let module = shader(device, "bloom", shaders::BLOOM);
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("bloom"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
+        );
+        let module = gpu::shader(device, "bloom", &[shaders::BLOOM]);
+        let pipeline = |entry: &str, format, additive: bool| {
+            let target = gpu::color_target(format, additive.then_some(gpu::ADDITIVE));
+            gpu::fullscreen_pipeline(device, entry, &[&layout], &module, entry, target)
+        };
         Self {
-            prefilter: pipeline(
-                device,
-                &pipeline_layout,
-                &module,
-                "fs_prefilter",
-                BLOOM_FORMAT,
-                false,
-            ),
-            down: pipeline(
-                device,
-                &pipeline_layout,
-                &module,
-                "fs_down",
-                BLOOM_FORMAT,
-                false,
-            ),
-            up: pipeline(
-                device,
-                &pipeline_layout,
-                &module,
-                "fs_up",
-                BLOOM_FORMAT,
-                true,
-            ),
-            composite: pipeline(
-                device,
-                &pipeline_layout,
-                &module,
-                "fs_composite",
-                target,
-                true,
-            ),
+            prefilter: pipeline("fs_prefilter", BLOOM_FORMAT, false),
+            down: pipeline("fs_down", BLOOM_FORMAT, false),
+            up: pipeline("fs_up", BLOOM_FORMAT, true),
+            composite: pipeline("fs_composite", target, true),
+            sampler: gpu::linear_sampler(device, "bloom"),
+            uniform: gpu::uniform_for::<[f32; 4]>(device, "bloom settings"),
             layout,
-            sampler,
-            uniform,
             levels: Vec::new(),
             main_read: None,
             settings: None,
@@ -161,24 +58,16 @@ impl Bloom {
     }
 
     fn group(&self, device: &wgpu::Device, view: &wgpu::TextureView) -> wgpu::BindGroup {
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bloom read"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: self.uniform.as_entire_binding(),
-                },
+        gpu::bind_group(
+            device,
+            "bloom read",
+            &self.layout,
+            &[
+                wgpu::BindingResource::TextureView(view),
+                wgpu::BindingResource::Sampler(&self.sampler),
+                self.uniform.as_entire_binding(),
             ],
-        })
+        )
     }
 
     /// 이번 프레임 설정 (없으면 끔). 크기가 바뀌면 단계 텍스처를 다시 만든다.
@@ -207,22 +96,7 @@ impl Bloom {
         for _ in 0..LEVELS {
             w = (w / 2).max(1);
             h = (h / 2).max(1);
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("bloom level"),
-                size: wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: BLOOM_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let view = gpu::target_view(device, "bloom level", (w, h), BLOOM_FORMAT);
             let read = self.group(device, &view);
             self.levels.push(Level { view, read });
         }
@@ -245,26 +119,12 @@ impl Bloom {
         pipeline: &wgpu::RenderPipeline,
         source: &wgpu::BindGroup,
     ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("bloom pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: if clear {
-                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
-                    } else {
-                        wgpu::LoadOp::Load
-                    },
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, source, &[]);
-        pass.draw(0..3, 0..1);
+        let load = if clear {
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+        } else {
+            wgpu::LoadOp::Load
+        };
+        gpu::fullscreen_pass(encoder, "bloom pass", target, load, pipeline, source, None);
     }
 
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, main: &wgpu::TextureView) {

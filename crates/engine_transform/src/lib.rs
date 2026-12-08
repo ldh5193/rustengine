@@ -72,11 +72,6 @@ impl Transform {
         self
     }
 
-    /// z축(2D 화면 기준 반시계) 회전을 더한다 (라디안).
-    pub fn rotate_z(&mut self, radians: f32) {
-        self.rotation = (Quat::from_rotation_z(radians) * self.rotation).normalize();
-    }
-
     /// 2D 회전 각 (z축, 라디안).
     #[must_use]
     pub fn angle_z(&self) -> f32 {
@@ -156,8 +151,12 @@ impl Interpolate {
     }
 }
 
-fn subtree(world: &mut World, root: Entity, global: GlobalTransform) {
-    let mut stack = vec![(root, global)];
+/// 자손을 따라 내려갈 때 쓰는 스택 (시스템마다 하나를 다시 쓴다).
+type Stack = Vec<(Entity, GlobalTransform)>;
+
+fn subtree(world: &mut World, root: Entity, global: GlobalTransform, stack: &mut Stack) {
+    stack.clear();
+    stack.push((root, global));
     while let Some((parent, parent_global)) = stack.pop() {
         for index in 0..world.children(parent).len() {
             let child = world.children(parent)[index];
@@ -173,12 +172,12 @@ fn subtree(world: &mut World, root: Entity, global: GlobalTransform) {
     }
 }
 
-fn set_global(world: &mut World, entity: Entity, global: GlobalTransform) {
+fn set_global(world: &mut World, entity: Entity, global: GlobalTransform, stack: &mut Stack) {
     if let Some(slot) = world.get_mut::<GlobalTransform>(entity) {
         *slot = global;
     }
     if !world.children(entity).is_empty() {
-        subtree(world, entity, global);
+        subtree(world, entity, global, stack);
     }
 }
 
@@ -188,13 +187,14 @@ fn interpolation_snapshot(world: &mut World) {
         .query_filtered::<(Entity, &Transform, &Interpolate), Without<ChildOf>>()
         .map(|(e, t, i)| (e, *t, i.applied))
         .collect();
+    let mut stack = Stack::new();
     for (entity, transform, applied) in roots {
         if let Some(i) = world.get_mut::<Interpolate>(entity) {
             i.previous = Some(transform);
             i.applied = false;
         }
         if applied {
-            set_global(world, entity, GlobalTransform::from(transform));
+            set_global(world, entity, GlobalTransform::from(transform), &mut stack);
         }
     }
 }
@@ -208,13 +208,14 @@ fn interpolation_apply(world: &mut World) {
         .query_filtered::<(Entity, &Transform, &Interpolate), Without<ChildOf>>()
         .filter_map(|(e, t, i)| i.previous.map(|p| (e, p, *t)))
         .collect();
+    let mut stack = Stack::new();
     for (entity, from, to) in roots {
         let global = GlobalTransform {
             translation: from.translation.lerp(to.translation, f64::from(alpha)),
             rotation: from.rotation.slerp(to.rotation, alpha),
             scale: from.scale.lerp(to.scale, alpha),
         };
-        set_global(world, entity, global);
+        set_global(world, entity, global, &mut stack);
         if let Some(i) = world.get_mut::<Interpolate>(entity) {
             i.applied = true;
         }

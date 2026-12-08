@@ -1,4 +1,4 @@
-//! M7 2D 물리 샌드박스.
+//! 2D 물리 샌드박스.
 
 use engine::prelude::*;
 use physics_sandbox::SandboxPlugin;

@@ -1,37 +1,14 @@
 //! M10 AI 스모크: MCP로 비헤이비어 트리를 검사·비교·핫 리로드하고 전이와 그래프 뷰를 확인한다.
 
-use std::io::BufReader;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value as Json, json};
 
-use crate::mcp_smoke::{KillOnDrop, Mcp, exe, start_bridge, wait_for};
+use crate::mcp_smoke::Mcp;
 use crate::path_str;
-
-fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
-fn rgba(path: &Path) -> Result<Vec<u8>> {
-    let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
-    let mut buffer = vec![0; reader.output_buffer_size().context("크기")?];
-    reader.next_frame(&mut buffer)?;
-    Ok(buffer)
-}
+use crate::smoke_util::{copy_dir, edited, launch, rgba, shot_after};
 
 fn guard_pos(mcp: &mut Mcp) -> Result<(f64, f64)> {
     let guard = mcp.tool("entity_get", &json!({ "entity": "Guard" }))?;
@@ -62,29 +39,20 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let _ = std::fs::remove_dir_all(&out);
     let assets = out.join("assets");
     copy_dir(&root.join("assets"), &assets)?;
-    let info = out.join("remote.json");
-    let game = Command::new(exe(root, "guard"))
-        .args(["--headless", "--offscreen", "--size", "1280x720"])
-        .args(["--assets", path_str(&assets)?])
-        .args(["--remote", "0", "--remote-info", path_str(&info)?])
-        .args(["--log-dir", path_str(&out.join("logs"))?])
-        .args(["--journal-dir", path_str(&out.join("journal"))?])
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("guard 실행 실패")?;
-    let mut game = KillOnDrop(game);
-    wait_for(&info, Duration::from_secs(30))?;
-    let mut mcp = start_bridge(root, &info)?;
-    mcp.request(
-        "initialize",
-        &json!({ "protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": { "name": "xtask-m10", "version": "0" } }),
+    let (mut game, mut mcp) = launch(
+        root,
+        &out,
+        "guard",
+        "xtask-m10",
+        &[
+            "--headless",
+            "--offscreen",
+            "--size",
+            "1280x720",
+            "--assets",
+            path_str(&assets)?,
+        ],
     )?;
-    mcp.notify("notifications/initialized")?;
-    mcp.tool("time_pause", &json!({}))?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
 
     let tree = assets.join("ai/guard.bt.ron");
@@ -119,13 +87,17 @@ fn check_and_diff(mcp: &mut Mcp, out: &Path, original: &str) -> Result<(String, 
     if clean["errors"] != 0 || clean["checked"].as_u64().unwrap_or(0) < 1 {
         bail!("저장소 그래프 검사: {clean}");
     }
-    let broken = original
-        .replace("(kind: \"Follow\",", "(kind: \"Folow\",")
-        .replace("params: (seconds: 1.0)", "params: (seconds: \"long\")")
-        .replace(
-            "(target: \"last_seen\", speed: 110.0)",
-            "(target: \"target\", speed: 110.0)",
-        );
+    let mut broken = edited(original, "(kind: \"Follow\",", "(kind: \"Folow\",")?;
+    broken = edited(
+        &broken,
+        "params: (seconds: 1.0)",
+        "params: (seconds: \"long\")",
+    )?;
+    broken = edited(
+        &broken,
+        "(target: \"last_seen\", speed: 110.0)",
+        "(target: \"target\", speed: 110.0)",
+    )?;
     std::fs::write(out.join("broken.bt.ron"), &broken)?;
     let report = mcp.tool(
         "graph_check",
@@ -146,13 +118,11 @@ fn check_and_diff(mcp: &mut Mcp, out: &Path, original: &str) -> Result<(String, 
         bail!("망가진 그래프 검사 결과: {report}");
     }
 
-    let faster = original.replace(
+    let faster = edited(
+        original,
         "(target: \"patrol_point\", speed: 70.0)",
         "(target: \"patrol_point\", speed: 140.0)",
-    );
-    if faster == original {
-        bail!("guard.bt.ron에서 walk 속도를 찾지 못함");
-    }
+    )?;
     std::fs::write(out.join("faster.bt.ron"), &faster)?;
     let diff = mcp.tool(
         "graph_diff",
@@ -200,13 +170,8 @@ fn view_highlight(mcp: &mut Mcp, out: &Path) -> Result<usize> {
     )?;
     mcp.tool("time_step", &json!({ "frames": 2 }))?;
     let shot = out.join("graph-view.png");
-    mcp.tool(
-        "render_screenshot",
-        &json!({ "path": path_str(&shot)?, "ui": true }),
-    )?;
-    mcp.tool("time_step", &json!({ "frames": 1 }))?;
-    wait_for(&shot, Duration::from_secs(10))?;
-    let pixels = rgba(&shot)?;
+    shot_after(mcp, &shot, true, "time_step", &json!({ "frames": 1 }))?;
+    let pixels = rgba(&shot)?.1;
     let highlight = pixels
         .chunks(4)
         .filter(|p| p[0] > 235 && (190..=230).contains(&p[1]) && p[2] < 100)
