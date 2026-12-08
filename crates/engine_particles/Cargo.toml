@@ -14,6 +14,7 @@ engine_command.workspace = true
 engine_diag.workspace = true
 engine_ecs.workspace = true
 engine_graphics.workspace = true
+engine_platform.workspace = true
 engine_reflect.workspace = true
 engine_scene.workspace = true
 engine_script = { workspace = true, optional = true }

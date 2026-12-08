@@ -112,6 +112,9 @@ fn sync_viewport(world: &mut World) {
     }
 }
 
+/// 만드는 중인 렌더러 (웹에서 장치 요청을 기다리는 동안).
+struct PendingRenderer(engine_platform::task::Pending<Result<Renderer, renderer::RenderError>>);
+
 fn init(world: &mut World, target: RenderTarget) -> bool {
     if world.contains_resource::<Renderer>() {
         return true;
@@ -132,7 +135,16 @@ fn init(world: &mut World, target: RenderTarget) -> bool {
         }
         RenderTarget::Offscreen { width, height } => TargetKind::Offscreen(width, height),
     };
-    match pollster::block_on(Renderer::new(kind)) {
+    // 웹은 장치 요청이 비동기라 결과가 올 때까지 프레임마다 다시 본다.
+    let pending = match world.remove_resource::<PendingRenderer>() {
+        Some(p) => p,
+        None => PendingRenderer(engine_platform::task::run(Renderer::new(kind))),
+    };
+    let Some(result) = pending.0.take() else {
+        world.insert_resource(pending);
+        return false;
+    };
+    match result {
         Ok(renderer) => {
             world.insert_resource(RenderInfo {
                 adapter: renderer.adapter.clone(),

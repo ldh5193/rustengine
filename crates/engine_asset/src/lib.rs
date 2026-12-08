@@ -190,7 +190,8 @@ struct Job {
 type Done = (AssetId, Result<image::Imported, String>);
 
 struct Loader {
-    jobs: mpsc::Sender<Job>,
+    /// 로딩 스레드로 보내는 길 (스레드를 만들 수 없으면 `None` → 바로 읽음)
+    jobs: Option<mpsc::Sender<Job>>,
     done: Arc<Mutex<Vec<Done>>>,
 }
 
@@ -424,19 +425,22 @@ impl AssetServer {
         if let Some(watcher) = &self.watcher {
             watcher.watch(id, job.source.clone());
         }
-        match self.mode {
-            LoadMode::Sync => {
-                let result = image::import(&job.source, &job.cache, job.settings);
-                self.finish(id, result, job.settings, images);
+        let threaded = self.mode == LoadMode::Async
+            && self.loader.get_or_insert_with(start_loader).jobs.is_some();
+        if threaded {
+            self.states.insert(id, LoadState::Loading);
+            if let Some(Loader {
+                jobs: Some(jobs), ..
+            }) = &self.loader
+                && jobs.send(job).is_err()
+            {
+                self.states
+                    .insert(id, LoadState::Failed("로딩 스레드가 멈췄습니다".to_owned()));
             }
-            LoadMode::Async => {
-                self.states.insert(id, LoadState::Loading);
-                let loader = self.loader.get_or_insert_with(start_loader);
-                if loader.jobs.send(job).is_err() {
-                    self.states
-                        .insert(id, LoadState::Failed("로딩 스레드가 멈췄습니다".to_owned()));
-                }
-            }
+        } else {
+            // 동기 모드이거나 스레드를 만들 수 없을 때 (웹) 바로 읽는다.
+            let result = image::import(&job.source, &job.cache, job.settings);
+            self.finish(id, result, job.settings, images);
         }
     }
 
@@ -544,9 +548,13 @@ fn start_loader() -> Loader {
         }
     });
     if let Err(error) = started {
-        tracing::error!(%error, "에셋 로딩 스레드를 시작할 수 없습니다");
+        tracing::warn!(%error, "에셋 로딩 스레드를 시작할 수 없어 바로 읽습니다");
+        return Loader { jobs: None, done };
     }
-    Loader { jobs, done }
+    Loader {
+        jobs: Some(jobs),
+        done,
+    }
 }
 
 /// 에셋 기능: 색인, 로딩·파일 변경 반영, `asset.*` 명령.

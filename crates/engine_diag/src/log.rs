@@ -1,11 +1,11 @@
 //! 구조화 로그: 콘솔 + JSON Lines 파일 + 메모리 링버퍼.
 
+use engine_platform::time::Instant;
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{BufWriter, IsTerminal, Write};
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Instant;
 
 use engine_platform::fs::OutputFile;
 use serde::Serialize;
@@ -196,10 +196,15 @@ pub fn init_logging(config: &LogConfig) -> Result<(), DiagError> {
         .or_else(|_| EnvFilter::try_new(&config.filter))
         .map_err(|e| DiagError::Filter(e.to_string()))?;
 
+    // 파일을 만들 수 없는 곳(웹)에서도 콘솔 로그는 켠다.
+    let mut json_error = None;
     if let Some(path) = &config.json_path {
-        let file = BufWriter::new(engine_platform::fs::create_output_file(path)?);
-        JSON.set(Mutex::new(file))
-            .map_err(|_| DiagError::AlreadyInitialized)?;
+        match engine_platform::fs::create_output_file(path) {
+            Ok(file) => JSON
+                .set(Mutex::new(BufWriter::new(file)))
+                .map_err(|_| DiagError::AlreadyInitialized)?,
+            Err(error) => json_error = Some(error),
+        }
     }
 
     let ring = Arc::new(LogRing {
@@ -213,8 +218,8 @@ pub fn init_logging(config: &LogConfig) -> Result<(), DiagError> {
         tracing_subscriber::fmt::layer()
             .with_timer(FrameTimer)
             // 터미널일 때만 색상을 쓴다.
-            .with_ansi(std::io::stderr().is_terminal())
-            .with_writer(std::io::stderr)
+            .with_ansi(engine_platform::console::is_terminal())
+            .with_writer(engine_platform::console::writer)
             // 계측 구간(`profile_scope!`)은 콘솔에서 뺀다.
             .with_filter(tracing_subscriber::filter::filter_fn(|meta| {
                 meta.target() != "profile"
@@ -235,7 +240,11 @@ pub fn init_logging(config: &LogConfig) -> Result<(), DiagError> {
             start: Instant::now(),
         })
         .try_init()
-        .map_err(|_| DiagError::AlreadyInitialized)
+        .map_err(|_| DiagError::AlreadyInitialized)?;
+    if let Some(error) = json_error {
+        tracing::warn!(%error, "JSONL 로그 파일을 만들 수 없어 콘솔에만 씁니다");
+    }
+    Ok(())
 }
 
 #[cfg(test)]

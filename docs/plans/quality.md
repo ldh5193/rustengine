@@ -93,7 +93,7 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 | M60 ✅ | 반사 프로브 | 프로브 위치 큐브맵 굽기(`ReflectionProbe3d`, 최대 4), 상자 안 정반사 | 금속 구 반사 색 |
 | M61 ✅ | GPU 파티클·리본 | 컴퓨트 셰이더 입자(`GpuParticles3d`), 궤적 리본(`Trail3d`) | 입자 수·그리기, 리본 길이 |
 | M62 ✅ | 2D 블렌드·루트 모션 | 매개변수 둘 블렌드(`blend2d`), 루트 모션(`Animator3d.root_motion`) | 가중치, 이동 거리 |
-| M63 | 웹 빌드 | wasm32 + WebGPU, 에셋 묶음 내려받기 | 브라우저 없이 빌드·묶음 검사 |
+| M63 ✅ | 웹 빌드 | wasm32 + WebGPU, 에셋 묶음 내려받기 | 브라우저 없이 빌드·묶음 검사 |
 
 ## M59 결과: TAA (2026-12-08)
 
@@ -134,3 +134,7 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
   - 조사: `anim3d_status`의 `root_delta`(이번 프레임 월드 이동).
 - 주인공 모델에 클립 셋 추가 (`make_hero.py`): StrafeL·StrafeR(옆걸음), Forward(골반이 1초에 앞으로 1 m). viewer3d Hero 상태 머신에 `strafe`(2D 블렌드)·`forward`(루트 모션 시험) 트리거.
 - 확인 (`smoke-m62`, viewer3d Hero): (1, 0) → StrafeR 1.0, (0.5, 0.5) → Idle·Walk·StrafeR 0.33씩 (StrafeL 없음) → 루트 모션 Forward 1.5초: 엔티티 2.10 m 이동 (1 m/s × 크기 1.4), 골반은 엔티티 바로 위 (수평 0 m). 단위 테스트: 점 위 정확·사이 섞임·반대쪽 없음, 루트 모션이 한 바퀴를 넘어도 클립 이동만큼.
+
+## M63 결과: 웹 빌드 (2026-12-08)
+
+자세한 내용은 `docs/plans/packaging.md` M63 절. `rengine package lantern --web` → `target/dist/lantern-web/` (wasm 14.8 MB, 에셋 묶음 726 KB). 브라우저 실행은 사람이 확인해야 한다 (헤드리스 Chrome 실행이 이 환경에서 막힘).

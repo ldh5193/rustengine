@@ -194,3 +194,16 @@ cargo run -p engine_cli -- package mygame        # target/dist/mygame/ + mygame-
 - 릴리스 빌드 → 실행 파일 + `assets` + 안내문 → 묶은 게임을 헤드리스로 돌려 오류가 없는지 검사 → zip.
 - 받은 사람은 zip을 풀고 실행 파일을 더블클릭하면 된다 (에셋은 실행 파일 옆에서 찾는다).
 - 출시 빌드에서는 원격 제어(`remote`)·개발 도구(`devtools`) 기능을 빼는 것을 권한다.
+
+### 웹 (WebGPU)
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130        # Cargo.lock의 wasm-bindgen 판과 같게
+cargo run -p engine_cli -- package lantern --web        # target/dist/lantern-web/
+python -m http.server -d target/dist/lantern-web        # 브라우저로 http://127.0.0.1:8000
+```
+
+- 게임마다 웹 진입 크레이트 `<게임>_web`(cdylib)이 필요하다 — `examples/lantern_web`을 본뜬다 (`start(pak)`이 묶음을 `assets`에 붙이고 앱을 돈다).
+- 브라우저는 WebGPU가 되는 최신 Chrome·Edge. 에셋은 `assets.pak` 하나를 내려받는다.
+- 웹에서는 스레드가 없어 에셋·씬을 그 자리에서 읽고, 로그는 개발자 도구 콘솔로, 파일 로그·저장 파일은 쓰지 않는다. Luau 스크립트(`script` 기능)는 웹에서 쓸 수 없다.

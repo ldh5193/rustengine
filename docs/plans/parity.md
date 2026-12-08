@@ -99,7 +99,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 멀티플레이 (복제·예측·보간·망 조건) | Netcode for GameObjects | Replication | ✅ M8 | |
 | 잡 시스템 | Jobs/Burst | Task Graph | ✅ M12 | 비트 단위로 같은 결과 |
 | 게임 흐름·씬 전환·저장·버전 | SceneManager, (직접) | GameMode, SaveGame | ✅ M22·M38 | 씬을 다시 읽어도 `Persistent`는 하나 (M53) |
-| 출시 묶음 (ship 빌드·pak·아이콘) | Build Settings | Packaging | 🟡 M24·M43 | Windows(+ macOS 빌드). 웹·모바일·콘솔 없음 |
+| 출시 묶음 (ship 빌드·pak·아이콘·웹) | Build Settings, WebGL | Packaging | 🟡 M24·M43·M63 | Windows(+ macOS 빌드), 웹(wasm32 + WebGPU, 브라우저 실행 미확인). 모바일·콘솔 없음 |
 | 비주얼 스크립팅·셰이더 그래프 | Visual Scripting, Shader Graph | Blueprint, Material Editor | ❌ | 그래프 인프라(M10)는 있음 |
 | 에셋 스토어·생태계 | Asset Store | Marketplace/Fab | ❌ | |
 
@@ -136,7 +136,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 
 M54~M58 뒤 남은 것 (우선순위):
 
-1. 웹(wasm) 빌드 — 데모 배포. `wasm32-unknown-unknown` 타깃 설치가 필요해 사용자 승인 뒤.
+1. ~~웹(wasm) 빌드~~ — M63 (빌드·묶음 완료, 브라우저 실행은 사람 확인 필요).
 2. ~~TAA~~ — M59 완료.
 3. ~~반사 프로브~~ — M60 완료 (라이트맵은 남음).
 4. ~~GPU 파티클·리본~~ — M61 완료.

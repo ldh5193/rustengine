@@ -1,10 +1,10 @@
 //! 파이프라인 렌더 스레드: 게임이 N+1 프레임을 계산하는 동안 렌더 스레드가 N 프레임을 그린다 (최대 1프레임 앞섬).
 
+use engine_platform::time::Instant;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
 
 use engine_app::stats::RENDER_THREAD;
 use engine_app::{AppExit, FrameStats, ProfileCapture, request_exit};

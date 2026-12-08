@@ -6,6 +6,10 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 /// 묶기 설정.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "명령줄 플래그를 그대로 담는다"
+)]
 pub struct PackageOptions {
     game: String,
     out: PathBuf,
@@ -16,10 +20,11 @@ pub struct PackageOptions {
     frames: u64,
     ship: bool,
     pak: bool,
+    web: bool,
 }
 
 impl PackageOptions {
-    /// `<게임> [--out 폴더] [--assets 폴더] [--debug] [--no-zip] [--frames N] [--ship] [--pak]`.
+    /// `<게임> [--out 폴더] [--assets 폴더] [--debug] [--no-zip] [--frames N] [--ship] [--pak] [--web]`.
     ///
     /// # Errors
     /// 게임 이름이 없거나 옵션 값이 잘못됐으면.
@@ -33,6 +38,7 @@ impl PackageOptions {
             frames: 120,
             ship: false,
             pak: false,
+            web: false,
         };
         let mut iter = args.iter();
         while let Some(arg) = iter.next() {
@@ -45,6 +51,7 @@ impl PackageOptions {
                 "--no-zip" => options.zip = false,
                 "--ship" => options.ship = true,
                 "--pak" => options.pak = true,
+                "--web" => options.web = true,
                 "--frames" => {
                     options.frames = iter.next().context("--frames 뒤에 수")?.parse()?;
                 }
@@ -95,11 +102,100 @@ const README: &str = "{GAME}
 rustengine으로 만들었습니다.
 ";
 
+const WEB_PAGE: &str = r#"<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{GAME}</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+canvas { width: 100%; height: 100%; display: block; outline: none; }
+#msg { position: fixed; top: 12px; left: 12px; color: #ccc; font: 14px sans-serif; }
+</style>
+</head>
+<body>
+<div id="msg">불러오는 중…</div>
+<script type="module">
+import init, { start } from './{CRATE}.js';
+const msg = document.getElementById('msg');
+if (!navigator.gpu) {
+  msg.textContent = '이 브라우저는 WebGPU를 지원하지 않습니다 (최신 Chrome·Edge).';
+} else {
+  await init();
+  const pak = new Uint8Array(await (await fetch('assets.pak')).arrayBuffer());
+  msg.remove();
+  start(pak);
+}
+</script>
+</body>
+</html>
+"#;
+
+/// 웹 묶음: `<게임>_web` 크레이트를 wasm32로 빌드 → wasm-bindgen → `assets.pak` + `index.html`. 성공하면 `true`.
+///
+/// # Errors
+/// 빌드·wasm-bindgen·묶기에 실패하면.
+fn run_web(options: &PackageOptions) -> Result<bool> {
+    let game = &options.game;
+    let krate = format!("{game}_web");
+    let mut build = Command::new("cargo");
+    build.args(["build", "-p", &krate, "--target", "wasm32-unknown-unknown"]);
+    if options.profile == "release" {
+        build.arg("--release");
+    }
+    if !build.status().context("cargo 실행")?.success() {
+        bail!("{krate} 빌드 실패 (wasm32 타깃: rustup target add wasm32-unknown-unknown)");
+    }
+    let wasm = PathBuf::from("target/wasm32-unknown-unknown")
+        .join(options.profile)
+        .join(format!("{krate}.wasm"));
+    let dir = options.out.join(format!("{game}-web"));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).with_context(|| format!("{} 지우기", dir.display()))?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    let bindgen = Command::new("wasm-bindgen")
+        .args(["--target", "web", "--no-typescript", "--out-dir"])
+        .arg(&dir)
+        .arg(&wasm)
+        .status()
+        .context("wasm-bindgen 실행 (cargo install wasm-bindgen-cli --version <Cargo.lock의 wasm-bindgen 판>)")?;
+    if !bindgen.success() {
+        bail!("wasm-bindgen 실패");
+    }
+    engine_asset::AssetIndex::scan(&options.assets, true).map_err(anyhow::Error::msg)?;
+    let (count, pack) = engine_platform::pack::build(&options.assets)
+        .with_context(|| format!("{} 묶기", options.assets.display()))?;
+    std::fs::write(dir.join("assets.pak"), &pack)?;
+    std::fs::write(
+        dir.join("index.html"),
+        WEB_PAGE.replace("{GAME}", game).replace("{CRATE}", &krate),
+    )?;
+    let js = std::fs::read_to_string(dir.join(format!("{krate}.js"))).unwrap_or_default();
+    let module = std::fs::metadata(dir.join(format!("{krate}_bg.wasm"))).map_or(0, |m| m.len());
+    let exports_start = js.contains("export function start");
+    println!(
+        "{game} (웹): wasm {} KB, 에셋 {count}개 {} KB → {}",
+        module / 1024,
+        pack.len() / 1024,
+        dir.display()
+    );
+    println!(
+        "  검사: start 내보냄 {exports_start}, index.html·assets.pak 있음. 보려면 이 폴더를 웹 서버로 열기 (예: python -m http.server -d {})",
+        dir.display()
+    );
+    Ok(exports_start && module > 0)
+}
+
 /// 묶는다. 성공하면 `true`.
 ///
 /// # Errors
 /// 빌드·복사·검사·압축에 실패하면.
 pub fn run(options: &PackageOptions) -> Result<bool> {
+    if options.web {
+        return run_web(options);
+    }
     let game = &options.game;
     let mut build = Command::new("cargo");
     build.args(["build", "-p", game]);

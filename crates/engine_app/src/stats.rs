@@ -1,8 +1,8 @@
 //! 프레임·시스템 통계와 프로파일 캡처. 게임 루프가 직접 잰다.
 
+use engine_platform::time::Instant;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::time::Instant;
 
 use crate::Stage;
 

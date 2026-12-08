@@ -26,13 +26,21 @@ pub mod fs {
         File::create(path)
     }
 
+    /// 디스크에 없다 (웹처럼 파일 시스템이 없는 것도).
+    fn missing(e: &io::Error) -> bool {
+        matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::Unsupported
+        )
+    }
+
     /// 텍스트 파일을 통째로 읽는다 (디스크에 없으면 마운트한 묶음에서).
     ///
     /// # Errors
     /// 파일을 읽을 수 없거나 UTF-8이 아니면 I/O 에러.
     pub fn read_text(path: &Path) -> io::Result<String> {
         match fs::read_to_string(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err(e) if missing(&e) => {
                 let bytes = crate::pack::read(path).ok_or(e)?;
                 String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
             }
@@ -46,7 +54,7 @@ pub mod fs {
     /// 파일을 읽을 수 없으면 I/O 에러.
     pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
         match fs::read(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => crate::pack::read(path).ok_or(e),
+            Err(e) if missing(&e) => crate::pack::read(path).ok_or(e),
             other => other,
         }
     }
@@ -201,12 +209,15 @@ pub mod pack {
     /// 파일을 읽을 수 없거나 형식이 맞지 않으면.
     pub fn mount(pack: &Path, root: &Path) -> io::Result<usize> {
         let bytes = std::fs::read(pack)?;
-        let bad = |why: &str| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{}: {why}", pack.display()),
-            )
-        };
+        mount_bytes(&bytes, root, &pack.display().to_string())
+    }
+
+    /// 묶음 바이트(웹에서 내려받은 것 등)를 `root`에 붙인다. `name`은 오류 메시지용. 붙인 파일 수.
+    ///
+    /// # Errors
+    /// 형식이 맞지 않으면.
+    pub fn mount_bytes(bytes: &[u8], root: &Path, name: &str) -> io::Result<usize> {
+        let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{name}: {why}"));
         let mut lines = 0usize;
         let mut cursor = 0usize;
         let next_line = |cursor: &mut usize| -> Option<String> {
@@ -296,6 +307,41 @@ pub mod pack {
         let m = all.iter().find(|m| m.root == root)?;
         Some(m.entries.keys().map(|k| m.root.join(k)).collect())
     }
+
+    #[cfg(test)]
+    mod tests {
+        use std::path::Path;
+
+        #[test]
+        fn mounted_bytes_are_read_through_fs_like_files() {
+            let bytes = b"RPAK1
+2
+scenes/a.txt	0	5
+b.bin	5	3
+helloxyz";
+            let root = Path::new("web-mount-test");
+            assert_eq!(super::mount_bytes(bytes, root, "t.pak").ok(), Some(2));
+            assert_eq!(
+                crate::fs::read_text(&root.join("scenes/a.txt"))
+                    .ok()
+                    .as_deref(),
+                Some("hello")
+            );
+            assert_eq!(
+                crate::fs::read_bytes(&root.join("b.bin")).ok(),
+                Some(b"xyz".to_vec())
+            );
+            assert!(crate::fs::is_dir(root));
+            assert!(
+                super::mount_bytes(
+                    b"NOPE
+", root, "t.pak"
+                )
+                .is_err(),
+                "형식 거부"
+            );
+        }
+    }
 }
 
 pub mod thread {
@@ -311,6 +357,15 @@ pub mod thread {
     where
         F: FnOnce() + Send + 'static,
     {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (name, body);
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "웹(wasm)에서는 스레드를 만들 수 없습니다",
+            ))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::Builder::new()
             .name(name.to_owned())
             .spawn(body)
@@ -592,10 +647,126 @@ pub mod hotpatch {
     }
 }
 
+pub mod task {
+    //! 비동기 작업 하나 (GPU 장치 요청 등): 데스크톱은 그 자리에서 끝까지 기다리고, 웹은 브라우저에 맡겨 나중에 결과가 온다.
+
+    use std::future::Future;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    /// 결과를 기다리는 자리.
+    #[derive(Debug)]
+    pub struct Pending<T>(Arc<Mutex<Option<T>>>);
+
+    impl<T> Pending<T> {
+        /// 결과가 왔으면 꺼낸다.
+        pub fn take(&self) -> Option<T> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+        }
+    }
+
+    /// 작업을 시작한다.
+    pub fn run<F>(future: F) -> Pending<F::Output>
+    where
+        F: Future + 'static,
+        F::Output: 'static,
+    {
+        let slot = Arc::new(Mutex::new(None));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(pollster::block_on(future));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let fill = Arc::clone(&slot);
+            wasm_bindgen_futures::spawn_local(async move {
+                let out = future.await;
+                *fill.lock().unwrap_or_else(PoisonError::into_inner) = Some(out);
+            });
+        }
+        Pending(slot)
+    }
+}
+
+pub mod console {
+    //! 콘솔 출력: 데스크톱은 stderr, 웹은 브라우저 개발자 도구 콘솔 (줄 단위).
+
+    use std::io::{self, Write};
+
+    /// 콘솔 쓰기.
+    #[derive(Debug, Default)]
+    pub struct Console {
+        line: Vec<u8>,
+    }
+
+    /// 새 콘솔 쓰기 (`tracing` 작성기로 쓴다).
+    #[must_use]
+    pub fn writer() -> Console {
+        Console::default()
+    }
+
+    /// 색을 쓸 수 있는 터미널인지.
+    #[must_use]
+    pub fn is_terminal() -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::io::IsTerminal;
+            io::stderr().is_terminal()
+        }
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    fn emit(line: &[u8]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = io::stderr().write_all(line);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let text = String::from_utf8_lossy(line);
+            web_sys::console::log_1(&wasm_bindgen::JsValue::from_str(text.trim_end()));
+        }
+    }
+
+    impl Write for Console {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.line.extend_from_slice(buf);
+            while let Some(end) = self.line.iter().position(|b| *b == b'\n') {
+                let rest = self.line.split_off(end + 1);
+                emit(&self.line);
+                self.line = rest;
+            }
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            if !self.line.is_empty() {
+                emit(&std::mem::take(&mut self.line));
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for Console {
+        fn drop(&mut self) {
+            let _ = self.flush();
+        }
+    }
+}
+
+pub mod time {
+    //! 시각 타입 (웹에서는 브라우저 시계). 다른 크레이트는 `std::time::Instant` 대신 이것을 쓴다.
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use std::time::{Instant, SystemTime, UNIX_EPOCH};
+    #[cfg(target_arch = "wasm32")]
+    pub use web_time::{Instant, SystemTime, UNIX_EPOCH};
+}
+
 pub mod clock {
     //! 진단용 벽시계 시각 (시뮬레이션은 `Time` 리소스를 쓴다).
 
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::time::{SystemTime, UNIX_EPOCH};
 
     /// 유닉스 시각(밀리초). 시스템 시계가 1970년 이전이면 0.
     #[must_use]

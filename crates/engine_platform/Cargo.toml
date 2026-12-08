@@ -10,6 +10,16 @@ publish.workspace = true
 rayon.workspace = true
 subsecond = { workspace = true, optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# 웹: 브라우저 시계 (std 시계는 wasm32-unknown-unknown에서 패닉), 비동기 작업은 브라우저 이벤트 루프에
+web-time = "1"
+wasm-bindgen-futures = "0.4"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["console"] }
+
 [features]
 # 힙 할당 횟수·바이트 집계 (전역 할당자를 감쌈). 엔진의 `profiling` 기능이 켠다.
 alloc-stats = []

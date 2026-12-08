@@ -153,7 +153,7 @@ pub fn bake_now(world: &mut World, entity: Entity) -> Option<usize> {
         .map_or(DVec3::ZERO, |g| g.translation);
     let physics = world.resource::<PhysicsWorld3d>()?;
     let source = physics.fixed_signature();
-    let start = std::time::Instant::now();
+    let start = engine_platform::time::Instant::now();
     let mut data = mesh::bake(&settings, min, &|origin, up, max| {
         let dir = if up { Vec3::Y } else { Vec3::NEG_Y };
         physics

@@ -333,7 +333,7 @@ type EmitterRow = (Entity, AssetRef, GlobalTransform, bool, (String, i32));
 
 fn update_particles(world: &mut World) {
     engine_diag::profile_scope!("particles");
-    let started = std::time::Instant::now();
+    let started = engine_platform::time::Instant::now();
     let dt = world.resource::<Time>().map_or(0.0, Time::delta_secs);
     let Some(mut effects) = world.remove_resource::<ParticleEffects>() else {
         return;

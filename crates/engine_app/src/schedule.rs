@@ -1,7 +1,7 @@
 //! 스테이지 스케줄: 등록 순서를 지키며 접근이 겹치지 않는 시스템을 배치로 묶어 함께 실행한다.
 
+use engine_platform::time::Instant;
 use std::ops::Range;
-use std::time::Instant;
 
 use engine_ecs::World;
 use engine_ecs::system::{

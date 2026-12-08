@@ -1,9 +1,9 @@
 //! 시스템 매개변수(`Res`·`ResMut`·`Query`·`Commands`)와 시스템 실행.
 
+use engine_platform::time::Instant;
 use std::any::{Any, TypeId, type_name};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
-use std::time::Instant;
 
 use smallvec::SmallVec;
 

@@ -73,3 +73,17 @@ M24 묶음은 개발용 그대로였다. 원격 제어 포트와 개발 도구�
 - 웹(wasm)·모바일 빌드. 터치 입력만 먼저 넣었다. 파일·스레드·창 계층을 wasm에 맞추는 일은 별도 마일스톤이다.
 - macOS·Linux 묶음 확인.
 - 여러 손가락 제스처(집기·회전) 해석.
+
+## M63 웹 빌드 (2026-12-08)
+
+- `rengine package <게임> --web`: `<게임>_web` 크레이트를 `wasm32-unknown-unknown`으로 빌드 → `wasm-bindgen --target web` → `assets.pak` + `index.html` (WebGPU 확인, 묶음 내려받아 `start(pak)`).
+- 엔진 쪽 (플랫폼 분기는 `engine_platform`에):
+  - `time::Instant`·`SystemTime` (웹은 `web-time`, std 시계는 wasm에서 패닉), 다른 크레이트의 `std::time::Instant`를 이것으로.
+  - `task::run`: 비동기 작업 — 데스크톱은 그 자리에서 기다리고(pollster) 웹은 브라우저 이벤트 루프에 (`spawn_local`). 렌더러 장치 요청이 이것을 거쳐, 웹에서는 결과가 올 때까지 프레임마다 다시 본다.
+  - `pack::mount_bytes`: 내려받은 묶음 바이트를 붙인다. 파일 읽기는 디스크가 없을 때(`Unsupported`)도 묶음에서.
+  - `console`: 로그 콘솔 출력 (데스크톱 stderr, 웹 브라우저 콘솔). JSONL 로그 파일을 만들 수 없으면 콘솔만.
+  - `thread::spawn_named`는 웹에서 오류 → 에셋 로더·씬 로딩은 그 자리에서 읽는다. 잡 시스템은 코어 1개 = 순차.
+  - wgpu·egui-wgpu는 wasm에서 `fragile-send-sync-non-atomic-wasm`(스레드 없는 wasm에서 리소스로 담기), wgpu `webgpu` 백엔드. 클립보드(arboard)는 데스크톱만.
+  - 창: 웹은 캔버스를 문서 body에 붙이고 이벤트 루프를 `spawn_app`으로 브라우저에 맡긴다.
+- 결과 (`smoke-m63`): lantern 웹 묶음 — wasm 14.8 MB(릴리스, 압축 전), `start` 내보냄, 에셋 125개 726 KB. 도구(타깃·wasm-bindgen)가 없으면 스모크는 건너뛴다고 알린다.
+- 확인하지 못한 것: 실제 브라우저 실행 (이 환경에서 헤드리스 Chrome 실행이 막혔다). 오디오(kira/cpal 웹 출력)·게임패드(웹 Gamepad API)·저장 파일은 웹에서 시험하지 않았다. wasm 크기 줄이기(wasm-opt, 기능 빼기)도 남았다.

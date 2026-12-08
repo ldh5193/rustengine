@@ -770,6 +770,7 @@ rustengine/
 | M60 ✅ 반사 프로브 | (`docs/plans/quality.md`) `ReflectionProbe3d` 큐브맵 굽기(4칸·밉 8)·상자 투영 정반사, `render.probe_bake` | AI가 거울 구에 비치는 상자와 다시 굽기 확인 (`smoke-m60`) |
 | M61 ✅ GPU 파티클·리본 | (`docs/plans/quality.md`) `GpuParticles3d`(컴퓨트 고리 버퍼, `particles3d` 패스), `Trail3d` 궤적 리본 | AI가 뿜은 수·사라지는 픽셀·칼 궤적 생기고 사라짐 확인 (`smoke-m61`) |
 | M62 ✅ 2D 블렌드·루트 모션 | (`docs/plans/quality.md`) 상태 `blend2d`(gradient band), `Animator3d.root_motion`·`root_bone`(캐릭터 컨트롤러면 속도로) | AI가 가중치와 루트 모션 이동·골반 제자리 확인 (`smoke-m62`) |
+| M63 ✅ 웹 빌드 | (`docs/plans/packaging.md` M63 절) wasm32 + WebGPU, `engine_platform` time·task·console·`pack::mount_bytes`, `rengine package --web`, `examples/lantern_web` | AI가 웹 묶음(wasm·start·index.html·에셋 묶음) 확인 (`smoke-m63`), 브라우저 실행은 미확인 |
 | 다음 후보 | (`docs/plans/parity.md` §4) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |

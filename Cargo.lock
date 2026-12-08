@@ -1315,6 +1315,7 @@ dependencies = [
  "engine_ecs",
  "engine_graphics",
  "engine_physics_3d",
+ "engine_platform",
  "engine_reflect",
  "engine_scene",
  "engine_time",
@@ -1352,6 +1353,7 @@ dependencies = [
  "engine_diag",
  "engine_ecs",
  "engine_graphics",
+ "engine_platform",
  "engine_reflect",
  "engine_scene",
  "engine_script",
@@ -1405,8 +1407,13 @@ dependencies = [
 name = "engine_platform"
 version = "0.1.0"
 dependencies = [
+ "pollster",
  "rayon",
  "subsecond",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -2404,6 +2411,16 @@ dependencies = [
  "anyhow",
  "engine",
  "engine_test",
+]
+
+[[package]]
+name = "lantern_web"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "engine_platform",
+ "lantern",
+ "wasm-bindgen",
 ]
 
 [[package]]

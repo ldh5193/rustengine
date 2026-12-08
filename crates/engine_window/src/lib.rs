@@ -231,6 +231,12 @@ impl ApplicationHandler for WindowRunner {
             .with_title(settings.title)
             .with_window_icon(icon)
             .with_inner_size(LogicalSize::new(settings.width, settings.height));
+        // 웹: 캔버스를 문서 body에 붙인다.
+        #[cfg(target_arch = "wasm32")]
+        let attributes = {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            attributes.with_append(true)
+        };
         match event_loop.create_window(attributes) {
             Ok(window) => {
                 window.set_ime_allowed(true);
@@ -307,17 +313,28 @@ pub fn run_windowed(app: App) -> AppExit {
     event_loop.set_control_flow(ControlFlow::Poll);
     #[cfg(feature = "gamepad")]
     let pads = gamepad::GamepadReader::open(app.world().resource::<InputQueue>());
-    let mut runner = WindowRunner {
+    let runner = WindowRunner {
         app,
         window: None,
         exit: None,
         #[cfg(feature = "gamepad")]
         pads,
     };
+    // 웹: 이벤트 루프를 브라우저에 맡기고 바로 돌아온다.
+    #[cfg(target_arch = "wasm32")]
+    {
+        use winit::platform::web::EventLoopExtWebSys;
+        event_loop.spawn_app(runner);
+        return AppExit::Success;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut runner = runner;
+    #[cfg(not(target_arch = "wasm32"))]
     if let Err(error) = event_loop.run_app(&mut runner) {
         tracing::error!(%error, "이벤트 루프 오류");
         return AppExit::Error(1);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     runner.exit.unwrap_or(AppExit::Success)
 }
 

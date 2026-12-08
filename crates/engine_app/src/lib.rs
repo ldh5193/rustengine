@@ -6,7 +6,9 @@ mod schedule;
 pub mod stats;
 
 use std::any::type_name;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use engine_platform::time::Instant;
 
 pub use args::{AppArgs, ArgsError};
 use engine_diag::engine_check_no_entry;

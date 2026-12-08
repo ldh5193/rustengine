@@ -32,3 +32,8 @@ ui = ["dep:egui-wgpu", "dep:engine_ui"]
 
 [lints]
 workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# 웹: WebGPU 백엔드, wasm(스레드 없음)에서 wgpu 타입을 리소스로 쓸 수 있게
+wgpu = { workspace = true, features = ["webgpu", "fragile-send-sync-non-atomic-wasm"] }
+egui-wgpu = { workspace = true, optional = true, features = ["fragile-send-sync-non-atomic-wasm"] }

@@ -489,7 +489,7 @@ impl Renderer {
             readback = Some(self.copy_main(&mut encoder));
         }
 
-        let acquire = std::time::Instant::now();
+        let acquire = engine_platform::time::Instant::now();
         let surface_frame = if plan.order.iter().any(|i| passes[*i].name == "present") {
             self.blit_to_surface(&mut encoder)
         } else {
@@ -507,7 +507,7 @@ impl Renderer {
             .submit(extra.into_iter().chain([encoder.finish()]));
         self.timer_after_submit();
         if let Some(frame) = surface_frame {
-            let present = std::time::Instant::now();
+            let present = engine_platform::time::Instant::now();
             self.queue.present(frame);
             waited += present.elapsed();
         }
