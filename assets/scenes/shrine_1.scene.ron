@@ -19,9 +19,16 @@
         ),
         "sky": (
             components: {
-                "Fog3d": (density: 0.01, brightness: 1800.0, start: 15.0, height_falloff: 0.05),
+                "Fog3d": (density: 0.01, brightness: 1800.0, start: 15.0, height_falloff: 0.05, volumetric: 0.6),
                 "Name": ("Sky"),
                 "Sky3d": (brightness: 2200.0, lighting: 0.6),
+            },
+        ),
+        "pond": (
+            components: {
+                "Name": ("Pond"),
+                "Transform": (translation: (x: 0.0, y: 2.75, z: 19.0)),
+                "Water3d": (size: (x: 14.0, y: 10.0)),
             },
         ),
         "post": (

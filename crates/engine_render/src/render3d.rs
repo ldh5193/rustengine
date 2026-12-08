@@ -145,6 +145,7 @@ pub(crate) struct Renderer3d {
     ssao: crate::ssao::Ssao,
     decals: crate::decal::Decals,
     occlusion: crate::occlusion::Occlusion,
+    water_fog: crate::water::WaterFog,
     taa: crate::taa::Taa,
     probe_targets: crate::probe::ProbeTargets,
     capture: Capture,
@@ -428,6 +429,7 @@ impl Renderer3d {
             ssao,
             decals: crate::decal::Decals::new(device, &l.frame),
             occlusion: crate::occlusion::Occlusion::new(device),
+            water_fog: crate::water::WaterFog::new(device, &l.frame),
             taa: crate::taa::Taa::new(device),
             probe_targets,
             capture,
@@ -789,12 +791,15 @@ impl Renderer3d {
         self.prepass = self.ssao.on
             || frame.options.taa
             || frame.options.occlusion
+            || !frame.waters.is_empty()
+            || frame.volumetric.is_some()
             || !frame.decals.is_empty()
             || (self.samples > 1 && self.line_vertices > 0);
         if self.prepass {
             if self.ssao.ensure(device, size) {
                 self.taa.reset();
                 self.occlusion.reset();
+                self.water_fog.fog.reset();
             }
             self.ssao.prepare(
                 queue,
@@ -825,6 +830,30 @@ impl Renderer3d {
             }
             None => self.occlusion.disable(),
         }
+        let depth = self.ssao.depth().filter(|_| self.prepass);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "물결 기준점: 4096 m 주기로 접은 값이라 f32로 충분하다"
+        )]
+        let anchor = (
+            frame.eye.x.rem_euclid(WAVE_PERIOD_M) as f32,
+            frame.eye.z.rem_euclid(WAVE_PERIOD_M) as f32,
+        );
+        self.water_fog.water.prepare(
+            device,
+            queue,
+            &frame.waters,
+            depth,
+            &crate::water::WaterTarget {
+                frame_layout: &self.frame_layout,
+                samples: self.samples,
+                time: frame.time,
+                anchor,
+            },
+        );
+        self.water_fog
+            .fog
+            .prepare(device, queue, frame.volumetric, depth);
         let key = (self.ssao.on, size);
         if key != self.frame_ao {
             self.frame_ao = key;
@@ -1311,6 +1340,23 @@ impl Renderer3d {
         }
     }
 
+    /// 물 개수 (깊이 프리패스가 필요하다).
+    pub(crate) fn water_draws(&self) -> u32 {
+        self.water_fog.water.count()
+    }
+
+    /// 체적 안개 그리기 수 (꺼져 있으면 0).
+    pub(crate) fn volumetric_draws(&self) -> u32 {
+        self.water_fog.fog.draws()
+    }
+
+    /// 체적 안개: 해상된 HDR에 흩어진 빛을 더한다.
+    pub(crate) fn draw_volumetric(&self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some((hdr, ..)) = &self.hdr {
+            self.water_fog.fog.draw(encoder, hdr, &self.frame_group);
+        }
+    }
+
     /// 가림 컬링용 타일 깊이를 만드는 그리기 수 (꺼져 있으면 0).
     pub(crate) fn occlusion_draws(&self) -> u32 {
         self.occlusion.draws()
@@ -1453,6 +1499,7 @@ impl Renderer3d {
             self.draw_sky(&mut pass);
         }
         if phase != Phase::Opaque {
+            self.water_fog.water.draw(&mut pass, &self.frame_group);
             self.particles.draw(&mut pass);
         }
     }
@@ -2123,6 +2170,9 @@ impl Capture {
         }
     }
 }
+
+/// 물결 좌표를 접는 주기 (m).
+const WAVE_PERIOD_M: f64 = 4096.0;
 
 /// 프로브 유니폼의 "켬" 표시 (그 위 소수 부분 = 확산 세기).
 const PROBE_ON: f32 = 1.0;

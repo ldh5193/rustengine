@@ -19,6 +19,7 @@ mod renderer;
 mod shaders;
 mod ssao;
 mod taa;
+mod water;
 
 #[cfg(test)]
 mod gpu_tests;

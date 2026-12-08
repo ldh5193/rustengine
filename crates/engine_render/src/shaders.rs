@@ -1413,3 +1413,142 @@ fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4(far);
 }
 ";
+
+/// 물 표면: 물결 법선·프레넬 하늘 반사·해 반짝임·물가 옅어짐. [`FRAME3D`]·[`PBR_LIGHT`]와 함께 쓴다.
+pub const WATER: &str = r"
+struct Water {
+    model: mat4x4<f32>,
+    color: vec4<f32>,      // rgb = 물색, a = 정면에서 본 불투명도
+    waves: vec4<f32>,      // x = 물결 세기, y = 파장 (m), z = 빠르기, w = 물가 옅어짐 깊이 (m)
+    clock: vec4<f32>,      // x = 시간 (초), y·z = 물결 기준 x·z
+};
+@group(1) @binding(0) var<storage, read> waters: array<Water>;
+@group(1) @binding(1) var scene_depth: texture_depth_2d;
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) @interpolate(flat) index: u32,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> VsOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2(-0.5, -0.5), vec2(-0.5, 0.5), vec2(0.5, 0.5),
+        vec2(-0.5, -0.5), vec2(0.5, 0.5), vec2(0.5, -0.5),
+    );
+    let c = corners[vertex];
+    let world = waters[index].model * vec4(c.x, 0.0, c.y, 1.0);
+    var out: VsOut;
+    out.clip = frame.view_proj * world;
+    out.world = world.xyz;
+    out.index = index;
+    return out;
+}
+
+// 방향 `dir`로 가는 물결 하나의 기울기 (x, z).
+fn wave_slope(p: vec2<f32>, dir: vec2<f32>, wavelength: f32, time: f32) -> vec2<f32> {
+    let k = 6.2831853 / max(wavelength, 0.01);
+    return dir * (cos(dot(dir, p) * k + time * sqrt(9.8 * k)) * k * wavelength * 0.03);
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let water = waters[in.index];
+    let time = water.clock.x * water.waves.z;
+    let p = in.world.xz + water.clock.yz;
+    let wavelength = water.waves.y;
+    var slope = wave_slope(p, vec2(0.8, 0.6), wavelength, time);
+    slope += wave_slope(p, vec2(-0.5, 0.86), wavelength * 0.57, time);
+    slope += wave_slope(p, vec2(0.3, -0.95), wavelength * 0.31, time);
+    slope += wave_slope(p, vec2(-0.9, -0.4), wavelength * 0.17, time);
+    let n = normalize(vec3(-slope.x * water.waves.x, 1.0, -slope.y * water.waves.x));
+    let v = normalize(-in.world);
+    let fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
+
+    // 물 두께: 뒤에 있는 표면까지의 시점 깊이 차 (무한 reverse-Z: 시점 깊이 = 1 / clip.w 보간값)
+    let view_depth = 1.0 / in.clip.w;
+    let near = in.clip.z * view_depth;
+    let dims = vec2<i32>(textureDimensions(scene_depth)) - 1;
+    let behind = textureLoad(scene_depth, clamp(vec2<i32>(in.clip.xy), vec2(0), dims), 0);
+    let thickness = select(1e6, near / max(behind, 1e-7) - view_depth, behind > 0.0);
+    let shore = clamp(thickness / max(water.waves.w, 1e-3), 0.0, 1.0);
+
+    var r = reflect(-v, n);
+    r.y = abs(r.y);
+    var reflection = frame.ambient.rgb;
+    if (frame.sky_info.w > 0.0) {
+        reflection = sky_color(r, 0.0);
+    }
+    let body = surface_light(in.world, n, v, water.color.rgb, vec2(0.0, 0.6), 1.0, 1.0);
+    var color = mix(body, reflection, fresnel);
+    if (frame.params.y > 0.5) {
+        let l = frame.dir_dirs[0].xyz;
+        let h = normalize(l + v);
+        let glint = pow(max(dot(n, h), 0.0), 600.0);
+        color += frame.dir_colors[0].rgb * glint * sun_visibility(in.world, n);
+    }
+    color = mix(color, frame.fog.rgb, fog_amount(in.world));
+    let alpha = mix(water.color.a, 1.0, fresnel) * shore;
+    return vec4(color * frame.params.x, alpha);
+}
+";
+
+/// 체적 안개: 카메라에서 표면까지 걸으며 해 그림자 밖 구간의 흩어진 빛을 더한다. [`FRAME3D`]·[`PBR_LIGHT`]·[`FULLSCREEN_VS`]·[`DEPTH_POSITION`]과 함께 쓴다.
+pub const VOLUMETRIC: &str = r"
+struct Volumetric {
+    params: vec4<f32>,     // x = 세기, y = 거리 (m), z = 앞쪽 치우침 (0..1)
+};
+@group(1) @binding(0) var<uniform> vol: Volumetric;
+@group(1) @binding(1) var scene_depth: texture_depth_2d;
+
+fn inv_view_proj() -> mat4x4<f32> {
+    return frame.inv_view_proj;
+}
+
+const VOLUMETRIC_STEPS: i32 = 16;
+
+// 해 그림자 한 번 읽기 (흐림 없음).
+fn sun_lit(world: vec3<f32>) -> f32 {
+    if (frame.shadow_params.x < 0.5) {
+        return 1.0;
+    }
+    let depth = dot(world, frame.forward.xyz);
+    let count = i32(frame.params.w);
+    for (var i = 0; i < count; i++) {
+        if (depth < frame.cascade_splits[i]) {
+            let q = frame.shadow_mats[i] * vec4(world, 1.0);
+            let s = q.xyz / q.w;
+            let uv = vec2(s.x * 0.5 + 0.5, -s.y * 0.5 + 0.5);
+            if (any(uv < vec2(0.0)) || any(uv > vec2(1.0)) || s.z > 1.0 || s.z < 0.0) {
+                return 1.0;
+            }
+            return textureSampleCompareLevel(shadow_map, shadow_sampler, uv, i, s.z);
+        }
+    }
+    return 1.0;
+}
+
+@fragment
+fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (frame.params.y < 0.5) {
+        return vec4(0.0);
+    }
+    let p = position_at(vec2<i32>(frag.xy));
+    let reach = min(length(p), vol.params.y);
+    let dir = normalize(p);
+    let l = frame.dir_dirs[0].xyz;
+    let g = clamp(vol.params.z, 0.0, 0.95);
+    let phase = (1.0 - g * g) / (12.566371 * pow(1.0 + g * g - 2.0 * g * dot(dir, l), 1.5));
+    let sigma = frame.fog.w * vol.params.x;
+    let noise = fract(52.9829189 * fract(dot(frag.xy, vec2(0.06711056, 0.00583715))));
+    let stride = reach / f32(VOLUMETRIC_STEPS);
+    var scattered = 0.0;
+    for (var i = 0; i < VOLUMETRIC_STEPS; i++) {
+        let t = (f32(i) + noise) * stride;
+        scattered += sun_lit(dir * t) * exp(-sigma * t);
+    }
+    let light = frame.dir_colors[0].rgb * (scattered * stride * sigma * phase);
+    return vec4(light * frame.params.x, 0.0);
+}
+";

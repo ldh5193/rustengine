@@ -33,7 +33,7 @@ pub use three::{
     AlphaMode3d, AmbientLight, Billboard3d, Billboards3d, Camera3d, Decal3d, DirectionalLight,
     Fog3d, GeneratedMesh, GeneratedMeshes, GpuParticles3d, Lod3d, LodLevel, Material3d, Mesh3d,
     MeshData, MeshError, MeshParticle3d, MeshSource, PointLight, PostProcess3d, ReflectionProbe3d,
-    Sky3d, SpotLight,
+    Sky3d, SpotLight, Water3d,
 };
 
 /// 선형 RGBA 색, 각 성분 0..1. sRGB 색은 [`Color::srgb`] / [`Color::hex`]로 만든다.
@@ -663,6 +663,7 @@ impl Plugin for GraphicsPlugin {
             .register_component::<Decal3d>()
             .register_component::<ReflectionProbe3d>()
             .register_component::<GpuParticles3d>()
+            .register_component::<Water3d>()
             .register_component::<PostProcess3d>()
             .insert_resource(Billboards3d::default())
             .insert_resource(GeneratedMeshes::default())

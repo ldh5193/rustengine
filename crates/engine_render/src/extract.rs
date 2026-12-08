@@ -10,7 +10,7 @@ use engine_graphics::{
     Color, DebugDraw, Decal3d, DirectionalLight, Fog3d, GeneratedMesh, GeneratedMeshes, GltfModel,
     GpuParticles3d, Light2d, Lighting2d, Lod3d, Material3d, Mesh3d, MeshData, MeshSource,
     PointLight, PostProcess3d, ReflectionProbe3d, Sky3d, SortKey, SortingLayers, SpotLight, Sprite,
-    SpriteBatches,
+    SpriteBatches, Water3d,
 };
 use engine_graphics::{
     Bloom2d, LightOccluder2d, MaskInteraction, SkinnedMesh, SpriteEffects, SpriteMask,
@@ -279,6 +279,28 @@ pub(crate) struct Frame3d {
     pub gpu_emitters: Vec<GpuEmitterData>,
     /// 이번 프레임 시간 (초)
     pub dt: f32,
+    /// 지난 시간 (초, 물결)
+    pub time: f32,
+    /// 물 표면
+    pub waters: Vec<Water3dData>,
+    /// 체적 안개 (꺼져 있으면 `None`)
+    pub volumetric: Option<Volumetric3dData>,
+}
+
+/// 물 하나: 단위 사각형(XZ ±0.5) → 카메라 기준 월드 행렬, 색, (물결 세기, 파장, 빠르기, 물가 깊이).
+#[derive(Debug, Clone)]
+pub(crate) struct Water3dData {
+    pub model: Mat4,
+    pub color: [f32; 4],
+    pub waves: [f32; 4],
+}
+
+/// 체적 안개 설정.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Volumetric3dData {
+    pub strength: f32,
+    pub range: f32,
+    pub anisotropy: f32,
 }
 
 /// GPU 파티클 이미터 하나 (엔티티 열쇠, 월드 위치, 뿜는 축 등).
@@ -1160,6 +1182,27 @@ fn fill_lights(
         reason = "안개 밀도에 쓰는 카메라 높이는 f32 정밀도면 충분하다"
     )]
     let camera_y = origin.y as f32;
+    three.volumetric = world
+        .query::<&Fog3d>()
+        .next()
+        .filter(|f| f.volumetric > 0.0 && f.density > 0.0)
+        .map(|f| Volumetric3dData {
+            strength: f.volumetric,
+            range: f.volumetric_range.max(1.0),
+            anisotropy: f.volumetric_anisotropy,
+        });
+    three.waters = world
+        .query::<(&Water3d, &GlobalTransform)>()
+        .map(|(w, g)| Water3dData {
+            model: Mat4::from_scale_rotation_translation(
+                g.scale * Vec3::new(w.size.x, 1.0, w.size.y),
+                g.rotation,
+                relative3(g.translation, origin),
+            ),
+            color: w.color.to_array(),
+            waves: [w.wave_strength, w.wave_length, w.wave_speed, w.shore_fade],
+        })
+        .collect();
     three.fog = world.query::<&Fog3d>().next().map(|f| Fog3dData {
         color: color(f.color) * f.brightness,
         density: f.density.max(0.0),
@@ -1274,6 +1317,15 @@ fn fill_3d(
         .map_or(0.0, engine_time::Time::delta_secs);
     three.adapt = 1.0 - (-dt * three.post.adapt_speed.max(0.0)).exp();
     three.dt = dt;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "물결 위상용: 한 시간 주기로 접어 f32 정밀도를 지킨다"
+    )]
+    {
+        three.time = world
+            .resource::<engine_time::Time>()
+            .map_or(0.0, |t| t.elapsed_secs().rem_euclid(3600.0)) as f32;
+    }
     if let Some(debug) = world.resource::<DebugDraw>() {
         debug.for_each_segment_3d(|from, to, c| {
             three

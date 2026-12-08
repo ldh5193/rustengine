@@ -778,6 +778,7 @@ impl Renderer {
                 "opaque3d" => self.three.draw_opaque(encoder),
                 "decal3d" => self.three.draw_decals(encoder),
                 "transparent3d" => self.three.draw_transparent(encoder),
+                "volumetric3d" => self.three.draw_volumetric(encoder),
                 "taa3d" => self.three.draw_taa(encoder),
                 "bloom3d" => self.three.draw_bloom(encoder),
                 "exposure3d" => self.three.draw_exposure(encoder),
@@ -821,6 +822,8 @@ impl Renderer {
 
     /// 3D 패스 (그림자 → 불투명 → 블룸 → 노출 → 톤매핑).
     fn passes_3d(&self, objects: u32, shadows: bool, opaque: Pass) -> Vec<Pass> {
+        // 그릴 물체가 없으면 3D 패스를 모두 뺀다.
+        let some = |draws: u32| if objects > 0 { draws } else { 0 };
         vec![
             Pass::new("shadow")
                 .writes(&["shadow_map"])
@@ -828,82 +831,51 @@ impl Renderer {
                 .optional(),
             Pass::new("probe3d")
                 .writes(&["probe"])
-                .draws(if objects > 0 {
-                    self.three.probe_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.probe_draws()))
                 .optional(),
             Pass::new("particles3d")
                 .writes(&["particles"])
-                .draws(if objects > 0 {
-                    self.three.gpu_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.gpu_draws()))
                 .optional(),
             Pass::new("depth3d")
                 .writes(&["scene_depth"])
-                .draws(if objects > 0 {
-                    self.three.prepass_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.prepass_draws()))
                 .optional(),
             Pass::new("ssao3d")
                 .reads(&["scene_depth"])
                 .writes(&["ao"])
-                .draws(if objects > 0 {
-                    self.three.ssao_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.ssao_draws()))
                 .optional(),
             opaque,
             Pass::new("decal3d")
                 .reads(&["scene_depth", "hdr"])
                 .writes(&["hdr"])
-                .draws(if objects > 0 {
-                    self.three.decal_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.decal_draws()))
                 .optional(),
             Pass::new("transparent3d")
                 .reads(&["hdr", "depth"])
                 .writes(&["hdr"])
-                .draws(if objects > 0 {
-                    self.three.transparent_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.transparent_draws()))
+                .optional(),
+            Pass::new("volumetric3d")
+                .reads(&["hdr", "scene_depth"])
+                .writes(&["hdr"])
+                .draws(some(self.three.volumetric_draws()))
                 .optional(),
             Pass::new("taa3d")
                 .reads(&["hdr", "scene_depth"])
                 .writes(&["hdr"])
-                .draws(if objects > 0 {
-                    self.three.taa_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.taa_draws()))
                 .optional(),
             Pass::new("bloom3d")
                 .reads(&["hdr"])
                 .writes(&["hdr"])
-                .draws(if objects > 0 {
-                    self.three.bloom_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.bloom_draws()))
                 .optional(),
             Pass::new("exposure3d")
                 .reads(&["hdr"])
                 .writes(&["exposure"])
-                .draws(if objects > 0 {
-                    self.three.exposure_draws()
-                } else {
-                    0
-                })
+                .draws(some(self.three.exposure_draws()))
                 .optional(),
             Pass::new("tonemap")
                 .reads(if objects > 0 && self.three.exposure_draws() > 0 {
@@ -937,7 +909,7 @@ impl Renderer {
         if objects > 0 && self.three.probe_draws() > 0 {
             opaque = opaque.reads(&["probe"]);
         }
-        if objects > 0 && self.three.occlusion_draws() > 0 {
+        if objects > 0 && (self.three.occlusion_draws() > 0 || self.three.water_draws() > 0) {
             opaque = opaque.reads(&["scene_depth"]);
         }
         if objects > 0 && self.three.gpu_draws() > 0 {

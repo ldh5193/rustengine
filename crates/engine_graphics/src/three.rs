@@ -239,6 +239,37 @@ impl GeneratedMeshes {
     }
 }
 
+/// 물 표면: 엔티티 위치의 수평 사각형(`size`, 로컬 XZ)에 물결·하늘 반사·물가 옅어짐을 그린다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct Water3d {
+    /// 크기 (x·z, m)
+    pub size: glam::Vec2,
+    /// 물색 (알파 = 위에서 내려다볼 때의 불투명도)
+    pub color: Color,
+    /// 물결 세기 (0 = 잔잔)
+    pub wave_strength: f32,
+    /// 가장 긴 물결의 파장 (m)
+    pub wave_length: f32,
+    /// 물결 빠르기 배율
+    pub wave_speed: f32,
+    /// 물가에서 이 깊이(m)까지 서서히 옅어진다
+    pub shore_fade: f32,
+}
+
+impl Default for Water3d {
+    fn default() -> Self {
+        Self {
+            size: glam::Vec2::splat(20.0),
+            color: Color::rgba(0.05, 0.22, 0.28, 0.75),
+            wave_strength: 1.0,
+            wave_length: 6.0,
+            wave_speed: 1.0,
+            shore_fade: 0.6,
+        }
+    }
+}
+
 /// GPU 파티클 이미터: 입자 상태를 GPU에 두고 컴퓨트 셰이더로 움직인다 (수만 개). 로컬 +Y 원뿔로 뿜고, 더하기 섞기로 스스로 빛난다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
@@ -617,6 +648,12 @@ pub struct Fog3d {
     pub height_falloff: f32,
     /// 이 거리까지는 안개 없음 (m)
     pub start: f32,
+    /// 체적 안개 세기 (0 = 끔): 해 그림자 밖 공기가 빛나 빛줄기가 보인다
+    pub volumetric: f32,
+    /// 체적 안개를 계산하는 거리 (m)
+    pub volumetric_range: f32,
+    /// 해 쪽을 볼 때 더 밝아지는 정도 (0 = 고르게, 1에 가까울수록 해 쪽으로)
+    pub volumetric_anisotropy: f32,
 }
 
 impl Default for Fog3d {
@@ -627,6 +664,9 @@ impl Default for Fog3d {
             density: 0.02,
             height_falloff: 0.0,
             start: 0.0,
+            volumetric: 0.0,
+            volumetric_range: 60.0,
+            volumetric_anisotropy: 0.6,
         }
     }
 }

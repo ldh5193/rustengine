@@ -65,7 +65,7 @@
 | M64 ✅ | 패스별 GPU 시간·성능 측정 (`rendering2.md`) | Frame Debugger·Profiler / GPU Visualizer | M54 |
 | M65 ✅ | 가림 컬링 (`rendering2.md`) | Occlusion Culling / HZB Occlusion | M54 |
 | M66 ✅ | 라이트 프로브 (`rendering2.md`) | Light Probe / Volumetric Lightmap | M60 |
-| M67 | 물·체적 안개 (`rendering2.md`) | Water·Volumetric Fog | M47·M60 |
+| M67 ✅ | 물·체적 안개 (`rendering2.md`) | Water·Volumetric Fog | M47·M60 |
 | M58 ✅ | 야외 3D: 지형 초목·LOD (`quality.md`) | Terrain Details·LOD / Foliage·Landscape LOD | M48·M49 |
 
 ## 2D

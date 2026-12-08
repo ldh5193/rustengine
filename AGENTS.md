@@ -75,4 +75,4 @@ docs/                설계·규칙·참고서·계획(plans)·조사(research)
 
 ## 현재 단계
 
-M0~M63 완료 (2D·3D 데모 게임 제작 가능, 검증 게임 `lantern`·`shrine`). 마일스톤별 결과는 `docs/plans/`, 남은 것은 `docs/plans/parity.md` §4.
+M0~M67 완료 (2D·3D 데모 게임 제작 가능, 검증 게임 `lantern`·`shrine`). 마일스톤별 결과는 `docs/plans/`, 남은 것은 `docs/plans/parity.md` §4.
