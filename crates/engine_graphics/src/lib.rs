@@ -22,7 +22,7 @@ pub use camera::{
 pub use commands::{
     DebugDrawCommand, DebugDrawShape, MaterialReport, PassReport, RenderGraph, RenderGraphReport,
     RenderInterpolation, RenderLayers, RenderMaterials, RenderPipeline, RenderPipelineCommand,
-    RenderScreenshot, RendererAvailable, ScreenshotRequest,
+    RenderProbeBake, RenderScreenshot, RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
 pub use gltf::{
@@ -32,7 +32,8 @@ pub use gltf::{
 pub use three::{
     AlphaMode3d, AmbientLight, Billboard3d, Billboards3d, Camera3d, Decal3d, DirectionalLight,
     Fog3d, GeneratedMesh, GeneratedMeshes, Lod3d, LodLevel, Material3d, Mesh3d, MeshData,
-    MeshError, MeshParticle3d, MeshSource, PointLight, PostProcess3d, Sky3d, SpotLight,
+    MeshError, MeshParticle3d, MeshSource, PointLight, PostProcess3d, ReflectionProbe3d, Sky3d,
+    SpotLight,
 };
 
 /// 선형 RGBA 색, 각 성분 0..1. sRGB 색은 [`Color::srgb`] / [`Color::hex`]로 만든다.
@@ -660,6 +661,7 @@ impl Plugin for GraphicsPlugin {
             .register_component::<Fog3d>()
             .register_component::<Lod3d>()
             .register_component::<Decal3d>()
+            .register_component::<ReflectionProbe3d>()
             .register_component::<PostProcess3d>()
             .insert_resource(Billboards3d::default())
             .insert_resource(GeneratedMeshes::default())
@@ -670,6 +672,7 @@ impl Plugin for GraphicsPlugin {
             .register_command::<DebugDrawCommand>()
             .register_command::<RenderGraph>()
             .register_command::<RenderScreenshot>()
+            .register_command::<RenderProbeBake>()
             .register_command::<RenderPipelineCommand>()
             .add_systems(Stage::Last, age_debug_shapes);
     }

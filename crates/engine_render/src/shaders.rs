@@ -244,6 +244,7 @@ struct Frame {
     fog: vec4<f32>,                // rgb = 색 × 밝기, w = 밀도
     fog_params: vec4<f32>,         // x = 높이 옅어짐, y = 시작 거리, z = 카메라 높이, w = 켬
     ao_params: vec4<f32>,          // x = 차폐를 직접광에 곱하는 비율
+    probes: array<vec4<f32>, 8>,   // 프로브마다 (가운데 xyz, 밝기), (반 크기 xyz, 켬)
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
@@ -251,6 +252,7 @@ struct Frame {
 @group(0) @binding(3) var sky_tex: texture_2d<f32>;
 @group(0) @binding(4) var sky_samp: sampler;
 @group(0) @binding(5) var ao_tex: texture_2d<f32>;
+@group(0) @binding(6) var probe_tex: texture_cube_array<f32>;
 
 fn sky_color(dir: vec3<f32>, lod: f32) -> vec3<f32> {
     let d = normalize(dir);
@@ -510,13 +512,32 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
     let nov = clamp(abs(dot(n, v)), 1e-4, 1.0);
     // 고른 환경광: 확산 + 간단한 정반사 근사
     color += frame.ambient.rgb * (diffuse + f0 * (1.0 - roughness) * 0.5) * occlusion;
-    // 하늘빛 (IBL 근사): 확산은 법선 쪽 하늘을 흐리게, 반사는 거칠기만큼 흐린 밉
+    // 반사 프로브: 상자 안이면 (가장자리 1 m에서 섞임) 상자 투영한 정반사
+    let r = reflect(-v, n);
+    var covered = 0.0;
+    var probe_light = vec3(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        let info = frame.probes[i * 2u];
+        let ext = frame.probes[i * 2u + 1u];
+        let local = world - info.xyz;
+        if (ext.w < 0.5 || any(abs(local) > ext.xyz)) {
+            continue;
+        }
+        let edge = min(min(ext.x - abs(local.x), ext.y - abs(local.y)), ext.z - abs(local.z));
+        let w = clamp(edge, 0.0, 1.0) * (1.0 - covered);
+        let far = max((ext.xyz - local) / r, (-ext.xyz - local) / r);
+        let dir = local + r * min(min(far.x, far.y), far.z);
+        let spec = textureSampleLevel(probe_tex, sky_samp, dir, i32(i), roughness * 7.0).rgb;
+        probe_light += spec * env_brdf(f0, roughness, nov) * info.w * w;
+        covered += w;
+    }
+    color += probe_light * occlusion;
+    // 하늘빛 (IBL 근사): 확산은 법선 쪽 하늘을 흐리게, 반사는 거칠기만큼 흐린 밉 (프로브 안이면 반사는 프로브가)
     if (frame.sky_info.w > 0.0) {
         let mips = max(frame.sky_info.z - 1.0, 0.0);
         let irradiance = sky_color(n, mips);
-        let r = reflect(-v, n);
         let prefiltered = sky_color(r, roughness * mips);
-        color += (diffuse * irradiance + prefiltered * env_brdf(f0, roughness, nov))
+        color += (diffuse * irradiance + prefiltered * env_brdf(f0, roughness, nov) * (1.0 - covered))
             * frame.sky_info.w * occlusion;
     }
     return color;

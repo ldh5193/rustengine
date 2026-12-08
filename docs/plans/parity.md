@@ -31,7 +31,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 2D 사용자 셰이더 | Shader Graph (2D) | Material Editor | ✅ M36 | WGSL `material()` 함수 하나, 핫 리로드 |
 | PBR (금속·거칠기·노멀·차폐·발광·알파) | URP Lit | Default Lit | ✅ M9·M47 | |
 | 해 그림자 캐스케이드·스폿·점 그림자 | URP Shadows | CSM, Virtual Shadow Maps | ✅ M47 | 1024² × 12층 고정 예산 |
-| 하늘·IBL·안개 | Skybox, Reflection Probe, Fog | Sky Atmosphere, Lumen | 🟡 M47 | IBL은 하늘 근사, 반사 프로브·실시간 GI 없음 |
+| 하늘·IBL·안개·반사 프로브 | Skybox, Reflection Probe, Fog | Sky Atmosphere, Reflection Capture, Lumen | 🟡 M47·M60 | 반사 프로브(상자 투영) 있음, 실시간 GI·라이트맵 없음 |
 | HDR·톤매핑·블룸·자동 노출·색 보정·비네트 | URP Volume | Post Process Volume | ✅ M9·M48 | 볼륨(상자·섞기·우선순위) 포함 |
 | 안티에일리어싱 | MSAA·FXAA·TAA | TAA·TSR | ✅ M53·M54·M59 | FXAA(기본 켬)·MSAA 4×·TAA(`Camera3d.taa`, 카메라 재투영). 업스케일(TSR) 없음 |
 | SSAO | URP SSAO | SSAO | ✅ M54 | 깊이 프리패스 + 반구 16표본, 볼륨으로 섞임, 직접광 비율 |
@@ -137,6 +137,6 @@ M54~M58 뒤 남은 것 (우선순위):
 
 1. 웹(wasm) 빌드 — 데모 배포. `wasm32-unknown-unknown` 타깃 설치가 필요해 사용자 승인 뒤.
 2. ~~TAA~~ — M59 완료.
-3. 반사 프로브·라이트맵 — 실내 간접광.
+3. ~~반사 프로브~~ — M60 완료 (라이트맵은 남음).
 4. GPU 파티클·리본 — 수만 개 입자, 칼 궤적.
 5. 2D 블렌드 스페이스·루트 모션, 2D 뼈 메시 변형.

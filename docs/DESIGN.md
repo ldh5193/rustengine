@@ -767,6 +767,7 @@ rustengine/
 | M57 ✅ 2D 보강 | (`docs/plans/quality.md`) 2D 뼈 애니메이션(`*.skel2d.ron` + `Skeleton2d`, `Animator3d` 공용), 다각형 가림막·경사 타일 그림자 | AI가 등불지기 손 흔들기(뼈 위치)·삼각형 가림막 그림자 확인 (`smoke-m57`) |
 | M58 ✅ 야외 3D | (`docs/plans/quality.md`) 지형 초목 `TerrainFoliage`(스플랫·경사·시드, `terrain.foliage`), 지형 LOD(`Terrain.lod_distance`, 성긴 청크 + 치마), `Mesh3d` glTF 직접 읽기 | AI가 초목 개수·결정성·컬링과 LOD 삼각형 감소 확인 (`smoke-m58`) |
 | M59 ✅ TAA | (`docs/plans/quality.md`) 투영 흔들기·깊이 재투영·이웃 색 자르기 `Camera3d.taa`, `taa3d` 패스 | AI가 가장자리 감소와 카메라 회전 중 잔상 확인 (`smoke-m59`) |
+| M60 ✅ 반사 프로브 | (`docs/plans/quality.md`) `ReflectionProbe3d` 큐브맵 굽기(4칸·밉 8)·상자 투영 정반사, `render.probe_bake` | AI가 거울 구에 비치는 상자와 다시 굽기 확인 (`smoke-m60`) |
 | 다음 후보 | (`docs/plans/parity.md` §4) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |

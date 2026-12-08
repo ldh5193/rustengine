@@ -355,3 +355,34 @@ impl Command for RenderMaterials {
         Ok(json!({ "materials": list }))
     }
 }
+
+/// 반사 프로브를 다시 굽는다 (`entity`를 빼면 모두). 결과는 `render.graph` 자원 `probes`의 구운 수.
+#[derive(Reflect, Default)]
+pub struct RenderProbeBake {
+    /// 프로브 엔티티 (이름, 씬 키, 또는 ID)
+    pub entity: Option<String>,
+}
+
+impl Command for RenderProbeBake {
+    const NAME: &'static str = "render.probe_bake";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let only = self
+            .entity
+            .as_deref()
+            .map(|e| ctx.resolve_entity(e))
+            .transpose()?;
+        let mut baked = Vec::new();
+        for (entity, probe) in ctx
+            .world
+            .query::<(engine_ecs::Entity, &mut crate::ReflectionProbe3d)>()
+        {
+            if only.is_none_or(|o| o == entity) {
+                probe.revision = probe.revision.wrapping_add(1);
+                baked.push(entity.to_string());
+            }
+        }
+        Ok(json!({ "probes": baked }))
+    }
+}

@@ -236,6 +236,28 @@ impl GeneratedMeshes {
     }
 }
 
+/// 반사 프로브: 엔티티 위치에서 주변을 큐브맵으로 구워, 상자(`extent` 반 크기) 안 물체의 정반사·확산 환경광을 하늘 대신 그것으로 (4개까지, 카메라에 가까운 순).
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct ReflectionProbe3d {
+    /// 영향 상자 반 크기 (m, 상자 투영에도 씀)
+    pub extent: Vec3,
+    /// 밝기 배율
+    pub intensity: f32,
+    /// 올리면 다시 굽는다
+    pub revision: u32,
+}
+
+impl Default for ReflectionProbe3d {
+    fn default() -> Self {
+        Self {
+            extent: Vec3::splat(5.0),
+            intensity: 1.0,
+            revision: 0,
+        }
+    }
+}
+
 /// 데칼: 엔티티의 -Z 쪽으로 상자(`size`, m, 가운데 = 엔티티) 안 불투명 표면에 이미지를 투영한다. 표면처럼 조명을 받는다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]

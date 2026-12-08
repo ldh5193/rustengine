@@ -754,6 +754,7 @@ impl Renderer {
         for &index in &plan.order {
             match passes[index].name {
                 "shadow" => self.three.draw_shadow(encoder, stamp(index, false)),
+                "probe3d" => self.three.draw_probe(encoder),
                 "depth3d" => self.three.draw_prepass(encoder),
                 "ssao3d" => self.three.draw_ssao(encoder),
                 "opaque3d" => self.three.draw_opaque(encoder, stamp(index, false)),
@@ -819,6 +820,14 @@ impl Renderer {
             Pass::new("shadow")
                 .writes(&["shadow_map"])
                 .draws(if shadows { objects } else { 0 })
+                .optional(),
+            Pass::new("probe3d")
+                .writes(&["probe"])
+                .draws(if objects > 0 {
+                    self.three.probe_draws()
+                } else {
+                    0
+                })
                 .optional(),
             Pass::new("depth3d")
                 .writes(&["scene_depth"])
@@ -911,6 +920,9 @@ impl Renderer {
         }
         if objects > 0 && self.three.ssao_draws() > 0 {
             opaque = opaque.reads(&["ao"]);
+        }
+        if objects > 0 && self.three.probe_draws() > 0 {
+            opaque = opaque.reads(&["probe"]);
         }
         let draws_2d = u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
             + u32::from(!self.line_data.is_empty());

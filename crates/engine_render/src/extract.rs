@@ -9,7 +9,8 @@ use engine_graphics::{
     AlphaMode3d, AmbientLight, BatchSprite, Billboards3d, Camera3d, CameraView2d, ClearColor,
     Color, DebugDraw, Decal3d, DirectionalLight, Fog3d, GeneratedMesh, GeneratedMeshes, GltfModel,
     Light2d, Lighting2d, Lod3d, Material3d, Mesh3d, MeshData, MeshSource, PointLight,
-    PostProcess3d, Sky3d, SortKey, SortingLayers, SpotLight, Sprite, SpriteBatches,
+    PostProcess3d, ReflectionProbe3d, Sky3d, SortKey, SortingLayers, SpotLight, Sprite,
+    SpriteBatches,
 };
 use engine_graphics::{
     Bloom2d, LightOccluder2d, MaskInteraction, SkinnedMesh, SpriteEffects, SpriteMask,
@@ -262,6 +263,17 @@ pub(crate) struct Frame3d {
     pub lines: Vec<(Vec3, Vec3, [f32; 4])>,
     /// 데칼 (그리는 순서대로)
     pub decals: Vec<Decal3dData>,
+    /// 반사 프로브 (카메라에 가까운 순, 4개까지)
+    pub probes: Vec<Probe3dData>,
+}
+
+/// 반사 프로브 하나 (카메라 기준 위치, 상자 반 크기, 밝기, 다시 구울지 가리는 열쇠).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Probe3dData {
+    pub position: Vec3,
+    pub extent: Vec3,
+    pub intensity: f32,
+    pub key: u64,
 }
 
 /// 데칼 하나: 단위 상자(±0.5) → 카메라 기준 월드 행렬, 색, 이미지 번호, (거칠기, 발광).
@@ -723,6 +735,37 @@ fn fill_effects(
     fill_billboards(world, three, (server, images), (origin, facing));
     fill_mesh_particles(world, three, (server, images, models), origin);
     fill_decals(world, three, (server, images), origin);
+    fill_probes(world, three, origin);
+}
+
+fn fill_probes(world: &mut World, three: &mut Frame3d, origin: DVec3) {
+    three.probes.clear();
+    let mut found: Vec<(Entity, ReflectionProbe3d, GlobalTransform)> = world
+        .query::<(Entity, &ReflectionProbe3d, &GlobalTransform)>()
+        .map(|(e, p, g)| (e, p.clone(), *g))
+        .collect();
+    found.sort_by(|a, b| {
+        (a.2.translation - origin)
+            .length_squared()
+            .total_cmp(&(b.2.translation - origin).length_squared())
+    });
+    for (entity, probe, global) in found.into_iter().take(crate::probe::PROBES) {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(
+            &(
+                entity.to_bits(),
+                probe.revision,
+                global.translation.to_array().map(f64::to_bits),
+            ),
+            &mut h,
+        );
+        three.probes.push(Probe3dData {
+            position: relative3(global.translation, origin),
+            extent: probe.extent,
+            intensity: probe.intensity,
+            key: std::hash::Hasher::finish(&h),
+        });
+    }
 }
 
 fn fill_decals(

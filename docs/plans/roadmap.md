@@ -58,7 +58,7 @@
 | M56 ✅ | 효과: 메시 파티클·데칼 (`quality.md`) | Particle System Mesh·Decal Projector / Niagara·Decal | M48·M54 |
 | M57 ✅ | 2D 보강: 2D 뼈 애니메이션·경사 타일 그림자 (`quality.md`) | 2D Animation·Shadow Caster 2D | M40·M42 |
 | M59 ✅ | TAA (`quality.md`) | TAA | M54 |
-| M60 | 반사 프로브 (`quality.md`) | Reflection Probe / Reflection Capture | M47 |
+| M60 ✅ | 반사 프로브 (`quality.md`) | Reflection Probe / Reflection Capture | M47 |
 | M61 | GPU 파티클·리본 (`quality.md`) | VFX Graph·Trail / Niagara GPU·Ribbon | M48·M56 |
 | M62 | 2D 블렌드·루트 모션 (`quality.md`) | 2D Blend Tree·Root Motion / Blend Space·Root Motion | M55 |
 | M63 | 웹 빌드 (`quality.md`) | WebGL·WebGPU 빌드 / HTML5(옛) | M43 |

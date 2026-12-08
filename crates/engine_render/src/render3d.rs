@@ -56,6 +56,7 @@ pub(crate) struct FrameUniform {
     pub fog: [f32; 4],
     pub fog_params: [f32; 4],
     pub ao_params: [f32; 4],
+    pub probes: [[f32; 4]; 8],
 }
 
 #[repr(C)]
@@ -123,6 +124,8 @@ pub(crate) struct Renderer3d {
     ssao: crate::ssao::Ssao,
     decals: crate::decal::Decals,
     taa: crate::taa::Taa,
+    probe_targets: crate::probe::ProbeTargets,
+    capture: Capture,
     hdr_texture: Option<wgpu::Texture>,
     /// 이번 프레임에 깊이 프리패스를 그린다
     prepass: bool,
@@ -324,6 +327,16 @@ fn layouts(device: &wgpu::Device) -> Layouts {
                 texture_entry(3, float, false),
                 sampler_entry(4, wgpu::SamplerBindingType::Filtering),
                 texture_entry(5, float, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: float,
+                        view_dimension: wgpu::TextureViewDimension::CubeArray,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         ),
         object: make("3d object layout", &[storage_entry(0), storage_entry(1)]),
@@ -480,14 +493,16 @@ impl Renderer3d {
             line_resources(device, &l.camera);
         let ssao =
             crate::ssao::Ssao::new(device, solid_texture(device, queue, "ssao none", [255; 4]));
+        let probe_targets = crate::probe::ProbeTargets::new(device);
         let frame_group = frame_group(
             device,
             &l.frame,
             &frame_buffer,
             (&shadow_view, &shadow_sampler),
             (&sky.view, &material_sampler),
-            ssao.view(),
+            (ssao.view(), &probe_targets.array),
         );
+        let capture = Capture::new(device, &l);
         let pbr = |kind| pbr_pipeline(device, &[&l.frame, &l.object, &l.material], kind, 1);
         Self {
             opaque_pipeline: pbr(PbrKind::Opaque),
@@ -501,6 +516,8 @@ impl Renderer3d {
             ssao,
             decals: crate::decal::Decals::new(device, &l.frame),
             taa: crate::taa::Taa::new(device),
+            probe_targets,
+            capture,
             hdr_texture: None,
             prepass: false,
             frame_ao: (false, (0, 0)),
@@ -735,6 +752,7 @@ impl Renderer3d {
         self.prepare_lines(device, queue, frame, uniform);
         self.ensure_targets(device, width, height, frame.msaa.max(1));
         self.prepare_ssao(device, queue, frame, uniform, (width, height));
+        self.prepare_probes(queue, frame, uniform);
         let mut order: Vec<usize> = (0..frame.objects.len()).collect();
         // 불투명 먼저, 반투명은 먼 것부터.
         order.sort_by(|a, b| {
@@ -910,8 +928,109 @@ impl Renderer3d {
             &self.frame_buffer,
             (&self.shadow_view, &self.shadow_sampler),
             (&self.sky.view, &self.material_sampler),
-            self.ssao.view(),
+            (self.ssao.view(), &self.probe_targets.array),
         );
+        self.capture.groups = self
+            .capture
+            .buffers
+            .iter()
+            .map(|buffer| {
+                frame_group(
+                    device,
+                    &self.frame_layout,
+                    buffer,
+                    (&self.shadow_view, &self.shadow_sampler),
+                    (&self.sky.view, &self.material_sampler),
+                    (self.ssao.view(), &self.probe_targets.dummy),
+                )
+            })
+            .collect();
+    }
+
+    /// 다시 구울 프로브를 하나 골라 면 여섯의 프레임 값을 쓴다 (한 프레임에 하나).
+    fn prepare_probes(&mut self, queue: &wgpu::Queue, frame: &Frame3d, uniform: &FrameUniform) {
+        self.capture.slot = None;
+        for (slot, probe) in frame.probes.iter().enumerate().take(crate::probe::PROBES) {
+            if self.capture.baked[slot] == Some(probe.key) {
+                continue;
+            }
+            for (face, buffer) in self.capture.buffers.iter().enumerate() {
+                let mut u = *uniform;
+                let m = crate::probe::face_view_proj(face, probe.position);
+                u.view_proj = m.to_cols_array_2d();
+                u.inv_view_proj = m.inverse().to_cols_array_2d();
+                u.params[0] = 1.0;
+                u.probes = [[0.0; 4]; 8];
+                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&u));
+            }
+            self.capture.baked[slot] = Some(probe.key);
+            self.capture.slot = Some(slot);
+            self.capture.bakes += 1;
+            break;
+        }
+    }
+
+    /// 프로브 굽기 그리기 수 (이번 프레임에 굽지 않으면 0).
+    pub(crate) fn probe_draws(&self) -> u32 {
+        if self.capture.slot.is_some() {
+            u32::try_from(6 * (self.capture.batches.len() + 1)).unwrap_or(u32::MAX)
+        } else {
+            0
+        }
+    }
+
+    /// 프로브 하나를 굽는다: 면 여섯에 불투명·하늘을 그리고 밉을 만든다.
+    pub(crate) fn draw_probe(&self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(slot) = self.capture.slot else {
+            return;
+        };
+        for face in 0..6 {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("probe3d pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: self.probe_targets.face(slot, face),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.probe_targets.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            let Some(group) = self.capture.groups.get(face) else {
+                continue;
+            };
+            pass.set_bind_group(0, group, &[]);
+            pass.set_bind_group(1, &self.object_group, &[]);
+            pass.set_pipeline(&self.capture.pbr);
+            for batch in &self.capture.batches {
+                let (Some(mesh), Some(material)) = (
+                    self.meshes.get(&batch.mesh),
+                    self.materials.get(&batch.material),
+                ) else {
+                    continue;
+                };
+                pass.set_bind_group(2, material, &[]);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.count, 0, batch.first..batch.first + batch.count);
+            }
+            if self.sky_on {
+                pass.set_pipeline(&self.capture.sky);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        self.probe_targets.build_mips(encoder, slot);
     }
 
     /// 깊이 프리패스 그리기 수 (안 그리면 0).
@@ -1163,6 +1282,24 @@ impl Renderer3d {
             );
         }
         self.batches = batches;
+        self.capture.batches.clear();
+        if self.capture.slot.is_some() {
+            let mut all: Vec<usize> = (0..self.draws.len())
+                .filter(|&i| !self.draws[i].blend)
+                .collect();
+            all.sort_by_key(|&i| keys[i]);
+            let mut batches = Vec::new();
+            for i in all {
+                let d = &self.draws[i];
+                push_instance(
+                    &mut batches,
+                    &mut self.instance_data,
+                    (d.mesh.clone(), d.material, PbrKind::DoubleSided),
+                    i,
+                );
+            }
+            self.capture.batches = batches;
+        }
         self.shadow_batches.clear();
         let mut shadow_instances = 0;
         for layer in uniform.shadow_mats.iter().take(self.shadow_count) {
@@ -1537,6 +1674,18 @@ impl Renderer3d {
                 "hdr".to_owned(),
                 format!("Rgba16Float {w}×{h} (MSAA {}×)", self.samples),
             ));
+            out.push((
+                "probes".to_owned(),
+                format!(
+                    "큐브 배열 {}×{} × {}칸, 밉 {} (구움 {}번, 굽힌 칸 {})",
+                    crate::probe::PROBE_SIZE,
+                    crate::probe::PROBE_SIZE,
+                    crate::probe::PROBES,
+                    crate::probe::PROBE_MIPS,
+                    self.capture.bakes,
+                    self.capture.baked.iter().filter(|b| b.is_some()).count()
+                ),
+            ));
             if self.prepass {
                 out.push((
                     "ao".to_owned(),
@@ -1660,7 +1809,7 @@ fn frame_group(
     buffer: &wgpu::Buffer,
     (shadow, shadow_sampler): (&wgpu::TextureView, &wgpu::Sampler),
     (sky, sky_sampler): (&wgpu::TextureView, &wgpu::Sampler),
-    ao: &wgpu::TextureView,
+    (ao, probes): (&wgpu::TextureView, &wgpu::TextureView),
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("3d frame"),
@@ -1689,6 +1838,10 @@ fn frame_group(
             wgpu::BindGroupEntry {
                 binding: 5,
                 resource: wgpu::BindingResource::TextureView(ao),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(probes),
             },
         ],
     })
@@ -2049,6 +2202,10 @@ pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
     if frame.post.ambient_occlusion > 0.0 {
         uniform.ao_params[0] = frame.post.ao_direct.clamp(0.0, 1.0);
     }
+    for (i, p) in frame.probes.iter().take(crate::probe::PROBES).enumerate() {
+        uniform.probes[i * 2] = p.position.extend(p.intensity).to_array();
+        uniform.probes[i * 2 + 1] = p.extent.extend(1.0).to_array();
+    }
     uniform
 }
 
@@ -2089,6 +2246,48 @@ fn module(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModul
 
 fn vertex_layout() -> [wgpu::VertexAttribute; 4] {
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4]
+}
+
+/// 반사 프로브 굽기: 면 여섯의 프레임 값·그룹, 표본 1개 파이프라인, 칸마다 구운 열쇠.
+struct Capture {
+    buffers: Vec<wgpu::Buffer>,
+    groups: Vec<wgpu::BindGroup>,
+    pbr: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
+    batches: Vec<Batch>,
+    baked: [Option<u64>; crate::probe::PROBES],
+    /// 이번 프레임에 굽는 칸
+    slot: Option<usize>,
+    /// 지금까지 구운 수
+    bakes: u32,
+}
+
+impl Capture {
+    fn new(device: &wgpu::Device, l: &Layouts) -> Self {
+        Self {
+            buffers: (0..6)
+                .map(|_| {
+                    uniform_buffer(
+                        device,
+                        "probe3d frame",
+                        std::mem::size_of::<FrameUniform>() as u64,
+                    )
+                })
+                .collect(),
+            groups: Vec::new(),
+            pbr: pbr_pipeline(
+                device,
+                &[&l.frame, &l.object, &l.material],
+                PbrKind::DoubleSided,
+                1,
+            ),
+            sky: sky_pipeline(device, &l.frame, 1),
+            batches: Vec::new(),
+            baked: [None; crate::probe::PROBES],
+            slot: None,
+            bakes: 0,
+        }
+    }
 }
 
 /// 3D 색 패스가 그리는 범위.

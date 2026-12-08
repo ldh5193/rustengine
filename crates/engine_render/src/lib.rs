@@ -10,6 +10,7 @@ mod light2d;
 mod material2d;
 mod normals2d;
 mod pipeline;
+mod probe;
 mod render3d;
 mod renderer;
 mod shaders;
