@@ -206,7 +206,7 @@ impl Lights2d {
                 shadow_volumes(
                     light.center,
                     light.radius,
-                    &frame.occluders,
+                    (&frame.occluder_points, &frame.occluders),
                     &mut self.shadow_data,
                 );
             }
@@ -315,12 +315,23 @@ impl Lights2d {
 }
 
 /// 빛에서 등을 돌린 가림막 변마다 바깥으로 늘린 사각형(삼각형 둘)을 정점으로 넣는다.
-fn shadow_volumes(light: [f32; 2], radius: f32, occluders: &[[[f32; 2]; 4]], out: &mut Vec<f32>) {
+fn shadow_volumes(
+    light: [f32; 2],
+    radius: f32,
+    (points, occluders): (&[[f32; 2]], &[(u32, u32)]),
+    out: &mut Vec<f32>,
+) {
     let far = radius * 4.0 + 1.0;
-    for corners in occluders {
+    for &(start, count) in occluders {
+        let corners = &points[start as usize..(start + count) as usize];
+        if corners.len() < 3 {
+            continue;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "꼭짓점 수는 작다")]
+        let n = corners.len() as f32;
         let center = [
-            corners.iter().map(|c| c[0]).sum::<f32>() * 0.25,
-            corners.iter().map(|c| c[1]).sum::<f32>() * 0.25,
+            corners.iter().map(|c| c[0]).sum::<f32>() / n,
+            corners.iter().map(|c| c[1]).sum::<f32>() / n,
         ];
         let reach = corners
             .iter()
@@ -329,9 +340,9 @@ fn shadow_volumes(light: [f32; 2], radius: f32, occluders: &[[[f32; 2]; 4]], out
         if (center[0] - light[0]).hypot(center[1] - light[1]) > radius + reach {
             continue;
         }
-        for i in 0..4 {
+        for i in 0..corners.len() {
             let a = corners[i];
-            let b = corners[(i + 1) % 4];
+            let b = corners[(i + 1) % corners.len()];
             let edge = [b[0] - a[0], b[1] - a[1]];
             let normal = [edge[1], -edge[0]];
             let mid = [f32::midpoint(a[0], b[0]), f32::midpoint(a[1], b[1])];
@@ -550,4 +561,20 @@ fn apply_pipeline(device: &wgpu::Device, texture: &wgpu::BindGroupLayout) -> wgp
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shadow_volumes;
+
+    #[test]
+    fn triangle_occluder_casts_shadow_away_from_the_light() {
+        let points = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+        let mut out = Vec::new();
+        shadow_volumes([-20.0, 5.0], 100.0, (&points, &[(0, 3)]), &mut out);
+        assert!(!out.is_empty() && out.len() % 12 == 0, "변마다 삼각형 둘");
+        let xs: Vec<f32> = out.chunks(2).map(|p| p[0]).collect();
+        assert!(xs.iter().all(|x| *x >= 0.0), "그림자는 빛 반대쪽: {xs:?}");
+        assert!(xs.iter().any(|x| *x > 100.0), "멀리 늘어남");
+    }
 }

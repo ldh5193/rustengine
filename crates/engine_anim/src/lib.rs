@@ -6,6 +6,7 @@ mod machine;
 #[cfg(feature = "script")]
 mod script;
 mod sheet;
+mod skel2d;
 mod three;
 
 use std::collections::HashMap;
@@ -26,6 +27,10 @@ pub use machine::{
     AnimMachine, AnimParam, AnimState, AnimTransition, BlendClip, Compare, Condition,
 };
 pub use sheet::{ClipEvent, PlayMode, SheetCache, SheetClip, SheetGrid, SpriteSheet};
+pub use skel2d::{
+    Bone2d, Clip2d, Key1, Key2, Part2d, Skeleton2d, Skeleton2dFile, SkeletonPart, Skeletons,
+    Track2d,
+};
 pub use three::{Anim3dPlay, Anim3dSet, Anim3dStatus, Animator3d, Animator3dCache, BoneAttachment};
 
 /// 스프라이트 시트의 클립을 재생해 같은 엔티티의 `Sprite` 이미지·영역을 바꾼다.
@@ -245,6 +250,9 @@ impl Plugin for AnimPlugin {
             .register_command::<three::Anim3dSet>()
             .register_command::<three::Anim3dPlay>()
             .insert_resource(ik::IkMemory::default())
+            .insert_resource(skel2d::Skeletons::default())
+            .register_component::<skel2d::Skeleton2d>()
+            .add_systems(Stage::Update, skel2d::expand_skeletons)
             .register_component::<ik::TwoBoneIk3d>()
             .register_component::<ik::FootIk3d>()
             .register_command::<ik::Anim3dIk>()

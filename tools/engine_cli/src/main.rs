@@ -152,6 +152,7 @@ fn scene_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         let name = root.to_string_lossy();
         if !name.ends_with(engine_asset::SHEET_SUFFIX)
             && !name.ends_with(engine_asset::PARTICLE_SUFFIX)
+            && !name.ends_with(engine_asset::SKELETON_SUFFIX)
         {
             out.push(root.to_path_buf());
         }

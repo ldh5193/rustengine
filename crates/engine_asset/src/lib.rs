@@ -21,7 +21,7 @@ pub use commands::{AssetList, AssetReload, AssetRescan};
 pub use image::{Image, decode_png};
 pub use index::{
     AssetIndex, GRAPH_SUFFIXES, IndexEntry, IndexIssue, PARTICLE_SUFFIX, PREFAB_SUFFIX,
-    SHEET_SUFFIX, meta_path, relative,
+    SHEET_SUFFIX, SKELETON_SUFFIX, meta_path, relative,
 };
 pub use meta::{Filter, ImageSettings, META_FORMAT, MetaFile, new_uid};
 

@@ -271,6 +271,20 @@ fn control(
     }
 }
 
+/// 등불지기(2D 뼈대)는 주인공이 40 안이면 손을 흔든다.
+fn keeper(
+    players: Query<&GlobalTransform, With<LanternPlayer>>,
+    mut keepers: Query<(&mut Animator3d, &GlobalTransform), Without<LanternPlayer>>,
+) {
+    let Some(player) = players.iter().next().map(|g| g.translation) else {
+        return;
+    };
+    for (animator, at) in &mut keepers {
+        let near = (player - at.translation).truncate().length() < 40.0;
+        animator.set("near", if near { 1.0 } else { 0.0 });
+    }
+}
+
 /// 순찰: 벽에 닿거나 앞 발밑이 비면 돈다.
 fn patrol(
     state: Res<GameState>,
@@ -485,6 +499,7 @@ impl Plugin for LanternPlugin {
             .add_systems(Stage::Update, prepare)
             .add_systems(Stage::Update, control)
             .add_systems(Stage::Update, patrol)
+            .add_systems(Stage::Update, keeper)
             .add_systems(Stage::PostUpdate, touch);
     }
 }

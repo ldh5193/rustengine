@@ -20,6 +20,8 @@ pub const SHEET_SUFFIX: &str = ".sheet.ron";
 
 /// 파티클 효과 파일 이름 끝.
 pub const PARTICLE_SUFFIX: &str = ".particle.ron";
+/// 2D 뼈대 파일 이름 끝.
+pub const SKELETON_SUFFIX: &str = ".skel2d.ron";
 /// 문자열 표 (다국어) 파일 접미사.
 pub const STRINGS_SUFFIX: &str = ".strings.ron";
 
@@ -75,6 +77,7 @@ fn is_source(path: &Path) -> bool {
         || name.ends_with(PREFAB_SUFFIX)
         || name.ends_with(SHEET_SUFFIX)
         || name.ends_with(PARTICLE_SUFFIX)
+        || name.ends_with(SKELETON_SUFFIX)
         || name.ends_with(STRINGS_SUFFIX)
     {
         return true;

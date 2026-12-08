@@ -56,7 +56,7 @@
 | M54 ✅ | 3D 화질: SSAO·MSAA (`quality.md`) | URP SSAO·MSAA / UE SSAO | M48 |
 | M55 ✅ | 3D 애니메이션: 1D 블렌드 트리·두 뼈 IK (`quality.md`) | Blend Tree·IK / Blend Space·Control Rig | M45 |
 | M56 ✅ | 효과: 메시 파티클·데칼 (`quality.md`) | Particle System Mesh·Decal Projector / Niagara·Decal | M48·M54 |
-| M57 | 2D 보강: 2D 뼈 애니메이션·경사 타일 그림자 (`quality.md`) | 2D Animation·Shadow Caster 2D | M40·M42 |
+| M57 ✅ | 2D 보강: 2D 뼈 애니메이션·경사 타일 그림자 (`quality.md`) | 2D Animation·Shadow Caster 2D | M40·M42 |
 | M58 | 야외 3D: 지형 초목·LOD (`quality.md`) | Terrain Details·LOD / Foliage·Landscape LOD | M48·M49 |
 
 ## 2D

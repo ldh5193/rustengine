@@ -1,0 +1,36 @@
+// 등불지기 (lantern 출발점): 컷아웃 2D 뼈대. 뼈는 부모 기준 위치·각도(도), 조각은 뼈에 붙는 단색 사각형, 클립은 뼈별 키.
+(
+    bones: [
+        (name: "hip", position: (x: 0.0, y: 9.0)),
+        (name: "leg_l", parent: "hip", position: (x: -1.5, y: 0.0)),
+        (name: "leg_r", parent: "hip", position: (x: 1.5, y: 0.0)),
+        (name: "body", parent: "hip", position: (x: 0.0, y: 0.0)),
+        (name: "head", parent: "body", position: (x: 0.0, y: 9.0)),
+        (name: "arm_l", parent: "body", position: (x: -3.5, y: 8.0), angle: -8.0),
+        (name: "arm_r", parent: "body", position: (x: 3.5, y: 8.0), angle: 8.0),
+        (name: "staff", parent: "arm_l", position: (x: 0.0, y: -6.5)),
+        (name: "hand_r", parent: "arm_r", position: (x: 0.0, y: -6.5)),
+    ],
+    parts: [
+        (bone: "leg_l", color: (r: 0.30, g: 0.22, b: 0.16, a: 1.0), size: (x: 2.5, y: 9.0), offset: (x: 0.0, y: -4.5), order: 0),
+        (bone: "leg_r", color: (r: 0.30, g: 0.22, b: 0.16, a: 1.0), size: (x: 2.5, y: 9.0), offset: (x: 0.0, y: -4.5), order: 0),
+        (bone: "body", color: (r: 0.20, g: 0.38, b: 0.32, a: 1.0), size: (x: 7.0, y: 10.0), offset: (x: 0.0, y: 4.5), order: 1),
+        (bone: "head", color: (r: 0.93, g: 0.78, b: 0.62, a: 1.0), size: (x: 6.0, y: 6.0), offset: (x: 0.0, y: 2.5), order: 2),
+        (bone: "head", color: (r: 0.55, g: 0.55, b: 0.6, a: 1.0), size: (x: 7.0, y: 2.0), offset: (x: 0.0, y: 5.5), order: 3),
+        (bone: "arm_l", color: (r: 0.16, g: 0.32, b: 0.27, a: 1.0), size: (x: 2.5, y: 7.0), offset: (x: 0.0, y: -3.0), order: 3),
+        (bone: "arm_r", color: (r: 0.16, g: 0.32, b: 0.27, a: 1.0), size: (x: 2.5, y: 7.0), offset: (x: 0.0, y: -3.0), order: 3),
+        (bone: "staff", color: (r: 0.45, g: 0.33, b: 0.2, a: 1.0), size: (x: 1.2, y: 20.0), offset: (x: 0.0, y: 4.0), order: 2),
+        (bone: "staff", color: (r: 1.0, g: 0.8, b: 0.4, a: 1.0), size: (x: 3.0, y: 3.0), offset: (x: 0.0, y: 14.5), order: 4),
+    ],
+    clips: [
+        (name: "Idle", duration: 2.0, tracks: [
+            (bone: "body", angle: [(time: 0.0, value: 0.0), (time: 1.0, value: 3.0), (time: 2.0, value: 0.0)]),
+            (bone: "head", angle: [(time: 0.0, value: 0.0), (time: 1.0, value: -5.0), (time: 2.0, value: 0.0)]),
+            (bone: "hip", position: [(time: 0.0, value: (x: 0.0, y: 9.0)), (time: 1.0, value: (x: 0.0, y: 8.6)), (time: 2.0, value: (x: 0.0, y: 9.0))]),
+        ]),
+        (name: "Wave", duration: 0.8, tracks: [
+            (bone: "arm_r", angle: [(time: 0.0, value: 140.0), (time: 0.4, value: 100.0), (time: 0.8, value: 140.0)]),
+            (bone: "head", angle: [(time: 0.0, value: 8.0), (time: 0.8, value: 8.0)]),
+        ]),
+    ],
+)

@@ -940,10 +940,21 @@ fn rebuild_colliders(
                 Transient,
                 TileCollider,
             ));
-            if occluders && shape.is_none() {
+            if occluders {
                 #[expect(clippy::cast_possible_truncation, reason = "월드 크기")]
-                let size = Vec2::new((width * tw) as f32, (height * th) as f32);
-                world.insert(collider, engine_graphics::LightOccluder2d { size });
+                let occluder = match shape {
+                    None => engine_graphics::LightOccluder2d {
+                        size: Vec2::new((width * tw) as f32, (height * th) as f32),
+                        ..engine_graphics::LightOccluder2d::default()
+                    },
+                    Some(s) => engine_graphics::LightOccluder2d::polygon(
+                        s.points(tw, th)
+                            .iter()
+                            .map(|p| Vec2::new(p.x as f32, p.y as f32))
+                            .collect(),
+                    ),
+                };
+                world.insert(collider, occluder);
             }
             // 방금 만든 자식이라 순환이 생길 수 없다.
             let _ = world.set_parent(collider, map);

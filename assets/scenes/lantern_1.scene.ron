@@ -94,6 +94,26 @@
                 "Transform": (translation: (x: 56.0, y: 46.0, z: 1.0)),
             },
         ),
+        "keeper": (
+            components: {
+                "Animator3d": (
+                    clip: "Idle",
+                    fade: 0.25,
+                    machine: (
+                        params: [(name: "near", value: 0.0)],
+                        start: "idle",
+                        states: [(name: "idle", clip: "Idle"), (name: "wave", clip: "Wave")],
+                        transitions: [
+                            (from: "idle", to: "wave", when: [(param: "near", op: Greater, value: 0.5)]),
+                            (from: "wave", to: "idle", when: [(param: "near", op: Less, value: 0.5)]),
+                        ],
+                    ),
+                ),
+                "Name": ("Keeper"),
+                "Skeleton2d": (skeleton: (uid: "skl_e2c07844", path: "anims/keeper.skel2d.ron"), layer: "foreground", order: -10),
+                "Transform": (translation: (x: 26.0, y: 32.0, z: 0.9)),
+            },
+        ),
         "slime": (
             components: {
                 "CharacterController2d": (),

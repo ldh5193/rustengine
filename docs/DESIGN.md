@@ -764,6 +764,7 @@ rustengine/
 | M54 ✅ 3D 화질 | (`docs/plans/quality.md`) 깊이 프리패스 + SSAO(`PostProcess3d.ambient_occlusion`·`ao_radius`·`ao_direct`), MSAA 4×(`Camera3d.msaa`) | AI가 접점만 어두워짐·빈 바닥 그대로·MSAA 가장자리 감소 확인 (`smoke-m54`) |
 | M55 ✅ 3D 애니메이션 | (`docs/plans/quality.md`) 1D 블렌드 트리(상태 `blend`·`blend_param`, 위상 동기), `TwoBoneIk3d`, 발 IK `FootIk3d`, `anim3d.ik` | AI가 걷기·달리기 가중치와 계단 위 발 IK(골반·오차) 확인 (`smoke-m55`) |
 | M56 ✅ 효과 | (`docs/plans/quality.md`) 메시 파티클(`ParticleEmitter3d.mesh`·`spin`·`floor`), 데칼 `Decal3d`(깊이 프리패스 투영 + PBR 조명, 불투명 → 데칼 → 반투명 패스) | AI가 데칼 픽셀과 파편이 땅 높이에 멈추는지 확인 (`smoke-m56`) |
+| M57 ✅ 2D 보강 | (`docs/plans/quality.md`) 2D 뼈 애니메이션(`*.skel2d.ron` + `Skeleton2d`, `Animator3d` 공용), 다각형 가림막·경사 타일 그림자 | AI가 등불지기 손 흔들기(뼈 위치)·삼각형 가림막 그림자 확인 (`smoke-m57`) |
 | 다음 후보 | (`docs/plans/parity.md` §4) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |

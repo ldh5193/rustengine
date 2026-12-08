@@ -7,7 +7,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 
 ## 1. 요약
 
-- **2D**: Unity 2D(URP 2D 렌더러·Tilemap·Sprite·Physics2D·Animator·UI Toolkit) 기준으로 데모 게임에 필요한 것이 모두 있다. 2D 그림자·노멀맵·블룸·자동 타일·캐릭터 컨트롤러 조작감까지 들어 있다.
+- **2D**: Unity 2D(URP 2D 렌더러·Tilemap·Sprite·Physics2D·Animator·UI Toolkit) 기준으로 데모 게임에 필요한 것이 모두 있다. M57에서 2D 뼈 애니메이션·경사 타일 그림자를 더했다. 2D 그림자·노멀맵·블룸·자동 타일·캐릭터 컨트롤러 조작감까지 들어 있다.
 - **3D**: Unity URP 기본 기능 대부분이 있다 — PBR·그림자 캐스케이드·스켈레탈 애니메이션·캐릭터 컨트롤러·지형·내비메시·후처리·FXAA·인스턴싱·LOD.
   - 없는 것: SSAO, 실시간 GI·반사 프로브, IK·블렌드 트리, 랙돌·천, 타임라인.
   - 이것들이 빠져도 "작은 3D 액션 데모"는 만들 수 있다 (shrine).
@@ -27,7 +27,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 스프라이트·일괄 그리기·아틀라스 | SpriteRenderer | Paper2D | ✅ M4·M19 | |
 | 정렬 레이어·y 정렬·픽셀 퍼펙트 | Sorting Layer, Pixel Perfect Camera | — | ✅ M33 | |
 | 9-슬라이스 | Sprite Editor | Paper2D 9-slice | ✅ M29 | |
-| 2D 조명·그림자·노멀맵 | URP 2D Lights, Shadow Caster 2D | — | ✅ M29·M40·M44 | 경사 타일은 그림자 없음 (M44 #5) |
+| 2D 조명·그림자·노멀맵 | URP 2D Lights, Shadow Caster 2D | — | ✅ M29·M40·M44·M57 | 다각형 가림막, 경사 타일도 그림자 |
 | 2D 사용자 셰이더 | Shader Graph (2D) | Material Editor | ✅ M36 | WGSL `material()` 함수 하나, 핫 리로드 |
 | PBR (금속·거칠기·노멀·차폐·발광·알파) | URP Lit | Default Lit | ✅ M9·M47 | |
 | 해 그림자 캐스케이드·스폿·점 그림자 | URP Shadows | CSM, Virtual Shadow Maps | ✅ M47 | 1024² × 12층 고정 예산 |
@@ -49,6 +49,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 스프라이트 플립북·이벤트 | Animation Clip | Flipbook | ✅ M19·M42 | Aseprite 가져오기 |
 | 상태 머신 (매개변수·트리거·끝나면 전이·상태 배율) | Animator Controller | Anim Blueprint State Machine | ✅ M30·M45·M53 | 2D·3D 같은 형식 |
 | 스켈레탈 (glTF 스킨·크로스페이드·뼈 붙이기) | Humanoid/Generic Rig | Skeletal Mesh | ✅ M45 | CPU 스키닝 |
+| 2D 뼈 애니메이션 | 2D Animation (Bones) | Paper2D(없음) | 🟡 M57 | 컷아웃 조각 (메시 변형 없음), 3D 애니메이터 공용 |
 | 1D 블렌드 트리·두 뼈 IK·발 IK | 1D Blend Tree, Two Bone IK | Blend Space 1D, Two Bone IK, Foot IK | ✅ M55 | 위상 동기, 발 IK는 정적 콜라이더 광선 |
 | 2D 블렌드 스페이스·루트 모션·리타기팅 | 2D Blend Tree, Root Motion | Blend Space, Root Motion, IK Retargeter | ❌ | |
 | 트윈 | DOTween(외부) | Timeline·Curves | ✅ M28 | |

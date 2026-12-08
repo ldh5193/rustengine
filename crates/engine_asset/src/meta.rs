@@ -91,6 +91,14 @@ impl MetaFile {
                 settings: ImageSettings::default(),
             };
         }
+        if path.ends_with(crate::index::SKELETON_SUFFIX) {
+            return Self {
+                format: META_FORMAT,
+                uid: new_uid("skl", path),
+                importer: "skeleton".to_owned(),
+                settings: ImageSettings::default(),
+            };
+        }
         if path.ends_with(crate::index::SHEET_SUFFIX) {
             return Self {
                 format: META_FORMAT,

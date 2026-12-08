@@ -208,18 +208,48 @@ impl Default for Light2d {
     }
 }
 
-/// 빛을 가리는 상자 (엔티티 위치·회전·크기 기준). `Light2d.shadows`인 빛에 그림자를 만든다.
-#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
+/// 빛을 가리는 상자 또는 볼록 다각형 (엔티티 위치·회전·크기 기준). `Light2d.shadows`인 빛에 그림자를 만든다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
 pub struct LightOccluder2d {
-    /// 크기 (월드 단위)
+    /// 상자 크기 (월드 단위, `points`가 비었을 때)
     pub size: Vec2,
+    /// 볼록 다각형 꼭짓점 (엔티티 기준, 비면 `size` 상자)
+    pub points: Vec<Vec2>,
 }
 
 impl Default for LightOccluder2d {
     fn default() -> Self {
         Self {
             size: Vec2::splat(16.0),
+            points: Vec::new(),
         }
+    }
+}
+
+impl LightOccluder2d {
+    /// 볼록 다각형 가림막.
+    #[must_use]
+    pub fn polygon(points: Vec<Vec2>) -> Self {
+        Self {
+            points,
+            ..Self::default()
+        }
+    }
+
+    /// 엔티티 기준 꼭짓점 (상자면 네 모서리).
+    #[must_use]
+    pub fn corners(&self) -> Vec<Vec2> {
+        if self.points.len() >= 3 {
+            return self.points.clone();
+        }
+        let h = self.size * 0.5;
+        vec![
+            Vec2::new(-h.x, -h.y),
+            Vec2::new(h.x, -h.y),
+            Vec2::new(h.x, h.y),
+            Vec2::new(-h.x, h.y),
+        ]
     }
 }
 

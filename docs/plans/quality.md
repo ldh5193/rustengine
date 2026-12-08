@@ -7,7 +7,7 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 | M54 ✅ | 3D 화질 | SSAO(깊이 프리패스 + 반구 표본 + 깊이 인식 흐림, `PostProcess3d.ambient_occlusion`), MSAA 4×(`Camera3d.msaa`) | 모서리 아래 어두워짐 비율, MSAA 가장자리 계단 감소 |
 | M55 ✅ | 3D 애니메이션 | 1D 블렌드 트리(상태 `blend: [(clip, at)]` + 매개변수), 두 뼈 IK(`FootIk3d`·`TwoBoneIk3d`) | 걷기·달리기 섞인 가중치, 계단 위 발 높이 오차 |
 | M56 ✅ | 효과 | 메시 파티클(`ParticleEmitter3d.mesh`), 데칼(`Decal3d`: 상자 투영, 깊이 프리패스 재사용) | 데칼 픽셀 색, 메시 파편이 땅에 멈춤 |
-| M57 | 2D 보강 | 2D 뼈 애니메이션(`Skeleton2d`, 뼈 계층 + 키 클립), 경사 타일 그림자(다각형 가림막) | 뼈 끝 위치, 경사 뒤 그림자 픽셀 |
+| M57 ✅ | 2D 보강 | 2D 뼈 애니메이션(`Skeleton2d`, 뼈 계층 + 키 클립), 경사 타일 그림자(다각형 가림막) | 뼈 끝 위치, 경사 뒤 그림자 픽셀 |
 | M58 | 야외 3D | 지형 초목(`TerrainFoliage`: 레이어 가중치로 흩뿌린 인스턴스, 거리 컬링), 지형 LOD(청크 거리별 간격) | 초목 인스턴스 수·결정성, LOD 삼각형 감소 |
 
 웹(wasm) 빌드는 툴체인(`wasm32-unknown-unknown` 타깃) 설치가 필요해 사용자 승인 뒤로 미룬다.
@@ -59,3 +59,13 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 - 조사: `particle_stats`의 `emitters3d`(alive·mesh·가장 낮은 입자 높이), `render_graph`의 `decal3d`·`transparent3d`.
 - 적용 (shrine): 칼에 맞을 때마다 돌 파편 14개(`effects/debris.particle.ron`), 쓰러진 골렘 자리에 그을린 데칼, 불씨 아래·출발점에 빛나는 룬 데칼 (`assets/images/make_decals.py`).
 - 확인 (`smoke-m56`, shrine 960×540, MSAA 4×): 시작 룬 데칼 켬·끔 → 1485픽셀 바뀜 → 칼에 맞은 골렘에서 메시 파편 14개, 12프레임 뒤 가장 낮은 것 3.66 m → 92프레임 뒤 2.463 m (골렘 발 높이 2.463 m와 같음).
+
+## M57 결과: 2D 뼈 애니메이션·경사 타일 그림자 (2026-12-08)
+
+- 2D 뼈 애니메이션 (Unity 2D Animation의 뼈, Spine 컷아웃 방식): 파일 `*.skel2d.ron` (UID `skl_`) = `bones`(이름·부모·위치·각도·크기) + `parts`(뼈에 붙는 스프라이트 조각: 이미지 또는 단색, 크기·위치·각도·순서) + `clips`(뼈별 각도·위치·크기 키).
+  - 엔티티에 `"Skeleton2d": (skeleton: (path: "anims/keeper.skel2d.ron"), layer, order)` → 뼈 엔티티(이름 = 뼈 이름)와 조각 스프라이트를 `Transient` 자식으로 펼친다. 파일을 고치면 다시 읽고 다시 펼친다.
+  - 파일을 3D 애니메이터와 같은 모델(노드 = 뼈, 애니메이션 = 클립, 회전 = z축)로 바꾸므로 같은 엔티티의 `Animator3d`가 그대로 움직인다 → 상태 머신·트리거·1D 블렌드·크로스페이드·`TwoBoneIk3d`를 2D 뼈대에도 쓴다. 조사도 `anim3d_status {"entity", "bone"}`.
+  - 한계: 메시 변형(스킨 가중치로 휘는 조각)은 없다 — 조각은 뼈에 단단히 붙는다.
+- 경사 타일 그림자: `LightOccluder2d`가 볼록 다각형(`points`)도 받는다. 타일 충돌 층 `occluders: true`면 경사 칸(`SlopeUp`·`SlopeDown`·`HalfBottom`)도 그 모양의 가림막이 된다. 그림자 볼륨은 꼭짓점 수와 상관없이 빛을 등진 변마다 만든다.
+- 적용 (lantern): 출발점 등불지기 `Keeper`(뼈 9개, 조각 9개, Idle·Wave 클립, 주인공이 40 안이면 손을 흔듦), 경사 칸 그림자 (M44 #5 처리).
+- 확인 (`smoke-m57`): 가까이 wave — 손 끝 y 51.6 > 어깨 49.0 → 멀리 idle — 손 42.5, 경사 칸 삼각형 가림막 2개, 등불 옆에 삼각형 가림막을 두면 12698픽셀 어두워짐. 단위 테스트: 뼈대 파일 → 노드 트리·z 회전 클립·모르는 부모 거부, 삼각형 가림막 그림자는 빛 반대쪽으로 늘어남.

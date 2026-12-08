@@ -289,7 +289,9 @@ pub(crate) struct ExtractedFrame {
     /// 화면 페이드 (색, 알파). 알파 0이면 `None`.
     pub fade: Option<[f32; 4]>,
     /// 빛 가림막 네 모서리 (카메라 기준, 둘레 순서).
-    pub occluders: Vec<[[f32; 2]; 4]>,
+    /// 가림막 꼭짓점 (카메라 기준), 가림막마다 `occluders`의 (시작, 수)
+    pub occluder_points: Vec<[f32; 2]>,
+    pub occluders: Vec<(u32, u32)>,
     /// 노멀맵 스프라이트: (스프라이트 번호, 노멀맵 이미지 번호).
     pub normal_sprites: Vec<(usize, u64)>,
     /// 블룸 (세기, 문턱).
@@ -522,6 +524,7 @@ pub(crate) fn extract_lights(
     let frame = &mut *frame;
     frame.lights2d.clear();
     frame.occluders.clear();
+    frame.occluder_points.clear();
     frame.ambient2d = lighting.iter().next().map(|l| l.ambient.to_array());
     if frame.ambient2d.is_none() {
         return;
@@ -541,20 +544,19 @@ pub(crate) fn extract_lights(
         let center = relative(global.translation, view.position);
         let x_axis = global.rotation * Vec3::X;
         let axis = glam::Vec2::new(x_axis.x, x_axis.y).normalize_or(glam::Vec2::X);
-        let half = occluder.size * glam::Vec2::new(global.scale.x, global.scale.y) * 0.5;
-        let corner = |sx: f32, sy: f32| {
-            let local = glam::Vec2::new(sx * half.x, sy * half.y);
-            [
+        let scale = glam::Vec2::new(global.scale.x, global.scale.y);
+        let start = u32::try_from(frame.occluder_points.len()).unwrap_or(u32::MAX);
+        let corners = occluder.corners();
+        for c in &corners {
+            let local = *c * scale;
+            frame.occluder_points.push([
                 center[0] + local.x * axis.x - local.y * axis.y,
                 center[1] + local.x * axis.y + local.y * axis.x,
-            ]
-        };
-        frame.occluders.push([
-            corner(-1.0, -1.0),
-            corner(1.0, -1.0),
-            corner(1.0, 1.0),
-            corner(-1.0, 1.0),
-        ]);
+            ]);
+        }
+        frame
+            .occluders
+            .push((start, u32::try_from(corners.len()).unwrap_or(0)));
     }
 }
 
