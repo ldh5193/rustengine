@@ -5,6 +5,7 @@
 )]
 
 mod commands;
+mod foliage;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -14,13 +15,18 @@ use engine_app::{App, Plugin, Stage};
 use engine_asset::{AssetId, AssetRef, AssetServer, Assets, Filter, Image, ImageSettings};
 use engine_command::CommandAppExt;
 use engine_ecs::{Component, Entity, World};
-use engine_graphics::{Color, GeneratedMeshes, Material3d, Mesh3d, MeshData, MeshSource};
+use engine_graphics::{
+    Color, GeneratedMeshes, Lod3d, LodLevel, Material3d, Mesh3d, MeshData, MeshSource,
+};
 use engine_reflect::Reflect;
 use engine_scene::{SceneAppExt, Transient};
 use engine_transform::Transform;
 use glam::{Vec2, Vec3};
 
 pub use commands::{TerrainFlatten, TerrainHeight, TerrainPaint, TerrainRaise, TerrainSave};
+pub use foliage::{
+    FoliageInstance, FoliageLayer, FoliageState, TerrainFoliage, TerrainFoliageStatus,
+};
 
 /// 지형 레이어 (스플랫 맵의 R·G·B·A 순서).
 #[derive(Reflect, Debug, Clone, PartialEq)]
@@ -67,6 +73,8 @@ pub struct Terrain {
     pub albedo_size: u32,
     /// 거칠기
     pub roughness: f32,
+    /// 이 거리(m)부터 청크를 성기게 (두 배 거리에서 한 번 더, 0 = LOD 끔)
+    pub lod_distance: f32,
     /// 실행 중 높이·비율 (저장하지 않음, 파일은 `terrain.save`)
     #[reflect(skip)]
     pub data: TerrainData,
@@ -84,6 +92,7 @@ impl Default for Terrain {
             layers: vec![TerrainLayer::default()],
             albedo_size: 512,
             roughness: 0.9,
+            lod_distance: 48.0,
             data: TerrainData::default(),
         }
     }
@@ -299,6 +308,11 @@ fn key_of(terrain: Entity, chunk: (usize, usize)) -> u64 {
     h.finish()
 }
 
+/// LOD 단계 메시 열쇠.
+fn lod_key(key: u64, level: u64) -> u64 {
+    key ^ level.wrapping_mul(0xA24B_AED4_963E_E407)
+}
+
 fn albedo_id(terrain: Entity) -> AssetId {
     AssetId::from_uid(&format!("terrain#{}#albedo", terrain.to_bits()))
 }
@@ -392,38 +406,106 @@ fn splat_weights(world: &mut World, t: &Terrain, side: usize) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// 청크 하나의 메시 (지형 로컬 좌표, 기본색 UV = 지형 전체 0..1).
-fn chunk_mesh(t: &Terrain, (cx, cz): (usize, usize)) -> MeshData {
+/// 청크 범위 (정점 번호 x0, z0, x1, z1).
+fn chunk_range(t: &Terrain, (cx, cz): (usize, usize)) -> (usize, usize, usize, usize) {
     let n = t.data.side;
     let step = t.chunk.max(1) as usize;
     let (x0, z0) = (cx * step, cz * step);
-    let (x1, z1) = ((x0 + step).min(n - 1), (z0 + step).min(n - 1));
+    (x0, z0, (x0 + step).min(n - 1), (z0 + step).min(n - 1))
+}
+
+/// 청크 가운데 (지형 로컬, 높이 0). 청크 엔티티 위치 = LOD 거리 기준.
+fn chunk_center(t: &Terrain, chunk: (usize, usize)) -> Vec3 {
+    let (x0, z0, x1, z1) = chunk_range(t, chunk);
     let c = t.cell();
+    #[expect(clippy::cast_precision_loss, reason = "정점 번호")]
+    let center = Vec3::new(
+        (x0 + x1) as f32 * 0.5 * c.x,
+        0.0,
+        (z0 + z1) as f32 * 0.5 * c.y,
+    );
+    center
+}
+
+/// `stride` 정점마다 고른 번호 (끝은 꼭 넣음).
+fn picks(from: usize, to: usize, stride: usize) -> Vec<usize> {
+    let mut out: Vec<usize> = (from..=to).step_by(stride.max(1)).collect();
+    if out.last() != Some(&to) {
+        out.push(to);
+    }
+    out
+}
+
+/// 청크 하나의 메시 (청크 가운데 기준, 기본색 UV = 지형 전체 0..1). `stride` 정점마다 (LOD),
+/// 가장자리에 아래로 내린 치마를 붙여 이웃 청크와 간격이 달라도 틈이 보이지 않게 한다.
+fn chunk_mesh(t: &Terrain, chunk: (usize, usize), stride: usize) -> MeshData {
+    let n = t.data.side;
+    let (x0, z0, x1, z1) = chunk_range(t, chunk);
+    let c = t.cell();
+    let origin = chunk_center(t, chunk);
     let h = |x: usize, z: usize| t.data.heights[z * n + x] * t.height;
+    let (xs, zs) = (picks(x0, x1, stride), picks(z0, z1, stride));
     let mut mesh = MeshData::default();
     #[expect(clippy::cast_precision_loss, reason = "칸 번호")]
-    for z in z0..=z1 {
-        for x in x0..=x1 {
-            let (xl, xr) = (x.saturating_sub(1), (x + 1).min(n - 1));
-            let (zd, zu) = (z.saturating_sub(1), (z + 1).min(n - 1));
-            let dx = (h(xr, z) - h(xl, z)) / (c.x * (xr - xl) as f32);
-            let dz = (h(x, zu) - h(x, zd)) / (c.y * (zu - zd) as f32);
-            let normal = Vec3::new(-dx, 1.0, -dz).normalize();
-            mesh.positions
-                .push([x as f32 * c.x, h(x, z), z as f32 * c.y]);
-            mesh.normals.push(normal.to_array());
-            mesh.uvs
-                .push([x as f32 / (n - 1) as f32, z as f32 / (n - 1) as f32]);
+    let vertex = |mesh: &mut MeshData, x: usize, z: usize, drop: f32| {
+        let (xl, xr) = (x.saturating_sub(1), (x + 1).min(n - 1));
+        let (zd, zu) = (z.saturating_sub(1), (z + 1).min(n - 1));
+        let dx = (h(xr, z) - h(xl, z)) / (c.x * (xr - xl) as f32);
+        let dz = (h(x, zu) - h(x, zd)) / (c.y * (zu - zd) as f32);
+        let normal = Vec3::new(-dx, 1.0, -dz).normalize();
+        mesh.positions.push([
+            x as f32 * c.x - origin.x,
+            h(x, z) - drop,
+            z as f32 * c.y - origin.z,
+        ]);
+        mesh.normals.push(normal.to_array());
+        mesh.uvs
+            .push([x as f32 / (n - 1) as f32, z as f32 / (n - 1) as f32]);
+    };
+    for &z in &zs {
+        for &x in &xs {
+            vertex(&mut mesh, x, z, 0.0);
         }
     }
-    let row = x1 - x0 + 1;
-    for z in 0..(z1 - z0) {
-        for x in 0..(x1 - x0) {
-            let i = u32::try_from(z * row + x).unwrap_or(0);
-            let r = u32::try_from(row).unwrap_or(0);
+    let row = u32::try_from(xs.len()).unwrap_or(0);
+    let index = |ix: usize, iz: usize| {
+        u32::try_from(iz).unwrap_or(0) * row + u32::try_from(ix).unwrap_or(0)
+    };
+    for iz in 0..zs.len() - 1 {
+        for ix in 0..xs.len() - 1 {
+            let i = index(ix, iz);
             mesh.indices
-                .extend_from_slice(&[i, i + r, i + 1, i + 1, i + r, i + r + 1]);
+                .extend_from_slice(&[i, i + row, i + 1, i + 1, i + row, i + row + 1]);
         }
+    }
+    #[expect(clippy::cast_precision_loss, reason = "간격은 작다")]
+    let skirt = (c.x.max(c.y) * stride as f32 * 2.0).max(0.5);
+    let (lx, lz) = (xs.len() - 1, zs.len() - 1);
+    let mut border: Vec<(usize, usize)> = (0..lx).map(|i| (i, 0)).collect();
+    border.extend((0..lz).map(|i| (lx, i)));
+    border.extend((1..=lx).rev().map(|i| (i, lz)));
+    border.extend((1..=lz).rev().map(|i| (0, i)));
+    for k in 0..border.len() {
+        let (a, b) = (border[k], border[(k + 1) % border.len()]);
+        let top_a = index(a.0, a.1);
+        let top_b = index(b.0, b.1);
+        let low = u32::try_from(mesh.positions.len()).unwrap_or(0);
+        vertex(&mut mesh, xs[a.0], zs[a.1], skirt);
+        vertex(&mut mesh, xs[b.0], zs[b.1], skirt);
+        mesh.indices.extend_from_slice(&[
+            top_a,
+            low,
+            top_b,
+            top_b,
+            low,
+            low + 1,
+            top_a,
+            top_b,
+            low,
+            top_b,
+            low + 1,
+            low,
+        ]);
     }
     mesh
 }
@@ -578,16 +660,39 @@ fn rebuild(world: &mut World, entity: Entity, terrain: &Terrain) {
     for cz in 0..chunks {
         for cx in 0..chunks {
             let key = key_of(entity, (cx, cz));
-            let mesh = chunk_mesh(terrain, (cx, cz));
+            let lod_keys = [lod_key(key, 1), lod_key(key, 2)];
             if let Some(meshes) = world.resource_mut::<GeneratedMeshes>() {
-                meshes.set(key, mesh, albedo);
+                meshes.set(key, chunk_mesh(terrain, (cx, cz), 1), albedo);
+                if terrain.lod_distance > 0.0 {
+                    meshes.set(lod_keys[0], chunk_mesh(terrain, (cx, cz), 2), albedo);
+                    meshes.set(lod_keys[1], chunk_mesh(terrain, (cx, cz), 4), albedo);
+                }
             }
-            if existing.contains_key(&key) {
+            let lod = Lod3d {
+                levels: if terrain.lod_distance > 0.0 {
+                    vec![
+                        LodLevel {
+                            distance: terrain.lod_distance,
+                            source: MeshSource::Generated { key: lod_keys[0] },
+                        },
+                        LodLevel {
+                            distance: terrain.lod_distance * 2.0,
+                            source: MeshSource::Generated { key: lod_keys[1] },
+                        },
+                    ]
+                } else {
+                    Vec::new()
+                },
+                cull: 0.0,
+            };
+            if let Some(&chunk) = existing.get(&key) {
+                world.insert(chunk, lod);
                 continue;
             }
             let chunk = world.spawn((
                 engine_ecs::Name::new(format!("TerrainChunk{cx}_{cz}")),
-                Transform::default(),
+                Transform::from_translation(chunk_center(terrain, (cx, cz)).as_dvec3()),
+                lod,
                 Mesh3d {
                     source: MeshSource::Generated { key },
                 },
@@ -659,6 +764,9 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.register_component::<Terrain>()
+            .register_component::<foliage::TerrainFoliage>()
+            .register_command::<foliage::TerrainFoliageStatus>()
+            .add_systems(Stage::Update, foliage::update_foliage)
             .register_command::<TerrainRaise>()
             .register_command::<TerrainFlatten>()
             .register_command::<TerrainPaint>()

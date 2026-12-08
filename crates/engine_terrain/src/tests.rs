@@ -1,6 +1,6 @@
 use glam::Vec2;
 
-use crate::{Terrain, TerrainData, decode_heights, encode_heights};
+use crate::{Terrain, TerrainData, chunk_center, chunk_mesh, decode_heights, encode_heights};
 
 fn flat(side: usize) -> Terrain {
     Terrain {
@@ -58,4 +58,30 @@ fn heights_survive_a_sixteen_bit_png_round_trip() {
     for (a, b) in heights.iter().zip(&back) {
         assert!((a - b).abs() < 1e-4, "16비트 정밀도: {a} → {b}");
     }
+}
+
+#[test]
+fn coarser_chunk_meshes_keep_surface_heights_and_add_skirts() {
+    let mut t = flat(33);
+    t.chunk = 32;
+    t.brush((5.0, 5.0), 4.0, |h, w| h + 0.5 * w);
+    let full = chunk_mesh(&t, (0, 0), 1);
+    let coarse = chunk_mesh(&t, (0, 0), 4);
+    assert!(
+        coarse.indices.len() * 8 < full.indices.len(),
+        "간격 4 = 삼각형 약 1/16"
+    );
+    let origin = chunk_center(&t, (0, 0));
+    for p in coarse.positions.iter().take(9 * 9) {
+        let h = t
+            .height_at(p[0] + origin.x, p[2] + origin.z)
+            .unwrap_or(f32::NAN);
+        assert!((p[1] - h).abs() < 1e-4, "윗면 정점은 높이 맵 그대로");
+    }
+    let lowest = coarse
+        .positions
+        .iter()
+        .map(|p| p[1])
+        .fold(f32::INFINITY, f32::min);
+    assert!(lowest < -0.4, "가장자리 치마가 아래로: {lowest}");
 }

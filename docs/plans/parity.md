@@ -90,8 +90,8 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 텍스트 씬·프리팹(덮어쓰기·적용·핫 리로드) | Scene/Prefab (YAML) | Level/Blueprint Class | ✅ M2·M15·M17 | 의미 단위 diff (`asset diff`) |
 | 에디터 (계층·인스펙터·기즈모·Undo·다중 선택·Play) | Editor | Editor | ✅ M14·M18 | |
 | 2D 제작 (타일 붓·채우기·시트 클립·미리 보기) | Tile Palette | — | ✅ M20·M42 | |
-| 3D 제작 (정밀 피킹·표면 스냅·지형 붓) | Scene View, Terrain Tools | Landscape Mode | 🟡 M50 | 기즈모 가림·나무·풀 심기 없음 |
-| 지형 | Terrain | Landscape | 🟡 M49 | 높이 맵·레이어 넷·붓, 지형 LOD·구멍·초목 없음 |
+| 3D 제작 (정밀 피킹·표면 스냅·지형 붓) | Scene View, Terrain Tools | Landscape Mode | 🟡 M50·M58 | 초목은 규칙으로 흩뿌림 (손 붓 심기·기즈모 가림 없음) |
+| 지형 | Terrain | Landscape | ✅ M49·M58 | 높이 맵·레이어 넷·붓·초목·청크 LOD (구멍·지오모핑 없음) |
 | 스크립팅 | C# | C++·Blueprint | ✅ Rust + Luau | Luau → Rust 승격 (`port_skeleton`·동등성 테스트) |
 | 라이브 코딩 | Domain Reload | Live Coding | ✅ M5 | 월드 유지 재시작 + 함수 본문 핫패치 |
 | 프로파일러 | Profiler | Unreal Insights | ✅ M1·M12 | Tracy, Perfetto 캡처, 시스템·배치별 통계 |
@@ -131,5 +131,12 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 1. ~~SSAO·MSAA~~ — M54 완료 (TAA는 남음).
 2. ~~애니메이션 1D 블렌드 트리·두 뼈 IK~~ — M55 완료.
 3. ~~메시 파티클·데칼~~ — M56 완료 (GPU 파티클은 남음).
-4. 웹(wasm) 빌드 — 데모 배포.
-5. 지형 초목·LOD.
+4. ~~지형 초목·LOD~~ — M58 완료.
+
+M54~M58 뒤 남은 것 (우선순위):
+
+1. 웹(wasm) 빌드 — 데모 배포. `wasm32-unknown-unknown` 타깃 설치가 필요해 사용자 승인 뒤.
+2. TAA — 셰이더 앨리어싱(반짝이는 정반사)까지 줄인다.
+3. 반사 프로브·라이트맵 — 실내 간접광.
+4. GPU 파티클·리본 — 수만 개 입자, 칼 궤적.
+5. 2D 블렌드 스페이스·루트 모션, 2D 뼈 메시 변형.

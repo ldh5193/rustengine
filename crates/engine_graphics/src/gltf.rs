@@ -547,7 +547,15 @@ pub(crate) fn expand_gltf_scenes(world: &mut World) {
     let loaded = world
         .resource::<Assets<GltfModel>>()
         .is_some_and(|m| !m.is_empty());
-    if !loaded && world.query::<&GltfScene>().next().is_none() {
+    let mut wanted: Vec<AssetRef> = Vec::new();
+    for mesh in world.query::<&crate::Mesh3d>() {
+        if let crate::MeshSource::Gltf { asset, .. } = &mesh.source
+            && !wanted.contains(asset)
+        {
+            wanted.push(asset.clone());
+        }
+    }
+    if !loaded && wanted.is_empty() && world.query::<&GltfScene>().next().is_none() {
         return;
     }
     let (Some(mut server), Some(mut models), Some(mut images)) = (
@@ -560,6 +568,16 @@ pub(crate) fn expand_gltf_scenes(world: &mut World) {
     for id in server.take_changed("gltf") {
         if let Err(error) = load_model(&mut server, &mut models, &mut images, id) {
             tracing::error!(%error, "glTF 다시 읽기 실패");
+        }
+    }
+    // `Mesh3d`가 직접 가리키는 모델도 읽는다 (펼치지 않음).
+    for reference in wanted {
+        if let Some(id) = server.resolve(&reference)
+            && models.get(id).is_none()
+            && let Err(error) = load_model(&mut server, &mut models, &mut images, id)
+        {
+            tracing::error!(%error, path = %reference.path, "glTF를 읽을 수 없음");
+            models.insert(id, GltfModel::default());
         }
     }
     let roots: Vec<(Entity, AssetRef)> = world

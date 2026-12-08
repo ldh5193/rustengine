@@ -8,7 +8,7 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 | M55 ✅ | 3D 애니메이션 | 1D 블렌드 트리(상태 `blend: [(clip, at)]` + 매개변수), 두 뼈 IK(`FootIk3d`·`TwoBoneIk3d`) | 걷기·달리기 섞인 가중치, 계단 위 발 높이 오차 |
 | M56 ✅ | 효과 | 메시 파티클(`ParticleEmitter3d.mesh`), 데칼(`Decal3d`: 상자 투영, 깊이 프리패스 재사용) | 데칼 픽셀 색, 메시 파편이 땅에 멈춤 |
 | M57 ✅ | 2D 보강 | 2D 뼈 애니메이션(`Skeleton2d`, 뼈 계층 + 키 클립), 경사 타일 그림자(다각형 가림막) | 뼈 끝 위치, 경사 뒤 그림자 픽셀 |
-| M58 | 야외 3D | 지형 초목(`TerrainFoliage`: 레이어 가중치로 흩뿌린 인스턴스, 거리 컬링), 지형 LOD(청크 거리별 간격) | 초목 인스턴스 수·결정성, LOD 삼각형 감소 |
+| M58 ✅ | 야외 3D | 지형 초목(`TerrainFoliage`: 레이어 가중치로 흩뿌린 인스턴스, 거리 컬링), 지형 LOD(청크 거리별 간격) | 초목 인스턴스 수·결정성, LOD 삼각형 감소 |
 
 웹(wasm) 빌드는 툴체인(`wasm32-unknown-unknown` 타깃) 설치가 필요해 사용자 승인 뒤로 미룬다.
 
@@ -69,3 +69,18 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 - 경사 타일 그림자: `LightOccluder2d`가 볼록 다각형(`points`)도 받는다. 타일 충돌 층 `occluders: true`면 경사 칸(`SlopeUp`·`SlopeDown`·`HalfBottom`)도 그 모양의 가림막이 된다. 그림자 볼륨은 꼭짓점 수와 상관없이 빛을 등진 변마다 만든다.
 - 적용 (lantern): 출발점 등불지기 `Keeper`(뼈 9개, 조각 9개, Idle·Wave 클립, 주인공이 40 안이면 손을 흔듦), 경사 칸 그림자 (M44 #5 처리).
 - 확인 (`smoke-m57`): 가까이 wave — 손 끝 y 51.6 > 어깨 49.0 → 멀리 idle — 손 42.5, 경사 칸 삼각형 가림막 2개, 등불 옆에 삼각형 가림막을 두면 12698픽셀 어두워짐. 단위 테스트: 뼈대 파일 → 노드 트리·z 회전 클립·모르는 부모 거부, 삼각형 가림막 그림자는 빛 반대쪽으로 늘어남.
+
+## M58 결과: 지형 초목·지형 LOD (2026-12-08)
+
+- 지형 초목 (Unity Terrain Details·Trees, UE Foliage): 지형 엔티티에 `"TerrainFoliage": (seed: 11, layers: [(mesh: Gltf(asset: (..), mesh: 0, primitive: 0), material: (..), density: 0.006, splat_layer: 0, min_weight: 0.6, max_slope: 25.0, scale: (x: 0.8, y: 1.4), cull: 110.0, sink: 0.1)])`.
+  - 밀도로 정한 격자 칸마다 한 번 흔들어 자리를 잡고, 그 자리의 스플랫 레이어 비율(비율만큼 남김)·경사로 거른다. 크기·회전은 무작위, 같은 시드면 같은 자리 (splitmix64).
+  - 인스턴스는 지형의 `Transient` 자식 엔티티(`Mesh3d`·`Material3d`·`Lod3d.cull`) → M48 인스턴싱·절두체 컬링·거리 컬링·그림자를 그대로 쓴다.
+  - 지형을 고치면(붓) 다시 흩뿌린다. 조사 `terrain_foliage {"entity", "rebuild"}` → 종류별 개수.
+  - 초목 모델 `assets/models/foliage.gltf` (소나무·풀 묶음·바위, `make_foliage.py`).
+- `Mesh3d`가 glTF 메시를 직접 가리키면(`GltfScene` 없이) 그 모델도 읽는다 (예전에는 `GltfScene`이 먼저 읽어야 보였다).
+- 지형 LOD (UE Landscape LOD, Unity Terrain Pixel Error): `Terrain.lod_distance`(기본 48 m, 0 = 끔)부터 청크를 정점 2칸 간격, 두 배 거리부터 4칸 간격 메시로.
+  - 청크 엔티티 위치 = 청크 가운데 (LOD 거리 기준), 메시는 그 기준 좌표.
+  - 청크 가장자리마다 아래로 내린 치마(skirt)를 붙여 간격이 다른 이웃 청크 사이 틈을 가린다.
+  - 한계: 지형 구멍, 거리에 따라 부드럽게 바뀌는 지오모핑은 없다.
+- 적용 (shrine): 골짜기에 소나무 64·풀 3590·바위 7 (풀은 35 m, 소나무 110 m까지만 그림).
+- 확인 (`smoke-m58`): 개수 [64, 3590, 7], 다시 흩뿌려도 같음, 먼 초목 2783개 컬링 → 지형 청크 12개가 성긴 메시: 삼각형 37280 → 21920 (42% 감소). 단위 테스트: 흩뿌리기 밀도(20 m × 20 m × 1/m² ≈ 400)·같은 시드 = 같은 자리·다른 레이어 위에는 없음·땅 높이, 성긴 청크도 윗면은 높이 맵 그대로·치마는 아래로.
