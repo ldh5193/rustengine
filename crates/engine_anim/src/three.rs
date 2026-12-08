@@ -209,8 +209,95 @@ fn step_machine(animator: &mut Animator3d) {
         animator.state = transition.to;
     }
     if let Some(state) = animator.machine.state(&animator.state) {
-        let clip = state.clip.clone();
+        let clip = if state.blend.is_empty() {
+            state.clip.clone()
+        } else {
+            format!("{BLEND_PREFIX}{}", state.name)
+        };
         animator.play(&clip);
+    }
+}
+
+/// (glTF 클립 번호, 그 클립 안 시간, 가중치).
+type ClipSample = (usize, f32, f32);
+
+/// 블렌드 상태를 재생할 때의 클립 이름 머리 (`@상태`).
+pub const BLEND_PREFIX: char = '@';
+
+/// 재생 이름이 가리키는 glTF 클립과 가중치. 블렌드면 시간은 0..1 위상.
+struct Resolved {
+    clips: Vec<(usize, f32)>,
+    phase: bool,
+    duration: f32,
+}
+
+impl Resolved {
+    /// (시간 단위 한 바퀴, 초당 시간 진행 배율)
+    fn span(&self) -> (f32, f32) {
+        if self.phase {
+            (
+                1.0,
+                if self.duration > 0.0 {
+                    1.0 / self.duration
+                } else {
+                    0.0
+                },
+            )
+        } else {
+            (self.duration, 1.0)
+        }
+    }
+
+    /// 클립마다 (번호, 그 클립 안 시간, 가중치).
+    fn samples(&self, model: &GltfModel, time: f32) -> Vec<ClipSample> {
+        self.clips
+            .iter()
+            .map(|&(i, w)| {
+                let t = if self.phase {
+                    time * model.animations.get(i).map_or(0.0, |c| c.duration)
+                } else {
+                    time
+                };
+                (i, t, w)
+            })
+            .collect()
+    }
+}
+
+/// `@상태`의 블렌드 가중치 (클립 이름, 가중치). 블렌드가 아니면 `None`.
+fn blend_weights<'a>(animator: &'a Animator3d, name: &str) -> Option<Vec<(&'a str, f32)>> {
+    let state = name
+        .strip_prefix(BLEND_PREFIX)
+        .and_then(|s| animator.machine.state(s))
+        .filter(|s| !s.blend.is_empty())?;
+    Some(state.weights(animator.get(&state.blend_param)))
+}
+
+fn resolve(animator: &Animator3d, model: &GltfModel, name: &str) -> Resolved {
+    let duration = |i: usize| model.animations.get(i).map_or(0.0, |c| c.duration);
+    if let Some(weights) = blend_weights(animator, name) {
+        let clips: Vec<(usize, f32)> = weights
+            .into_iter()
+            .filter_map(|(c, w)| clip_index(model, c).map(|i| (i, w)))
+            .collect();
+        let total: f32 = clips.iter().map(|(_, w)| w).sum();
+        let clips: Vec<(usize, f32)> = if total > 0.0 {
+            clips.into_iter().map(|(i, w)| (i, w / total)).collect()
+        } else {
+            Vec::new()
+        };
+        let duration = clips.iter().map(|&(i, w)| duration(i) * w).sum();
+        return Resolved {
+            clips,
+            phase: true,
+            duration,
+        };
+    }
+    let index = clip_index(model, name);
+    Resolved {
+        clips: index.map_or_else(Vec::new, |i| vec![(i, 1.0)]),
+        phase: false,
+        duration: index.map_or(0.0, duration),
     }
 }
 
@@ -241,20 +328,24 @@ fn advance(animator: &mut Animator3d, model: &GltfModel, dt: f32) {
     if !animator.playing {
         return;
     }
-    let duration = clip_index(model, &cache.playing)
-        .and_then(|i| model.animations.get(i))
-        .map_or(0.0, |c| c.duration);
-    cache.time += dt * speed;
-    if duration > 0.0 && cache.time >= duration {
+    let (span, rate) = resolve(animator, model, &animator.cache.playing).span();
+    let before = animator
+        .cache
+        .previous
+        .as_ref()
+        .map_or(1.0, |(name, _)| resolve(animator, model, name).span().1);
+    let cache = &mut animator.cache;
+    cache.time += dt * speed * rate;
+    if span > 0.0 && cache.time >= span {
         cache.cycled = true;
         cache.time = if animator.looping {
-            cache.time.rem_euclid(duration)
+            cache.time.rem_euclid(span)
         } else {
-            duration
+            span
         };
     }
     if let Some((_, time)) = &mut cache.previous {
-        *time += dt * speed;
+        *time += dt * speed * before;
     }
     cache.fade_left -= dt;
     if cache.fade_left <= 0.0 {
@@ -281,32 +372,63 @@ pub(crate) fn animate_3d(world: &mut World) {
         };
         step_machine(animator);
         advance(animator, model, dt);
-        let current = clip_index(model, &animator.cache.playing).map(|i| (i, animator.cache.time));
+        let animator = &*animator;
+        let current =
+            resolve(animator, model, &animator.cache.playing).samples(model, animator.cache.time);
         let previous = animator
             .cache
             .previous
             .as_ref()
-            .and_then(|(name, time)| clip_index(model, name).map(|i| (i, *time)));
+            .map_or_else(Vec::new, |(name, time)| {
+                resolve(animator, model, name).samples(model, *time)
+            });
         let weight = animator.weight();
-        apply_pose(world, model, &nodes, current, previous, weight);
+        apply_pose(world, model, &nodes, (&current, &previous), weight);
     }
     world.insert_resource(models);
+}
+
+/// 여러 클립 자세의 가중 평균 (회전은 같은 반구로 맞춘 뒤 정규화).
+fn blended(model: &GltfModel, set: &[ClipSample], node: usize, rest: Pose) -> Pose {
+    let mut translation = Vec3::ZERO;
+    let mut scale = Vec3::ZERO;
+    let mut rotation = glam::Vec4::ZERO;
+    let mut reference: Option<Quat> = None;
+    let mut total = 0.0;
+    for &(i, time, w) in set {
+        let Some(clip) = model.animations.get(i) else {
+            continue;
+        };
+        let (t, r, s) = sample(clip, node, time, rest);
+        let first = *reference.get_or_insert(r);
+        let r = if first.dot(r) < 0.0 { -r } else { r };
+        translation += t * w;
+        scale += s * w;
+        rotation += glam::Vec4::from(r) * w;
+        total += w;
+    }
+    if total <= 0.0 {
+        return rest;
+    }
+    (
+        translation / total,
+        Quat::from_vec4(rotation).normalize(),
+        scale / total,
+    )
 }
 
 fn apply_pose(
     world: &mut World,
     model: &GltfModel,
     nodes: &GltfNodes,
-    current: Option<(usize, f32)>,
-    previous: Option<(usize, f32)>,
+    (current, previous): (&[ClipSample], &[ClipSample]),
     weight: f32,
 ) {
-    let clip =
-        |c: Option<(usize, f32)>| c.and_then(|(i, t)| model.animations.get(i).map(|a| (a, t)));
-    let (current, previous) = (clip(current), clip(previous));
     let mut touched: Vec<usize> = Vec::new();
-    for (a, _) in current.iter().chain(previous.iter()) {
-        touched.extend(a.channels.iter().map(|c| c.node));
+    for &(i, _, _) in current.iter().chain(previous) {
+        if let Some(a) = model.animations.get(i) {
+            touched.extend(a.channels.iter().map(|c| c.node));
+        }
     }
     touched.sort_unstable();
     touched.dedup();
@@ -320,10 +442,10 @@ fn apply_pose(
             Quat::from_array(data.rotation),
             Vec3::from(data.scale),
         );
-        let now = current.map_or(rest, |(a, t)| sample(a, node, t, rest));
+        let now = blended(model, current, node, rest);
         let (t, r, s) = match previous {
-            Some((a, time)) if weight < 1.0 => {
-                let old = sample(a, node, time, rest);
+            [_, ..] if weight < 1.0 => {
+                let old = blended(model, previous, node, rest);
                 (
                     old.0.lerp(now.0, weight),
                     old.1.slerp(now.1, weight),
@@ -421,6 +543,11 @@ impl Command for Anim3dStatus {
             "time": a.cache.time,
             "weight": a.weight(),
             "fading_from": a.cache.previous.as_ref().map(|(c, _)| c.clone()),
+            "blend": blend_weights(&a, &a.cache.playing).map(|w| {
+                w.into_iter()
+                    .map(|(clip, weight)| json!({ "clip": clip, "weight": weight }))
+                    .collect::<Vec<_>>()
+            }),
             "state": a.state,
             "params": a.params.iter().map(|p| json!({ "name": p.name, "value": p.value })).collect::<Vec<_>>(),
             "triggers": a.cache.triggers,
@@ -659,5 +786,53 @@ mod tests {
         }
         tick(&mut a, 0.1);
         assert_eq!(a.state, "idle", "한 바퀴 뒤 돌아옴");
+    }
+
+    #[test]
+    fn blend_state_mixes_neighbor_clips_in_phase() {
+        let model = model();
+        let mut a = Animator3d {
+            fade: 0.0,
+            machine: AnimMachine {
+                params: vec![AnimParam {
+                    name: "speed".into(),
+                    value: 0.0,
+                }],
+                states: vec![AnimState {
+                    name: "move".into(),
+                    blend: vec![
+                        crate::BlendClip {
+                            clip: "Idle".into(),
+                            at: 0.0,
+                        },
+                        crate::BlendClip {
+                            clip: "Walk".into(),
+                            at: 2.0,
+                        },
+                    ],
+                    blend_param: "speed".into(),
+                    ..AnimState::default()
+                }],
+                ..AnimMachine::default()
+            },
+            ..Animator3d::default()
+        };
+        a.set("speed", 1.0);
+        step_machine(&mut a);
+        advance(&mut a, &model, 0.75);
+        assert_eq!(a.cache.playing, "@move");
+        assert!(
+            (a.cache.time - 0.5).abs() < 1e-4,
+            "Idle 2초·Walk 1초를 반씩 = 1.5초 한 바퀴, 0.75초면 위상 0.5: {}",
+            a.cache.time
+        );
+        let current = resolve(&a, &model, &a.cache.playing).samples(&model, a.cache.time);
+        let rest = (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE);
+        let (_, r, _) = blended(&model, &current, 0, rest);
+        assert!(
+            (r.to_axis_angle().1 - 0.25).abs() < 1e-3,
+            "Idle 0° · Walk 위상 0.5 = 0.5 rad 반씩 → 0.25 rad: {}",
+            r.to_axis_angle().1
+        );
     }
 }

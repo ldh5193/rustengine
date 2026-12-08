@@ -64,6 +64,10 @@
                         ],
                     ),
                 ),
+                "FootIk3d": (
+                    hips: "Hips",
+                    legs: [(upper: "ThighL", lower: "ShinL", end: (x: 0.0, y: -0.45, z: 0.0)), (upper: "ThighR", lower: "ShinR", end: (x: 0.0, y: -0.45, z: 0.0))],
+                ),
                 "GltfScene": (asset: (uid: "mdl_1adf054a", path: "models/hero.gltf")),
                 "Name": ("PlayerModel"),
                 "Transform": (),

@@ -1,6 +1,7 @@
 //! 애니메이션: 스프라이트 시트 플립북 (`SpriteAnimator` + `*.sheet.ron`).
 
 mod commands;
+mod ik;
 mod machine;
 #[cfg(feature = "script")]
 mod script;
@@ -20,7 +21,10 @@ use engine_scene::SceneAppExt;
 use engine_time::Time;
 
 pub use commands::{AnimPlay, AnimSet, AnimStatus};
-pub use machine::{AnimMachine, AnimParam, AnimState, AnimTransition, Compare, Condition};
+pub use ik::{Anim3dIk, FootIk3d, FootIkState, IkChain, TwoBoneIk3d};
+pub use machine::{
+    AnimMachine, AnimParam, AnimState, AnimTransition, BlendClip, Compare, Condition,
+};
 pub use sheet::{ClipEvent, PlayMode, SheetCache, SheetClip, SheetGrid, SpriteSheet};
 pub use three::{Anim3dPlay, Anim3dSet, Anim3dStatus, Animator3d, Animator3dCache, BoneAttachment};
 
@@ -240,7 +244,14 @@ impl Plugin for AnimPlugin {
             .register_command::<three::Anim3dStatus>()
             .register_command::<three::Anim3dSet>()
             .register_command::<three::Anim3dPlay>()
-            .add_systems(Stage::Update, three::animate_3d)
+            .insert_resource(ik::IkMemory::default())
+            .register_component::<ik::TwoBoneIk3d>()
+            .register_component::<ik::FootIk3d>()
+            .register_command::<ik::Anim3dIk>()
+            .add_systems(Stage::Update, three::animate_3d);
+        #[cfg(feature = "physics3d")]
+        app.add_systems(Stage::Update, ik::foot_ik);
+        app.add_systems(Stage::Update, ik::two_bone_ik)
             .add_systems(Stage::Update, three::attach_to_bones)
             .add_systems(Stage::PostUpdate, add_missing_sprites)
             .add_systems(Stage::PostUpdate, animate);
@@ -396,7 +407,10 @@ fn run_machine(
         && let Some(start) = machine.start_state()
     {
         animator.state.clone_from(&start.name);
-        animator.play(&start.clip);
+        let clip = start
+            .primary_clip(value(animator, &start.blend_param))
+            .to_owned();
+        animator.play(&clip);
         return 1.0;
     }
     let clip_done = animator.cache.cycled;
@@ -413,12 +427,22 @@ fn run_machine(
             animator.cache.triggers.retain(|t| *t != transition.trigger);
         }
         let from = std::mem::replace(&mut animator.state, state.name.clone());
-        events.push((entity, state.clip.clone(), format!("enter:{}", state.name)));
+        let clip = state
+            .primary_clip(value(animator, &state.blend_param))
+            .to_owned();
+        events.push((entity, clip.clone(), format!("enter:{}", state.name)));
         animator.cache.last = Some((from, state.name.clone()));
-        animator.clip.clone_from(&state.clip);
+        animator.clip = clip;
         animator.restart();
         animator.cache.cycled = false;
         animator.cache.bound = None;
+    }
+    if let Some(s) = machine
+        .state(&animator.state)
+        .filter(|s| !s.blend.is_empty())
+    {
+        let clip = s.primary_clip(value(animator, &s.blend_param)).to_owned();
+        animator.play(&clip);
     }
     machine.state(&animator.state).map_or(1.0, |s| {
         let param = if s.speed_param.is_empty() {

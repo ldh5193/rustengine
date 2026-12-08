@@ -48,7 +48,8 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 스프라이트 플립북·이벤트 | Animation Clip | Flipbook | ✅ M19·M42 | Aseprite 가져오기 |
 | 상태 머신 (매개변수·트리거·끝나면 전이·상태 배율) | Animator Controller | Anim Blueprint State Machine | ✅ M30·M45·M53 | 2D·3D 같은 형식 |
 | 스켈레탈 (glTF 스킨·크로스페이드·뼈 붙이기) | Humanoid/Generic Rig | Skeletal Mesh | ✅ M45 | CPU 스키닝 |
-| 블렌드 트리·IK·루트 모션·리타기팅 | Blend Tree, IK | Blend Space, Control Rig | ❌ | 다음 후보: 1D 블렌드·두 뼈 IK |
+| 1D 블렌드 트리·두 뼈 IK·발 IK | 1D Blend Tree, Two Bone IK | Blend Space 1D, Two Bone IK, Foot IK | ✅ M55 | 위상 동기, 발 IK는 정적 콜라이더 광선 |
+| 2D 블렌드 스페이스·루트 모션·리타기팅 | 2D Blend Tree, Root Motion | Blend Space, Root Motion, IK Retargeter | ❌ | |
 | 트윈 | DOTween(외부) | Timeline·Curves | ✅ M28 | |
 | 타임라인·시퀀서 | Timeline | Sequencer | ❌ | |
 
@@ -126,7 +127,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 ## 4. 다음 후보 (우선순위)
 
 1. ~~SSAO·MSAA~~ — M54 완료 (TAA는 남음).
-2. 애니메이션 1D 블렌드 트리·두 뼈 IK — 3D 캐릭터 품질.
+2. ~~애니메이션 1D 블렌드 트리·두 뼈 IK~~ — M55 완료.
 3. 메시·GPU 파티클, 데칼.
 4. 웹(wasm) 빌드 — 데모 배포.
 5. 지형 초목·LOD.

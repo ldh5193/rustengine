@@ -1014,6 +1014,7 @@ dependencies = [
  "engine_diag",
  "engine_ecs",
  "engine_graphics",
+ "engine_physics_3d",
  "engine_platform",
  "engine_reflect",
  "engine_scene",

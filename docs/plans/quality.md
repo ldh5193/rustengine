@@ -5,7 +5,7 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 | 마일스톤 | 주제 | 핵심 | 확인 (스모크) |
 |---|---|---|---|
 | M54 ✅ | 3D 화질 | SSAO(깊이 프리패스 + 반구 표본 + 깊이 인식 흐림, `PostProcess3d.ambient_occlusion`), MSAA 4×(`Camera3d.msaa`) | 모서리 아래 어두워짐 비율, MSAA 가장자리 계단 감소 |
-| M55 | 3D 애니메이션 | 1D 블렌드 트리(상태 `blend: [(clip, at)]` + 매개변수), 두 뼈 IK(`FootIk3d`·`TwoBoneIk3d`) | 걷기·달리기 섞인 가중치, 경사 위 발 높이 오차 |
+| M55 ✅ | 3D 애니메이션 | 1D 블렌드 트리(상태 `blend: [(clip, at)]` + 매개변수), 두 뼈 IK(`FootIk3d`·`TwoBoneIk3d`) | 걷기·달리기 섞인 가중치, 계단 위 발 높이 오차 |
 | M56 | 효과 | 메시 파티클(`ParticleEmitter3d.mesh`), 데칼(`Decal3d`: 상자 투영, 깊이 프리패스 재사용) | 데칼 픽셀 색, 메시 파티클 그리기 수 |
 | M57 | 2D 보강 | 2D 뼈 애니메이션(`Skeleton2d`, 뼈 계층 + 키 클립), 경사 타일 그림자(다각형 가림막) | 뼈 끝 위치, 경사 뒤 그림자 픽셀 |
 | M58 | 야외 3D | 지형 초목(`TerrainFoliage`: 레이어 가중치로 흩뿌린 인스턴스, 거리 컬링), 지형 LOD(청크 거리별 간격) | 초목 인스턴스 수·결정성, LOD 삼각형 감소 |
@@ -25,3 +25,21 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 - 기본값은 둘 다 꺼짐 (FXAA는 켜짐). shrine은 둘 다 켰다.
 - 확인 (`smoke-m54`, viewer3d 960×540): SSAO 켬 → 물체 무리 주변 2530픽셀이 8 넘게 어두워지고 빈 바닥은 0픽셀. MSAA 4×(FXAA 끔) → 밝기 차 60 넘는 가장자리 픽셀 4326 → 3176 (27% 감소; 그림자·텍스처 경계도 세므로 도형 가장자리만의 감소는 더 크다).
 - 조사: `render_graph`의 패스 `depth3d`·`ssao3d`, 자원 `hdr`(MSAA 표본 수)·`ao`.
+
+## M55 결과: 1D 블렌드 트리·두 뼈 IK·발 IK (2026-12-08)
+
+- 1D 블렌드 (UE Blend Space 1D, Unity 1D Blend Tree): 상태에 `blend: [(clip: "Idle", at: 0.0), (clip: "Walk", at: 3.0), (clip: "Run", at: 6.5)], blend_param: "speed"`.
+  - 3D: 이웃 두 클립을 가중 평균 (위치·크기는 가중 합, 회전은 같은 반구로 맞춘 뒤 정규화).
+  - 시간은 0..1 위상으로 진행하고, 한 바퀴 길이 = 클립 길이의 가중 평균 → 걷기·달리기 발걸음이 맞는다 (UE sync group과 같은 효과).
+  - 재생 이름은 `@상태` (`anim3d_status`의 `clip`), 가중치는 `blend: [{clip, weight}]`.
+  - 크로스페이드는 블렌드 상태끼리도 그대로 (나가는 쪽도 매 프레임 가중치를 다시 구함).
+  - 2D 스프라이트 상태 머신은 가장 많이 섞인 클립 하나를 고른다 (스프라이트는 섞을 수 없음).
+- 두 뼈 IK `TwoBoneIk3d` (UE Two Bone IK, Unity Two Bone IK Constraint): `chain: (upper, lower, end: 아래 뼈 로컬 끝점)`, `target`(엔티티 이름) 또는 `point`(월드), `pole`(모델 로컬, 다리가 거의 곧을 때 가운데 관절 방향), `weight`.
+  - 해석적 풀이 (코사인 법칙 두 각 + 끝점을 목표로 돌리는 회전). 닿지 않으면 쭉 뻗는다.
+- 발 IK `FootIk3d` (엔진 기능 `physics3d`): `hips`, `legs: [IkChain]`, `max_drop`, `probe`, `smoothing`.
+  - 발마다 정적 콜라이더 광선 → 애니메이션 발 높이를 땅 높이에 더한 목표 → 가장 낮은 쪽만큼 골반을 내림(부드럽게) → 다리마다 두 뼈 IK.
+  - 클립이 키를 갖지 않은 뼈도 쌓이지 않게, IK가 바꾼 로컬 값을 리소스(`IkMemory`)에 기억했다가 다음 프레임 애니메이션이 덮어쓰지 않았으면 되돌린 뒤 다시 푼다 (컴포넌트를 리플렉션으로 바꿔도 기록은 남음).
+- 조사: `anim3d_ik {"entity"}` → `two_bone`(목표·오차)·`foot`(drop·ground·error), `x`·`y`·`z`를 주면 두 뼈 IK 목표 설정.
+- 적용: shrine 주인공 `move` 블렌드 상태 + 발 IK, third_person 주인공 발 IK.
+- 확인 (`smoke-m55`): shrine 멈춤 Idle 1.0 → W 걷기 Walk 1.00 → Shift 달리기 Run 1.00(위상 0..1) → third_person 계단 가장자리(옆으로 서서 두 발이 0.6·0.4 m 칸): 땅 0.60/0.40 m, 골반 -0.207 m, 발 끝 오차 최대 0.9 mm, IK를 끄면 골반 +0.207 m 복귀. 단위 테스트: 가중치 나누기, 위상 동기 블렌드(0.75초 → 위상 0.5, 회전 반씩), IK가 닿는 목표에 1 mm 안·뼈 길이 유지·닿지 않으면 쭉 뻗음.
+- 한계: 루트 모션·리타기팅·2D 블렌드 스페이스는 없음. 손 IK는 `TwoBoneIk3d`로 가능하지만 예제 모델 팔은 뼈 하나라 쓰지 않았다.

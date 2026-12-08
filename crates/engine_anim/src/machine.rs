@@ -41,7 +41,17 @@ impl Condition {
     }
 }
 
-/// 상태 하나 = 클립 하나.
+/// 1D 블렌드 점: 매개변수가 `at`이면 이 클립만 재생된다.
+#[derive(Reflect, Debug, Clone, PartialEq, Default)]
+#[reflect(default)]
+pub struct BlendClip {
+    /// 클립 이름
+    pub clip: String,
+    /// 이 클립이 온전히 재생되는 매개변수 값
+    pub at: f32,
+}
+
+/// 상태 하나 = 클립 하나 (또는 `blend`의 1D 블렌드).
 #[derive(Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
 pub struct AnimState {
@@ -53,6 +63,10 @@ pub struct AnimState {
     pub speed: f32,
     /// 이 매개변수를 재생 속도에 곱한다 (비우면 1)
     pub speed_param: String,
+    /// 1D 블렌드 (비어 있지 않으면 `clip` 대신, `at` 순서): 3D는 이웃 두 클립을 섞고, 2D는 가까운 클립 하나
+    pub blend: Vec<BlendClip>,
+    /// 블렌드 위치를 정하는 매개변수
+    pub blend_param: String,
 }
 
 impl Default for AnimState {
@@ -62,7 +76,52 @@ impl Default for AnimState {
             clip: String::new(),
             speed: 1.0,
             speed_param: String::new(),
+            blend: Vec::new(),
+            blend_param: String::new(),
         }
+    }
+}
+
+impl AnimState {
+    /// 매개변수 값에서 클립별 가중치 (합 1, 0인 것은 뺌). 블렌드가 없으면 `clip` 하나.
+    #[must_use]
+    pub fn weights(&self, value: f32) -> Vec<(&str, f32)> {
+        let mut points: Vec<&BlendClip> = self.blend.iter().collect();
+        points.sort_by(|a, b| a.at.total_cmp(&b.at));
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
+            return vec![(self.clip.as_str(), 1.0)];
+        };
+        if value <= first.at {
+            return vec![(first.clip.as_str(), 1.0)];
+        }
+        if value >= last.at {
+            return vec![(last.clip.as_str(), 1.0)];
+        }
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if value < b.at {
+                let span = b.at - a.at;
+                let t = if span > 0.0 {
+                    (value - a.at) / span
+                } else {
+                    1.0
+                };
+                return [(a.clip.as_str(), 1.0 - t), (b.clip.as_str(), t)]
+                    .into_iter()
+                    .filter(|(_, w)| *w > 0.0)
+                    .collect();
+            }
+        }
+        vec![(last.clip.as_str(), 1.0)]
+    }
+
+    /// 가장 많이 섞인 클립 (2D 블렌드).
+    #[must_use]
+    pub fn primary_clip(&self, value: f32) -> &str {
+        self.weights(value)
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(self.clip.as_str(), |(c, _)| c)
     }
 }
 
@@ -158,10 +217,20 @@ impl AnimMachine {
             self.params.iter().any(|p| p.name == name) || self.triggers.iter().any(|t| t == name)
         };
         for state in &self.states {
-            if !clips.contains(&state.clip.as_str()) {
+            let used: Vec<&str> = if state.blend.is_empty() {
+                vec![state.clip.as_str()]
+            } else {
+                state.blend.iter().map(|b| b.clip.as_str()).collect()
+            };
+            for clip in used {
+                if !clips.contains(&clip) {
+                    problems.push(format!("상태 `{}`: 클립 `{clip}`이 없습니다", state.name));
+                }
+            }
+            if !state.blend.is_empty() && !known(&state.blend_param) {
                 problems.push(format!(
-                    "상태 `{}`: 클립 `{}`이 없습니다",
-                    state.name, state.clip
+                    "상태 `{}`: 블렌드 매개변수 `{}`이 없습니다",
+                    state.name, state.blend_param
                 ));
             }
             if !state.speed_param.is_empty() && !known(&state.speed_param) {
@@ -200,5 +269,26 @@ impl AnimMachine {
             }
         }
         problems
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blend_weights_split_between_the_two_neighbors() {
+        let point = |clip: &str, at| BlendClip {
+            clip: clip.into(),
+            at,
+        };
+        let state = AnimState {
+            blend: vec![point("Run", 6.0), point("Idle", 0.0), point("Walk", 2.0)],
+            ..AnimState::default()
+        };
+        assert_eq!(state.weights(-1.0), vec![("Idle", 1.0)]);
+        assert_eq!(state.weights(3.0), vec![("Walk", 0.75), ("Run", 0.25)]);
+        assert_eq!(state.weights(9.0), vec![("Run", 1.0)]);
+        assert_eq!(state.primary_clip(4.5), "Run");
     }
 }

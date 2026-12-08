@@ -762,6 +762,7 @@ rustengine/
 | M52 ✅ 3D 검증 게임 | (`docs/notes/M52-gaps.md`) `examples/shrine`: 지형·캐릭터·스켈레탈·내비메시 골렘·파티클·UI·저장, 고정 콜라이더가 바뀌면 내비메시 다시 굽기 | AI 봇이 패키지·타이틀부터 사당까지 플레이 (`smoke-m52`) |
 | M53 ✅ 최종 점검 | (`docs/plans/parity.md`) Unity·UE 대조표, 검증 게임 부족한 점 처리(`AnimState.speed`, `NavAgent3d::stun`, `Persistent` 중복 방지), 3D FXAA(`Camera3d.antialias`) | AI가 FXAA 가장자리 감소·상태 배율 확인 (`smoke-m53`) |
 | M54 ✅ 3D 화질 | (`docs/plans/quality.md`) 깊이 프리패스 + SSAO(`PostProcess3d.ambient_occlusion`·`ao_radius`·`ao_direct`), MSAA 4×(`Camera3d.msaa`) | AI가 접점만 어두워짐·빈 바닥 그대로·MSAA 가장자리 감소 확인 (`smoke-m54`) |
+| M55 ✅ 3D 애니메이션 | (`docs/plans/quality.md`) 1D 블렌드 트리(상태 `blend`·`blend_param`, 위상 동기), `TwoBoneIk3d`, 발 IK `FootIk3d`, `anim3d.ik` | AI가 걷기·달리기 가중치와 계단 위 발 IK(골반·오차) 확인 (`smoke-m55`) |
 | 다음 후보 | (`docs/plans/parity.md` §4) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
