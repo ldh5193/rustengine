@@ -2052,7 +2052,7 @@ fn environment(frame: &Frame3d, uniform: &mut FrameUniform) {
     }
     for (i, p) in frame.probes.iter().take(crate::probe::PROBES).enumerate() {
         uniform.probes[i * 2] = p.position.extend(p.intensity).to_array();
-        uniform.probes[i * 2 + 1] = p.extent.extend(1.0).to_array();
+        uniform.probes[i * 2 + 1] = p.extent.extend(PROBE_ON + p.diffuse).to_array();
     }
 }
 
@@ -2123,6 +2123,9 @@ impl Capture {
         }
     }
 }
+
+/// 프로브 유니폼의 "켬" 표시 (그 위 소수 부분 = 확산 세기).
+const PROBE_ON: f32 = 1.0;
 
 /// 3D 색 패스가 그리는 범위.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

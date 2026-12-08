@@ -515,9 +515,11 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
     }
     color *= mix(1.0, ssao, frame.ao_params.x);
     let nov = clamp(abs(dot(n, v)), 1e-4, 1.0);
-    color += frame.ambient.rgb * (diffuse + f0 * (1.0 - roughness) * 0.5) * occlusion;
     let r = reflect(-v, n);
+    // 프로브 확산광도 하늘빛 세기 설정을 따른다 (하늘이 없으면 그대로)
+    let env = select(1.0, frame.sky_info.w, frame.sky_info.w > 0.0);
     var covered = 0.0;
+    var lit = 0.0;
     var probe_light = vec3(0.0);
     for (var i = 0u; i < 4u; i++) {
         let info = frame.probes[i * 2u];
@@ -531,15 +533,20 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
         let far = max((ext.xyz - local) / r, (-ext.xyz - local) / r);
         let dir = local + r * min(min(far.x, far.y), far.z);
         let spec = textureSampleLevel(probe_tex, sky_samp, dir, i32(i), roughness * 7.0).rgb;
-        probe_light += spec * env_brdf(f0, roughness, nov) * info.w * w;
+        let around = textureSampleLevel(probe_tex, sky_samp, n, i32(i), 7.0).rgb;
+        let share = (ext.w - 1.0) * w;
+        probe_light += (spec * env_brdf(f0, roughness, nov) * w + diffuse * around * share * env) * info.w;
         covered += w;
+        lit += share;
     }
     color += probe_light * occlusion;
+    color += frame.ambient.rgb * (diffuse * (1.0 - lit) + f0 * (1.0 - roughness) * 0.5) * occlusion;
     if (frame.sky_info.w > 0.0) {
         let mips = max(frame.sky_info.z - 1.0, 0.0);
         let irradiance = sky_color(n, mips);
         let prefiltered = sky_color(r, roughness * mips);
-        color += (diffuse * irradiance + prefiltered * env_brdf(f0, roughness, nov) * (1.0 - covered))
+        color += (diffuse * irradiance * (1.0 - lit)
+            + prefiltered * env_brdf(f0, roughness, nov) * (1.0 - covered))
             * frame.sky_info.w * occlusion;
     }
     return color;

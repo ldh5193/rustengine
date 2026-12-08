@@ -309,6 +309,8 @@ pub(crate) struct Probe3dData {
     pub position: Vec3,
     pub extent: Vec3,
     pub intensity: f32,
+    /// 확산 간접광 세기 (0..1)
+    pub diffuse: f32,
     pub key: u64,
 }
 
@@ -827,6 +829,7 @@ fn fill_probes(world: &mut World, three: &mut Frame3d, origin: DVec3) {
             position: relative3(global.translation, origin),
             extent: probe.extent,
             intensity: probe.intensity,
+            diffuse: probe.diffuse.clamp(0.0, 1.0),
             key: std::hash::Hasher::finish(&h),
         });
     }

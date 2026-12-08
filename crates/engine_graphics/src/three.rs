@@ -302,6 +302,8 @@ pub struct ReflectionProbe3d {
     pub extent: Vec3,
     /// 밝기 배율
     pub intensity: f32,
+    /// 확산 간접광 세기 (0 = 정반사만, 1 = 상자 안 환경광을 프로브가 본 주변 색으로)
+    pub diffuse: f32,
     /// 올리면 다시 굽는다
     pub revision: u32,
 }
@@ -311,6 +313,7 @@ impl Default for ReflectionProbe3d {
         Self {
             extent: Vec3::splat(5.0),
             intensity: 1.0,
+            diffuse: 0.0,
             revision: 0,
         }
     }
