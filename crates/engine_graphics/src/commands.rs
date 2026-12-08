@@ -216,9 +216,11 @@ pub struct PassReport {
     pub writes: Vec<String>,
     /// 그리기 호출 수
     pub draws: u32,
+    /// GPU 시간 (ns, 몇 프레임 전 측정값. 측정할 수 없으면 `None`)
+    pub gpu_ns: Option<u64>,
 }
 
-/// 렌더 그래프: 마지막 프레임의 패스 순서, 읽고 쓴 자원, 그리기 수, 빠진 패스와 이유.
+/// 렌더 그래프: 마지막 프레임의 패스 순서, 읽고 쓴 자원, 그리기 수, 패스별 GPU 시간(`gpu_ms`), 빠진 패스와 이유.
 #[derive(Reflect, Default)]
 pub struct RenderGraph {}
 
@@ -237,7 +239,11 @@ impl Command for RenderGraph {
         let passes: Vec<Json> = report
             .passes
             .iter()
-            .map(|p| json!({ "name": p.name, "reads": p.reads, "writes": p.writes, "draws": p.draws }))
+            .map(|p| {
+                #[expect(clippy::cast_precision_loss, reason = "ns → ms 표시용, 한 프레임 시간은 f64로 정확하다")]
+                let gpu_ms = p.gpu_ns.map(|ns| ns as f64 / 1e6);
+                json!({ "name": p.name, "reads": p.reads, "writes": p.writes, "draws": p.draws, "gpu_ms": gpu_ms })
+            })
             .collect();
         let culled: Vec<Json> = report
             .culled

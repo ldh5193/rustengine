@@ -43,12 +43,7 @@ impl Fade {
         u32::from(self.color.is_some())
     }
 
-    pub(crate) fn draw(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
+    pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         gpu::fullscreen_pass(
             encoder,
             "fade pass",
@@ -56,7 +51,6 @@ impl Fade {
             wgpu::LoadOp::Load,
             &self.pipeline,
             &self.group,
-            timestamps,
         );
     }
 }

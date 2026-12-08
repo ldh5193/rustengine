@@ -89,17 +89,32 @@ struct GpuTexture {
     linear: bool,
 }
 
-/// GPU 시간 측정 (타임스탬프 쿼리, 결과는 몇 프레임 늦게 도착한다).
+/// GPU 시간 측정: 패스 경계마다 타임스탬프를 찍는다 (결과는 몇 프레임 늦게 도착한다).
 struct GpuTimer {
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
-    readbacks: Vec<(wgpu::Buffer, Arc<AtomicU8>)>,
+    readbacks: Vec<TimerReadback>,
     period_ns: f32,
+    /// 이번 프레임에 찍은 패스 이름 (타임스탬프는 하나 더 많다)
+    frame: Vec<&'static str>,
+    /// 마지막으로 읽은 프레임의 패스별 시간 (ns)
+    passes: Vec<(&'static str, u64)>,
     latest_ns: Option<u64>,
 }
 
-/// 타임스탬프 둘(패스 시작·끝, u64)의 크기.
-const TIMER_BYTES: u64 = 16;
+struct TimerReadback {
+    buffer: wgpu::Buffer,
+    state: Arc<AtomicU8>,
+    names: Vec<&'static str>,
+}
+
+/// GPU 시간 측정에 필요한 기능 (패스 밖에서 타임스탬프 찍기).
+const TIMER_FEATURES: wgpu::Features =
+    wgpu::Features::TIMESTAMP_QUERY.union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+/// 한 프레임에 찍는 타임스탬프 수 한도 (패스 수 + 1).
+const MAX_STAMPS: u32 = 48;
+/// 타임스탬프 하나 (u64)의 크기.
+const STAMP_BYTES: u64 = 8;
 
 /// 읽기 버퍼 상태: 비어 있음 → 복사 기록됨 → 매핑 중 → 읽을 수 있음.
 const FREE: u8 = 0;
@@ -471,14 +486,15 @@ impl Renderer {
                 label: Some("frame"),
             });
         let mut extra = self.prepare_game_ui(&mut encoder, game.as_deref_mut());
-        let mut readback = self.run_passes(
-            &mut encoder,
-            &passes,
-            &plan,
-            clear,
-            has_blit,
-            game.as_deref(),
-        );
+        let mut readback = self.run_passes(&mut encoder, &passes, &plan, clear, game.as_deref());
+        if let Some(timer) = &mut self.timer {
+            timer.frame = plan
+                .order
+                .iter()
+                .take(MAX_STAMPS as usize - 1)
+                .map(|i| passes[*i].name)
+                .collect();
+        }
         self.finish_game_ui(game);
         self.report = self.graph_report(&passes, &plan);
         self.report.materials = self.materials.reports();
@@ -736,29 +752,26 @@ impl Renderer {
         passes: &[Pass],
         plan: &crate::graph::Schedule,
         clear: wgpu::Color,
-        has_blit: bool,
         game_ui: Option<&UiInput>,
     ) -> Option<(wgpu::Buffer, u32)> {
-        let first_gpu = plan.order.first().copied();
-        let stamp = |index: usize, end: bool| {
-            self.timer.as_ref().and_then(|t| {
-                let begin = first_gpu == Some(index);
-                (begin || end).then_some(wgpu::RenderPassTimestampWrites {
-                    query_set: &t.queries,
-                    beginning_of_pass_write_index: begin.then_some(0),
-                    end_of_pass_write_index: end.then_some(1),
-                })
-            })
+        let stamp = |encoder: &mut wgpu::CommandEncoder, slot: usize| {
+            if let Some(timer) = &self.timer
+                && let Ok(slot) = u32::try_from(slot)
+                && slot < MAX_STAMPS
+            {
+                encoder.write_timestamp(&timer.queries, slot);
+            }
         };
+        stamp(encoder, 0);
         let mut readback = None;
-        for &index in &plan.order {
+        for (done, &index) in plan.order.iter().enumerate() {
             match passes[index].name {
-                "shadow" => self.three.draw_shadow(encoder, stamp(index, false)),
+                "shadow" => self.three.draw_shadow(encoder),
                 "probe3d" => self.three.draw_probe(encoder),
                 "particles3d" => self.three.simulate_particles(encoder),
                 "depth3d" => self.three.draw_prepass(encoder),
                 "ssao3d" => self.three.draw_ssao(encoder),
-                "opaque3d" => self.three.draw_opaque(encoder, stamp(index, false)),
+                "opaque3d" => self.three.draw_opaque(encoder),
                 "decal3d" => self.three.draw_decals(encoder),
                 "transparent3d" => self.three.draw_transparent(encoder),
                 "taa3d" => self.three.draw_taa(encoder),
@@ -768,13 +781,10 @@ impl Renderer {
                     encoder,
                     &self.main.view,
                     plan.clears(index, "main").then_some(clear),
-                    stamp(index, false),
                 ),
-                "debug3d" => self
-                    .three
-                    .draw_lines(encoder, &self.main.view, stamp(index, false)),
+                "debug3d" => self.three.draw_lines(encoder, &self.main.view),
                 "mask2d" => {
-                    self.draw_masks(encoder, plan.clears(index, "stencil"), stamp(index, false));
+                    self.draw_masks(encoder, plan.clears(index, "stencil"));
                 }
                 "main2d" => self.draw_main(
                     encoder,
@@ -782,35 +792,25 @@ impl Renderer {
                         plan.clears(index, "main").then_some(clear),
                         plan.clears(index, "stencil"),
                     ),
-                    stamp(index, !has_blit),
                 ),
-                "emissive2d" => self.draw_emissive(encoder, stamp(index, false)),
-                "normals2d" => self.normals.draw(
-                    encoder,
-                    &self.camera_group,
-                    |key| &self.texture(key).bind_group,
-                    stamp(index, false),
-                ),
+                "emissive2d" => self.draw_emissive(encoder),
+                "normals2d" => self.normals.draw(encoder, &self.camera_group, |key| {
+                    &self.texture(key).bind_group
+                }),
                 "lights2d" => {
-                    self.lights2d.draw_lights(
-                        encoder,
-                        &self.camera_group,
-                        self.normals.group(),
-                        stamp(index, false),
-                    );
+                    self.lights2d
+                        .draw_lights(encoder, &self.camera_group, self.normals.group());
                 }
                 "bloom" => self.bloom.draw(encoder, &self.main.view),
                 "light2d_apply" => {
-                    self.lights2d
-                        .draw_apply(encoder, &self.main.view, stamp(index, false));
+                    self.lights2d.draw_apply(encoder, &self.main.view);
                 }
                 "ui_game" => self.draw_game_ui(encoder, game_ui),
-                "fade" => self
-                    .fade
-                    .draw(encoder, &self.main.view, stamp(index, false)),
+                "fade" => self.fade.draw(encoder, &self.main.view),
                 "screenshot" => readback = Some(self.copy_main(encoder)),
                 _ => {}
             }
+            stamp(encoder, done + 1);
         }
         readback
     }
@@ -1024,6 +1024,12 @@ impl Renderer {
                     reads: passes[*i].reads.iter().map(|r| (*r).to_owned()).collect(),
                     writes: passes[*i].writes.iter().map(|w| (*w).to_owned()).collect(),
                     draws: passes[*i].draws,
+                    gpu_ns: self.timer.as_ref().and_then(|t| {
+                        t.passes
+                            .iter()
+                            .find(|(name, _)| *name == passes[*i].name)
+                            .map(|(_, ns)| *ns)
+                    }),
                 })
                 .collect(),
             culled: plan
@@ -1126,7 +1132,6 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         (clear, clear_stencil): (Option<wgpu::Color>, bool),
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("main2d pass"),
@@ -1135,7 +1140,7 @@ impl Renderer {
                 clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
             ))],
             depth_stencil_attachment: self.stencil_attachment(clear_stencil),
-            timestamp_writes: timestamps,
+            timestamp_writes: None,
             ..Default::default()
         });
         pass.set_stencil_reference(1);
@@ -1150,17 +1155,12 @@ impl Renderer {
     }
 
     /// 마스크 스프라이트 모양을 스텐실에 쓴다.
-    fn draw_masks(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        clear: bool,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
+    fn draw_masks(&self, encoder: &mut wgpu::CommandEncoder, clear: bool) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("mask2d pass"),
             color_attachments: &[],
             depth_stencil_attachment: self.stencil_attachment(clear),
-            timestamp_writes: timestamps,
+            timestamp_writes: None,
             ..Default::default()
         });
         pass.set_stencil_reference(1);
@@ -1174,11 +1174,7 @@ impl Renderer {
     }
 
     /// 조명을 받지 않는 발광 스프라이트를 조명 뒤에 그린다.
-    fn draw_emissive(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
+    fn draw_emissive(&self, encoder: &mut wgpu::CommandEncoder) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("emissive2d pass"),
             color_attachments: &[Some(gpu::color_attachment(
@@ -1186,7 +1182,7 @@ impl Renderer {
                 wgpu::LoadOp::Load,
             ))],
             depth_stencil_attachment: self.stencil_attachment(false),
-            timestamp_writes: timestamps,
+            timestamp_writes: None,
             ..Default::default()
         });
         pass.set_stencil_reference(1);
@@ -1220,16 +1216,8 @@ impl Renderer {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let end = self
-            .timer
-            .as_ref()
-            .map(|t| wgpu::RenderPassTimestampWrites {
-                query_set: &t.queries,
-                beginning_of_pass_write_index: None,
-                end_of_pass_write_index: Some(1),
-            });
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        let mut pass = gpu::color_pass(encoder, "blit to surface", &view, clear, end);
+        let mut pass = gpu::color_pass(encoder, "blit to surface", &view, clear);
         if let Some(group) = &blit.bind_group {
             pass.set_pipeline(&blit.pipeline);
             pass.set_bind_group(0, group, &[]);
@@ -1271,7 +1259,7 @@ impl Renderer {
             ..Default::default()
         });
         {
-            let pass = gpu::color_pass(encoder, "ui", &view, wgpu::LoadOp::Load, None);
+            let pass = gpu::color_pass(encoder, "ui", &view, wgpu::LoadOp::Load);
             renderer.render(&mut pass.forget_lifetime(), &ui.primitives, &screen);
         }
         for id in &delta.free {
@@ -1327,7 +1315,7 @@ impl Renderer {
             format: Some(MAIN_FORMAT.remove_srgb_suffix()),
             ..Default::default()
         });
-        let pass = gpu::color_pass(encoder, "ui_game pass", &view, wgpu::LoadOp::Load, None);
+        let pass = gpu::color_pass(encoder, "ui_game pass", &view, wgpu::LoadOp::Load);
         renderer.render(
             &mut pass.forget_lifetime(),
             &game.primitives,
@@ -1449,58 +1437,78 @@ impl Renderer {
         };
         // 매핑 콜백만 돌린다: 실패하면 읽기 버퍼가 READY가 되지 않아 이번 측정을 건너뛸 뿐이다.
         let _ = self.device.poll(wgpu::PollType::Poll);
-        for (buffer, state) in &timer.readbacks {
-            if state.load(Ordering::Acquire) != READY {
+        for readback in &timer.readbacks {
+            if readback.state.load(Ordering::Acquire) != READY {
                 continue;
             }
-            let ticks: [u64; 2] = {
-                let Ok(data) = buffer.get_mapped_range(..) else {
-                    buffer.unmap();
-                    state.store(FREE, Ordering::Release);
-                    continue;
-                };
-                let mut out = [0u64; 2];
-                for (slot, chunk) in out.iter_mut().zip(data.as_chunks::<8>().0) {
-                    *slot = u64::from_le_bytes(*chunk);
-                }
-                out
+            let count = readback.names.len() + 1;
+            let ticks: Vec<u64> = match readback.buffer.get_mapped_range(..) {
+                Ok(data) => data
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .take(count)
+                    .map(|chunk| u64::from_le_bytes(*chunk))
+                    .collect(),
+                Err(_) => Vec::new(),
             };
-            buffer.unmap();
-            state.store(FREE, Ordering::Release);
-            if ticks[1] > ticks[0] {
-                #[expect(
-                    clippy::cast_precision_loss,
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "GPU 틱 → ns 환산 (표시용)"
-                )]
-                let ns = ((ticks[1] - ticks[0]) as f64 * f64::from(timer.period_ns)) as u64;
-                timer.latest_ns = Some(ns);
+            readback.buffer.unmap();
+            readback.state.store(FREE, Ordering::Release);
+            if ticks.len() != count || ticks.windows(2).any(|w| w[1] < w[0]) {
+                continue;
+            }
+            let period = f64::from(timer.period_ns);
+            #[expect(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "틱 차이는 음이 아니고 한 프레임 안이라 f64·u64 범위에 든다 (표시용)"
+            )]
+            let ns = |from: u64, to: u64| ((to - from) as f64 * period) as u64;
+            timer.passes = readback
+                .names
+                .iter()
+                .zip(ticks.windows(2))
+                .map(|(name, w)| (*name, ns(w[0], w[1])))
+                .collect();
+            if let (Some(first), Some(last)) = (ticks.first(), ticks.last()) {
+                timer.latest_ns = Some(ns(*first, *last));
             }
         }
     }
 
-    fn timer_resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-        let Some(timer) = &self.timer else {
+    fn timer_resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(timer) = &mut self.timer else {
             return;
         };
-        let Some((buffer, state)) = timer
+        let names = std::mem::take(&mut timer.frame);
+        let Some(readback) = timer
             .readbacks
-            .iter()
-            .find(|(_, s)| s.load(Ordering::Acquire) == FREE)
+            .iter_mut()
+            .find(|r| r.state.load(Ordering::Acquire) == FREE)
         else {
             return;
         };
-        encoder.resolve_query_set(&timer.queries, 0..2, &timer.resolve, 0);
-        encoder.copy_buffer_to_buffer(&timer.resolve, 0, buffer, 0, TIMER_BYTES);
-        state.store(RESOLVED, Ordering::Release);
+        let count = u32::try_from(names.len() + 1)
+            .unwrap_or(MAX_STAMPS)
+            .min(MAX_STAMPS);
+        encoder.resolve_query_set(&timer.queries, 0..count, &timer.resolve, 0);
+        encoder.copy_buffer_to_buffer(
+            &timer.resolve,
+            0,
+            &readback.buffer,
+            0,
+            STAMP_BYTES * u64::from(count),
+        );
+        readback.names = names;
+        readback.state.store(RESOLVED, Ordering::Release);
     }
 
     fn timer_after_submit(&self) {
         let Some(timer) = &self.timer else {
             return;
         };
-        for (buffer, state) in &timer.readbacks {
+        for TimerReadback { buffer, state, .. } in &timer.readbacks {
             if state
                 .compare_exchange(RESOLVED, MAPPING, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
@@ -1572,33 +1580,35 @@ impl Blit {
 
 impl GpuTimer {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let bytes = STAMP_BYTES * u64::from(MAX_STAMPS);
         let readbacks = (0..3)
-            .map(|_| {
-                (
-                    gpu::buffer(
-                        device,
-                        "gpu timer readback",
-                        TIMER_BYTES,
-                        wgpu::BufferUsages::MAP_READ,
-                    ),
-                    Arc::new(AtomicU8::new(FREE)),
-                )
+            .map(|_| TimerReadback {
+                buffer: gpu::buffer(
+                    device,
+                    "gpu timer readback",
+                    bytes,
+                    wgpu::BufferUsages::MAP_READ,
+                ),
+                state: Arc::new(AtomicU8::new(FREE)),
+                names: Vec::new(),
             })
             .collect();
         Self {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("gpu timer"),
                 ty: wgpu::QueryType::Timestamp,
-                count: 2,
+                count: MAX_STAMPS,
             }),
             resolve: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("gpu timer resolve"),
-                size: TIMER_BYTES,
+                size: bytes,
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             }),
             readbacks,
             period_ns: queue.get_timestamp_period(),
+            frame: Vec::new(),
+            passes: Vec::new(),
             latest_ns: None,
         }
     }
@@ -1635,7 +1645,7 @@ async fn open_device(kind: &TargetKind) -> Result<Opened, RenderError> {
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("engine device"),
             required_features: if timestamps {
-                wgpu::Features::TIMESTAMP_QUERY
+                TIMER_FEATURES
             } else {
                 wgpu::Features::empty()
             },
@@ -1712,7 +1722,7 @@ pub(crate) fn alpha_target() -> wgpu::ColorTargetState {
 /// 어댑터 이름(백엔드 포함)과 GPU 시간 측정 가능 여부를 알리고 돌려준다.
 fn describe_adapter(adapter: &wgpu::Adapter) -> (String, bool) {
     let info = adapter.get_info();
-    let timestamps = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    let timestamps = adapter.features().contains(TIMER_FEATURES);
     tracing::info!(
         adapter = %info.name,
         backend = ?info.backend,

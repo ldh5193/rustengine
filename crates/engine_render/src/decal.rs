@@ -234,7 +234,7 @@ impl Decals {
             return;
         };
         let load = wgpu::LoadOp::Load;
-        let mut pass = gpu::color_pass(encoder, "decal3d pass", target, load, None);
+        let mut pass = gpu::color_pass(encoder, "decal3d pass", target, load);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, frame_group, &[]);
         pass.set_bind_group(1, data, &[]);

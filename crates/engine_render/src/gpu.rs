@@ -324,12 +324,11 @@ pub(crate) fn color_pass<'e>(
     label: &str,
     target: &wgpu::TextureView,
     load: wgpu::LoadOp<wgpu::Color>,
-    timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'e> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(color_attachment(target, load))],
-        timestamp_writes: timestamps,
+        timestamp_writes: None,
         ..Default::default()
     })
 }
@@ -342,9 +341,8 @@ pub(crate) fn fullscreen_pass(
     load: wgpu::LoadOp<wgpu::Color>,
     pipeline: &wgpu::RenderPipeline,
     group: &wgpu::BindGroup,
-    timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) {
-    let mut pass = color_pass(encoder, label, target, load, timestamps);
+    let mut pass = color_pass(encoder, label, target, load);
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, group, &[]);
     pass.draw(0..3, 0..1);

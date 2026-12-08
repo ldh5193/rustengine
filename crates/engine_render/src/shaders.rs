@@ -1103,7 +1103,7 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let b = cross(n, t);
     let size = vec2<f32>(textureDimensions(scene_depth));
     let origin = p + n * (0.02 * radius);
-    let dist = length(origin);
+    let dist = (ao.view_proj * vec4(origin, 1.0)).w;
     var occlusion = 0.0;
     for (var i = 0u; i < 16u; i++) {
         let fi = f32(i) + 0.5;
@@ -1122,9 +1122,10 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         if (any(uv < vec2(0.0)) || any(uv > vec2(1.0))) {
             continue;
         }
-        let q = position_at(vec2<i32>(uv * size));
-        let closer = length(q) < length(s) - 0.03 * radius;
-        let range = smoothstep(0.0, 1.0, radius / max(abs(length(q) - dist), 1e-4));
+        // 무한 reverse-Z 투영: 시점 깊이 = clip.z(가까운 평면) / 깊이값
+        let scene = clip.z / max(textureLoad(scene_depth, depth_texel(vec2<i32>(uv * size)), 0), 1e-7);
+        let closer = scene < clip.w - 0.03 * radius;
+        let range = smoothstep(0.0, 1.0, radius / max(abs(scene - dist), 1e-4));
         occlusion += select(0.0, range, closer);
     }
     let visible = clamp(1.0 - occlusion / 16.0, 0.0, 1.0);
@@ -1134,15 +1135,16 @@ fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
 @fragment
 fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let c = vec2<i32>(frag.xy);
-    let center = length(position_at(c));
+    let center = max(textureLoad(scene_depth, depth_texel(c), 0), 1e-7);
     let dims = vec2<i32>(textureDimensions(raw_tex)) - 1;
     var sum = 0.0;
     var weight = 0.0;
     for (var y = -2; y <= 2; y++) {
         for (var x = -2; x <= 2; x++) {
             let o = c + vec2(x, y);
-            let dist = length(position_at(o));
-            let w = exp(-abs(dist - center) / max(0.05 * center, 1e-3));
+            let d = max(textureLoad(scene_depth, depth_texel(o), 0), 1e-7);
+            // 시점 깊이의 상대 차이 (깊이값의 역수 비)
+            let w = exp(-abs(center / d - 1.0) / 0.05);
             sum += textureLoad(raw_tex, clamp(o, vec2(0), dims), 0).r * w;
             weight += w;
         }

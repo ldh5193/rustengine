@@ -256,7 +256,6 @@ impl Taa {
             wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
             &self.pipeline,
             &groups[self.current],
-            None,
         );
         encoder.copy_texture_to_texture(
             history.textures[self.current].as_image_copy(),

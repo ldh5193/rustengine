@@ -124,7 +124,7 @@ impl Bloom {
         } else {
             wgpu::LoadOp::Load
         };
-        gpu::fullscreen_pass(encoder, "bloom pass", target, load, pipeline, source, None);
+        gpu::fullscreen_pass(encoder, "bloom pass", target, load, pipeline, source);
     }
 
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, main: &wgpu::TextureView) {

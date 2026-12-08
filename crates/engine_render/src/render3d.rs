@@ -1063,12 +1063,7 @@ impl Renderer3d {
         queue.write_buffer(&self.line_camera, 0, bytemuck::bytes_of(&uniform.view_proj));
     }
 
-    pub(crate) fn draw_lines(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        main: &wgpu::TextureView,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
+    pub(crate) fn draw_lines(&self, encoder: &mut wgpu::CommandEncoder, main: &wgpu::TextureView) {
         let Some((_, main_depth, ..)) = &self.hdr else {
             return;
         };
@@ -1094,7 +1089,7 @@ impl Renderer3d {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: timestamps,
+            timestamp_writes: None,
             ..Default::default()
         });
         pass.set_pipeline(&self.line_pipeline);
@@ -1203,11 +1198,7 @@ impl Renderer3d {
         };
     }
 
-    pub(crate) fn draw_shadow(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        mut timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
+    pub(crate) fn draw_shadow(&self, encoder: &mut wgpu::CommandEncoder) {
         for (layer, batches) in self
             .shadow_batches
             .iter()
@@ -1225,7 +1216,7 @@ impl Renderer3d {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: timestamps.take(),
+                timestamp_writes: None,
                 ..Default::default()
             });
             pass.set_pipeline(&self.shadow_pipeline);
@@ -1249,17 +1240,13 @@ impl Renderer3d {
     }
 
     /// 불투명 패스 (데칼이 없으면 반투명까지 한 번에).
-    pub(crate) fn draw_opaque(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
+    pub(crate) fn draw_opaque(&self, encoder: &mut wgpu::CommandEncoder) {
         let phase = if self.split() {
             Phase::Opaque
         } else {
             Phase::All
         };
-        self.color_pass(encoder, timestamps, phase);
+        self.color_pass(encoder, phase);
     }
 
     /// 데칼 패스 (데칼이 없으면 아무것도 안 함).
@@ -1276,7 +1263,7 @@ impl Renderer3d {
     /// 반투명 패스 (데칼로 나뉘었을 때만, MSAA면 여기서 해상).
     pub(crate) fn draw_transparent(&self, encoder: &mut wgpu::CommandEncoder) {
         if self.split() {
-            self.color_pass(encoder, None, Phase::Transparent);
+            self.color_pass(encoder, Phase::Transparent);
         }
     }
 
@@ -1324,12 +1311,7 @@ impl Renderer3d {
         }
     }
 
-    fn color_pass(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-        phase: Phase,
-    ) {
+    fn color_pass(&self, encoder: &mut wgpu::CommandEncoder, phase: Phase) {
         let Some((hdr, depth, ..)) = &self.hdr else {
             return;
         };
@@ -1376,7 +1358,7 @@ impl Renderer3d {
                 }),
                 stencil_ops: None,
             }),
-            timestamp_writes: timestamps,
+            timestamp_writes: None,
             ..Default::default()
         });
         pass.set_bind_group(0, &self.frame_group, &[]);
@@ -1495,19 +1477,11 @@ impl Renderer3d {
             } else {
                 &self.post.down
             };
-            gpu::fullscreen_pass(
-                encoder,
-                "exposure3d pass",
-                view,
-                load,
-                pipeline,
-                source,
-                None,
-            );
+            gpu::fullscreen_pass(encoder, "exposure3d pass", view, load, pipeline, source);
             source = read;
         }
         let b = self.post.blend;
-        let mut pass = gpu::color_pass(encoder, "exposure3d pass", &self.post.adapted, load, None);
+        let mut pass = gpu::color_pass(encoder, "exposure3d pass", &self.post.adapted, load);
         pass.set_pipeline(&self.post.adapt);
         pass.set_blend_constant(wgpu::Color {
             r: b,
@@ -1534,7 +1508,6 @@ impl Renderer3d {
         encoder: &mut wgpu::CommandEncoder,
         main: &wgpu::TextureView,
         clear: Option<wgpu::Color>,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let Some(group) = &self.tonemap_group else {
             return;
@@ -1546,7 +1519,6 @@ impl Renderer3d {
             clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
             &self.tonemap_pipeline,
             group,
-            timestamps,
         );
     }
 

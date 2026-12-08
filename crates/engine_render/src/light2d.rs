@@ -222,7 +222,6 @@ impl Lights2d {
         encoder: &mut wgpu::CommandEncoder,
         camera: &wgpu::BindGroup,
         normals: Option<&wgpu::BindGroup>,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let (Some(texture), Some(a)) = (&self.texture, self.ambient) else {
             return;
@@ -246,7 +245,7 @@ impl Lights2d {
                     store: wgpu::StoreOp::Discard,
                 }),
             }),
-            timestamp_writes: timestamps,
+            timestamp_writes: None,
             ..Default::default()
         });
         pass.set_bind_group(0, camera, &[]);
@@ -271,12 +270,7 @@ impl Lights2d {
         }
     }
 
-    pub(crate) fn draw_apply(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        main: &wgpu::TextureView,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
-    ) {
+    pub(crate) fn draw_apply(&self, encoder: &mut wgpu::CommandEncoder, main: &wgpu::TextureView) {
         let Some(texture) = &self.texture else {
             return;
         };
@@ -287,7 +281,6 @@ impl Lights2d {
             wgpu::LoadOp::Load,
             &self.apply,
             &texture.group,
-            timestamps,
         );
     }
 }

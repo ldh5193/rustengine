@@ -165,7 +165,6 @@ impl ProbeTargets {
                     wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     &self.mip_pipeline,
                     &self.reads[layer][mip - 1],
-                    None,
                 );
             }
         }

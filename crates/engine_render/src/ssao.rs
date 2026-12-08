@@ -169,7 +169,7 @@ impl Ssao {
             (&t.out, &self.blur_pipeline, &t.blur_group),
         ] {
             let clear = wgpu::LoadOp::Clear(wgpu::Color::WHITE);
-            gpu::fullscreen_pass(encoder, "ssao3d pass", target, clear, pipeline, group, None);
+            gpu::fullscreen_pass(encoder, "ssao3d pass", target, clear, pipeline, group);
         }
     }
 }

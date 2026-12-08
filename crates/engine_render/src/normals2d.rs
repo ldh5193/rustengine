@@ -104,13 +104,12 @@ impl Normals2d {
         encoder: &mut wgpu::CommandEncoder,
         camera: &wgpu::BindGroup,
         texture: impl Fn(u64) -> &'a wgpu::BindGroup,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let Some((view, ..)) = &self.target else {
             return;
         };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
-        let mut pass = gpu::color_pass(encoder, "normals2d pass", view, clear, timestamps);
+        let mut pass = gpu::color_pass(encoder, "normals2d pass", view, clear);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, camera, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
