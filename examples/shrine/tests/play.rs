@@ -37,9 +37,9 @@ fn put(app: &mut TestApp, name: &str, x: f64, y: f64, z: f64) {
 fn three_sword_hits_fell_a_golem() {
     let mut app = game();
     put(&mut app, "Player", 0.0, 2.6, 22.0);
-    put(&mut app, "Golem1", 0.0, 2.6, 20.8);
-    app.step(2);
     for _ in 0..3 {
+        put(&mut app, "Golem1", 0.0, 2.6, 20.8);
+        app.step(2);
         app.tap(KeyCode::J).step(40);
     }
     assert!(
@@ -79,4 +79,19 @@ fn embers_then_shrine_clears_and_records() {
     let state = app.command("state.get", json!({})).unwrap_or_default();
     assert_eq!(state["current"], "clear");
     assert!(app.get::<ShrineProgress>("Progress").best_time > 0.0);
+}
+
+#[test]
+fn a_sword_hit_knocks_the_golem_back() {
+    let mut app = game();
+    put(&mut app, "Player", 0.0, 2.6, 22.0);
+    put(&mut app, "Golem1", 0.0, 2.6, 20.8);
+    app.step(2);
+    let before = app.get::<Transform>("Golem1").translation.z;
+    app.tap(KeyCode::J).step(15);
+    let after = app.get::<Transform>("Golem1").translation.z;
+    assert!(
+        before - after > 0.5,
+        "칼 반대쪽(-z)으로 밀림: {before:.2} → {after:.2}"
+    );
 }

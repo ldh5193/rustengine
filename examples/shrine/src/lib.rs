@@ -324,6 +324,14 @@ fn swing(world: &mut World, player: Entity) {
         g.hp = g.hp.saturating_sub(1);
         let dead = g.hp == 0;
         info!(hp = g.hp, "골렘 피격");
+        let push = to.normalize_or_zero().as_vec3() * 5.0;
+        if let Some(agent) = world.get_mut::<NavAgent3d>(golem) {
+            agent.stun(0.35);
+        }
+        if let Some(c) = world.get_mut::<CharacterController3d>(golem) {
+            c.velocity.x = push.x;
+            c.velocity.z = push.z;
+        }
         if dead {
             world.despawn_recursive(golem);
             let mut burst = ParticleEmitter3d::once("effects/fire.particle.ron");

@@ -18,6 +18,8 @@ pub struct Camera3d {
     pub exposure_ev100: f32,
     /// 우선순위
     pub order: i32,
+    /// 가장자리 계단 줄이기 (톤매핑 안 FXAA)
+    pub antialias: bool,
 }
 
 impl Default for Camera3d {
@@ -27,6 +29,7 @@ impl Default for Camera3d {
             near: 0.05,
             exposure_ev100: 9.7,
             order: 0,
+            antialias: true,
         }
     }
 }

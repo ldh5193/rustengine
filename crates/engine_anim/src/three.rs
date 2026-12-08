@@ -216,12 +216,14 @@ fn step_machine(animator: &mut Animator3d) {
 
 /// 클립 시간을 진행하고 바뀐 클립이면 섞기를 시작한다. 반환: 지금 클립의 재생 속도.
 fn advance(animator: &mut Animator3d, model: &GltfModel, dt: f32) {
-    let speed = animator
-        .machine
-        .state(&animator.state)
-        .filter(|s| !s.speed_param.is_empty())
-        .map_or(1.0, |s| animator.get(&s.speed_param))
-        * animator.speed;
+    let speed = animator.machine.state(&animator.state).map_or(1.0, |s| {
+        let param = if s.speed_param.is_empty() {
+            1.0
+        } else {
+            animator.get(&s.speed_param)
+        };
+        s.speed.max(0.0) * param
+    }) * animator.speed;
     let cache = &mut animator.cache;
     if cache.playing != animator.clip {
         let old = std::mem::replace(&mut cache.playing, animator.clip.clone());

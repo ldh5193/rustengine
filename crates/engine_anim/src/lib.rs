@@ -420,10 +420,14 @@ fn run_machine(
         animator.cache.cycled = false;
         animator.cache.bound = None;
     }
-    machine
-        .state(&animator.state)
-        .filter(|s| !s.speed_param.is_empty())
-        .map_or(1.0, |s| value(animator, &s.speed_param).max(0.0))
+    machine.state(&animator.state).map_or(1.0, |s| {
+        let param = if s.speed_param.is_empty() {
+            1.0
+        } else {
+            value(animator, &s.speed_param).max(0.0)
+        };
+        s.speed.max(0.0) * param
+    })
 }
 
 impl Playhead {

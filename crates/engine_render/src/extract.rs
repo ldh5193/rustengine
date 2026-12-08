@@ -235,6 +235,7 @@ pub(crate) struct Frame3d {
     pub fov: f32,
     pub near: f32,
     pub exposure: f32,
+    pub antialias: bool,
     pub objects: Vec<Object3d>,
     /// (빛이 오는 쪽, 색 × lux, 그림자)
     pub suns: Vec<(Vec3, Vec3, bool)>,
@@ -949,6 +950,7 @@ fn fill_3d(
     three.fov = camera.fov_degrees.to_radians();
     three.near = camera.near.max(1e-4);
     three.exposure = camera.exposure();
+    three.antialias = camera.antialias;
     let origin = eye.translation;
     let found: Vec<(Entity, MeshSource, GlobalTransform)> = world
         .query::<(Entity, &Mesh3d, &GlobalTransform)>()

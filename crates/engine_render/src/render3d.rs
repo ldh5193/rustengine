@@ -1130,7 +1130,7 @@ impl Renderer3d {
             {
                 self.post.size.1 as f32
             },
-            0.0,
+            if frame.antialias { 1.0 } else { 0.0 },
             0.0,
         ];
         queue.write_buffer(&self.post.settings, 0, bytemuck::cast_slice(&settings));

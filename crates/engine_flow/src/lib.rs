@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use engine_app::{App, AppArgs, Plugin, Stage};
 use engine_asset::AssetServer;
 use engine_command::CommandAppExt;
-use engine_ecs::{Component, Entity, World};
+use engine_ecs::{Component, Entity, Name, World};
 use engine_reflect::Reflect;
 use engine_scene::{SceneAppExt, SceneDoc, SceneKey, TypeRegistry};
 
@@ -315,11 +315,34 @@ pub(crate) fn clear_scene(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
+fn persistent_names(world: &mut World) -> Vec<String> {
+    world
+        .query::<(&Persistent, &Name)>()
+        .map(|(_, n)| n.as_str().to_owned())
+        .collect()
+}
+
+/// 씬을 다시 읽을 때 이미 남아 있는 `Persistent`와 이름이 같은 새 `Persistent`는 만들지 않은 것으로 한다.
+fn drop_duplicates(world: &mut World, kept: &[String], spawned: &[(String, Entity)]) {
+    for (key, entity) in spawned {
+        let duplicate = world.has::<Persistent>(*entity)
+            && world
+                .get::<Name>(*entity)
+                .is_some_and(|n| kept.iter().any(|k| k == n.as_str()));
+        if duplicate {
+            tracing::debug!(key, "이미 남아 있는 Persistent — 새로 읽은 것을 버림");
+            world.despawn_recursive(*entity);
+        }
+    }
+}
+
 /// 지금 씬(`Persistent` 아닌 것)을 지우고 `text`를 읽어 넣는다.
 pub(crate) fn replace_scene(world: &mut World, path: &str, text: &str) -> Result<(), String> {
     SceneDoc::parse(text).map_err(|e| format!("{path}: {e}"))?;
     clear_scene(world)?;
-    engine_scene::load_scene(world, text).map_err(|e| format!("{path}: {e}"))?;
+    let kept = persistent_names(world);
+    let report = engine_scene::load_scene(world, text).map_err(|e| format!("{path}: {e}"))?;
+    drop_duplicates(world, &kept, &report.entities);
     if let Some(flow) = world.resource_mut::<SceneFlow>() {
         flow.current = Some(path.to_owned());
         flow.added.clear();

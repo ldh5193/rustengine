@@ -80,6 +80,9 @@ pub struct NavAgent3d {
     pub arrive: f32,
     /// 다른 에이전트와 띄울 거리 (m, 0 = 피하지 않음)
     pub avoid: f32,
+    /// 남은 멈춤 시간 (초): 이 동안 속도를 정하지 않는다 (넉백·기절)
+    #[reflect(skip)]
+    pub stun: f32,
     /// 상태
     #[reflect(skip)]
     pub status: NavStatus3d,
@@ -98,6 +101,7 @@ impl Default for NavAgent3d {
             speed: 3.0,
             arrive: 0.3,
             avoid: 0.8,
+            stun: 0.0,
             status: NavStatus3d::Idle,
             path: Vec::new(),
             planned: None,
@@ -109,6 +113,11 @@ impl NavAgent3d {
     /// 목표로 가게 한다.
     pub fn go(&mut self, target: Vec3) {
         self.target = Some(target);
+    }
+
+    /// `seconds` 동안 속도를 정하지 않는다 (그동안 게임이 준 넉백 속도가 남는다).
+    pub fn stun(&mut self, seconds: f32) {
+        self.stun = self.stun.max(seconds);
     }
 }
 
@@ -218,6 +227,12 @@ fn move_agents(world: &mut World) {
         .collect();
     let positions: Vec<(Entity, DVec3)> = agents.iter().map(|(e, _, p)| (*e, *p)).collect();
     for (entity, agent, pos) in agents {
+        if agent.stun > 0.0 {
+            if let Some(a) = world.get_mut::<NavAgent3d>(entity) {
+                a.stun = (a.stun - dt).max(0.0);
+            }
+            continue;
+        }
         let Some(target) = agent.target else {
             set_velocity(world, entity, Vec3::ZERO, None);
             if let Some(a) = world.get_mut::<NavAgent3d>(entity) {

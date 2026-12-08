@@ -42,15 +42,28 @@ impl Condition {
 }
 
 /// 상태 하나 = 클립 하나.
-#[derive(Reflect, Debug, Clone, PartialEq, Default)]
+#[derive(Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
 pub struct AnimState {
     /// 이름
     pub name: String,
     /// 재생할 클립
     pub clip: String,
+    /// 재생 속도 배율
+    pub speed: f32,
     /// 이 매개변수를 재생 속도에 곱한다 (비우면 1)
     pub speed_param: String,
+}
+
+impl Default for AnimState {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            clip: String::new(),
+            speed: 1.0,
+            speed_param: String::new(),
+        }
+    }
 }
 
 /// 전이: 위에서부터 처음으로 맞는 것 하나만.

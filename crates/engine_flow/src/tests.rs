@@ -171,3 +171,29 @@ fn old_saves_are_migrated_and_newer_saves_are_refused() {
     let error = crate::load_slot_report(app.world_mut(), "future").unwrap_err();
     assert!(error.contains("더 새 버전"), "{error}");
 }
+
+#[test]
+fn reloading_a_scene_keeps_one_persistent_entity_per_name() {
+    let (mut app, dir) = app("persist");
+    write(
+        &dir,
+        "assets/scenes/title.scene.ron",
+        "(format: 1, entities: {\"progress\": (components: {\"Name\": (\"Progress\"), \"Persistent\": (), \"Health\": (value: 1)}), \"menu\": (components: {\"Name\": (\"Menu\")})})",
+    );
+    for _ in 0..3 {
+        if let Some(flow) = app.world_mut().resource_mut::<SceneFlow>() {
+            flow.load("scenes/title.scene.ron");
+        }
+        app.update();
+        if let Some(h) = app.world_mut().query::<&mut Health>().next() {
+            h.value += 1;
+        }
+    }
+    let kept: Vec<u32> = app
+        .world_mut()
+        .query::<&Health>()
+        .map(|h| h.value)
+        .collect();
+    assert_eq!(kept, vec![4], "처음 것 하나만 남고 값이 이어진다");
+    assert!(named(&mut app, "Menu"));
+}

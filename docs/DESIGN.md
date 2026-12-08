@@ -760,7 +760,8 @@ rustengine/
 | M50 ✅ 3D 에디터 | (`docs/plans/editor3d.md`) 삼각형 정밀 피킹, 표면 스냅 끌어 놓기, 지형 붓(B, 높이기·낮추기·평평하게·칠하기, 저장 때 PNG), `editor.pick`·`editor.terrain`·`editor.place` 화면 좌표 | AI가 에디터에서 지형을 고르고 높이고 모델을 비탈에 놓고 저장 (`smoke-m50`) |
 | M51 ✅ 3D 내비메시 | (`docs/plans/navmesh3d.md`) `NavMesh3d` 다층 높이 격자 굽기(정적 콜라이더 광선, 경사·머리 위·반지름 침식), A*·시야 다듬기, `NavAgent3d`(캐릭터 컨트롤러 구동·간단 회피), `nav3d.*` | AI가 아레나를 굽고 NPC를 계단·경사로 위로 보냄, 가파른 곳은 길 없음 (`smoke-m51`) |
 | M52 ✅ 3D 검증 게임 | (`docs/notes/M52-gaps.md`) `examples/shrine`: 지형·캐릭터·스켈레탈·내비메시 골렘·파티클·UI·저장, 고정 콜라이더가 바뀌면 내비메시 다시 굽기 | AI 봇이 패키지·타이틀부터 사당까지 플레이 (`smoke-m52`) |
-| M53 계획 최종 점검 | (`docs/plans/roadmap.md`) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
+| M53 ✅ 최종 점검 | (`docs/plans/parity.md`) Unity·UE 대조표, 검증 게임 부족한 점 처리(`AnimState.speed`, `NavAgent3d::stun`, `Persistent` 중복 방지), 3D FXAA(`Camera3d.antialias`) | AI가 FXAA 가장자리 감소·상태 배율 확인 (`smoke-m53`) |
+| 다음 후보 | (`docs/plans/parity.md` §4) 스프라이트 머티리얼 → 조작감 → 전환·로딩·저장 버전 → 다국어 → 그림자·블룸 → 물리 보강 → 2D 제작 도구 → 출시 구성 | 2D 게임을 엔진 기능만으로 끝까지 |
 | M44 계획 2D 검증 게임 | (`docs/plans/roadmap.md`) | 엔진 수정 없이 새 2D 게임을 만들어 패키지로 실행 |
 | M45~M50 계획 3D 마무리 | (`docs/plans/roadmap.md`) 스켈레탈 애니메이션·상태 머신 → 캐릭터 컨트롤러·메시 콜라이더 → 3D 렌더 확장 → 3D 에디터 → 3D 내비메시 → 3D 검증 게임 | 작은 3인칭 액션 게임을 패키지로 실행 |
 | 이후 | 콘솔 포팅 (개발 키트 확보 시) | |

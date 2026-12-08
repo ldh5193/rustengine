@@ -40,3 +40,7 @@
 - `cargo test -p lantern` 4개: 달리면 첫 동전 줄을 먹음, 구덩이 = 목숨 -1 + 체크포인트, 깃발 = `clear` + 최고 기록, 일시정지 중 움직이지 않고 메뉴가 보임.
 - `smoke-m44` (AI): 묶음 패키지(60프레임 검사) → 개발 빌드를 타이틀부터 → `ui_click title/start` → 페이드 뒤 1단계 → 봇(오른쪽 + 앞이 구덩이·벽·슬라임·가시면 점프, 광선은 `sensors: false`·`exclude: Player`) 168틱·점프 7번 → 깃발 (동전 10/16, 목숨 3) → 결과 창 `clear/again`, `saved/saves/lantern.save.ron`에 `best_coins`.
 - 확인하지 못한 것: 실제 창에서 사람이 하는 플레이 느낌(조작감 수치는 M37 기본값), 실제 패드.
+
+## M53 처리 결과
+
+`docs/plans/parity.md` §3 표에 항목마다 처리(고침·문서화·남김)를 적었다.

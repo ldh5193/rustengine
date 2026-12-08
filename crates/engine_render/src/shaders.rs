@@ -564,7 +564,7 @@ pub const TONEMAP: &str = r"
 struct Post {
     exposure: vec4<f32>,   // x = 노출 배율, y = 자동 노출, z = 자동 최소 배율, w = 자동 최대 배율
     grade: vec4<f32>,      // x = 대비, y = 채도, z = 색온도 (-1 차갑게 .. 1 따뜻하게), w = 비네트
-    size: vec4<f32>,       // xy = 화면 크기
+    size: vec4<f32>,       // xy = 화면 크기, z = FXAA
 };
 @group(0) @binding(2) var<uniform> post: Post;
 
@@ -579,26 +579,79 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
-@fragment
-fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let c = textureLoad(hdr, vec2<i32>(position.xy), 0);
-    var x = c.rgb * post.exposure.x;
+fn scale() -> f32 {
+    var s = post.exposure.x;
     if (post.exposure.y > 0.5) {
         let average = exp2(textureLoad(adapted, vec2<i32>(0, 0), 0).r);
-        x *= clamp(0.18 / max(average, 1e-4), post.exposure.z, post.exposure.w);
+        s *= clamp(0.18 / max(average, 1e-4), post.exposure.z, post.exposure.w);
     }
+    return s;
+}
+
+/// HDR 한 픽셀 → 화면 색 (노출·색온도·ACES·채도·대비).
+fn graded(p: vec2<i32>, s: f32) -> vec3<f32> {
+    let size = vec2<i32>(post.size.xy);
+    let at = clamp(p, vec2(0), max(size - 1, vec2(0)));
     let warm = post.grade.z;
-    x *= vec3(1.0 + 0.1 * warm, 1.0, 1.0 - 0.1 * warm);
-    var mapped = aces(x);
+    var mapped = aces(textureLoad(hdr, at, 0).rgb * s * vec3(1.0 + 0.1 * warm, 1.0, 1.0 - 0.1 * warm));
     let luma = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
     mapped = mix(vec3(luma), mapped, post.grade.y);
-    mapped = clamp((mapped - 0.5) * post.grade.x + 0.5, vec3(0.0), vec3(1.0));
+    return clamp((mapped - 0.5) * post.grade.x + 0.5, vec3(0.0), vec3(1.0));
+}
+
+fn luma_of(c: vec3<f32>) -> f32 {
+    return sqrt(dot(c, vec3(0.299, 0.587, 0.114)));
+}
+
+/// FXAA (가장자리 끝 찾기 없는 빠른 판): 둘레 밝기 대비로 가장자리를 찾고, 가로·세로 중 경사가 큰 쪽 이웃과 섞는다.
+fn fxaa(p: vec2<i32>, s: f32, center: vec3<f32>) -> vec3<f32> {
+    let n = graded(p + vec2(0, -1), s);
+    let so = graded(p + vec2(0, 1), s);
+    let e = graded(p + vec2(1, 0), s);
+    let w = graded(p + vec2(-1, 0), s);
+    let lc = luma_of(center);
+    let ln = luma_of(n);
+    let ls = luma_of(so);
+    let le = luma_of(e);
+    let lw = luma_of(w);
+    let high = max(lc, max(max(ln, ls), max(le, lw)));
+    let low = min(lc, min(min(ln, ls), min(le, lw)));
+    let range = high - low;
+    if (range < max(0.0312, high * 0.125)) {
+        return center;
+    }
+    let lne = luma_of(graded(p + vec2(1, -1), s));
+    let lnw = luma_of(graded(p + vec2(-1, -1), s));
+    let lse = luma_of(graded(p + vec2(1, 1), s));
+    let lsw = luma_of(graded(p + vec2(-1, 1), s));
+    let average = (2.0 * (ln + ls + le + lw) + lne + lnw + lse + lsw) / 12.0;
+    let sub = smoothstep(0.0, 1.0, clamp(abs(average - lc) / range, 0.0, 1.0));
+    let blend = sub * sub * 0.75;
+    let horizontal = abs(lnw + lsw - 2.0 * lw) + 2.0 * abs(ln + ls - 2.0 * lc) + abs(lne + lse - 2.0 * le)
+        >= abs(lnw + lne - 2.0 * ln) + 2.0 * abs(lw + le - 2.0 * lc) + abs(lsw + lse - 2.0 * ls);
+    var other = w;
+    if (horizontal) {
+        other = select(so, n, abs(ln - lc) >= abs(ls - lc));
+    } else {
+        other = select(e, w, abs(lw - lc) >= abs(le - lc));
+    }
+    return mix(center, other, max(blend, 0.35));
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(position.xy);
+    let s = scale();
+    var mapped = graded(p, s);
+    if (post.size.z > 0.5) {
+        mapped = fxaa(p, s, mapped);
+    }
     if (post.grade.w > 0.0) {
         let uv = position.xy / max(post.size.xy, vec2(1.0));
         let d = distance(uv, vec2(0.5)) * 1.4142;
         mapped *= 1.0 - post.grade.w * smoothstep(0.4, 1.0, d);
     }
-    return vec4(mapped, c.a);
+    return vec4(mapped, textureLoad(hdr, p, 0).a);
 }
 ";
 
