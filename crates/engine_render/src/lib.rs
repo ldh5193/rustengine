@@ -14,6 +14,7 @@ mod render3d;
 mod renderer;
 mod shaders;
 mod ssao;
+mod taa;
 
 #[cfg(test)]
 mod gpu_tests;

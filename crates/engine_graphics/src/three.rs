@@ -22,6 +22,8 @@ pub struct Camera3d {
     pub antialias: bool,
     /// 멀티샘플 안티에일리어싱 표본 수 (1 = 끔, 2 이상 = 4×)
     pub msaa: u32,
+    /// 시간 안티에일리어싱 (켜면 FXAA 대신, 깊이 프리패스 사용)
+    pub taa: bool,
 }
 
 impl Default for Camera3d {
@@ -33,6 +35,7 @@ impl Default for Camera3d {
             order: 0,
             antialias: true,
             msaa: 1,
+            taa: false,
         }
     }
 }

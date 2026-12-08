@@ -238,6 +238,10 @@ pub(crate) struct Frame3d {
     pub antialias: bool,
     /// MSAA 표본 수 (1 또는 4)
     pub msaa: u32,
+    /// TAA 켬
+    pub taa: bool,
+    /// 카메라 월드 위치
+    pub eye: DVec3,
     pub objects: Vec<Object3d>,
     /// (빛이 오는 쪽, 색 × lux, 그림자)
     pub suns: Vec<(Vec3, Vec3, bool)>,
@@ -1078,6 +1082,8 @@ fn fill_3d(
     three.exposure = camera.exposure();
     three.antialias = camera.antialias;
     three.msaa = if camera.msaa > 1 { 4 } else { 1 };
+    three.taa = camera.taa;
+    three.eye = eye.translation;
     let origin = eye.translation;
     let found: Vec<(Entity, MeshSource, GlobalTransform)> = world
         .query::<(Entity, &Mesh3d, &GlobalTransform)>()

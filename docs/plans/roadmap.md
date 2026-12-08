@@ -1,4 +1,4 @@
-# 로드맵: 게임 제작에 빠진 것 (M19~M58)
+# 로드맵: 게임 제작에 빠진 것 (M19~M63)
 
 2026-12-02 점검 결과, 2D는 작은 게임이 가능하고 3D는 데모 수준이다. 아래는 빠진 기능을 순서대로 채우는 계획이다.
 2026-12-03 M24 뒤 다시 점검: UE·Unity 2D와 비교해 액션 게임의 기본기(게임패드·카메라·캐릭터 물리·트윈·조명·상태 머신·자동 타일·UI 내비게이션)가 빠져 M25~M32로 넣고, 검증 게임과 3D를 M33~M39로 미뤘다.
@@ -57,6 +57,11 @@
 | M55 ✅ | 3D 애니메이션: 1D 블렌드 트리·두 뼈 IK (`quality.md`) | Blend Tree·IK / Blend Space·Control Rig | M45 |
 | M56 ✅ | 효과: 메시 파티클·데칼 (`quality.md`) | Particle System Mesh·Decal Projector / Niagara·Decal | M48·M54 |
 | M57 ✅ | 2D 보강: 2D 뼈 애니메이션·경사 타일 그림자 (`quality.md`) | 2D Animation·Shadow Caster 2D | M40·M42 |
+| M59 ✅ | TAA (`quality.md`) | TAA | M54 |
+| M60 | 반사 프로브 (`quality.md`) | Reflection Probe / Reflection Capture | M47 |
+| M61 | GPU 파티클·리본 (`quality.md`) | VFX Graph·Trail / Niagara GPU·Ribbon | M48·M56 |
+| M62 | 2D 블렌드·루트 모션 (`quality.md`) | 2D Blend Tree·Root Motion / Blend Space·Root Motion | M55 |
+| M63 | 웹 빌드 (`quality.md`) | WebGL·WebGPU 빌드 / HTML5(옛) | M43 |
 | M58 ✅ | 야외 3D: 지형 초목·LOD (`quality.md`) | Terrain Details·LOD / Foliage·Landscape LOD | M48·M49 |
 
 ## 2D

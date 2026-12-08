@@ -384,6 +384,8 @@ impl Renderer {
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
         let aspect = width as f32 / height.max(1) as f32;
         let mut uniform = frame_uniform(&frame.three, aspect);
+        self.three
+            .jitter(&frame.three, &mut uniform, (width, height));
         let sky_image = frame
             .three
             .sky
@@ -757,6 +759,7 @@ impl Renderer {
                 "opaque3d" => self.three.draw_opaque(encoder, stamp(index, false)),
                 "decal3d" => self.three.draw_decals(encoder),
                 "transparent3d" => self.three.draw_transparent(encoder),
+                "taa3d" => self.three.draw_taa(encoder),
                 "bloom3d" => self.three.draw_bloom(encoder),
                 "exposure3d" => self.three.draw_exposure(encoder),
                 "tonemap" => self.three.draw_tonemap(
@@ -849,6 +852,15 @@ impl Renderer {
                 .writes(&["hdr"])
                 .draws(if objects > 0 {
                     self.three.transparent_draws()
+                } else {
+                    0
+                })
+                .optional(),
+            Pass::new("taa3d")
+                .reads(&["hdr", "scene_depth"])
+                .writes(&["hdr"])
+                .draws(if objects > 0 {
+                    self.three.taa_draws()
                 } else {
                     0
                 })

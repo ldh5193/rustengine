@@ -1273,3 +1273,60 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return vec4(color * frame.params.x, alpha);
 }
 ";
+
+/// TAA: 깊이로 이전 프레임 위치를 찾아 이전 결과를 읽고, 지금 픽셀 이웃 3×3 색 범위로 잘라 10%씩 섞는다 (밝기 가중으로 반짝임 억제).
+pub const TAA: &str = r"
+struct Taa {
+    inv_view_proj: mat4x4<f32>,
+    prev_view_proj: mat4x4<f32>,
+    params: vec4<f32>,          // x = 지금 비율, y = 이력 유효, z·w = 화면 크기
+};
+@group(0) @binding(0) var<uniform> taa: Taa;
+@group(0) @binding(1) var current: texture_2d<f32>;
+@group(0) @binding(2) var history: texture_2d<f32>;
+@group(0) @binding(3) var scene_depth: texture_depth_2d;
+@group(0) @binding(4) var samp: sampler;
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn weight(c: vec3<f32>) -> f32 {
+    return 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)));
+}
+
+@fragment
+fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(frag.xy);
+    let dims = vec2<i32>(textureDimensions(current)) - 1;
+    let center = textureLoad(current, p, 0);
+    if (taa.params.y < 0.5) {
+        return center;
+    }
+    var lo = center.rgb;
+    var hi = center.rgb;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = textureLoad(current, clamp(p + vec2(x, y), vec2(0), dims), 0).rgb;
+            lo = min(lo, c);
+            hi = max(hi, c);
+        }
+    }
+    let size = taa.params.zw;
+    let uv = (frag.xy) / size;
+    let d = max(textureLoad(scene_depth, clamp(p, vec2(0), vec2<i32>(textureDimensions(scene_depth)) - 1), 0), 1e-7);
+    let world = taa.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    let prev = taa.prev_view_proj * vec4(world.xyz / world.w, 1.0);
+    let prev_uv = vec2(prev.x / prev.w * 0.5 + 0.5, 0.5 - prev.y / prev.w * 0.5);
+    if (prev.w <= 0.0 || any(prev_uv < vec2(0.0)) || any(prev_uv > vec2(1.0))) {
+        return center;
+    }
+    let old = clamp(textureSampleLevel(history, samp, prev_uv, 0.0).rgb, lo, hi);
+    let a = taa.params.x;
+    let wc = weight(center.rgb) * a;
+    let wo = weight(old) * (1.0 - a);
+    return vec4((center.rgb * wc + old * wo) / max(wc + wo, 1e-5), center.a);
+}
+";

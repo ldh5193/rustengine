@@ -122,6 +122,8 @@ pub(crate) struct Renderer3d {
     msaa_color: Option<wgpu::TextureView>,
     ssao: crate::ssao::Ssao,
     decals: crate::decal::Decals,
+    taa: crate::taa::Taa,
+    hdr_texture: Option<wgpu::Texture>,
     /// 이번 프레임에 깊이 프리패스를 그린다
     prepass: bool,
     /// 프레임 그룹이 묶은 차폐 텍스처 (켬, 크기)
@@ -470,18 +472,7 @@ impl Renderer3d {
             view: solid_texture(device, queue, "sky none", [255; 4]),
             mips: 1,
         };
-        let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow layers"),
-            layout: &l.shadow,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &shadow_buffer,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(64),
-                }),
-            }],
-        });
+        let shadow_group = shadow_group(device, &l.shadow, &shadow_buffer);
         let objects = storage_buffer(device, "3d objects", OBJECT_STRIDE * 64);
         let instances = storage_buffer(device, "3d instances", 4 * 256);
         let object_group = object_group(device, &l.object, &objects, &instances);
@@ -509,6 +500,8 @@ impl Renderer3d {
             msaa_color: None,
             ssao,
             decals: crate::decal::Decals::new(device, &l.frame),
+            taa: crate::taa::Taa::new(device),
+            hdr_texture: None,
             prepass: false,
             frame_ao: (false, (0, 0)),
             tonemap_pipeline: tonemap_pipeline(device, &l.tonemap),
@@ -593,12 +586,24 @@ impl Renderer3d {
                 })
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
-        let hdr = make(
-            "hdr color",
-            HDR_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            1,
-        );
+        let hdr_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hdr color"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: HDR_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let hdr = hdr_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.hdr_texture = Some(hdr_texture);
         self.msaa_color = (samples > 1).then(|| {
             make(
                 "hdr msaa",
@@ -869,6 +874,7 @@ impl Renderer3d {
     ) {
         self.ssao.on = frame.post.ambient_occlusion > 0.0;
         self.prepass = self.ssao.on
+            || frame.taa
             || !frame.decals.is_empty()
             || (self.samples > 1 && self.line_vertices > 0);
         if self.prepass {
@@ -891,6 +897,10 @@ impl Renderer3d {
             (&frame.decals, self.ssao.depth().filter(|_| self.prepass)),
             (&self.frame_layout, self.samples),
         );
+        if let (Some((hdr, ..)), Some(depth)) = (&self.hdr, self.ssao.depth()) {
+            self.taa
+                .prepare(device, queue, (hdr, depth), uniform.inv_view_proj, size);
+        }
     }
 
     fn rebuild_frame_group(&mut self, device: &wgpu::Device) {
@@ -1262,6 +1272,28 @@ impl Renderer3d {
         }
     }
 
+    /// TAA가 켜져 있으면 이번 프레임 투영을 흔든다 (`prepare` 전에).
+    pub(crate) fn jitter(&mut self, frame: &Frame3d, uniform: &mut FrameUniform, size: (u32, u32)) {
+        self.taa.jitter(
+            frame.taa && frame.active,
+            frame.eye,
+            (&mut uniform.view_proj, &mut uniform.inv_view_proj),
+            size,
+        );
+    }
+
+    /// TAA 그리기 수 (섞기 + 복사).
+    pub(crate) fn taa_draws(&self) -> u32 {
+        self.taa.draws()
+    }
+
+    /// TAA: 이전 결과와 섞어 HDR에 되쓴다.
+    pub(crate) fn draw_taa(&self, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(hdr) = &self.hdr_texture {
+            self.taa.draw(encoder, hdr);
+        }
+    }
+
     /// 데칼 그리기 수.
     pub(crate) fn decal_draws(&self) -> u32 {
         self.decals.count()
@@ -1393,7 +1425,11 @@ impl Renderer3d {
             {
                 self.post.size.1 as f32
             },
-            if frame.antialias { 1.0 } else { 0.0 },
+            if frame.antialias && !frame.taa {
+                1.0
+            } else {
+                0.0
+            },
             0.0,
         ];
         queue.write_buffer(&self.post.settings, 0, bytemuck::cast_slice(&settings));
@@ -1596,6 +1632,26 @@ fn shadow_textures(device: &wgpu::Device) -> (wgpu::TextureView, Vec<wgpu::Textu
         })
         .collect();
     (array, layers)
+}
+
+/// 그림자 층·프리패스 카메라 행렬 (동적 오프셋 64바이트).
+fn shadow_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("shadow layers"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(64),
+            }),
+        }],
+    })
 }
 
 fn frame_group(
