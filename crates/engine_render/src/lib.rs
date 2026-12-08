@@ -11,6 +11,7 @@ mod graph;
 mod light2d;
 mod material2d;
 mod normals2d;
+mod occlusion;
 mod pipeline;
 mod probe;
 mod render3d;

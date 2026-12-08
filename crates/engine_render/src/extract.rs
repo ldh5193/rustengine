@@ -226,6 +226,19 @@ impl std::fmt::Debug for ObjectUniform {
     }
 }
 
+/// 카메라의 안티에일리어싱·컬링 설정.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct CameraOptions {
+    /// FXAA
+    pub antialias: bool,
+    /// MSAA 표본 수 (1 또는 4)
+    pub msaa: u32,
+    /// TAA
+    pub taa: bool,
+    /// 가림 컬링
+    pub occlusion: bool,
+}
+
 /// 3D 프레임 데이터 (카메라 기준 상대 좌표, f32).
 #[derive(Debug, Default)]
 pub(crate) struct Frame3d {
@@ -236,11 +249,8 @@ pub(crate) struct Frame3d {
     pub fov: f32,
     pub near: f32,
     pub exposure: f32,
-    pub antialias: bool,
-    /// MSAA 표본 수 (1 또는 4)
-    pub msaa: u32,
-    /// TAA 켬
-    pub taa: bool,
+    /// 카메라의 안티에일리어싱·컬링 설정
+    pub options: CameraOptions,
     /// 카메라 월드 위치
     pub eye: DVec3,
     pub objects: Vec<Object3d>,
@@ -1168,9 +1178,12 @@ fn fill_camera(world: &mut World, three: &mut Frame3d) -> Option<GlobalTransform
     three.fov = camera.fov_degrees.to_radians();
     three.near = camera.near.max(1e-4);
     three.exposure = camera.exposure();
-    three.antialias = camera.antialias;
-    three.msaa = if camera.msaa > 1 { 4 } else { 1 };
-    three.taa = camera.taa;
+    three.options = CameraOptions {
+        antialias: camera.antialias,
+        msaa: if camera.msaa > 1 { 4 } else { 1 },
+        taa: camera.taa,
+        occlusion: camera.occlusion_culling,
+    };
     three.eye = eye.translation;
     Some(eye)
 }

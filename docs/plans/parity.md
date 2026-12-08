@@ -36,7 +36,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 안티에일리어싱 | MSAA·FXAA·TAA | TAA·TSR | ✅ M53·M54·M59 | FXAA(기본 켬)·MSAA 4×·TAA(`Camera3d.taa`, 카메라 재투영). 업스케일(TSR) 없음 |
 | SSAO | URP SSAO | SSAO | ✅ M54 | 깊이 프리패스 + 반구 16표본, 볼륨으로 섞임, 직접광 비율 |
 | SSR | — | SSR | ❌ | |
-| 인스턴싱·절두체 컬링·LOD | GPU Instancing, LOD Group | ISM, HLOD | ✅ M48 | 가림 컬링(Occlusion) 없음 |
+| 인스턴싱·절두체 컬링·LOD·가림 컬링 | GPU Instancing, LOD Group, Occlusion Culling | ISM, HLOD, HZB Occlusion | ✅ M48·M65 | 가림 컬링은 실행 중 깊이 타일 (굽기 없음, 2~3프레임 늦음) |
 | 파티클 (2D·3D) | Particle System, VFX Graph, Trail | Niagara (CPU·GPU·Ribbon) | ✅ M21·M48·M56·M61 | CPU 빌보드·메시 입자, GPU 입자(컴퓨트, 수만 개), 궤적 리본. 입자 충돌·노드 그래프 편집 없음 |
 | 렌더 그래프·렌더 스레드 | SRP | RDG, Render Thread | ✅ M9·M13 | `render.graph`로 패스·자원 조사 |
 | 데칼 | Decal Projector | Deferred Decal | ✅ M56 | 깊이 프리패스 투영 + PBR 조명, 반투명 앞 |

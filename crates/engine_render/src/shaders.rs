@@ -1385,3 +1385,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return vec4(in.color.rgb * em.look.z * em.right.w, in.color.a * edge);
 }
 ";
+
+/// 깊이를 16×16 타일의 가장 먼 값으로 줄인다 (가림 컬링). [`FULLSCREEN_VS`]와 함께 쓴다.
+pub const OCCLUSION_TILES: &str = r"
+@group(0) @binding(0) var scene_depth: texture_depth_2d;
+
+@fragment
+fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let dims = vec2<i32>(textureDimensions(scene_depth));
+    let base = vec2<i32>(frag.xy) * 16;
+    var far = 1.0;
+    for (var y = 0; y < 16; y++) {
+        for (var x = 0; x < 16; x++) {
+            let p = base + vec2(x, y);
+            if (p.x < dims.x && p.y < dims.y) {
+                far = min(far, textureLoad(scene_depth, p, 0));
+            }
+        }
+    }
+    return vec4(far);
+}
+";

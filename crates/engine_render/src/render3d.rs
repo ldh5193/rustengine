@@ -121,6 +121,8 @@ struct Batch {
 pub(crate) struct Stats3d {
     pub objects: u32,
     pub culled: u32,
+    /// 가림 컬링으로 뺀 물체
+    pub occluded: u32,
     pub batches: u32,
     pub triangles: u64,
     pub shadow_batches: u32,
@@ -142,6 +144,7 @@ pub(crate) struct Renderer3d {
     msaa_color: Option<wgpu::TextureView>,
     ssao: crate::ssao::Ssao,
     decals: crate::decal::Decals,
+    occlusion: crate::occlusion::Occlusion,
     taa: crate::taa::Taa,
     probe_targets: crate::probe::ProbeTargets,
     capture: Capture,
@@ -424,6 +427,7 @@ impl Renderer3d {
             msaa_color: None,
             ssao,
             decals: crate::decal::Decals::new(device, &l.frame),
+            occlusion: crate::occlusion::Occlusion::new(device),
             taa: crate::taa::Taa::new(device),
             probe_targets,
             capture,
@@ -612,7 +616,7 @@ impl Renderer3d {
             return 0;
         }
         self.prepare_lines(device, queue, frame, uniform);
-        self.ensure_targets(device, width, height, frame.msaa.max(1));
+        self.ensure_targets(device, width, height, frame.options.msaa.max(1));
         self.prepare_ssao(device, queue, frame, uniform, (width, height));
         self.prepare_probes(queue, frame, uniform);
         let to_world = frame.view.inverse();
@@ -783,12 +787,14 @@ impl Renderer3d {
     ) {
         self.ssao.on = frame.post.ambient_occlusion > 0.0;
         self.prepass = self.ssao.on
-            || frame.taa
+            || frame.options.taa
+            || frame.options.occlusion
             || !frame.decals.is_empty()
             || (self.samples > 1 && self.line_vertices > 0);
         if self.prepass {
             if self.ssao.ensure(device, size) {
                 self.taa.reset();
+                self.occlusion.reset();
             }
             self.ssao.prepare(
                 queue,
@@ -797,6 +803,27 @@ impl Renderer3d {
                 frame.post.ao_radius,
                 frame.post.ambient_occlusion,
             );
+        }
+        match self.ssao.depth().filter(|_| frame.options.occlusion) {
+            Some(depth) => {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "화면 픽셀 수는 f32로 정확히 표현된다"
+                )]
+                let aspect = size.0 as f32 / size.1.max(1) as f32;
+                let scale = 1.0 / (frame.fov.max(0.01) * 0.5).tan();
+                self.occlusion.prepare(
+                    device,
+                    depth,
+                    size,
+                    crate::occlusion::View {
+                        projection: Mat4::from_cols_array_2d(&uniform.view_proj),
+                        eye: frame.eye,
+                        scale: (scale / aspect.max(1e-4), scale),
+                    },
+                );
+            }
+            None => self.occlusion.disable(),
         }
         let key = (self.ssao.on, size);
         if key != self.frame_ao {
@@ -1099,14 +1126,30 @@ impl Renderer3d {
     }
 
     /// 보이는 물체만 패스별 인스턴스 목록에 넣고 (메시·머티리얼·파이프라인) 묶음을 만든다.
+    /// 절두체 안이고 가려지지 않은 그리기 번호와, 절두체 안 물체 수.
+    fn visible(&self, frame: &Frame3d, camera: &[glam::Vec4; 6]) -> (Vec<usize>, usize) {
+        let sphere = |i: usize| frame.objects[self.drawn[i]].bounds;
+        let tiles = self
+            .occlusion
+            .tiles
+            .as_ref()
+            .filter(|_| frame.options.occlusion);
+        let mut in_view = 0;
+        let visible = (0..self.draws.len())
+            .filter(|&i| inside(camera, sphere(i)))
+            .inspect(|_| in_view += 1)
+            .filter(|&i| !tiles.is_some_and(|t| t.hides(sphere(i), frame.eye)))
+            .collect();
+        (visible, in_view)
+    }
+
     fn build_batches(&mut self, frame: &Frame3d, uniform: &FrameUniform) {
         self.instance_data.clear();
         self.batches.clear();
         let camera = frustum(Mat4::from_cols_array_2d(&uniform.view_proj));
         let sphere = |i: usize| frame.objects[self.drawn[i]].bounds;
-        let mut visible: Vec<usize> = (0..self.draws.len())
-            .filter(|&i| inside(&camera, sphere(i)))
-            .collect();
+        let (mut visible, in_view) = self.visible(frame, &camera);
+        let occluded = in_view - visible.len();
         let kind = |d: &Draw| {
             if d.blend {
                 PbrKind::Blend
@@ -1188,7 +1231,8 @@ impl Renderer3d {
         }
         self.stats = Stats3d {
             objects: u32::try_from(self.draws.len()).unwrap_or(u32::MAX),
-            culled: u32::try_from(self.draws.len() - visible.len()).unwrap_or(u32::MAX),
+            culled: u32::try_from(self.draws.len() - in_view).unwrap_or(u32::MAX),
+            occluded: u32::try_from(occluded).unwrap_or(u32::MAX),
             batches: u32::try_from(self.batches.len()).unwrap_or(u32::MAX),
             triangles,
             shadow_batches: u32::try_from(self.shadow_batches.iter().map(Vec::len).sum::<usize>())
@@ -1267,10 +1311,25 @@ impl Renderer3d {
         }
     }
 
+    /// 가림 컬링용 타일 깊이를 만드는 그리기 수 (꺼져 있으면 0).
+    pub(crate) fn occlusion_draws(&self) -> u32 {
+        self.occlusion.draws()
+    }
+
+    /// 깊이 프리패스 뒤: 타일 깊이를 만들어 읽기 버퍼로 복사한다.
+    pub(crate) fn draw_occlusion(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.occlusion.draw(encoder);
+    }
+
+    /// 제출한 뒤: 가림 컬링 읽기를 시작한다.
+    pub(crate) fn after_submit(&self) {
+        self.occlusion.after_submit();
+    }
+
     /// TAA가 켜져 있으면 이번 프레임 투영을 흔든다 (`prepare` 전에).
     pub(crate) fn jitter(&mut self, frame: &Frame3d, uniform: &mut FrameUniform, size: (u32, u32)) {
         self.taa.jitter(
-            frame.taa && frame.active,
+            frame.options.taa && frame.active,
             frame.eye,
             &mut uniform.view_proj,
             &mut uniform.inv_view_proj,
@@ -1428,7 +1487,7 @@ impl Renderer3d {
             p.vignette,
             size[0],
             size[1],
-            if frame.antialias && !frame.taa {
+            if frame.options.antialias && !frame.options.taa {
                 1.0
             } else {
                 0.0
@@ -1580,8 +1639,8 @@ impl Renderer3d {
         out.push((
             "stats3d".to_owned(),
             format!(
-                "물체 {} (컬링 {}, LOD 바꿈 {}, 거리로 뺌 {}), 그리기 호출 {}, 삼각형 {}, 그림자 그리기 호출 {} (인스턴스 {})",
-                s.objects, s.culled, s.lod.0, s.lod.1, s.batches, s.triangles, s.shadow_batches, s.shadow_instances
+                "물체 {} (컬링 {}, LOD 바꿈 {}, 거리로 뺌 {}, 가림 {}), 그리기 호출 {}, 삼각형 {}, 그림자 그리기 호출 {} (인스턴스 {})",
+                s.objects, s.culled, s.lod.0, s.lod.1, s.occluded, s.batches, s.triangles, s.shadow_batches, s.shadow_instances
             ),
         ));
         out.push((

@@ -522,6 +522,7 @@ impl Renderer {
         self.queue
             .submit(extra.into_iter().chain([encoder.finish()]));
         self.timer_after_submit();
+        self.three.after_submit();
         if let Some(frame) = surface_frame {
             let present = engine_platform::time::Instant::now();
             self.queue.present(frame);
@@ -769,7 +770,10 @@ impl Renderer {
                 "shadow" => self.three.draw_shadow(encoder),
                 "probe3d" => self.three.draw_probe(encoder),
                 "particles3d" => self.three.simulate_particles(encoder),
-                "depth3d" => self.three.draw_prepass(encoder),
+                "depth3d" => {
+                    self.three.draw_prepass(encoder);
+                    self.three.draw_occlusion(encoder);
+                }
                 "ssao3d" => self.three.draw_ssao(encoder),
                 "opaque3d" => self.three.draw_opaque(encoder),
                 "decal3d" => self.three.draw_decals(encoder),
@@ -932,6 +936,9 @@ impl Renderer {
         }
         if objects > 0 && self.three.probe_draws() > 0 {
             opaque = opaque.reads(&["probe"]);
+        }
+        if objects > 0 && self.three.occlusion_draws() > 0 {
+            opaque = opaque.reads(&["scene_depth"]);
         }
         if objects > 0 && self.three.gpu_draws() > 0 {
             opaque = opaque.reads(&["particles"]);

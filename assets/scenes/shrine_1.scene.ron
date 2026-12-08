@@ -4,7 +4,7 @@
     entities: {
         "camera": (
             components: {
-                "Camera3d": (exposure_ev100: 13.2, msaa: 4),
+                "Camera3d": (exposure_ev100: 13.2, msaa: 4, occlusion_culling: true),
                 "CameraFollow3d": (target: "Player", distance: 6.5, height: 1.6, pitch: -18.0),
                 "Name": ("Camera"),
                 "Transform": (translation: (y: 6.0, z: 32.0)),

@@ -24,6 +24,8 @@ pub struct Camera3d {
     pub msaa: u32,
     /// 시간 안티에일리어싱 (켜면 FXAA 대신, 깊이 프리패스 사용)
     pub taa: bool,
+    /// 가림 컬링: 불투명 물체 뒤에 완전히 숨은 물체를 그리지 않는다 (몇 프레임 전 깊이 기준)
+    pub occlusion_culling: bool,
 }
 
 impl Default for Camera3d {
@@ -36,6 +38,7 @@ impl Default for Camera3d {
             antialias: true,
             msaa: 1,
             taa: false,
+            occlusion_culling: false,
         }
     }
 }
