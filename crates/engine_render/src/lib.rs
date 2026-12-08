@@ -2,6 +2,7 @@
 
 mod batches;
 mod bloom;
+mod decal;
 mod extract;
 mod fade;
 mod graph;

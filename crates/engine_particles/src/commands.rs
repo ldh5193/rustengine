@@ -40,7 +40,7 @@ impl Command for ParticleSpawn {
     }
 }
 
-/// 파티클 집계: 이미터별 효과·살아 있는 입자 수·흐른 시간, 전체 입자 수, 시뮬레이션 시간 (µs).
+/// 파티클 집계: 이미터별 효과·살아 있는 입자 수·흐른 시간 (3D는 `emitters3d`: 메시 입자 여부·가장 낮은 입자 높이), 전체 입자 수, 시뮬레이션 시간 (µs).
 #[derive(Reflect, Default)]
 pub struct ParticleStatsCommand {}
 
@@ -66,6 +66,23 @@ impl Command for ParticleStatsCommand {
             })
             .collect();
         rows.sort_by_key(|(e, _)| e.to_bits());
+        let mut rows3d: Vec<(Entity, Json)> = ctx
+            .world
+            .query::<(Entity, &crate::ParticleEmitter3d)>()
+            .map(|(e, p)| {
+                (
+                    e,
+                    json!({
+                        "entity": e.to_string(),
+                        "effect": p.effect.path,
+                        "alive": p.alive(),
+                        "mesh": p.mesh.is_some(),
+                        "lowest": p.lowest(),
+                    }),
+                )
+            })
+            .collect();
+        rows3d.sort_by_key(|(e, _)| e.to_bits());
         let stats = ctx
             .world
             .resource::<ParticleStats>()
@@ -73,6 +90,7 @@ impl Command for ParticleStatsCommand {
             .unwrap_or_default();
         Ok(json!({
             "emitters": rows.into_iter().map(|(_, r)| r).collect::<Vec<_>>(),
+            "emitters3d": rows3d.into_iter().map(|(_, r)| r).collect::<Vec<_>>(),
             "alive": stats.alive,
             "micros": stats.micros,
         }))

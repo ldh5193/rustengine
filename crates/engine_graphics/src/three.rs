@@ -233,11 +233,59 @@ impl GeneratedMeshes {
     }
 }
 
-/// 이번 프레임 그릴 빌보드 (프레임마다 비운다).
+/// 데칼: 엔티티의 -Z 쪽으로 상자(`size`, m, 가운데 = 엔티티) 안 불투명 표면에 이미지를 투영한다. 표면처럼 조명을 받는다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct Decal3d {
+    /// 이미지 (알파 = 모양, 비면 흰 사각형)
+    pub image: Option<AssetRef>,
+    /// 색 (이미지에 곱함, 알파 = 진하기)
+    pub color: Color,
+    /// 상자 크기 (x·y = 이미지 가로·세로, z = 투영 깊이)
+    pub size: Vec3,
+    /// 거칠기
+    pub roughness: f32,
+    /// 발광 밝기 (cd/m², 0 = 없음)
+    pub brightness: f32,
+    /// 겹칠 때 그리는 순서 (클수록 위)
+    pub order: i32,
+}
+
+impl Default for Decal3d {
+    fn default() -> Self {
+        Self {
+            image: None,
+            color: Color::WHITE,
+            size: Vec3::ONE,
+            roughness: 0.8,
+            brightness: 0.0,
+            order: 0,
+        }
+    }
+}
+
+/// 조명을 받는 메시 입자 하나 (파편 등).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshParticle3d {
+    /// 가운데 (월드)
+    pub position: glam::DVec3,
+    /// 회전
+    pub rotation: glam::Quat,
+    /// 크기 배율
+    pub size: f32,
+    /// 메시
+    pub source: MeshSource,
+    /// 머티리얼 (기본색에 입자 색을 곱함)
+    pub material: Material3d,
+}
+
+/// 이번 프레임 그릴 빌보드·메시 입자 (프레임마다 비운다).
 #[derive(Debug, Clone, Default)]
 pub struct Billboards3d {
     /// 빌보드
     pub items: Vec<Billboard3d>,
+    /// 메시 입자
+    pub meshes: Vec<MeshParticle3d>,
 }
 
 /// 거리별 메시 하나.

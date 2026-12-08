@@ -121,6 +121,7 @@ pub(crate) struct Renderer3d {
     samples: u32,
     msaa_color: Option<wgpu::TextureView>,
     ssao: crate::ssao::Ssao,
+    decals: crate::decal::Decals,
     /// 이번 프레임에 깊이 프리패스를 그린다
     prepass: bool,
     /// 프레임 그룹이 묶은 차폐 텍스처 (켬, 크기)
@@ -507,6 +508,7 @@ impl Renderer3d {
             samples: 1,
             msaa_color: None,
             ssao,
+            decals: crate::decal::Decals::new(device, &l.frame),
             prepass: false,
             frame_ao: (false, (0, 0)),
             tonemap_pipeline: tonemap_pipeline(device, &l.tonemap),
@@ -866,7 +868,9 @@ impl Renderer3d {
         size: (u32, u32),
     ) {
         self.ssao.on = frame.post.ambient_occlusion > 0.0;
-        self.prepass = self.ssao.on || (self.samples > 1 && self.line_vertices > 0);
+        self.prepass = self.ssao.on
+            || !frame.decals.is_empty()
+            || (self.samples > 1 && self.line_vertices > 0);
         if self.prepass {
             self.ssao.ensure(device, size);
             self.ssao.prepare(
@@ -881,6 +885,12 @@ impl Renderer3d {
             self.frame_ao = key;
             self.rebuild_frame_group(device);
         }
+        self.decals.prepare(
+            device,
+            queue,
+            (&frame.decals, self.ssao.depth().filter(|_| self.prepass)),
+            (&self.frame_layout, self.samples),
+        );
     }
 
     fn rebuild_frame_group(&mut self, device: &wgpu::Device) {
@@ -951,6 +961,23 @@ impl Renderer3d {
         if self.prepass {
             self.ssao.draw(encoder);
         }
+    }
+
+    /// 데칼 이미지 번호들 (텍스처를 올려야 할 것).
+    pub(crate) fn decal_images(&self) -> Vec<u64> {
+        self.decals.image_keys().to_vec()
+    }
+
+    /// 데칼 이미지 바인드 그룹을 만든다.
+    pub(crate) fn prepare_decal_images<'a>(
+        &mut self,
+        device: &wgpu::Device,
+        generation: u64,
+        view: impl Fn(u64) -> Option<&'a wgpu::TextureView>,
+        white: &wgpu::TextureView,
+    ) {
+        self.decals
+            .prepare_images(device, (generation, &self.material_sampler), view, white);
     }
 
     /// 그릴 머티리얼의 바인드 그룹을 만든다 (`generation`이 바뀌면 = 텍스처를 다시 올렸으면 비운다).
@@ -1198,23 +1225,92 @@ impl Renderer3d {
         }
     }
 
+    /// 데칼이 있으면 불투명 → 데칼 → 반투명 세 패스로 나눈다.
+    fn split(&self) -> bool {
+        self.decals.count() > 0
+    }
+
+    /// 불투명 패스 (데칼이 없으면 반투명까지 한 번에).
     pub(crate) fn draw_opaque(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
+        let phase = if self.split() {
+            Phase::Opaque
+        } else {
+            Phase::All
+        };
+        self.color_pass(encoder, timestamps, phase);
+    }
+
+    /// 데칼 패스 (데칼이 없으면 아무것도 안 함).
+    pub(crate) fn draw_decals(&self, encoder: &mut wgpu::CommandEncoder) {
+        let Some((hdr, ..)) = &self.hdr else {
+            return;
+        };
+        if self.split() {
+            let target = self.msaa_color.as_ref().unwrap_or(hdr);
+            self.decals.draw(encoder, target, &self.frame_group);
+        }
+    }
+
+    /// 반투명 패스 (데칼로 나뉘었을 때만, MSAA면 여기서 해상).
+    pub(crate) fn draw_transparent(&self, encoder: &mut wgpu::CommandEncoder) {
+        if self.split() {
+            self.color_pass(encoder, None, Phase::Transparent);
+        }
+    }
+
+    /// 데칼 그리기 수.
+    pub(crate) fn decal_draws(&self) -> u32 {
+        self.decals.count()
+    }
+
+    /// 반투명 패스 그리기 수 (나뉘지 않으면 0, 나뉘면 해상 때문에 최소 1).
+    pub(crate) fn transparent_draws(&self) -> u32 {
+        if self.split() {
+            u32::try_from(
+                self.batches
+                    .iter()
+                    .filter(|b| b.kind == PbrKind::Blend)
+                    .count(),
+            )
+            .unwrap_or(u32::MAX)
+            .max(1)
+        } else {
+            0
+        }
+    }
+
+    fn color_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        phase: Phase,
+    ) {
         let Some((hdr, depth, ..)) = &self.hdr else {
             return;
         };
+        let msaa = self.msaa_color.as_ref();
+        let resolve = phase != Phase::Opaque && msaa.is_some();
+        let load = phase == Phase::Transparent;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("opaque3d pass"),
+            label: Some(match phase {
+                Phase::Transparent => "transparent3d pass",
+                _ => "opaque3d pass",
+            }),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: self.msaa_color.as_ref().unwrap_or(hdr),
+                view: msaa.unwrap_or(hdr),
                 depth_slice: None,
-                resolve_target: self.msaa_color.as_ref().map(|_| hdr),
+                resolve_target: resolve.then_some(hdr),
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: if self.msaa_color.is_some() {
+                    load: if load {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                    },
+                    store: if resolve {
                         wgpu::StoreOp::Discard
                     } else {
                         wgpu::StoreOp::Store
@@ -1224,8 +1320,14 @@ impl Renderer3d {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0.0), // reverse-Z: 0 = 먼 곳
-                    store: if self.line_vertices > 0 && self.samples == 1 {
+                    load: if load {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(0.0) // reverse-Z: 0 = 먼 곳
+                    },
+                    store: if phase == Phase::Opaque
+                        || (self.line_vertices > 0 && self.samples == 1)
+                    {
                         wgpu::StoreOp::Store
                     } else {
                         wgpu::StoreOp::Discard
@@ -1238,15 +1340,19 @@ impl Renderer3d {
         });
         pass.set_bind_group(0, &self.frame_group, &[]);
         pass.set_bind_group(1, &self.object_group, &[]);
-        let mut sky_drawn = false;
+        let mut sky_drawn = phase == Phase::Transparent;
         for batch in &self.batches {
+            let blend = batch.kind == PbrKind::Blend;
+            if (phase == Phase::Opaque && blend) || (phase == Phase::Transparent && !blend) {
+                continue;
+            }
             let (Some(mesh), Some(material)) = (
                 self.meshes.get(&batch.mesh),
                 self.materials.get(&batch.material),
             ) else {
                 continue;
             };
-            if batch.kind == PbrKind::Blend && !sky_drawn {
+            if blend && !sky_drawn {
                 self.draw_sky(&mut pass);
                 pass.set_bind_group(1, &self.object_group, &[]);
                 sky_drawn = true;
@@ -1929,6 +2035,17 @@ fn vertex_layout() -> [wgpu::VertexAttribute; 4] {
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4]
 }
 
+/// 3D 색 패스가 그리는 범위.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// 불투명·하늘·반투명 한 번에
+    All,
+    /// 불투명·하늘 (데칼 앞)
+    Opaque,
+    /// 반투명 (데칼 뒤)
+    Transparent,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PbrKind {
     Opaque,
@@ -1942,7 +2059,7 @@ fn pbr_pipeline(
     kind: PbrKind,
     samples: u32,
 ) -> wgpu::RenderPipeline {
-    let source = format!("{}{}", shaders::FRAME3D, shaders::PBR);
+    let source = format!("{}{}{}", shaders::FRAME3D, shaders::PBR_LIGHT, shaders::PBR);
     let shader = module(device, "pbr", &source);
     let groups: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(|l| Some(*l)).collect();
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

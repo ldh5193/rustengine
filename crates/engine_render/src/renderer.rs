@@ -402,12 +402,19 @@ impl Renderer {
             &uniform,
             (width, height),
         );
-        let keys: Vec<u64> = self.three.draws.iter().flat_map(|d| d.material).collect();
+        let mut keys: Vec<u64> = self.three.draws.iter().flat_map(|d| d.material).collect();
+        keys.extend(self.three.decal_images());
         for key in keys {
             let _ = self.texture_for(key, images);
         }
         let textures = &self.textures;
         self.three.prepare_materials(
+            &self.device,
+            self.texture_generation,
+            |key| textures.get(&key).map(|(t, _)| &t.view),
+            &self.white.view,
+        );
+        self.three.prepare_decal_images(
             &self.device,
             self.texture_generation,
             |key| textures.get(&key).map(|(t, _)| &t.view),
@@ -748,6 +755,8 @@ impl Renderer {
                 "depth3d" => self.three.draw_prepass(encoder),
                 "ssao3d" => self.three.draw_ssao(encoder),
                 "opaque3d" => self.three.draw_opaque(encoder, stamp(index, false)),
+                "decal3d" => self.three.draw_decals(encoder),
+                "transparent3d" => self.three.draw_transparent(encoder),
                 "bloom3d" => self.three.draw_bloom(encoder),
                 "exposure3d" => self.three.draw_exposure(encoder),
                 "tonemap" => self.three.draw_tonemap(
@@ -826,6 +835,24 @@ impl Renderer {
                 })
                 .optional(),
             opaque,
+            Pass::new("decal3d")
+                .reads(&["scene_depth", "hdr"])
+                .writes(&["hdr"])
+                .draws(if objects > 0 {
+                    self.three.decal_draws()
+                } else {
+                    0
+                })
+                .optional(),
+            Pass::new("transparent3d")
+                .reads(&["hdr", "depth"])
+                .writes(&["hdr"])
+                .draws(if objects > 0 {
+                    self.three.transparent_draws()
+                } else {
+                    0
+                })
+                .optional(),
             Pass::new("bloom3d")
                 .reads(&["hdr"])
                 .writes(&["hdr"])

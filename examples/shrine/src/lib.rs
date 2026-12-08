@@ -324,6 +324,7 @@ fn swing(world: &mut World, player: Entity) {
         g.hp = g.hp.saturating_sub(1);
         let dead = g.hp == 0;
         info!(hp = g.hp, "골렘 피격");
+        world.spawn((Transform::from_translation(pos + DVec3::Y), debris()));
         let push = to.normalize_or_zero().as_vec3() * 5.0;
         if let Some(agent) = world.get_mut::<NavAgent3d>(golem) {
             agent.stun(0.35);
@@ -334,6 +335,15 @@ fn swing(world: &mut World, player: Entity) {
         }
         if dead {
             world.despawn_recursive(golem);
+            world.spawn((
+                Transform::from_translation(pos + DVec3::Y * 0.5)
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                Decal3d {
+                    image: Some(AssetRef::path("images/scorch.png")),
+                    size: Vec3::new(2.6, 2.6, 2.5),
+                    ..Decal3d::default()
+                },
+            ));
             let mut burst = ParticleEmitter3d::once("effects/fire.particle.ron");
             burst.scale = 0.03;
             burst.brightness = 4000.0;
@@ -344,6 +354,21 @@ fn swing(world: &mut World, player: Entity) {
         } else if let Some(audio) = world.resource_mut::<Audio>() {
             audio.play("audio/impact.wav");
         }
+    }
+}
+
+/// 칼에 맞은 골렘에서 튀는 돌 파편 (조명 받는 정육면체 메시 입자, 골렘 발밑에서 튐).
+fn debris() -> ParticleEmitter3d {
+    ParticleEmitter3d {
+        mesh: Some(MeshSource::Cube { size: 1.0 }),
+        material: Material3d {
+            base_color: Color::rgba(0.62, 0.58, 0.54, 1.0),
+            roughness: 0.9,
+            ..Material3d::default()
+        },
+        spin: 540.0,
+        floor: Some(-1.0),
+        ..ParticleEmitter3d::once("effects/debris.particle.ron")
     }
 }
 

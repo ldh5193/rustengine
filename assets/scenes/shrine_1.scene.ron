@@ -121,6 +121,37 @@
                 "Transform": (translation: (y: 1.2), scale: (x: 1.4, y: 2.8, z: 1.4)),
             },
         ),
+        "start_rune": (
+            components: {
+                "Decal3d": (image: Some((uid: "img_3b82c402", path: "images/rune.png")), color: (r: 0.35, g: 0.85, b: 1.0, a: 0.9), size: (x: 3.0, y: 3.0, z: 3.0), brightness: 40.0),
+                "Name": ("StartRune"),
+                "Transform": (translation: (y: 3.4, z: 21.0), rotation: (x: -0.70710677, w: 0.70710677)),
+            },
+        ),
+        "ember1/rune": (
+            parent: "ember1",
+            components: {
+                "Decal3d": (image: Some((uid: "img_3b82c402", path: "images/rune.png")), color: (r: 1.0, g: 0.55, b: 0.2, a: 0.85), size: (x: 2.4, y: 2.4, z: 3.0), brightness: 25.0),
+                "Name": ("Ember1Rune"),
+                "Transform": (rotation: (x: -0.70710677, w: 0.70710677)),
+            },
+        ),
+        "ember2/rune": (
+            parent: "ember2",
+            components: {
+                "Decal3d": (image: Some((uid: "img_3b82c402", path: "images/rune.png")), color: (r: 1.0, g: 0.55, b: 0.2, a: 0.85), size: (x: 2.4, y: 2.4, z: 3.0), brightness: 25.0),
+                "Name": ("Ember2Rune"),
+                "Transform": (rotation: (x: -0.70710677, w: 0.70710677)),
+            },
+        ),
+        "ember3/rune": (
+            parent: "ember3",
+            components: {
+                "Decal3d": (image: Some((uid: "img_3b82c402", path: "images/rune.png")), color: (r: 1.0, g: 0.55, b: 0.2, a: 0.85), size: (x: 2.4, y: 2.4, z: 3.0), brightness: 25.0),
+                "Name": ("Ember3Rune"),
+                "Transform": (rotation: (x: -0.70710677, w: 0.70710677)),
+            },
+        ),
         "ember1": (
             components: {
                 "Ember": (),

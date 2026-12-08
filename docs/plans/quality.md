@@ -6,7 +6,7 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 |---|---|---|---|
 | M54 ✅ | 3D 화질 | SSAO(깊이 프리패스 + 반구 표본 + 깊이 인식 흐림, `PostProcess3d.ambient_occlusion`), MSAA 4×(`Camera3d.msaa`) | 모서리 아래 어두워짐 비율, MSAA 가장자리 계단 감소 |
 | M55 ✅ | 3D 애니메이션 | 1D 블렌드 트리(상태 `blend: [(clip, at)]` + 매개변수), 두 뼈 IK(`FootIk3d`·`TwoBoneIk3d`) | 걷기·달리기 섞인 가중치, 계단 위 발 높이 오차 |
-| M56 | 효과 | 메시 파티클(`ParticleEmitter3d.mesh`), 데칼(`Decal3d`: 상자 투영, 깊이 프리패스 재사용) | 데칼 픽셀 색, 메시 파티클 그리기 수 |
+| M56 ✅ | 효과 | 메시 파티클(`ParticleEmitter3d.mesh`), 데칼(`Decal3d`: 상자 투영, 깊이 프리패스 재사용) | 데칼 픽셀 색, 메시 파편이 땅에 멈춤 |
 | M57 | 2D 보강 | 2D 뼈 애니메이션(`Skeleton2d`, 뼈 계층 + 키 클립), 경사 타일 그림자(다각형 가림막) | 뼈 끝 위치, 경사 뒤 그림자 픽셀 |
 | M58 | 야외 3D | 지형 초목(`TerrainFoliage`: 레이어 가중치로 흩뿌린 인스턴스, 거리 컬링), 지형 LOD(청크 거리별 간격) | 초목 인스턴스 수·결정성, LOD 삼각형 감소 |
 
@@ -43,3 +43,19 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 - 적용: shrine 주인공 `move` 블렌드 상태 + 발 IK, third_person 주인공 발 IK.
 - 확인 (`smoke-m55`): shrine 멈춤 Idle 1.0 → W 걷기 Walk 1.00 → Shift 달리기 Run 1.00(위상 0..1) → third_person 계단 가장자리(옆으로 서서 두 발이 0.6·0.4 m 칸): 땅 0.60/0.40 m, 골반 -0.207 m, 발 끝 오차 최대 0.9 mm, IK를 끄면 골반 +0.207 m 복귀. 단위 테스트: 가중치 나누기, 위상 동기 블렌드(0.75초 → 위상 0.5, 회전 반씩), IK가 닿는 목표에 1 mm 안·뼈 길이 유지·닿지 않으면 쭉 뻗음.
 - 한계: 루트 모션·리타기팅·2D 블렌드 스페이스는 없음. 손 IK는 `TwoBoneIk3d`로 가능하지만 예제 모델 팔은 뼈 하나라 쓰지 않았다.
+
+## M56 결과: 메시 파티클·데칼 (2026-12-08)
+
+- 메시 파티클 (Unity Particle System Mesh 렌더 모드, UE Niagara Mesh Renderer): `ParticleEmitter3d`에 `mesh: Some(Cube(size: 1.0))`, `material`, `spin`(도/초, 입자마다 무작위 축), `floor`(이미터 기준 높이, 닿으면 튐), `bounce`.
+  - 같은 `*.particle.ron` 효과를 쓰고, 입자는 조명·그림자를 받는 물체로 그린다 (같은 메시·텍스처는 인스턴싱 한 번).
+  - 크기 = 효과 크기 × `scale`, 기본색 × 입자 색(시작→끝).
+  - 회전 난수는 회전이 켜진 이미터에서만 뽑아, 빌보드 효과의 결정적 결과는 그대로.
+- 데칼 (Unity URP Decal Projector, UE Deferred Decal): `"Decal3d": (image: Some((path: "images/scorch.png")), color: .., size: (x: 2.6, y: 2.6, z: 2.5), roughness: 0.8, brightness: 0.0, order: 0)` — 엔티티 -Z 쪽 상자 안 표면에 투영.
+  - 깊이 프리패스(M54)에서 위치·법선을 되살리고, 상자 밖·투영 방향을 보지 않는 면(옆면)·상자 앞뒤 끝은 사라지게.
+  - 색은 PBR과 같은 조명 함수(`surface_light`, 그림자·SSAO·안개 포함)로 칠한다 → 그림자 안 데칼은 어둡다. `brightness`는 발광.
+  - 패스: 데칼이 있으면 `opaque3d`(불투명·하늘) → `decal3d` → `transparent3d`(반투명, MSAA 해상)로 나눠 반투명 물체 위에는 찍히지 않는다. 데칼이 없으면 예전처럼 한 패스.
+  - 한계: 프리패스에 들어가는 한쪽면 불투명 물체에만 찍힌다. 노멀 맵 데칼·데칼 아틀라스는 없음.
+- PBR 셰이더의 조명 계산을 `PBR_LIGHT`의 `surface_light`로 떼어 PBR·데칼이 함께 쓴다.
+- 조사: `particle_stats`의 `emitters3d`(alive·mesh·가장 낮은 입자 높이), `render_graph`의 `decal3d`·`transparent3d`.
+- 적용 (shrine): 칼에 맞을 때마다 돌 파편 14개(`effects/debris.particle.ron`), 쓰러진 골렘 자리에 그을린 데칼, 불씨 아래·출발점에 빛나는 룬 데칼 (`assets/images/make_decals.py`).
+- 확인 (`smoke-m56`, shrine 960×540, MSAA 4×): 시작 룬 데칼 켬·끔 → 1485픽셀 바뀜 → 칼에 맞은 골렘에서 메시 파편 14개, 12프레임 뒤 가장 낮은 것 3.66 m → 92프레임 뒤 2.463 m (골렘 발 높이 2.463 m와 같음).

@@ -1,0 +1,17 @@
+// 돌 파편 (3D 메시 입자용): 한 번 터져 튀어 오른 뒤 떨어진다. `ParticleEmitter3d.mesh`와 함께 쓴다 (scale 0.02 → m).
+(
+    rate: 0.0,
+    burst: 14,
+    duration: 0.1,
+    lifetime: (x: 1.6, y: 2.4),
+    speed: (x: 150.0, y: 300.0),
+    angle: 90.0,
+    spread: 110.0,
+    radius: 10.0,
+    gravity: (x: 0.0, y: -490.0),
+    drag: 0.2,
+    size: (x: 11.0, y: 7.0),
+    start_color: (r: 0.62, g: 0.6, b: 0.58, a: 1.0),
+    end_color: (r: 0.5, g: 0.48, b: 0.46, a: 1.0),
+    max: 64,
+)

@@ -318,6 +318,45 @@ fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
     return out;
 }
 
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let object = objects[in.index];
+    let base = object.base_color * textureSample(base_tex, mat_samp, in.uv);
+    if (object.params.w > 0.0 && base.a < object.params.w) {
+        discard;
+    }
+    let emissive = object.emissive.rgb * textureSample(emissive_tex, mat_samp, in.uv).rgb;
+    if (object.params.z > 0.5) {
+        return vec4((base.rgb + emissive) * frame.params.x, base.a);
+    }
+    let mr = textureSample(mr_tex, mat_samp, in.uv);
+    let metallic = clamp(object.params.x * mr.b, 0.0, 1.0);
+    let roughness = clamp(object.params.y * mr.g, 0.045, 1.0);
+    var n = normalize(in.normal);
+    if (!front && object.extra.w > 0.5) {
+        n = -n;
+    }
+    if (object.extra.z > 0.5) {
+        let t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz));
+        let b = cross(n, t) * in.tangent.w;
+        var tn = textureSample(normal_tex, mat_samp, in.uv).xyz * 2.0 - 1.0;
+        tn = vec3(tn.xy * object.extra.x, tn.z);
+        n = normalize(t * tn.x + b * tn.y + n * tn.z);
+    }
+    let v = normalize(-in.world);
+    let ao_max = vec2<i32>(textureDimensions(ao_tex)) - 1;
+    let ssao = textureLoad(ao_tex, clamp(vec2<i32>(in.clip.xy), vec2(0), ao_max), 0).r;
+    let occlusion = mix(1.0, textureSample(occlusion_tex, mat_samp, in.uv).r, object.extra.y) * ssao;
+
+    var color = surface_light(in.world, n, v, base.rgb, vec2(metallic, roughness), occlusion, ssao);
+    color += emissive;
+    color = mix(color, frame.fog.rgb, fog_amount(in.world));
+    return vec4(color * frame.params.x, base.a);
+}
+";
+
+/// PBR 조명 함수 (GGX·그림자·안개·`surface_light`). `FRAME3D` 뒤에 붙인다.
+pub const PBR_LIGHT: &str = r"
 fn d_ggx(noh: f32, a: f32) -> f32 {
     let a2 = a * a;
     let f = (noh * a2 - noh) * noh + 1.0;
@@ -432,52 +471,26 @@ fn fog_amount(world: vec3<f32>) -> f32 {
     return 1.0 - exp(-density * dist);
 }
 
-@fragment
-fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let object = objects[in.index];
-    let base = object.base_color * textureSample(base_tex, mat_samp, in.uv);
-    if (object.params.w > 0.0 && base.a < object.params.w) {
-        discard;
-    }
-    let emissive = object.emissive.rgb * textureSample(emissive_tex, mat_samp, in.uv).rgb;
-    if (object.params.z > 0.5) {
-        return vec4((base.rgb + emissive) * frame.params.x, base.a);
-    }
-    let mr = textureSample(mr_tex, mat_samp, in.uv);
-    let metallic = clamp(object.params.x * mr.b, 0.0, 1.0);
-    let roughness = clamp(object.params.y * mr.g, 0.045, 1.0);
+/// 표면 하나의 빛 (해·로컬 빛·환경광·하늘빛). 발광·안개·노출은 부르는 쪽에서.
+fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, mr: vec2<f32>, occlusion: f32, ssao: f32) -> vec3<f32> {
+    let metallic = mr.x;
+    let roughness = mr.y;
     let a = roughness * roughness;
-    var n = normalize(in.normal);
-    if (!front && object.extra.w > 0.5) {
-        n = -n;
-    }
-    if (object.extra.z > 0.5) {
-        let t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz));
-        let b = cross(n, t) * in.tangent.w;
-        var tn = textureSample(normal_tex, mat_samp, in.uv).xyz * 2.0 - 1.0;
-        tn = vec3(tn.xy * object.extra.x, tn.z);
-        n = normalize(t * tn.x + b * tn.y + n * tn.z);
-    }
-    let v = normalize(-in.world);
-    let diffuse = base.rgb * (1.0 - metallic);
-    let f0 = mix(vec3(0.04), base.rgb, metallic);
-    let ao_max = vec2<i32>(textureDimensions(ao_tex)) - 1;
-    let ssao = textureLoad(ao_tex, clamp(vec2<i32>(in.clip.xy), vec2(0), ao_max), 0).r;
-    let occlusion = mix(1.0, textureSample(occlusion_tex, mat_samp, in.uv).r, object.extra.y) * ssao;
-
+    let diffuse = base * (1.0 - metallic);
+    let f0 = mix(vec3(0.04), base, metallic);
     var color = vec3(0.0);
     let dirs = u32(frame.params.y);
     for (var i = 0u; i < min(dirs, MAX_DIR); i++) {
         var light = frame.dir_colors[i].rgb * shade(n, v, frame.dir_dirs[i].xyz, diffuse, f0, a);
         if (i == 0u) {
-            light *= sun_visibility(in.world, n);
+            light *= sun_visibility(world, n);
         }
         color += light;
     }
     let locals = u32(frame.params.z);
     for (var i = 0u; i < min(locals, MAX_LOCAL); i++) {
         let light = frame.locals[i];
-        let to_light = light.pos_range.xyz - in.world;
+        let to_light = light.pos_range.xyz - world;
         let d2 = max(dot(to_light, to_light), 1e-4);
         let range = light.pos_range.w;
         let ratio = d2 / (range * range);
@@ -490,7 +503,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         if (attenuation <= 0.0) {
             continue;
         }
-        color += light.color.rgb * attenuation * local_visibility(light, in.world, n)
+        color += light.color.rgb * attenuation * local_visibility(light, world, n)
             * shade(n, v, l, diffuse, f0, a);
     }
     color *= mix(1.0, ssao, frame.ao_params.x);
@@ -506,9 +519,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         color += (diffuse * irradiance + prefiltered * env_brdf(f0, roughness, nov))
             * frame.sky_info.w * occlusion;
     }
-    color += emissive;
-    color = mix(color, frame.fog.rgb, fog_amount(in.world));
-    return vec4(color * frame.params.x, base.a);
+    return color;
 }
 ";
 
@@ -1179,5 +1190,86 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         }
     }
     return vec4(sum / max(weight, 1e-4));
+}
+";
+
+/// 데칼: 단위 상자(±0.5)의 뒷면을 그려, 깊이 프리패스에서 되살린 표면이 상자 안이면 이미지를 PBR 조명으로 칠한다. `FRAME3D`·`PBR_LIGHT` 뒤에 붙인다.
+pub const DECAL: &str = r"
+struct Decal {
+    model: mat4x4<f32>,
+    inv_model: mat4x4<f32>,
+    color: vec4<f32>,
+    params: vec4<f32>,            // x = 거칠기, y = 발광 밝기
+};
+@group(1) @binding(0) var<storage, read> decals: array<Decal>;
+@group(1) @binding(1) var scene_depth: texture_depth_2d;
+@group(2) @binding(0) var decal_tex: texture_2d<f32>;
+@group(2) @binding(1) var decal_samp: sampler;
+
+const CUBE = array<vec3<f32>, 36>(vec3(-0.5, -0.5, -0.5), vec3(0.5, -0.5, -0.5), vec3(0.5, 0.5, -0.5), vec3(-0.5, -0.5, -0.5), vec3(0.5, 0.5, -0.5), vec3(-0.5, 0.5, -0.5), vec3(0.5, -0.5, 0.5), vec3(-0.5, -0.5, 0.5), vec3(-0.5, 0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(-0.5, 0.5, 0.5), vec3(0.5, 0.5, 0.5), vec3(-0.5, -0.5, 0.5), vec3(-0.5, -0.5, -0.5), vec3(-0.5, 0.5, -0.5), vec3(-0.5, -0.5, 0.5), vec3(-0.5, 0.5, -0.5), vec3(-0.5, 0.5, 0.5), vec3(0.5, -0.5, -0.5), vec3(0.5, -0.5, 0.5), vec3(0.5, 0.5, 0.5), vec3(0.5, -0.5, -0.5), vec3(0.5, 0.5, 0.5), vec3(0.5, 0.5, -0.5), vec3(-0.5, 0.5, -0.5), vec3(0.5, 0.5, -0.5), vec3(0.5, 0.5, 0.5), vec3(-0.5, 0.5, -0.5), vec3(0.5, 0.5, 0.5), vec3(-0.5, 0.5, 0.5), vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, 0.5), vec3(0.5, -0.5, -0.5), vec3(-0.5, -0.5, 0.5), vec3(0.5, -0.5, -0.5), vec3(-0.5, -0.5, -0.5));
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) index: u32,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> VsOut {
+    var out: VsOut;
+    out.clip = frame.view_proj * decals[index].model * vec4(CUBE[vertex], 1.0);
+    out.index = index;
+    return out;
+}
+
+fn depth_texel(p: vec2<i32>) -> vec2<i32> {
+    return clamp(p, vec2(0), vec2<i32>(textureDimensions(scene_depth)) - 1);
+}
+
+fn surface_at(p: vec2<i32>) -> vec3<f32> {
+    let c = depth_texel(p);
+    let d = max(textureLoad(scene_depth, c, 0), 1e-7);
+    let uv = (vec2<f32>(c) + 0.5) / vec2<f32>(textureDimensions(scene_depth));
+    let w = frame.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    return w.xyz / w.w;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let decal = decals[in.index];
+    let c = vec2<i32>(in.clip.xy);
+    if (textureLoad(scene_depth, depth_texel(c), 0) <= 0.0) {
+        discard;
+    }
+    let p = surface_at(c);
+    let local = (decal.inv_model * vec4(p, 1.0)).xyz;
+    if (any(abs(local) > vec3(0.5))) {
+        discard;
+    }
+    let l = surface_at(c - vec2(1, 0));
+    let r = surface_at(c + vec2(1, 0));
+    let u = surface_at(c - vec2(0, 1));
+    let d = surface_at(c + vec2(0, 1));
+    let dx = select(p - l, r - p, length(r - p) < length(p - l));
+    let dy = select(p - u, d - p, length(d - p) < length(p - u));
+    var n = normalize(cross(dy, dx));
+    if (dot(n, -p) < 0.0) {
+        n = -n;
+    }
+    let toward = normalize((decal.model * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+    let facing = smoothstep(0.05, 0.35, dot(n, toward));
+    let depth_fade = 1.0 - smoothstep(0.4, 0.5, abs(local.z));
+    let tex = textureSampleLevel(decal_tex, decal_samp, vec2(local.x + 0.5, 0.5 - local.y), 0.0);
+    let alpha = tex.a * decal.color.a * facing * depth_fade;
+    if (alpha <= 0.001) {
+        discard;
+    }
+    let base = tex.rgb * decal.color.rgb;
+    let ao_max = vec2<i32>(textureDimensions(ao_tex)) - 1;
+    let ssao = textureLoad(ao_tex, clamp(c, vec2(0), ao_max), 0).r;
+    let v = normalize(-p);
+    var color = surface_light(p, n, v, base, vec2(0.0, clamp(decal.params.x, 0.045, 1.0)), ssao, ssao);
+    color += base * decal.params.y;
+    color = mix(color, frame.fog.rgb, fog_amount(p));
+    return vec4(color * frame.params.x, alpha);
 }
 ";

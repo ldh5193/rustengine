@@ -7,9 +7,9 @@ use engine_asset::{AssetId, AssetRef, AssetServer, Assets, Image, LoadState};
 use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
     AlphaMode3d, AmbientLight, BatchSprite, Billboards3d, Camera3d, CameraView2d, ClearColor,
-    Color, DebugDraw, DirectionalLight, Fog3d, GeneratedMesh, GeneratedMeshes, GltfModel, Light2d,
-    Lighting2d, Lod3d, Material3d, Mesh3d, MeshData, MeshSource, PointLight, PostProcess3d, Sky3d,
-    SortKey, SortingLayers, SpotLight, Sprite, SpriteBatches,
+    Color, DebugDraw, Decal3d, DirectionalLight, Fog3d, GeneratedMesh, GeneratedMeshes, GltfModel,
+    Light2d, Lighting2d, Lod3d, Material3d, Mesh3d, MeshData, MeshSource, PointLight,
+    PostProcess3d, Sky3d, SortKey, SortingLayers, SpotLight, Sprite, SpriteBatches,
 };
 use engine_graphics::{
     Bloom2d, LightOccluder2d, MaskInteraction, SkinnedMesh, SpriteEffects, SpriteMask,
@@ -256,6 +256,17 @@ pub(crate) struct Frame3d {
     pub adapt: f32,
     /// 3D 디버그 선 (카메라 기준 시작, 끝, 색)
     pub lines: Vec<(Vec3, Vec3, [f32; 4])>,
+    /// 데칼 (그리는 순서대로)
+    pub decals: Vec<Decal3dData>,
+}
+
+/// 데칼 하나: 단위 상자(±0.5) → 카메라 기준 월드 행렬, 색, 이미지 번호, (거칠기, 발광).
+#[derive(Debug, Clone)]
+pub(crate) struct Decal3dData {
+    pub model: Mat4,
+    pub color: [f32; 4],
+    pub image: u64,
+    pub params: [f32; 2],
 }
 
 /// 한 프레임의 렌더 데이터. 프레임마다 내용만 바꾸고 할당은 재사용한다.
@@ -671,6 +682,114 @@ pub(crate) fn extract_3d(world: &mut World) {
     world.insert_resource(frame);
 }
 
+/// `Lod3d`가 있으면 카메라 거리로 고른 메시 (거리로 빼면 `None`). `lod` = (바꾼 수, 뺀 수).
+fn lod_source(
+    world: &World,
+    entity: Entity,
+    source: MeshSource,
+    global: &GlobalTransform,
+    origin: DVec3,
+    lod: &mut (u32, u32),
+) -> Option<MeshSource> {
+    let Some(levels) = world.get::<Lod3d>(entity) else {
+        return Some(source);
+    };
+    #[expect(clippy::cast_possible_truncation, reason = "카메라 거리")]
+    let distance = (global.translation - origin).length() as f32;
+    let Some(picked) = levels.pick(&source, distance) else {
+        lod.1 += 1;
+        return None;
+    };
+    if *picked != source {
+        lod.0 += 1;
+    }
+    Some(picked.clone())
+}
+
+/// 빛·빌보드·메시 입자·데칼.
+fn fill_effects(
+    world: &mut World,
+    three: &mut Frame3d,
+    (server, images, models): (&mut AssetServer, &mut Assets<Image>, &Assets<GltfModel>),
+    (origin, facing): (DVec3, glam::Quat),
+) {
+    fill_lights(world, three, (server, images), origin);
+    fill_billboards(world, three, (server, images), (origin, facing));
+    fill_mesh_particles(world, three, (server, images, models), origin);
+    fill_decals(world, three, (server, images), origin);
+}
+
+fn fill_decals(
+    world: &mut World,
+    three: &mut Frame3d,
+    (server, images): (&mut AssetServer, &mut Assets<Image>),
+    origin: DVec3,
+) {
+    three.decals.clear();
+    let mut found: Vec<(Decal3d, GlobalTransform)> = world
+        .query::<(&Decal3d, &GlobalTransform)>()
+        .map(|(d, g)| (d.clone(), *g))
+        .collect();
+    found.sort_by_key(|(d, _)| d.order);
+    for (d, g) in found {
+        let model = Mat4::from_scale_rotation_translation(
+            g.scale * d.size,
+            g.rotation,
+            relative3(g.translation, origin),
+        );
+        three.decals.push(Decal3dData {
+            model,
+            color: d.color.to_array(),
+            image: image_id(server, images, d.image.as_ref()),
+            params: [d.roughness, d.brightness],
+        });
+    }
+}
+
+/// 메시 입자를 조명 받는 물체로 (같은 메시·텍스처끼리 인스턴싱).
+fn fill_mesh_particles(
+    world: &World,
+    three: &mut Frame3d,
+    (server, images, models): (&mut AssetServer, &mut Assets<Image>, &Assets<GltfModel>),
+    origin: DVec3,
+) {
+    let Some(boards) = world.resource::<Billboards3d>() else {
+        return;
+    };
+    for p in &boards.meshes {
+        let Some(mut key) = MeshKey::of(&p.source, server, models) else {
+            continue;
+        };
+        let generated = generated_mesh(world, &mut key);
+        let m = &p.material;
+        let model = Mat4::from_scale_rotation_translation(
+            Vec3::splat(p.size),
+            p.rotation,
+            relative3(p.position, origin),
+        );
+        let local = match &generated {
+            Some(g) => mesh_bounds(&g.data),
+            None => local_bounds(&mut three.bounds, &key, models),
+        };
+        let mut object = object_3d(
+            (key, None),
+            m,
+            model,
+            [
+                image_id(server, images, m.base_color_texture.as_ref()),
+                image_id(server, images, m.metallic_roughness_texture.as_ref()),
+                image_id(server, images, m.normal_texture.as_ref()),
+                image_id(server, images, m.occlusion_texture.as_ref()),
+                image_id(server, images, m.emissive_texture.as_ref()),
+            ],
+        );
+        object.generated = generated.map(|g| g.data);
+        let center = model.transform_point3(Vec3::new(local[0], local[1], local[2]));
+        object.bounds = [center.x, center.y, center.z, local[3] * p.size];
+        three.objects.push(object);
+    }
+}
+
 /// 빌보드(3D 파티클)를 조명 없는 반투명 사각형 물체로.
 fn fill_billboards(
     world: &World,
@@ -965,19 +1084,9 @@ fn fill_3d(
     three.lod = (0, 0);
     let defaults = Material3d::default();
     for (entity, source, global) in found {
-        let source = if let Some(lod) = world.get::<Lod3d>(entity) {
-            #[expect(clippy::cast_possible_truncation, reason = "카메라 거리")]
-            let distance = (global.translation - origin).length() as f32;
-            let Some(picked) = lod.pick(&source, distance) else {
-                three.lod.1 += 1;
-                continue;
-            };
-            if *picked != source {
-                three.lod.0 += 1;
-            }
-            picked.clone()
-        } else {
-            source
+        let Some(source) = lod_source(world, entity, source, &global, origin, &mut three.lod)
+        else {
+            continue;
         };
         let Some(mut key) = MeshKey::of(&source, server, models) else {
             continue;
@@ -1024,8 +1133,12 @@ fn fill_3d(
         object.bounds = [center.x, center.y, center.z, local[3] * scale];
         three.objects.push(object);
     }
-    fill_lights(world, three, (server, images), origin);
-    fill_billboards(world, three, (server, images), (origin, eye.rotation));
+    fill_effects(
+        world,
+        three,
+        (server, images, models),
+        (origin, eye.rotation),
+    );
     three.post = blend_post(world, origin);
     let dt = world
         .resource::<engine_time::Time>()

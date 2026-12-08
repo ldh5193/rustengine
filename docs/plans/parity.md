@@ -37,9 +37,10 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | SSAO | URP SSAO | SSAO | ✅ M54 | 깊이 프리패스 + 반구 16표본, 볼륨으로 섞임, 직접광 비율 |
 | SSR | — | SSR | ❌ | |
 | 인스턴싱·절두체 컬링·LOD | GPU Instancing, LOD Group | ISM, HLOD | ✅ M48 | 가림 컬링(Occlusion) 없음 |
-| 파티클 (2D·3D) | Particle System | Niagara | 🟡 M21·M48 | CPU 시뮬레이션, 빌보드만 (메시·리본·GPU 입자 없음) |
+| 파티클 (2D·3D) | Particle System | Niagara | 🟡 M21·M48·M56 | CPU 시뮬레이션, 빌보드·메시 입자(회전·바닥 튐). 리본·GPU 입자·충돌 없음 |
 | 렌더 그래프·렌더 스레드 | SRP | RDG, Render Thread | ✅ M9·M13 | `render.graph`로 패스·자원 조사 |
-| 데칼·라이트맵 굽기 | Decal Projector, Progressive Lightmapper | Decal, Lightmass | ❌ | |
+| 데칼 | Decal Projector | Deferred Decal | ✅ M56 | 깊이 프리패스 투영 + PBR 조명, 반투명 앞 |
+| 라이트맵 굽기 | Progressive Lightmapper | Lightmass | ❌ | |
 
 ### 애니메이션
 
@@ -128,6 +129,6 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 
 1. ~~SSAO·MSAA~~ — M54 완료 (TAA는 남음).
 2. ~~애니메이션 1D 블렌드 트리·두 뼈 IK~~ — M55 완료.
-3. 메시·GPU 파티클, 데칼.
+3. ~~메시 파티클·데칼~~ — M56 완료 (GPU 파티클은 남음).
 4. 웹(wasm) 빌드 — 데모 배포.
 5. 지형 초목·LOD.
