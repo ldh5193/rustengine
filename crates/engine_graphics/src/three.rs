@@ -236,6 +236,61 @@ impl GeneratedMeshes {
     }
 }
 
+/// GPU 파티클 이미터 (Unity VFX Graph, UE Niagara GPU): 입자 상태를 GPU에 두고 컴퓨트 셰이더로 움직인다 (수만 개). 로컬 +Y 원뿔로 뿜고, 더하기 섞기로 스스로 빛난다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct GpuParticles3d {
+    /// 최대 입자 수 (GPU 버퍼 크기)
+    pub capacity: u32,
+    /// 초당 뿜는 수
+    pub rate: f32,
+    /// 수명 범위 (초)
+    pub lifetime: glam::Vec2,
+    /// 속도 범위 (m/s)
+    pub speed: glam::Vec2,
+    /// 퍼짐 (원뿔 전체 각, 도)
+    pub spread: f32,
+    /// 뿜는 자리 흔들림 (m)
+    pub radius: f32,
+    /// 중력 (m/s², 위로 뜨면 +Y)
+    pub gravity: Vec3,
+    /// 끌림 (1/초)
+    pub drag: f32,
+    /// 크기 (시작, 끝, m)
+    pub size: glam::Vec2,
+    /// 시작 색
+    pub start_color: Color,
+    /// 끝 색
+    pub end_color: Color,
+    /// 밝기 (cd/m²)
+    pub brightness: f32,
+    /// 뿜는 중
+    pub playing: bool,
+    /// 시드
+    pub seed: u32,
+}
+
+impl Default for GpuParticles3d {
+    fn default() -> Self {
+        Self {
+            capacity: 20_000,
+            rate: 4000.0,
+            lifetime: glam::Vec2::new(1.5, 3.0),
+            speed: glam::Vec2::new(1.0, 3.0),
+            spread: 40.0,
+            radius: 0.1,
+            gravity: Vec3::new(0.0, -1.0, 0.0),
+            drag: 0.2,
+            size: glam::Vec2::new(0.06, 0.01),
+            start_color: Color::rgba(1.0, 0.8, 0.4, 1.0),
+            end_color: Color::rgba(1.0, 0.3, 0.1, 0.0),
+            brightness: 3000.0,
+            playing: true,
+            seed: 1,
+        }
+    }
+}
+
 /// 반사 프로브: 엔티티 위치에서 주변을 큐브맵으로 구워, 상자(`extent` 반 크기) 안 물체의 정반사·확산 환경광을 하늘 대신 그것으로 (4개까지, 카메라에 가까운 순).
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]

@@ -8,8 +8,8 @@ use engine_ecs::{Entity, Query, Res, ResMut, World};
 use engine_graphics::{
     AlphaMode3d, AmbientLight, BatchSprite, Billboards3d, Camera3d, CameraView2d, ClearColor,
     Color, DebugDraw, Decal3d, DirectionalLight, Fog3d, GeneratedMesh, GeneratedMeshes, GltfModel,
-    Light2d, Lighting2d, Lod3d, Material3d, Mesh3d, MeshData, MeshSource, PointLight,
-    PostProcess3d, ReflectionProbe3d, Sky3d, SortKey, SortingLayers, SpotLight, Sprite,
+    GpuParticles3d, Light2d, Lighting2d, Lod3d, Material3d, Mesh3d, MeshData, MeshSource,
+    PointLight, PostProcess3d, ReflectionProbe3d, Sky3d, SortKey, SortingLayers, SpotLight, Sprite,
     SpriteBatches,
 };
 use engine_graphics::{
@@ -265,6 +265,32 @@ pub(crate) struct Frame3d {
     pub decals: Vec<Decal3dData>,
     /// 반사 프로브 (카메라에 가까운 순, 4개까지)
     pub probes: Vec<Probe3dData>,
+    /// GPU 파티클 이미터
+    pub gpu_emitters: Vec<GpuEmitterData>,
+    /// 이번 프레임 시간 (초)
+    pub dt: f32,
+}
+
+/// GPU 파티클 이미터 하나 (엔티티 열쇠, 월드 위치, 뿜는 축 등).
+#[derive(Debug, Clone)]
+pub(crate) struct GpuEmitterData {
+    pub key: u64,
+    pub world: DVec3,
+    pub axis: Vec3,
+    pub spread_cos: f32,
+    pub gravity: Vec3,
+    pub drag: f32,
+    pub lifetime: [f32; 2],
+    pub speed: [f32; 2],
+    pub size: [f32; 2],
+    pub brightness: f32,
+    pub radius: f32,
+    pub start_color: [f32; 4],
+    pub end_color: [f32; 4],
+    pub rate: f32,
+    pub capacity: u32,
+    pub seed: u32,
+    pub playing: bool,
 }
 
 /// 반사 프로브 하나 (카메라 기준 위치, 상자 반 크기, 밝기, 다시 구울지 가리는 열쇠).
@@ -736,6 +762,28 @@ fn fill_effects(
     fill_mesh_particles(world, three, (server, images, models), origin);
     fill_decals(world, three, (server, images), origin);
     fill_probes(world, three, origin);
+    three.gpu_emitters = world
+        .query::<(Entity, &GpuParticles3d, &GlobalTransform)>()
+        .map(|(e, p, g)| GpuEmitterData {
+            key: e.to_bits(),
+            world: g.translation,
+            axis: (g.rotation * Vec3::Y).normalize_or(Vec3::Y),
+            spread_cos: (p.spread.clamp(0.0, 360.0) * 0.5).to_radians().cos(),
+            gravity: p.gravity,
+            drag: p.drag,
+            lifetime: [p.lifetime.x, p.lifetime.y.max(p.lifetime.x)],
+            speed: [p.speed.x, p.speed.y.max(p.speed.x)],
+            size: [p.size.x, p.size.y],
+            brightness: p.brightness,
+            radius: p.radius,
+            start_color: p.start_color.to_array(),
+            end_color: p.end_color.to_array(),
+            rate: p.rate.max(0.0),
+            capacity: p.capacity,
+            seed: p.seed,
+            playing: p.playing,
+        })
+        .collect();
 }
 
 fn fill_probes(world: &mut World, three: &mut Frame3d, origin: DVec3) {
@@ -1195,6 +1243,7 @@ fn fill_3d(
         .resource::<engine_time::Time>()
         .map_or(0.0, engine_time::Time::delta_secs);
     three.adapt = 1.0 - (-dt * three.post.adapt_speed.max(0.0)).exp();
+    three.dt = dt;
     if let Some(debug) = world.resource::<DebugDraw>() {
         debug.for_each_segment_3d(|from, to, c| {
             three

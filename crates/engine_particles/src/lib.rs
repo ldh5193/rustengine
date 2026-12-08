@@ -5,6 +5,7 @@ mod effect;
 #[cfg(feature = "script")]
 mod script;
 mod three;
+mod trail;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -25,6 +26,7 @@ use glam::{DVec2, DVec3, Vec2};
 pub use commands::{ParticleSpawn, ParticleStatsCommand};
 pub use effect::ParticleEffect;
 pub use three::{Emitter3dCache, ParticleEmitter3d};
+pub use trail::{Trail3d, TrailState};
 
 /// 파티클을 뿜는 엔티티.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
@@ -307,12 +309,14 @@ impl Plugin for ParticlesPlugin {
     fn build(&self, app: &mut App) {
         app.register_component::<ParticleEmitter>()
             .register_component::<ParticleEmitter3d>()
+            .register_component::<Trail3d>()
             .insert_resource(ParticleEffects::default())
             .insert_resource(ParticleStats::default())
             .register_command::<ParticleSpawn>()
             .register_command::<ParticleStatsCommand>()
             .add_systems(Stage::PostUpdate, update_particles)
-            .add_systems(Stage::PostUpdate, update_particles_3d);
+            .add_systems(Stage::PostUpdate, update_particles_3d)
+            .add_systems(Stage::PostUpdate, trail::update_trails);
         #[cfg(feature = "script")]
         script::install(app);
     }

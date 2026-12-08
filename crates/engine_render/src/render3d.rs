@@ -126,6 +126,7 @@ pub(crate) struct Renderer3d {
     taa: crate::taa::Taa,
     probe_targets: crate::probe::ProbeTargets,
     capture: Capture,
+    gpu: crate::gpu_particles::GpuParticles,
     hdr_texture: Option<wgpu::Texture>,
     /// 이번 프레임에 깊이 프리패스를 그린다
     prepass: bool,
@@ -518,6 +519,7 @@ impl Renderer3d {
             taa: crate::taa::Taa::new(device),
             probe_targets,
             capture,
+            gpu: crate::gpu_particles::GpuParticles::new(device),
             hdr_texture: None,
             prepass: false,
             frame_ao: (false, (0, 0)),
@@ -753,6 +755,19 @@ impl Renderer3d {
         self.ensure_targets(device, width, height, frame.msaa.max(1));
         self.prepare_ssao(device, queue, frame, uniform, (width, height));
         self.prepare_probes(queue, frame, uniform);
+        let to_world = frame.view.inverse();
+        self.gpu.prepare(
+            device,
+            queue,
+            (&frame.gpu_emitters, frame.eye, frame.dt),
+            (
+                uniform.view_proj,
+                to_world.transform_vector3(Vec3::X),
+                to_world.transform_vector3(Vec3::Y),
+                uniform.params[0],
+            ),
+            self.samples,
+        );
         let mut order: Vec<usize> = (0..frame.objects.len()).collect();
         // 불투명 먼저, 반투명은 먼 것부터.
         order.sort_by(|a, b| {
@@ -1539,6 +1554,19 @@ impl Renderer3d {
         if !sky_drawn {
             self.draw_sky(&mut pass);
         }
+        if phase != Phase::Opaque {
+            self.gpu.draw(&mut pass);
+        }
+    }
+
+    /// GPU 파티클 그리기 수 (입자 용량 합).
+    pub(crate) fn gpu_draws(&self) -> u32 {
+        self.gpu.draws()
+    }
+
+    /// GPU 파티클 컴퓨트 패스.
+    pub(crate) fn simulate_particles(&self, encoder: &mut wgpu::CommandEncoder) {
+        self.gpu.simulate(encoder);
     }
 
     /// 블룸·자동 노출·톤매핑 설정을 이번 프레임 값으로.
@@ -1673,6 +1701,16 @@ impl Renderer3d {
             out.push((
                 "hdr".to_owned(),
                 format!("Rgba16Float {w}×{h} (MSAA {}×)", self.samples),
+            ));
+            let gpu = self.gpu.stats();
+            out.push((
+                "gpu_particles".to_owned(),
+                format!(
+                    "이미터 {}, 용량 {}, 뿜은 수 {}",
+                    gpu.len(),
+                    gpu.iter().map(|s| u64::from(s.capacity)).sum::<u64>(),
+                    gpu.iter().map(|s| s.emitted).sum::<u64>()
+                ),
             ));
             out.push((
                 "probes".to_owned(),

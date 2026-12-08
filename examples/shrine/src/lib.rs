@@ -357,6 +357,14 @@ fn swing(world: &mut World, player: Entity) {
     }
 }
 
+/// 공격 상태일 때만 칼 궤적을 남긴다.
+fn sword_trail(world: &mut World) {
+    let attacking = world.query::<&Animator3d>().any(|a| a.state == "attack");
+    for trail in world.query::<&mut Trail3d>() {
+        trail.emitting = attacking;
+    }
+}
+
 /// 칼에 맞은 골렘에서 튀는 돌 파편 (조명 받는 정육면체 메시 입자, 골렘 발밑에서 튐).
 fn debris() -> ParticleEmitter3d {
     ParticleEmitter3d {
@@ -554,6 +562,7 @@ impl Plugin for ShrinePlugin {
             .add_systems(Stage::Update, prepare)
             .add_systems(Stage::Update, control)
             .add_systems(Stage::Update, golems)
+            .add_systems(Stage::Update, sword_trail)
             .add_systems(Stage::PostUpdate, touch);
     }
 }

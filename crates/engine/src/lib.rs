@@ -107,10 +107,10 @@ pub mod prelude {
     pub use engine_graphics::{
         AlphaMode3d, AmbientLight, Bloom2d, Camera2d, Camera3d, CameraFollow, CameraShake,
         CameraView2d, ClearColor, Color, DebugDraw, Decal3d, DirectionalLight, Fog3d, GltfScene,
-        ImageRect, Light2d, LightOccluder2d, Lighting2d, Lod3d, LodLevel, MaskInteraction,
-        Material3d, Mesh3d, MeshSource, NineSlice, PointLight, PostProcess3d, Sky3d, SortingLayer,
-        SortingLayers, SpotLight, Sprite, SpriteEffects, SpriteMask, SpriteMaterial,
-        SpriteNormalMap, Viewport,
+        GpuParticles3d, ImageRect, Light2d, LightOccluder2d, Lighting2d, Lod3d, LodLevel,
+        MaskInteraction, Material3d, Mesh3d, MeshSource, NineSlice, PointLight, PostProcess3d,
+        ReflectionProbe3d, Sky3d, SortingLayer, SortingLayers, SpotLight, Sprite, SpriteEffects,
+        SpriteMask, SpriteMaterial, SpriteNormalMap, Viewport,
     };
     pub use engine_input::{
         ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, InputCapture, KeyCode, Keys,
@@ -121,7 +121,7 @@ pub mod prelude {
     #[cfg(feature = "nav3d")]
     pub use engine_nav3d::{NavAgent3d, NavMesh3d, NavStatus3d};
     #[cfg(feature = "particles")]
-    pub use engine_particles::{ParticleEffect, ParticleEmitter, ParticleEmitter3d};
+    pub use engine_particles::{ParticleEffect, ParticleEmitter, ParticleEmitter3d, Trail3d};
     #[cfg(feature = "physics")]
     pub use engine_physics_2d::{
         CharacterController2d, Collider, Collision, CollisionEvents, Joint2d, JointKind,

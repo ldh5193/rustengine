@@ -755,6 +755,7 @@ impl Renderer {
             match passes[index].name {
                 "shadow" => self.three.draw_shadow(encoder, stamp(index, false)),
                 "probe3d" => self.three.draw_probe(encoder),
+                "particles3d" => self.three.simulate_particles(encoder),
                 "depth3d" => self.three.draw_prepass(encoder),
                 "ssao3d" => self.three.draw_ssao(encoder),
                 "opaque3d" => self.three.draw_opaque(encoder, stamp(index, false)),
@@ -825,6 +826,14 @@ impl Renderer {
                 .writes(&["probe"])
                 .draws(if objects > 0 {
                     self.three.probe_draws()
+                } else {
+                    0
+                })
+                .optional(),
+            Pass::new("particles3d")
+                .writes(&["particles"])
+                .draws(if objects > 0 {
+                    self.three.gpu_draws()
                 } else {
                     0
                 })
@@ -923,6 +932,9 @@ impl Renderer {
         }
         if objects > 0 && self.three.probe_draws() > 0 {
             opaque = opaque.reads(&["probe"]);
+        }
+        if objects > 0 && self.three.gpu_draws() > 0 {
+            opaque = opaque.reads(&["particles"]);
         }
         let draws_2d = u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
             + u32::from(!self.line_data.is_empty());
