@@ -11,7 +11,7 @@ use crate::extract::{Frame3d, MeshKey};
 use crate::shaders;
 
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+use crate::ssao::DEPTH_FORMAT;
 /// 그림자 층 한 변 (텍셀).
 pub(crate) const SHADOW_SIZE: u32 = 1024;
 /// 그림자 층 수 (해 캐스케이드 3 + 로컬 빛).
@@ -55,6 +55,7 @@ pub(crate) struct FrameUniform {
     pub sky_info: [f32; 4],
     pub fog: [f32; 4],
     pub fog_params: [f32; 4],
+    pub ao_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -115,6 +116,15 @@ pub(crate) struct Renderer3d {
     sky_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     tonemap_pipeline: wgpu::RenderPipeline,
+    prepass_pipeline: wgpu::RenderPipeline,
+    /// 불투명 패스 MSAA 표본 수 (파이프라인·타깃이 맞춰져 있음)
+    samples: u32,
+    msaa_color: Option<wgpu::TextureView>,
+    ssao: crate::ssao::Ssao,
+    /// 이번 프레임에 깊이 프리패스를 그린다
+    prepass: bool,
+    /// 프레임 그룹이 묶은 차폐 텍스처 (켬, 크기)
+    frame_ao: (bool, (u32, u32)),
     frame_layout: wgpu::BindGroupLayout,
     frame_buffer: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
@@ -310,6 +320,7 @@ fn layouts(device: &wgpu::Device) -> Layouts {
                 sampler_entry(2, wgpu::SamplerBindingType::Comparison),
                 texture_entry(3, float, false),
                 sampler_entry(4, wgpu::SamplerBindingType::Filtering),
+                texture_entry(5, float, false),
             ],
         ),
         object: make("3d object layout", &[storage_entry(0), storage_entry(1)]),
@@ -449,7 +460,7 @@ impl Renderer3d {
         let shadow_buffer = uniform_buffer(
             device,
             "shadow layers",
-            SHADOW_STRIDE * SHADOW_LAYERS as u64,
+            SHADOW_STRIDE * (SHADOW_LAYERS as u64 + 1),
         );
         let (shadow_view, shadow_layers) = shadow_textures(device);
         let (shadow_sampler, material_sampler) = samplers(device);
@@ -475,20 +486,29 @@ impl Renderer3d {
         let object_group = object_group(device, &l.object, &objects, &instances);
         let (line_pipeline, line_camera, line_group, line_buffer) =
             line_resources(device, &l.camera);
+        let ssao =
+            crate::ssao::Ssao::new(device, solid_texture(device, queue, "ssao none", [255; 4]));
         let frame_group = frame_group(
             device,
             &l.frame,
             &frame_buffer,
             (&shadow_view, &shadow_sampler),
             (&sky.view, &material_sampler),
+            ssao.view(),
         );
-        let pbr = |kind| pbr_pipeline(device, &[&l.frame, &l.object, &l.material], kind);
+        let pbr = |kind| pbr_pipeline(device, &[&l.frame, &l.object, &l.material], kind, 1);
         Self {
             opaque_pipeline: pbr(PbrKind::Opaque),
             double_pipeline: pbr(PbrKind::DoubleSided),
             blend_pipeline: pbr(PbrKind::Blend),
-            sky_pipeline: sky_pipeline(device, &l.frame),
-            shadow_pipeline: shadow_pipeline(device, &[&l.shadow, &l.object]),
+            sky_pipeline: sky_pipeline(device, &l.frame, 1),
+            shadow_pipeline: depth_pipeline(device, &[&l.shadow, &l.object], false),
+            prepass_pipeline: depth_pipeline(device, &[&l.shadow, &l.object], true),
+            samples: 1,
+            msaa_color: None,
+            ssao,
+            prepass: false,
+            frame_ao: (false, (0, 0)),
             tonemap_pipeline: tonemap_pipeline(device, &l.tonemap),
             frame_layout: l.frame,
             frame_buffer,
@@ -532,7 +552,20 @@ impl Renderer3d {
         }
     }
 
-    fn ensure_targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    fn ensure_targets(&mut self, device: &wgpu::Device, width: u32, height: u32, samples: u32) {
+        if samples != self.samples {
+            let layouts = [
+                &self.frame_layout,
+                &self.object_layout,
+                &self.material_layout,
+            ];
+            self.opaque_pipeline = pbr_pipeline(device, &layouts, PbrKind::Opaque, samples);
+            self.double_pipeline = pbr_pipeline(device, &layouts, PbrKind::DoubleSided, samples);
+            self.blend_pipeline = pbr_pipeline(device, &layouts, PbrKind::Blend, samples);
+            self.sky_pipeline = sky_pipeline(device, &self.frame_layout, samples);
+            self.samples = samples;
+            self.hdr = None;
+        }
         if self
             .hdr
             .as_ref()
@@ -540,7 +573,7 @@ impl Renderer3d {
         {
             return;
         }
-        let make = |label, format, usage| {
+        let make = |label, format, usage, sample_count| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -550,7 +583,7 @@ impl Renderer3d {
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
-                    sample_count: 1,
+                    sample_count,
                     dimension: wgpu::TextureDimension::D2,
                     format,
                     usage,
@@ -562,11 +595,21 @@ impl Renderer3d {
             "hdr color",
             HDR_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            1,
         );
+        self.msaa_color = (samples > 1).then(|| {
+            make(
+                "hdr msaa",
+                HDR_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
+                samples,
+            )
+        });
         let depth = make(
             "depth",
             DEPTH_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
+            samples,
         );
         self.tonemap_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("tonemap"),
@@ -683,7 +726,8 @@ impl Renderer3d {
             return 0;
         }
         self.prepare_lines(device, queue, frame, uniform);
-        self.ensure_targets(device, width, height);
+        self.ensure_targets(device, width, height, frame.msaa.max(1));
+        self.prepare_ssao(device, queue, frame, uniform, (width, height));
         let mut order: Vec<usize> = (0..frame.objects.len()).collect();
         // 불투명 먼저, 반투명은 먼 것부터.
         order.sort_by(|a, b| {
@@ -751,26 +795,7 @@ impl Renderer3d {
             bytemuck::cast_slice(&self.instance_data),
         );
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(uniform));
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "층 수는 작다"
-        )]
-        let layers = uniform.shadow_params[3] as usize;
-        self.shadow_count = layers.min(SHADOW_LAYERS);
-        for (i, mat) in uniform
-            .shadow_mats
-            .iter()
-            .take(self.shadow_count)
-            .enumerate()
-        {
-            queue.write_buffer(
-                &self.shadow_buffer,
-                SHADOW_STRIDE * i as u64,
-                bytemuck::bytes_of(mat),
-            );
-        }
-        self.shadows = self.shadow_count > 0;
+        self.write_shadow_views(queue, uniform);
         self.prepare_post(device, queue, frame);
         self.sky_on = uniform.sky_top[3] > 0.5;
         u32::try_from(self.draws.len()).unwrap_or(u32::MAX)
@@ -797,15 +822,135 @@ impl Renderer3d {
                 None => (solid_texture(device, queue, "sky none", [255; 4]), 1),
             };
             self.sky = SkyTexture { key, view, mips };
-            self.frame_group = frame_group(
-                device,
-                &self.frame_layout,
-                &self.frame_buffer,
-                (&self.shadow_view, &self.shadow_sampler),
-                (&self.sky.view, &self.material_sampler),
-            );
+            self.rebuild_frame_group(device);
         }
         self.sky.mips
+    }
+
+    /// 그림자 층 행렬과 프리패스 카메라 행렬을 그림자 버퍼에 쓴다.
+    fn write_shadow_views(&mut self, queue: &wgpu::Queue, uniform: &FrameUniform) {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "층 수는 작다"
+        )]
+        let layers = uniform.shadow_params[3] as usize;
+        queue.write_buffer(
+            &self.shadow_buffer,
+            SHADOW_STRIDE * SHADOW_LAYERS as u64,
+            bytemuck::bytes_of(&uniform.view_proj),
+        );
+        self.shadow_count = layers.min(SHADOW_LAYERS);
+        for (i, mat) in uniform
+            .shadow_mats
+            .iter()
+            .take(self.shadow_count)
+            .enumerate()
+        {
+            queue.write_buffer(
+                &self.shadow_buffer,
+                SHADOW_STRIDE * i as u64,
+                bytemuck::bytes_of(mat),
+            );
+        }
+        self.shadows = self.shadow_count > 0;
+    }
+
+    /// 깊이 프리패스가 필요한지 정하고 SSAO 텍스처·설정을 맞춘다.
+    fn prepare_ssao(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame3d,
+        uniform: &FrameUniform,
+        size: (u32, u32),
+    ) {
+        self.ssao.on = frame.post.ambient_occlusion > 0.0;
+        self.prepass = self.ssao.on || (self.samples > 1 && self.line_vertices > 0);
+        if self.prepass {
+            self.ssao.ensure(device, size);
+            self.ssao.prepare(
+                queue,
+                uniform.view_proj,
+                uniform.inv_view_proj,
+                (frame.post.ao_radius, frame.post.ambient_occlusion),
+            );
+        }
+        let key = (self.ssao.on, size);
+        if key != self.frame_ao {
+            self.frame_ao = key;
+            self.rebuild_frame_group(device);
+        }
+    }
+
+    fn rebuild_frame_group(&mut self, device: &wgpu::Device) {
+        self.frame_group = frame_group(
+            device,
+            &self.frame_layout,
+            &self.frame_buffer,
+            (&self.shadow_view, &self.shadow_sampler),
+            (&self.sky.view, &self.material_sampler),
+            self.ssao.view(),
+        );
+    }
+
+    /// 깊이 프리패스 그리기 수 (안 그리면 0).
+    pub(crate) fn prepass_draws(&self) -> u32 {
+        if self.prepass {
+            u32::try_from(
+                self.batches
+                    .iter()
+                    .filter(|b| b.kind == PbrKind::Opaque)
+                    .count(),
+            )
+            .unwrap_or(u32::MAX)
+            .max(1)
+        } else {
+            0
+        }
+    }
+
+    /// SSAO 그리기 수 (차폐 + 흐림, 꺼져 있으면 0).
+    pub(crate) fn ssao_draws(&self) -> u32 {
+        self.ssao.draws()
+    }
+
+    /// 불투명 물체 깊이만 프리패스 텍스처에 (SSAO·MSAA 디버그 선이 읽음).
+    pub(crate) fn draw_prepass(&self, encoder: &mut wgpu::CommandEncoder) {
+        let Some(depth) = self.ssao.depth().filter(|_| self.prepass) else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("depth3d pass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.prepass_pipeline);
+        let offset = u32::try_from(SHADOW_STRIDE * SHADOW_LAYERS as u64).unwrap_or(0);
+        pass.set_bind_group(0, &self.shadow_group, &[offset]);
+        pass.set_bind_group(1, &self.object_group, &[]);
+        for batch in self.batches.iter().filter(|b| b.kind == PbrKind::Opaque) {
+            let Some(mesh) = self.meshes.get(&batch.mesh) else {
+                continue;
+            };
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, batch.first..batch.first + batch.count);
+        }
+    }
+
+    pub(crate) fn draw_ssao(&self, encoder: &mut wgpu::CommandEncoder) {
+        if self.prepass {
+            self.ssao.draw(encoder);
+        }
     }
 
     /// 그릴 머티리얼의 바인드 그룹을 만든다 (`generation`이 바뀌면 = 텍스처를 다시 올렸으면 비운다).
@@ -888,12 +1033,20 @@ impl Renderer3d {
         main: &wgpu::TextureView,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
-        let Some((_, depth, ..)) = &self.hdr else {
+        let Some((_, main_depth, ..)) = &self.hdr else {
             return;
         };
         if self.line_vertices == 0 {
             return;
         }
+        let depth = if self.samples > 1 {
+            let Some(d) = self.ssao.depth() else {
+                return;
+            };
+            d
+        } else {
+            main_depth
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("debug3d pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1056,19 +1209,23 @@ impl Renderer3d {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("opaque3d pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: hdr,
+                view: self.msaa_color.as_ref().unwrap_or(hdr),
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target: self.msaa_color.as_ref().map(|_| hdr),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
+                    store: if self.msaa_color.is_some() {
+                        wgpu::StoreOp::Discard
+                    } else {
+                        wgpu::StoreOp::Store
+                    },
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(0.0), // reverse-Z: 0 = 먼 곳
-                    store: if self.line_vertices > 0 {
+                    store: if self.line_vertices > 0 && self.samples == 1 {
                         wgpu::StoreOp::Store
                     } else {
                         wgpu::StoreOp::Discard
@@ -1234,7 +1391,20 @@ impl Renderer3d {
             ),
         )];
         if let Some((_, _, w, h)) = &self.hdr {
-            out.push(("hdr".to_owned(), format!("Rgba16Float {w}×{h}")));
+            out.push((
+                "hdr".to_owned(),
+                format!("Rgba16Float {w}×{h} (MSAA {}×)", self.samples),
+            ));
+            if self.prepass {
+                out.push((
+                    "ao".to_owned(),
+                    if self.ssao.on {
+                        format!("R8Unorm {w}×{h} (SSAO 표본 16, 흐림 5×5)")
+                    } else {
+                        "끔 (프리패스 깊이만)".to_owned()
+                    },
+                ));
+            }
             out.push((
                 "depth".to_owned(),
                 format!("Depth32Float {w}×{h} (reverse-Z)"),
@@ -1328,6 +1498,7 @@ fn frame_group(
     buffer: &wgpu::Buffer,
     (shadow, shadow_sampler): (&wgpu::TextureView, &wgpu::Sampler),
     (sky, sky_sampler): (&wgpu::TextureView, &wgpu::Sampler),
+    ao: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("3d frame"),
@@ -1352,6 +1523,10 @@ fn frame_group(
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: wgpu::BindingResource::Sampler(sky_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(ao),
             },
         ],
     })
@@ -1709,6 +1884,9 @@ pub(crate) fn frame_uniform(frame: &Frame3d, aspect: f32) -> FrameUniform {
         uniform.fog = fog.color.extend(fog.density).to_array();
         uniform.fog_params = [fog.falloff, fog.start, fog.camera_y, 1.0];
     }
+    if frame.post.ambient_occlusion > 0.0 {
+        uniform.ao_params[0] = frame.post.ao_direct.clamp(0.0, 1.0);
+    }
     uniform
 }
 
@@ -1762,6 +1940,7 @@ fn pbr_pipeline(
     device: &wgpu::Device,
     layouts: &[&wgpu::BindGroupLayout],
     kind: PbrKind,
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     let source = format!("{}{}", shaders::FRAME3D, shaders::PBR);
     let shader = module(device, "pbr", &source);
@@ -1797,7 +1976,10 @@ fn pbr_pipeline(
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some("fs_main"),
@@ -1813,7 +1995,11 @@ fn pbr_pipeline(
     })
 }
 
-fn sky_pipeline(device: &wgpu::Device, frame: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
+fn sky_pipeline(
+    device: &wgpu::Device,
+    frame: &wgpu::BindGroupLayout,
+    samples: u32,
+) -> wgpu::RenderPipeline {
     let source = format!("{}{}", shaders::FRAME3D, shaders::SKY);
     let shader = module(device, "sky", &source);
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1838,7 +2024,10 @@ fn sky_pipeline(device: &wgpu::Device, frame: &wgpu::BindGroupLayout) -> wgpu::R
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some("fs_main"),
@@ -1931,9 +2120,11 @@ fn line3_pipeline(device: &wgpu::Device, camera: &wgpu::BindGroupLayout) -> wgpu
     })
 }
 
-fn shadow_pipeline(
+/// 깊이만 쓰는 파이프라인: 그림자 층(`prepass` 거짓) 또는 카메라 깊이 프리패스(reverse-Z).
+fn depth_pipeline(
     device: &wgpu::Device,
     layouts: &[&wgpu::BindGroupLayout],
+    prepass: bool,
 ) -> wgpu::RenderPipeline {
     let shader = module(device, "shadow", shaders::SHADOW);
     let groups: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(|l| Some(*l)).collect();
@@ -1958,18 +2149,30 @@ fn shadow_pipeline(
         },
         // 그림자는 뒷면으로 그려 여드름(acne)을 줄인다.
         primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Front),
+            cull_mode: Some(if prepass {
+                wgpu::Face::Back
+            } else {
+                wgpu::Face::Front
+            }),
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_compare: Some(if prepass {
+                wgpu::CompareFunction::Greater
+            } else {
+                wgpu::CompareFunction::LessEqual
+            }),
             stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState {
-                constant: 2,
-                slope_scale: 2.0,
-                clamp: 0.0,
+            bias: if prepass {
+                wgpu::DepthBiasState::default()
+            } else {
+                wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                }
             },
         }),
         multisample: wgpu::MultisampleState::default(),

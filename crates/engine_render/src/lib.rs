@@ -12,6 +12,7 @@ mod pipeline;
 mod render3d;
 mod renderer;
 mod shaders;
+mod ssao;
 
 #[cfg(test)]
 mod gpu_tests;

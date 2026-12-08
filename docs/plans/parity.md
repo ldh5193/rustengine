@@ -33,8 +33,9 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 해 그림자 캐스케이드·스폿·점 그림자 | URP Shadows | CSM, Virtual Shadow Maps | ✅ M47 | 1024² × 12층 고정 예산 |
 | 하늘·IBL·안개 | Skybox, Reflection Probe, Fog | Sky Atmosphere, Lumen | 🟡 M47 | IBL은 하늘 근사, 반사 프로브·실시간 GI 없음 |
 | HDR·톤매핑·블룸·자동 노출·색 보정·비네트 | URP Volume | Post Process Volume | ✅ M9·M48 | 볼륨(상자·섞기·우선순위) 포함 |
-| 안티에일리어싱 | MSAA·FXAA·TAA | TAA·TSR | 🟡 M53 | FXAA(빠른 판)만: 거친 가장자리 픽셀 82% 감소. MSAA·TAA 없음 |
-| SSAO·SSR | URP SSAO | SSAO·SSR | ❌ | 다음 후보 |
+| 안티에일리어싱 | MSAA·FXAA·TAA | TAA·TSR | 🟡 M53·M54 | FXAA(기본 켬)·MSAA 4×(`Camera3d.msaa`). TAA 없음 |
+| SSAO | URP SSAO | SSAO | ✅ M54 | 깊이 프리패스 + 반구 16표본, 볼륨으로 섞임, 직접광 비율 |
+| SSR | — | SSR | ❌ | |
 | 인스턴싱·절두체 컬링·LOD | GPU Instancing, LOD Group | ISM, HLOD | ✅ M48 | 가림 컬링(Occlusion) 없음 |
 | 파티클 (2D·3D) | Particle System | Niagara | 🟡 M21·M48 | CPU 시뮬레이션, 빌보드만 (메시·리본·GPU 입자 없음) |
 | 렌더 그래프·렌더 스레드 | SRP | RDG, Render Thread | ✅ M9·M13 | `render.graph`로 패스·자원 조사 |
@@ -124,7 +125,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 
 ## 4. 다음 후보 (우선순위)
 
-1. SSAO·MSAA 또는 TAA — 3D 화질 체감이 가장 크다.
+1. ~~SSAO·MSAA~~ — M54 완료 (TAA는 남음).
 2. 애니메이션 1D 블렌드 트리·두 뼈 IK — 3D 캐릭터 품질.
 3. 메시·GPU 파티클, 데칼.
 4. 웹(wasm) 빌드 — 데모 배포.

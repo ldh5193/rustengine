@@ -236,6 +236,8 @@ pub(crate) struct Frame3d {
     pub near: f32,
     pub exposure: f32,
     pub antialias: bool,
+    /// MSAA 표본 수 (1 또는 4)
+    pub msaa: u32,
     pub objects: Vec<Object3d>,
     /// (빛이 오는 쪽, 색 × lux, 그림자)
     pub suns: Vec<(Vec3, Vec3, bool)>,
@@ -752,6 +754,9 @@ fn blend_post(world: &mut World, camera: DVec3) -> PostProcess3d {
         out.saturation = mix(out.saturation, v.saturation);
         out.temperature = mix(out.temperature, v.temperature);
         out.vignette = mix(out.vignette, v.vignette);
+        out.ambient_occlusion = mix(out.ambient_occlusion, v.ambient_occlusion);
+        out.ao_radius = mix(out.ao_radius, v.ao_radius);
+        out.ao_direct = mix(out.ao_direct, v.ao_direct);
         if w >= 0.5 {
             out.auto_exposure = v.auto_exposure;
         }
@@ -951,6 +956,7 @@ fn fill_3d(
     three.near = camera.near.max(1e-4);
     three.exposure = camera.exposure();
     three.antialias = camera.antialias;
+    three.msaa = if camera.msaa > 1 { 4 } else { 1 };
     let origin = eye.translation;
     let found: Vec<(Entity, MeshSource, GlobalTransform)> = world
         .query::<(Entity, &Mesh3d, &GlobalTransform)>()

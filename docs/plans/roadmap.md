@@ -1,9 +1,10 @@
-# 로드맵: 게임 제작에 빠진 것 (M19~M53)
+# 로드맵: 게임 제작에 빠진 것 (M19~M58)
 
 2026-12-02 점검 결과, 2D는 작은 게임이 가능하고 3D는 데모 수준이다. 아래는 빠진 기능을 순서대로 채우는 계획이다.
 2026-12-03 M24 뒤 다시 점검: UE·Unity 2D와 비교해 액션 게임의 기본기(게임패드·카메라·캐릭터 물리·트윈·조명·상태 머신·자동 타일·UI 내비게이션)가 빠져 M25~M32로 넣고, 검증 게임과 3D를 M33~M39로 미뤘다.
 2026-12-04 M32 뒤 다시 점검: 2D 게임을 끝까지 만들기에 빠진 것(그리기 순서·보간, UI 위젯, 오디오 버스, 머티리얼, 조작감, 전환·로딩, 다국어, 그림자·블룸, 물리 보강, 2D 제작 도구, 출시 구성)을 주제별로 M33~M43에 넣고, 검증 게임을 M44, 3D를 M45~M50으로 미뤘다.
 2026-12-07 M40 뒤 다시 점검: 목표를 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는 엔진"으로 두고 3D를 Unity 기준으로 다시 나눴다 — 카메라·트리거·관절(M46), 스폿 라이트·점광원 그림자·안개(M47), 컬링·인스턴싱·LOD·3D 블룸(M48), 지형(M49)을 넣어 M45~M53으로 늘렸다.
+2026-12-08 M53 뒤: 대조표(`parity.md` §4)의 다음 후보를 품질 보강 M54~M58로 나눴다 (`docs/plans/quality.md`).
 앞 단계의 결과를 뒤 단계가 쓰도록 순서를 정했고, 2D를 먼저 끝내 검증 게임으로 확인한 뒤 3D로 간다.
 
 모든 마일스톤의 공통 완료 조건 (AGENTS.md):
@@ -52,6 +53,11 @@
 | M51 ✅ | 3D 내비메시: 굽기·길찾기·에이전트 (`navmesh.md`) | Recast NavMesh / NavMesh | M46·M49 |
 | M52 ✅ | 3D 검증 게임 (`docs/notes/M52-gaps.md`) | — | M45~M51 |
 | M53 ✅ | 최종 점검: 2D·3D 검증 게임에서 나온 부족한 점 처리, Unity·UE 기능 대조표 (`docs/plans/parity.md`) | — | M44·M52 |
+| M54 ✅ | 3D 화질: SSAO·MSAA (`quality.md`) | URP SSAO·MSAA / UE SSAO | M48 |
+| M55 | 3D 애니메이션: 1D 블렌드 트리·두 뼈 IK (`quality.md`) | Blend Tree·IK / Blend Space·Control Rig | M45 |
+| M56 | 효과: 메시 파티클·데칼 (`quality.md`) | Particle System Mesh·Decal Projector / Niagara·Decal | M48·M54 |
+| M57 | 2D 보강: 2D 뼈 애니메이션·경사 타일 그림자 (`quality.md`) | 2D Animation·Shadow Caster 2D | M40·M42 |
+| M58 | 야외 3D: 지형 초목·LOD (`quality.md`) | Terrain Details·LOD / Foliage·Landscape LOD | M48·M49 |
 
 ## 2D
 

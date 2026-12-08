@@ -20,6 +20,8 @@ pub struct Camera3d {
     pub order: i32,
     /// 가장자리 계단 줄이기 (톤매핑 안 FXAA)
     pub antialias: bool,
+    /// 멀티샘플 안티에일리어싱 표본 수 (1 = 끔, 2 이상 = 4×)
+    pub msaa: u32,
 }
 
 impl Default for Camera3d {
@@ -30,6 +32,7 @@ impl Default for Camera3d {
             exposure_ev100: 9.7,
             order: 0,
             antialias: true,
+            msaa: 1,
         }
     }
 }
@@ -151,6 +154,12 @@ pub struct PostProcess3d {
     pub temperature: f32,
     /// 비네트 (화면 가장자리 어둡게, 0..1)
     pub vignette: f32,
+    /// 화면 공간 주변광 차폐 세기 (SSAO, 0 = 끔, 1 = 보통)
+    pub ambient_occlusion: f32,
+    /// 차폐를 찾는 반지름 (m)
+    pub ao_radius: f32,
+    /// 차폐를 직접광(해·점·스폿)에도 곱하는 비율 (0 = 환경광만)
+    pub ao_direct: f32,
 }
 
 impl Default for PostProcess3d {
@@ -169,6 +178,9 @@ impl Default for PostProcess3d {
             saturation: 1.0,
             temperature: 0.0,
             vignette: 0.0,
+            ambient_occlusion: 0.0,
+            ao_radius: 0.6,
+            ao_direct: 0.25,
         }
     }
 }

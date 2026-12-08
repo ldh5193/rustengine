@@ -243,12 +243,14 @@ struct Frame {
     sky_info: vec4<f32>,           // x = 이미지, y = 이미지 밝기, z = 밉 수, w = 하늘빛 세기 (0 = 하늘 없음)
     fog: vec4<f32>,                // rgb = 색 × 밝기, w = 밀도
     fog_params: vec4<f32>,         // x = 높이 옅어짐, y = 시작 거리, z = 카메라 높이, w = 켬
+    ao_params: vec4<f32>,          // x = 차폐를 직접광에 곱하는 비율
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(2) var shadow_sampler: sampler_comparison;
 @group(0) @binding(3) var sky_tex: texture_2d<f32>;
 @group(0) @binding(4) var sky_samp: sampler;
+@group(0) @binding(5) var ao_tex: texture_2d<f32>;
 
 fn sky_color(dir: vec3<f32>, lod: f32) -> vec3<f32> {
     let d = normalize(dir);
@@ -459,7 +461,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let v = normalize(-in.world);
     let diffuse = base.rgb * (1.0 - metallic);
     let f0 = mix(vec3(0.04), base.rgb, metallic);
-    let occlusion = mix(1.0, textureSample(occlusion_tex, mat_samp, in.uv).r, object.extra.y);
+    let ao_max = vec2<i32>(textureDimensions(ao_tex)) - 1;
+    let ssao = textureLoad(ao_tex, clamp(vec2<i32>(in.clip.xy), vec2(0), ao_max), 0).r;
+    let occlusion = mix(1.0, textureSample(occlusion_tex, mat_samp, in.uv).r, object.extra.y) * ssao;
 
     var color = vec3(0.0);
     let dirs = u32(frame.params.y);
@@ -489,6 +493,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         color += light.color.rgb * attenuation * local_visibility(light, in.world, n)
             * shade(n, v, l, diffuse, f0, a);
     }
+    color *= mix(1.0, ssao, frame.ao_params.x);
     let nov = clamp(abs(dot(n, v)), 1e-4, 1.0);
     // 고른 환경광: 확산 + 간단한 정반사 근사
     color += frame.ambient.rgb * (diffuse + f0 * (1.0 - roughness) * 0.5) * occlusion;
@@ -1065,5 +1070,114 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
     let r = vec2(n.x * in.axis.x - n.y * in.axis.y, n.x * in.axis.y + n.y * in.axis.x);
     return vec4(vec3(r, n.z) * 0.5 + 0.5, 1.0);
+}
+";
+
+/// 화면 공간 주변광 차폐 (SSAO): 깊이 프리패스로 위치·법선을 되살려 반구 표본 16개, 다음 패스에서 깊이를 보며 흐린다.
+pub const SSAO: &str = r"
+struct Ao {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    params: vec4<f32>,          // x = 반지름(m), y = 세기, z·w = 화면 크기
+};
+@group(0) @binding(0) var<uniform> ao: Ao;
+@group(0) @binding(1) var depth_tex: texture_depth_2d;
+@group(0) @binding(2) var raw_tex: texture_2d<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+fn texel(p: vec2<i32>) -> vec2<i32> {
+    return clamp(p, vec2(0), vec2<i32>(textureDimensions(depth_tex)) - 1);
+}
+
+// 카메라 기준 월드 위치 (카메라 = 원점). 하늘(깊이 0)은 아주 먼 점.
+fn position_at(p: vec2<i32>) -> vec3<f32> {
+    let c = texel(p);
+    let d = max(textureLoad(depth_tex, c, 0), 1e-7);
+    let uv = (vec2<f32>(c) + 0.5) / vec2<f32>(textureDimensions(depth_tex));
+    let w = ao.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    return w.xyz / w.w;
+}
+
+@fragment
+fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(frag.xy);
+    if (textureLoad(depth_tex, texel(c), 0) <= 0.0) {
+        return vec4(1.0);
+    }
+    let p = position_at(c);
+    let l = position_at(c - vec2(1, 0));
+    let r = position_at(c + vec2(1, 0));
+    let u = position_at(c - vec2(0, 1));
+    let d = position_at(c + vec2(0, 1));
+    let dx = select(p - l, r - p, length(r - p) < length(p - l));
+    let dy = select(p - u, d - p, length(d - p) < length(p - u));
+    var n = cross(dy, dx);
+    if (dot(n, n) < 1e-12) {
+        return vec4(1.0);
+    }
+    n = normalize(n);
+    if (dot(n, -p) < 0.0) {
+        n = -n;
+    }
+    let radius = ao.params.x;
+    let noise = fract(52.9829189 * fract(dot(frag.xy, vec2(0.06711056, 0.00583715))));
+    let angle = noise * 6.2831853;
+    let helper = select(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), abs(n.x) > 0.9);
+    let t0 = normalize(helper - n * dot(helper, n));
+    let b0 = cross(n, t0);
+    let t = t0 * cos(angle) + b0 * sin(angle);
+    let b = cross(n, t);
+    let size = vec2<f32>(textureDimensions(depth_tex));
+    let origin = p + n * (0.02 * radius);
+    let dist = length(origin);
+    var occlusion = 0.0;
+    for (var i = 0u; i < 16u; i++) {
+        let fi = f32(i) + 0.5;
+        let phi = fi * 2.3999632;
+        let cz = 1.0 - (fi / 16.0) * 0.9;
+        let sr = sqrt(1.0 - cz * cz);
+        let dir = t * (cos(phi) * sr) + b * (sin(phi) * sr) + n * cz;
+        let k = fi / 16.0;
+        let s = origin + dir * (radius * mix(0.15, 1.0, k * k));
+        let clip = ao.view_proj * vec4(s, 1.0);
+        if (clip.w <= 1e-4) {
+            continue;
+        }
+        let ndc = clip.xy / clip.w;
+        let uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        if (any(uv < vec2(0.0)) || any(uv > vec2(1.0))) {
+            continue;
+        }
+        let q = position_at(vec2<i32>(uv * size));
+        let closer = length(q) < length(s) - 0.03 * radius;
+        let range = smoothstep(0.0, 1.0, radius / max(abs(length(q) - dist), 1e-4));
+        occlusion += select(0.0, range, closer);
+    }
+    let visible = clamp(1.0 - occlusion / 16.0, 0.0, 1.0);
+    return vec4(pow(visible, ao.params.y));
+}
+
+@fragment
+fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = vec2<i32>(frag.xy);
+    let center = length(position_at(c));
+    let dims = vec2<i32>(textureDimensions(raw_tex)) - 1;
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var y = -2; y <= 2; y++) {
+        for (var x = -2; x <= 2; x++) {
+            let o = c + vec2(x, y);
+            let dist = length(position_at(o));
+            let w = exp(-abs(dist - center) / max(0.05 * center, 1e-3));
+            sum += textureLoad(raw_tex, clamp(o, vec2(0), dims), 0).r * w;
+            weight += w;
+        }
+    }
+    return vec4(sum / max(weight, 1e-4));
 }
 ";
