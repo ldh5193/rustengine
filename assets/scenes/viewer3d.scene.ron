@@ -132,17 +132,26 @@
                     clip: "Idle",
                     fade: 0.25,
                     machine: (
-                        params: [(name: "speed", value: 0.0)],
-                        triggers: ["wave"],
+                        params: [(name: "speed", value: 0.0), (name: "move_x", value: 0.0), (name: "move_y", value: 0.0)],
+                        triggers: ["wave", "strafe", "forward"],
                         start: "idle",
                         states: [
                             (name: "idle", clip: "Idle"),
                             (name: "walk", clip: "Walk"),
                             (name: "run", clip: "Run"),
                             (name: "wave", clip: "Wave"),
+                            (
+                                name: "strafe",
+                                blend2d: [(clip: "Idle", at: (x: 0.0, y: 0.0)), (clip: "Walk", at: (x: 0.0, y: 1.0)), (clip: "StrafeL", at: (x: -1.0, y: 0.0)), (clip: "StrafeR", at: (x: 1.0, y: 0.0))],
+                                blend_param: "move_x",
+                                blend_param_y: "move_y",
+                            ),
+                            (name: "forward", clip: "Forward"),
                         ],
                         transitions: [
                             (from: "*", to: "wave", trigger: "wave"),
+                            (from: "*", to: "strafe", trigger: "strafe"),
+                            (from: "*", to: "forward", trigger: "forward"),
                             (from: "wave", to: "idle", on_end: true),
                             (from: "idle", to: "walk", when: [(param: "speed", op: Greater, value: 0.1)]),
                             (from: "walk", to: "run", when: [(param: "speed", op: Greater, value: 2.5)]),

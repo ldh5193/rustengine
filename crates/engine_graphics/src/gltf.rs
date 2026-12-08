@@ -984,7 +984,12 @@ mod tests {
                 .all(|(m, _)| m.joints.len() == m.positions.len())
         );
         let names: Vec<&str> = model.animations.iter().map(|a| a.name.as_str()).collect();
-        assert_eq!(names, ["Idle", "Walk", "Run", "Wave"]);
+        assert_eq!(
+            names,
+            [
+                "Idle", "Walk", "Run", "Wave", "StrafeL", "StrafeR", "Forward"
+            ]
+        );
         let walk = &model.animations[1];
         assert!((walk.duration - 1.0).abs() < 1e-6);
         assert!(

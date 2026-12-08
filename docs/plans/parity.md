@@ -51,7 +51,8 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 스켈레탈 (glTF 스킨·크로스페이드·뼈 붙이기) | Humanoid/Generic Rig | Skeletal Mesh | ✅ M45 | CPU 스키닝 |
 | 2D 뼈 애니메이션 | 2D Animation (Bones) | Paper2D(없음) | 🟡 M57 | 컷아웃 조각 (메시 변형 없음), 3D 애니메이터 공용 |
 | 1D 블렌드 트리·두 뼈 IK·발 IK | 1D Blend Tree, Two Bone IK | Blend Space 1D, Two Bone IK, Foot IK | ✅ M55 | 위상 동기, 발 IK는 정적 콜라이더 광선 |
-| 2D 블렌드 스페이스·루트 모션·리타기팅 | 2D Blend Tree, Root Motion | Blend Space, Root Motion, IK Retargeter | ❌ | |
+| 2D 블렌드 스페이스·루트 모션 | 2D Blend Tree, Root Motion | Blend Space, Root Motion | ✅ M62 | gradient band, 루트 모션은 수평만 |
+| 리타기팅 | Humanoid Retarget | IK Retargeter | ❌ | |
 | 트윈 | DOTween(외부) | Timeline·Curves | ✅ M28 | |
 | 타임라인·시퀀서 | Timeline | Sequencer | ❌ | |
 
@@ -139,4 +140,4 @@ M54~M58 뒤 남은 것 (우선순위):
 2. ~~TAA~~ — M59 완료.
 3. ~~반사 프로브~~ — M60 완료 (라이트맵은 남음).
 4. ~~GPU 파티클·리본~~ — M61 완료.
-5. 2D 블렌드 스페이스·루트 모션, 2D 뼈 메시 변형.
+5. ~~2D 블렌드 스페이스·루트 모션~~ — M62 완료 (2D 뼈 메시 변형·리타기팅은 남음).

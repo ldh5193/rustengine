@@ -24,7 +24,7 @@ use engine_time::Time;
 pub use commands::{AnimPlay, AnimSet, AnimStatus};
 pub use ik::{Anim3dIk, FootIk3d, FootIkState, IkChain, TwoBoneIk3d};
 pub use machine::{
-    AnimMachine, AnimParam, AnimState, AnimTransition, BlendClip, Compare, Condition,
+    AnimMachine, AnimParam, AnimState, AnimTransition, BlendClip, BlendPoint2d, Compare, Condition,
 };
 pub use sheet::{ClipEvent, PlayMode, SheetCache, SheetClip, SheetGrid, SpriteSheet};
 pub use skel2d::{

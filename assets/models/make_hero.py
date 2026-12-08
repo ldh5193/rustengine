@@ -115,6 +115,17 @@ def clips():
     out["Wave"] = cycle(1.0, {
         "ArmR": lambda p: mul(quat_z(-150), quat_x(25 * math.sin(p))),
     })
+    for name, side in (("StrafeL", 1), ("StrafeR", -1)):
+        out[name] = cycle(0.8, {
+            "ThighL": lambda p, s=side: quat_z(s * 20 * max(0.0, math.sin(p))),
+            "ThighR": lambda p, s=side: quat_z(s * 20 * max(0.0, -math.sin(p))),
+            "Spine": lambda p, s=side: quat_z(-s * 5),
+        }, {"Hips": lambda p: (hips[0], hips[1] + 0.02 * abs(math.sin(p)), hips[2])})
+    # 루트 모션용: 골반이 한 바퀴(1초)에 앞(+Z)으로 1 m
+    out["Forward"] = cycle(1.0, {
+        "ThighL": lambda p: quat_x(-30 * math.sin(p)), "ThighR": lambda p: quat_x(30 * math.sin(p)),
+        "ShinL": lambda p: quat_x(35 * max(0.0, math.sin(p))), "ShinR": lambda p: quat_x(35 * max(0.0, -math.sin(p))),
+    }, {"Hips": lambda p: (hips[0], hips[1] + 0.03 * abs(math.sin(p)), hips[2] + p / (2 * math.pi))})
     return out
 
 

@@ -60,7 +60,7 @@
 | M59 ✅ | TAA (`quality.md`) | TAA | M54 |
 | M60 ✅ | 반사 프로브 (`quality.md`) | Reflection Probe / Reflection Capture | M47 |
 | M61 ✅ | GPU 파티클·리본 (`quality.md`) | VFX Graph·Trail / Niagara GPU·Ribbon | M48·M56 |
-| M62 | 2D 블렌드·루트 모션 (`quality.md`) | 2D Blend Tree·Root Motion / Blend Space·Root Motion | M55 |
+| M62 ✅ | 2D 블렌드·루트 모션 (`quality.md`) | 2D Blend Tree·Root Motion / Blend Space·Root Motion | M55 |
 | M63 | 웹 빌드 (`quality.md`) | WebGL·WebGPU 빌드 / HTML5(옛) | M43 |
 | M58 ✅ | 야외 3D: 지형 초목·LOD (`quality.md`) | Terrain Details·LOD / Foliage·Landscape LOD | M48·M49 |
 

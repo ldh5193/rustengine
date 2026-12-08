@@ -92,7 +92,7 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 | M59 ✅ | TAA | 투영 흔들기(Halton 8) + 깊이 재투영 + 이웃 색 범위 자르기 (`Camera3d.taa`) | 가장자리 감소, 카메라가 돌 때 잔상 |
 | M60 ✅ | 반사 프로브 | 프로브 위치 큐브맵 굽기(`ReflectionProbe3d`, 최대 4), 상자 안 정반사 | 금속 구 반사 색 |
 | M61 ✅ | GPU 파티클·리본 | 컴퓨트 셰이더 입자(`GpuParticles3d`), 궤적 리본(`Trail3d`) | 입자 수·그리기, 리본 길이 |
-| M62 | 2D 블렌드·루트 모션 | 매개변수 둘 블렌드(`blend2d`), 루트 모션(`Animator3d.root_motion`) | 가중치, 이동 거리 |
+| M62 ✅ | 2D 블렌드·루트 모션 | 매개변수 둘 블렌드(`blend2d`), 루트 모션(`Animator3d.root_motion`) | 가중치, 이동 거리 |
 | M63 | 웹 빌드 | wasm32 + WebGPU, 에셋 묶음 내려받기 | 브라우저 없이 빌드·묶음 검사 |
 
 ## M59 결과: TAA (2026-12-08)
@@ -122,3 +122,15 @@ M53 대조표(`docs/plans/parity.md` §4)의 다음 후보를 주제별 마일�
 - 궤적 리본 (Unity Trail Renderer, UE Niagara Ribbon): `"Trail3d": (duration: 0.25, width: 0.04, color, brightness, emitting)` — 엔티티 위치(뿌리)와 로컬 +Y × `width` 끝점을 매 프레임 기록해 `duration`초 동안 띠로 그린다. 띠는 코드로 만든 메시(조명 없음, 양면, 반투명) + 뒤로 갈수록 옅어지는 1×64 텍스처. 점이 둘보다 적으면 띠 엔티티를 지운다.
 - 적용 (shrine): 사당 돌 위 푸른 불꽃 3만 개, 칼 궤적 (공격 상태일 때만 `emitting`).
 - 확인 (`smoke-m61`): 1.5초에 뿜은 수 20599 (용량 30000), 끄고 5초 뒤 사당 위 5599픽셀이 어두워짐(입자가 사라짐), 칼 궤적 엔티티 칼질 전 0 → 칼질 중 1 → 끝난 뒤 0. 단위 테스트: 리본은 점마다 정점 둘, 오래된 점일수록 옅음.
+
+## M62 결과: 2D 블렌드 스페이스·루트 모션 (2026-12-08)
+
+- 2D 블렌드 스페이스 (UE Blend Space, Unity 2D Freeform Cartesian): 상태에 `blend2d: [(clip: "Walk", at: (x: 0.0, y: 1.0)), ..], blend_param: "move_x", blend_param_y: "move_y"`.
+  - 가중치 = gradient band 보간: 점마다 다른 점 쪽으로의 투영 비율로 1에서 줄여 가장 작은 값, 합으로 나눈다 → 샘플 점 위에서는 그 클립만 1, 사이에서는 이웃끼리, 반대쪽 점은 섞이지 않는다.
+  - 1D 블렌드와 같은 길(재생 이름 `@상태`, 위상 동기, 크로스페이드). 2D 스프라이트는 가장 많이 섞인 클립.
+- 루트 모션 (UE Root Motion, Unity Apply Root Motion): `Animator3d.root_motion: true, root_bone: "Hips"`.
+  - 클립(블렌드면 섞은 자세)의 뿌리 뼈 위치를 프레임마다 비교해 수평 이동을 구한다. 한 바퀴 넘어가면 (끝 − 지난) + (지금 − 처음). 클립이 바뀌면 기준을 다시 잡는다.
+  - 뼈는 수평 제자리(쉬는 x·z, 높이 흔들림은 유지)로 돌리고, 이동은 모델 회전·크기로 월드에 옮겨 맨 위 부모를 움직인다. 그 부모가 `CharacterController3d`면 속도로 (벽·경사 처리), 아니면 위치에 더한다.
+  - 조사: `anim3d_status`의 `root_delta`(이번 프레임 월드 이동).
+- 주인공 모델에 클립 셋 추가 (`make_hero.py`): StrafeL·StrafeR(옆걸음), Forward(골반이 1초에 앞으로 1 m). viewer3d Hero 상태 머신에 `strafe`(2D 블렌드)·`forward`(루트 모션 시험) 트리거.
+- 확인 (`smoke-m62`, viewer3d Hero): (1, 0) → StrafeR 1.0, (0.5, 0.5) → Idle·Walk·StrafeR 0.33씩 (StrafeL 없음) → 루트 모션 Forward 1.5초: 엔티티 2.10 m 이동 (1 m/s × 크기 1.4), 골반은 엔티티 바로 위 (수평 0 m). 단위 테스트: 점 위 정확·사이 섞임·반대쪽 없음, 루트 모션이 한 바퀴를 넘어도 클립 이동만큼.
