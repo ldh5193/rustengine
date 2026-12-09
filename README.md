@@ -2,7 +2,9 @@
 
 **Rust로 만든, AI 에이전트 친화적인 2D/3D 게임 엔진.**
 
-![dodge 데모 게임 — 왼쪽 위 HUD도 씬 파일로 만든 게임 UI다](docs/images/dodge.png)
+![shrine — 3D 액션 검증 게임: 지형·초목·물·그림자·체적 안개, 왼쪽 위 HUD는 씬 파일로 만든 게임 UI](docs/images/shrine.png)
+
+![lantern — 2D 플랫포머 검증 게임: 타일맵, 2D 조명과 그림자, 뼈 애니메이션 NPC](docs/images/lantern.png)
 
 ## 어떤 엔진인가
 
@@ -28,14 +30,25 @@ rustengine은 처음부터 **AI 에이전트가 사람과 똑같이 엔진을 �
 
 ## 들어 있는 것
 
+2D와 3D 데모 게임을 처음부터 끝까지 만들 수 있다. 검증용으로 2D 플랫포머 `lantern`과 3D 액션 `shrine`을 이 엔진만으로 만들었다.
+
 | 분야 | 내용 |
 |---|---|
-| 코어 | ECS, 리플렉션, 잡 시스템(자동 병렬), 렌더 스레드 |
-| 그래픽 | 2D 스프라이트, 3D PBR·HDR·그림자, glTF 2.0 |
-| 게임플레이 | 2D 물리, 3D 물리, 공간 음향, 입력 액션, 비헤이비어 트리, 멀티플레이(예측·보간) |
-| 게임 UI | 씬 파일로 만드는 HUD·버튼, 값 바인딩, 버튼 = 명령 |
-| 빠른 반복 | Luau 스크립트(저장하면 바로 반영), 라이브 코딩, 에셋 핫 리로드 |
-| 도구 | 독립 에디터(프리팹·Undo·Play), 게임 안 개발 도구(인스펙터·콘솔·통계·그래프 뷰), CLI `rengine`, MCP 서버 |
+| 코어 | ECS, 리플렉션, 잡 시스템(자동 병렬, 결과는 한 스레드와 같음), 렌더 스레드, 렌더 그래프 |
+| 2D 그래픽 | 스프라이트 일괄 그리기·아틀라스, 정렬 레이어·픽셀 퍼펙트, 9-슬라이스, 타일맵, 2D 조명·그림자·노멀맵, 사용자 셰이더(WGSL), 파티클 |
+| 3D 그래픽 | PBR, 해·스폿·점 그림자, 하늘·IBL·반사 프로브, HDR·블룸·자동 노출·색 보정 볼륨, FXAA·MSAA·TAA, SSAO, 데칼, 물, 체적 안개, 인스턴싱·LOD·가림 컬링, CPU·GPU 파티클, glTF 2.0 |
+| 지형 | 높이 맵, 레이어 넷 섞기, 초목 흩뿌리기, 청크 LOD, 높이장 충돌 |
+| 애니메이션 | 스프라이트 플립북(Aseprite 가져오기), 상태 머신(2D·3D 공용), 스켈레탈·크로스페이드, 블렌드 트리·블렌드 스페이스, 두 뼈·발 IK, 루트 모션, 2D 뼈, 트윈 |
+| 물리 | 2D(자체 구현, 결정적): 강체·관절·다각형·캐릭터(경사·계단·한쪽 발판). 3D: 강체·관절·메시 콜라이더·캐릭터 컨트롤러. 둘 다 되감기 |
+| AI·길찾기 | 비헤이비어 트리(그래프 편집), 2D 격자 길찾기, 3D 내비메시·에이전트 |
+| 소리·입력 | 2D·3D 소리, 버스·페이드·덕킹, 키보드·마우스·패드·터치 액션 매핑 |
+| 게임 UI·흐름 | 씬 파일로 만드는 HUD·위젯·스크롤, 값 바인딩, 버튼 = 명령, 다국어, 씬 전환·저장, 카메라 추적 |
+| 멀티플레이 | 복제, 클라이언트 예측, 보간, 망 조건 흉내 |
+| 빠른 반복 | Luau 스크립트(저장하면 바로 반영, Rust로 승격), 라이브 코딩, 에셋·프리팹 핫 리로드 |
+| 도구 | 독립 에디터(2D 타일 붓, 3D 피킹·표면 스냅·지형 붓, 프리팹, Undo, Play), 게임 안 개발 도구(인스펙터·콘솔·통계·그래프 뷰), 프로파일러(Tracy), CLI `rengine`, MCP 서버 |
+| 출시 | Windows 묶음(ship 빌드·pak·아이콘), 웹 빌드(wasm + WebGPU) |
+
+아직 없는 것(라이트맵·실시간 GI, SSR, 3D 사용자 셰이더, 타임라인, 리타기팅, 랙돌·천·차량, 비주얼 스크립팅, 모바일·콘솔)과 Unity·언리얼 대조표는 [docs/plans/parity.md](docs/plans/parity.md)에 있다. 웹 빌드는 만들어지지만 브라우저 실행은 아직 확인하지 못했다.
 
 ![rengine-editor — 계층, 뷰포트(게임 UI 미리 보기 포함), 인스펙터](docs/images/editor.png)
 
@@ -46,8 +59,10 @@ rustengine은 처음부터 **AI 에이전트가 사람과 똑같이 엔진을 �
 ```
 git clone https://github.com/ldh5193/rustengine
 cd rustengine
-cargo run -p dodge          # 데모 게임: WASD로 슬라임을 피해 동전 모으기 (F1 개발 도구)
-cargo run -p sandbox3d      # 3D 물리 + 소리: Space로 공 던지기
+cargo run -p shrine -- --title    # 3D 액션: 불씨 셋을 모아 사당으로 (WASD·Space, J = 칼, 오른쪽 끌기 = 카메라)
+cargo run -p lantern -- --title   # 2D 플랫포머: 동전을 모아 깃발까지 (A/D·Space, Esc 일시정지)
+cargo run -p dodge                # 2D 탑다운: WASD로 슬라임을 피해 동전 모으기 (F1 개발 도구)
+cargo run -p sandbox3d            # 3D 물리 + 소리: Space로 공 던지기
 cargo run -p engine_editor -- --game dodge --scene scenes/dodge.scene.ron   # 에디터
 ```
 
@@ -55,15 +70,17 @@ AI 에이전트를 붙이려면 저장소 폴더에서 Claude Code를 연 뒤 �
 
 ## 상태
 
-개인 프로젝트이고 아직 실험 단계다. API와 파일 형식이 바뀔 수 있다.
+개인 프로젝트이고 아직 실험 단계다. 2D·3D 데모 게임을 만들 수 있는 수준까지 왔지만 API와 파일 형식은 바뀔 수 있다.
 
-언리얼 엔진 컨텐츠 프로그래머가 엔진 구조와 Rust를 배우면서 설계하고 만들고 있다. 그래서 문서와 코드에 언리얼의 대응 개념을 함께 적어 두었다.
+언리얼 엔진 컨텐츠 프로그래머가 엔진 구조와 Rust를 배우면서 설계하고 만들고 있다. 그래서 문서에 언리얼·Unity의 대응 개념을 함께 적어 두었다.
 
 ## 더 알아보기
 
+- [시작 안내](docs/guide/README.md): 새 게임을 만들어 에디터로 꾸미고 배포 묶음까지
 - [설계 문서](docs/DESIGN.md): 구조, 결정과 그 이유, 마일스톤, 언리얼 ↔ rustengine 대응표
 - [AGENTS.md](AGENTS.md): 사람과 AI 에이전트 공용 작업 규칙
 - [docs/REFERENCE.md](docs/REFERENCE.md): 기능별 사용법·결과 파일 형식·크레이트 구조
+- [docs/plans/parity.md](docs/plans/parity.md): Unity·언리얼 대조와 남은 기능
 - [코딩 표준](docs/CODING_STANDARD.md)
 
 ## 라이선스
