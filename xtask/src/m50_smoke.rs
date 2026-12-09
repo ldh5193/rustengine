@@ -20,6 +20,11 @@ fn translation_y(state: &Value) -> f64 {
         .unwrap_or(f64::NAN)
 }
 
+/// 에디터 화면 크기 (기본값과 다르게: 화면 좌표가 실제 크기를 따르는지 본다).
+const SCREEN: &str = "1000x600";
+/// 카메라가 보는 축 위의 점이 놓일 화면 x (가로 가운데).
+const CENTRE_X: f64 = 500.0;
+
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(
         root,
@@ -41,7 +46,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     let before = std::fs::read(assets.join("terrain/valley_height.png")).unwrap_or_default();
     let mut editor = game(root, "rengine-editor");
     editor
-        .args(["--headless", "--offscreen", "--size", "1280x720"])
+        .args(["--headless", "--offscreen", "--size", SCREEN])
         .args(["--assets", path_str(&assets)?])
         .args(["--game", "third_person", "--schema-refresh"])
         .args(["--scene", "scenes/terrain.scene.ron"]);
@@ -97,6 +102,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
         || lantern_y > top + 0.05
         || lantern_y < ground + 0.5
         || after == before
+        || (screen[0].as_f64().unwrap_or(f64::NAN) - CENTRE_X).abs() > 1.0
     {
         let _ = placed;
         bail!(

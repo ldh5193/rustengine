@@ -144,6 +144,27 @@ fn pbr_matches_cpu_reference() {
 }
 
 #[test]
+fn shadows_are_drawn_on_the_first_frame_a_light_casts_them() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let mut frame = head_on(1000.0, 1.0, 0.5, 0.0, 0.5);
+    frame.three.suns[0].2 = true;
+    center_pixel(&mut renderer, &frame, "first-shadow");
+    let stats = renderer
+        .report
+        .resources
+        .iter()
+        .find(|(name, _)| name == "stats3d")
+        .map(|(_, text)| text.clone())
+        .unwrap();
+    assert!(
+        !stats.contains("그림자 그리기 호출 0"),
+        "첫 프레임부터 그림자 층에 물체가 그려져야 한다: {stats}"
+    );
+}
+
+#[test]
 fn background_keeps_clear_color_and_graph_reports_passes() {
     let Some(mut renderer) = renderer() else {
         return;

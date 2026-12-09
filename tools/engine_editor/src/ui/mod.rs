@@ -57,9 +57,7 @@ pub fn editor_ui(world: &mut World) {
     shortcuts::global(&ctx, &state, &mut actions);
     let screen = ctx.content_rect().size();
     let proj = Projection::new(&camera, screen);
-    if let Some(s) = world.resource_mut::<EditorState>() {
-        s.screen = (screen.x, screen.y);
-    }
+    state.screen = (screen.x, screen.y);
 
     let mut viewport_rect = None;
     ctx.root_ui(|ui| {

@@ -187,6 +187,7 @@ impl Renderer3d {
             self.targets.samples(),
         );
         self.geometry.collect(device, queue, frame, models);
+        self.shadows.write_views(queue, uniform);
         self.geometry.build_batches(
             frame,
             uniform,
@@ -202,7 +203,6 @@ impl Renderer3d {
         );
         self.geometry.upload(device, queue);
         self.frame.write(queue, uniform);
-        self.shadows.write_views(queue, uniform);
         self.post.prepare(device, queue, frame, self.targets.hdr());
         self.sky.set_on(uniform.sky_top[3] > 0.5);
         self.geometry.count()
