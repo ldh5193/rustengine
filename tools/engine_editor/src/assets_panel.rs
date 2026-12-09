@@ -97,13 +97,32 @@ fn thumbnail(
 }
 
 /// 에셋 브라우저를 그린다.
-#[expect(clippy::too_many_lines, reason = "폴더 목록과 항목 격자를 한 패널에")]
 pub fn show(
     ui: &mut egui::Ui,
     world: &mut World,
     state: &mut EditorState,
     actions: &mut Vec<Action>,
 ) {
+    let items = collect_items(world, state);
+    let folders = folders_of(&items);
+    let ctx = ui.ctx().clone();
+    ui.horizontal_top(|ui| {
+        folder_list(ui, &folders, state);
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("asset_items")
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for item in items.iter().filter(|i| folder_of(&i.path) == state.folder) {
+                        item_tile(ui, world, &ctx, item, actions);
+                    }
+                });
+            });
+    });
+}
+
+/// 색인의 에셋과 씬·프리팹 파일을 경로순으로 모은다.
+fn collect_items(world: &World, state: &EditorState) -> Vec<Item> {
     let mut items: Vec<Item> = world.resource::<AssetServer>().map_or_default(|s| {
         s.index()
             .iter()
@@ -124,8 +143,13 @@ pub fn show(
         });
     }
     items.sort_by(|a, b| a.path.cmp(&b.path));
+    items
+}
+
+/// 항목들이 들어 있는 폴더와 그 조상 폴더.
+fn folders_of(items: &[Item]) -> BTreeSet<String> {
     let mut folders: BTreeSet<String> = BTreeSet::new();
-    for item in &items {
+    for item in items {
         let mut dir = folder_of(&item.path);
         loop {
             folders.insert(dir.to_owned());
@@ -136,93 +160,85 @@ pub fn show(
             }
         }
     }
-    let ctx = ui.ctx().clone();
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(160.0);
-            egui::ScrollArea::vertical()
-                .id_salt("asset_folders")
-                .show(ui, |ui| {
-                    for folder in &folders {
-                        let depth = if folder.is_empty() {
-                            0
-                        } else {
-                            folder.matches('/').count() + 1
-                        };
-                        let label = if folder.is_empty() {
-                            "assets".to_owned()
-                        } else {
-                            folder.rsplit('/').next().unwrap_or(folder).to_owned()
-                        };
-                        ui.horizontal(|ui| {
-                            #[expect(clippy::cast_precision_loss, reason = "들여쓰기")]
-                            ui.add_space(depth as f32 * 10.0);
-                            if ui
-                                .selectable_label(state.folder == *folder, label.clone())
-                                .clicked()
-                            {
-                                state.folder.clone_from(folder);
-                            }
-                        });
-                    }
-                });
-        });
-        ui.separator();
+    folders
+}
+
+/// 왼쪽 폴더 목록: 클릭하면 그 폴더를 본다.
+fn folder_list(ui: &mut egui::Ui, folders: &BTreeSet<String>, state: &mut EditorState) {
+    ui.vertical(|ui| {
+        ui.set_width(160.0);
         egui::ScrollArea::vertical()
-            .id_salt("asset_items")
+            .id_salt("asset_folders")
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for item in items.iter().filter(|i| folder_of(&i.path) == state.folder) {
-                        let payload = AssetPayload {
-                            path: item.path.clone(),
-                            uid: item.uid.clone(),
-                            importer: item.importer.clone(),
-                        };
-                        let texture = (item.importer == "image")
-                            .then(|| thumbnail(world, &ctx, &item.uid, &item.path))
-                            .flatten();
-                        let id = ui.scope_id().with(("asset", &item.path));
-                        let response = ui
-                            .dnd_drag_source(id, payload, |ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_width(72.0);
-                                    match &texture {
-                                        Some(t) => {
-                                            ui.add(
-                                                egui::Image::new(t)
-                                                    .fit_to_exact_size(egui::vec2(48.0, 48.0)),
-                                            );
-                                        }
-                                        None => {
-                                            ui.label(
-                                                egui::RichText::new(icon(&item.importer))
-                                                    .size(13.0),
-                                            );
-                                        }
-                                    }
-                                    ui.add(
-                                        egui::Label::new(egui::RichText::new(&item.name).small())
-                                            .truncate(),
-                                    );
-                                })
-                            })
-                            .response
-                            .on_hover_text(format!(
-                                "{}\n{} {}",
-                                item.path, item.importer, item.uid
-                            ));
-                        if response.double_clicked()
-                            && (item.importer == "scene" || item.importer == "prefab")
+                for folder in folders {
+                    let depth = if folder.is_empty() {
+                        0
+                    } else {
+                        folder.matches('/').count() + 1
+                    };
+                    let label = if folder.is_empty() {
+                        "assets".to_owned()
+                    } else {
+                        folder.rsplit('/').next().unwrap_or(folder).to_owned()
+                    };
+                    ui.horizontal(|ui| {
+                        #[expect(clippy::cast_precision_loss, reason = "들여쓰기")]
+                        ui.add_space(depth as f32 * 10.0);
+                        if ui
+                            .selectable_label(state.folder == *folder, label.clone())
+                            .clicked()
                         {
-                            actions.push(Action::Open(item.path.clone().into()));
-                        } else if response.double_clicked()
-                            && matches!(item.importer.as_str(), "particle" | "sheet" | "image")
-                        {
-                            actions.push(Action::PreviewAsset(item.path.clone(), None));
+                            state.folder.clone_from(folder);
                         }
-                    }
-                });
+                    });
+                }
             });
+    });
+}
+
+/// 항목 하나: 썸네일(또는 종류 글자)과 이름, 끌기·더블클릭 처리.
+fn item_tile(
+    ui: &mut egui::Ui,
+    world: &mut World,
+    ctx: &egui::Context,
+    item: &Item,
+    actions: &mut Vec<Action>,
+) {
+    let payload = AssetPayload {
+        path: item.path.clone(),
+        uid: item.uid.clone(),
+        importer: item.importer.clone(),
+    };
+    let texture = (item.importer == "image")
+        .then(|| thumbnail(world, ctx, &item.uid, &item.path))
+        .flatten();
+    let id = ui.scope_id().with(("asset", &item.path));
+    let response = ui
+        .dnd_drag_source(id, payload, |ui| item_face(ui, texture.as_ref(), item))
+        .response
+        .on_hover_text(format!("{}\n{} {}", item.path, item.importer, item.uid));
+    if response.double_clicked() && (item.importer == "scene" || item.importer == "prefab") {
+        actions.push(Action::Open(item.path.clone().into()));
+    } else if response.double_clicked()
+        && matches!(item.importer.as_str(), "particle" | "sheet" | "image")
+    {
+        actions.push(Action::PreviewAsset(item.path.clone(), None));
+    }
+}
+
+/// 항목의 그림과 이름.
+fn item_face(ui: &mut egui::Ui, texture: Option<&egui::TextureHandle>, item: &Item) {
+    ui.vertical(|ui| {
+        ui.set_width(72.0);
+        match texture {
+            Some(t) => {
+                ui.add(egui::Image::new(t).fit_to_exact_size(egui::vec2(48.0, 48.0)));
+            }
+            None => {
+                ui.label(egui::RichText::new(icon(&item.importer)).size(13.0));
+            }
+        }
+        ui.add(egui::Label::new(egui::RichText::new(&item.name).small()).truncate());
     });
 }
 

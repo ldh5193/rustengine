@@ -23,7 +23,7 @@ Rust 표준 명명을 따른다 (`snake_case` 함수·변수·모듈, `UpperCame
 
 - 설정의 원본은 루트 `Cargo.toml`의 `[workspace.lints]`: clippy `pedantic` 전체 + `unwrap_used`·`expect_used`·`panic`·`todo`·`dbg_macro`·`print_stdout`·`print_stderr`·`float_cmp`·`cast_possible_truncation`·`missing_docs`·`unsafe_code` 금지. 테스트에서는 `unwrap`·`expect` 허용 (`clippy.toml`).
 - 예외는 `#[expect(clippy::xxx, reason = "...")]`로만. `#[allow]` 금지. `reason`에는 **왜 안전한지**를 쓴다 ("화면 크기"가 아니라 "화면 픽셀 수는 f32로 정확히 표현된다").
-- lint를 피하려고 매개변수를 튜플로 묶지 않는다 — 인자가 많으면 구조체로 묶는다. 함수가 100줄을 넘으면 나눈다.
+- lint를 피하려고 매개변수를 튜플로 묶지 않는다 — 인자가 많으면 구조체로 묶는다. 함수가 100줄을 넘으면 나눈다. `too_many_lines`·`too_many_arguments` 예외는 새로 늘리지 않는다 (패널·단계마다 함수로, 함께 다니는 인자는 문맥 구조체로).
 - 숫자 상수에는 이름을 붙인다 (버퍼 크기·문턱값·픽셀 좌표).
 
 ## 3. 에러 처리

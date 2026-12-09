@@ -1,7 +1,7 @@
 //! 스키마로 값을 편집하는 위젯. 채워진 값을 고치고 바뀌었는지 돌려준다.
 
 use engine_reflect::Value;
-use engine_scene::schema::KindSchema;
+use engine_scene::schema::{FieldSchema, KindSchema, VariantSchema};
 use engine_ui::egui;
 use glam::{EulerRot, Quat};
 
@@ -220,7 +220,34 @@ fn is_inline(schema: &EditorSchema, type_key: &str) -> bool {
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "스키마 모양별 위젯")]
+/// 이름표와 함께 그리는 필드 하나의 이름·설명·타입.
+struct Row<'a> {
+    name: &'a str,
+    docs: &'a str,
+    type_key: &'a str,
+}
+
+impl<'a> Row<'a> {
+    /// 스키마의 이름 있는 필드.
+    fn named(field: &'a FieldSchema) -> Self {
+        Self {
+            name: &field.name,
+            docs: &field.docs,
+            type_key: &field.type_key,
+        }
+    }
+
+    /// 튜플의 `index`번째 필드 (`name`은 그 번호).
+    fn indexed(name: &'a str, field: &'a FieldSchema) -> Self {
+        Self {
+            name,
+            docs: &field.docs,
+            type_key: &field.type_key,
+        }
+    }
+}
+
+/// 타입에 맞는 위젯을 고른다 (`depth`는 중첩 깊이).
 fn edit_depth(
     ui: &mut egui::Ui,
     schema: &EditorSchema,
@@ -246,204 +273,230 @@ fn edit_depth(
     match &t.kind {
         KindSchema::Primitive => primitive(ui, type_key, value),
         KindSchema::Unit => false,
-        KindSchema::Struct { fields } => {
-            let mut changed = false;
-            if let Some(values) = struct_fields(value) {
-                for field in fields {
-                    let Some((_, v)) = values.iter_mut().find(|(n, _)| *n == field.name) else {
-                        continue;
-                    };
-                    let child = format!("{id}.{}", field.name);
-                    changed |= field_row(
-                        ui,
-                        schema,
-                        &field.name,
-                        &field.docs,
-                        &field.type_key,
-                        v,
-                        &child,
-                        depth,
-                    );
-                }
-            }
-            changed
-        }
-        KindSchema::TupleStruct { fields } => {
-            if !matches!(value, Value::Tuple(_)) {
-                let inner = std::mem::replace(value, Value::Unit);
-                *value = Value::Tuple(vec![inner]);
-            }
-            let Value::Tuple(items) = value else {
-                return false;
-            };
-            let mut changed = false;
-            for (i, (field, v)) in fields.iter().zip(items.iter_mut()).enumerate() {
-                let child = format!("{id}.{i}");
-                if fields.len() == 1 && is_inline(schema, &field.type_key) {
-                    changed |= edit_depth(ui, schema, &field.type_key, v, &child, depth + 1);
-                } else {
-                    changed |= field_row(
-                        ui,
-                        schema,
-                        &i.to_string(),
-                        &field.docs,
-                        &field.type_key,
-                        v,
-                        &child,
-                        depth,
-                    );
-                }
-            }
-            changed
-        }
-        KindSchema::Option { some } => {
-            // 파일에서는 `Some(..)`을 생략해 쓴다: Option이 아닌 값 = 있음.
-            let implicit = !matches!(value, Value::Option(_) | Value::Unit);
-            if implicit {
-                let inner = std::mem::replace(value, Value::Unit);
-                *value = Value::Option(Some(Box::new(inner)));
-            }
-            let mut on = matches!(value, Value::Option(Some(_)));
-            let mut changed = false;
-            ui.horizontal(|ui| {
-                if ui.checkbox(&mut on, "").changed() {
-                    *value = if on {
-                        Value::Option(Some(Box::new(schema.zero(some))))
-                    } else {
-                        Value::Option(None)
-                    };
-                    changed = true;
-                }
-                if !on {
-                    ui.weak("없음");
-                }
-            });
-            if let Value::Option(Some(inner)) = value {
-                ui.indent(format!("{id}?"), |ui| {
-                    changed |= edit_depth(ui, schema, some, inner, &format!("{id}?"), depth + 1);
-                });
-            }
-            if implicit && let Value::Option(Some(inner)) = value {
-                let inner = std::mem::replace(inner.as_mut(), Value::Unit);
-                *value = inner;
-            }
-            changed
-        }
-        KindSchema::List { item } => {
-            let Value::List(items) = value else {
-                ui.weak(engine_reflect::ron::to_string(value));
-                return false;
-            };
-            let mut changed = false;
-            let mut remove = None;
-            for (i, v) in items.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    if ui.small_button("✕").on_hover_text("항목 지우기").clicked() {
-                        remove = Some(i);
-                    }
-                    ui.label(format!("[{i}]"));
-                    ui.vertical(|ui| {
-                        changed |=
-                            edit_depth(ui, schema, item, v, &format!("{id}[{i}]"), depth + 1);
-                    });
-                });
-            }
-            if let Some(i) = remove {
-                items.remove(i);
-                changed = true;
-            }
-            if ui.small_button("+ 항목").clicked() {
-                items.push(schema.zero(item));
-                changed = true;
-            }
-            changed
-        }
-        KindSchema::Enum { variants } => {
-            let current = match value {
-                Value::Enum { variant, .. } => variant.clone(),
-                Value::String(s) => s.clone(),
-                _ => String::new(),
-            };
-            let mut chosen = current.clone();
-            egui::ComboBox::from_id_salt(format!("{id}#variant"))
-                .selected_text(&chosen)
-                .show_ui(ui, |ui| {
-                    for v in variants {
-                        ui.selectable_value(&mut chosen, v.name.clone(), &v.name)
-                            .on_hover_text(&v.docs);
-                    }
-                });
-            let mut changed = false;
-            if chosen != current
-                && let Some(v) = variants.iter().find(|v| v.name == chosen)
-            {
-                *value = schema.variant_zero(&v.name, &v.shape, &v.fields, depth);
-                changed = true;
-            }
-            let Some(variant) = variants.iter().find(|v| v.name == chosen) else {
-                return changed;
-            };
-            if let Value::Enum { data, .. } = value {
-                match data.as_mut() {
-                    Value::Struct(values) => {
-                        ui.indent(format!("{id}#data"), |ui| {
-                            for field in &variant.fields {
-                                if let Some((_, v)) =
-                                    values.iter_mut().find(|(n, _)| *n == field.name)
-                                {
-                                    let child = format!("{id}.{}", field.name);
-                                    changed |= field_row(
-                                        ui,
-                                        schema,
-                                        &field.name,
-                                        &field.docs,
-                                        &field.type_key,
-                                        v,
-                                        &child,
-                                        depth,
-                                    );
-                                }
-                            }
-                        });
-                    }
-                    Value::Tuple(values) => {
-                        ui.indent(format!("{id}#data"), |ui| {
-                            for (i, (field, v)) in
-                                variant.fields.iter().zip(values.iter_mut()).enumerate()
-                            {
-                                let child = format!("{id}.{i}");
-                                changed |= field_row(
-                                    ui,
-                                    schema,
-                                    &i.to_string(),
-                                    &field.docs,
-                                    &field.type_key,
-                                    v,
-                                    &child,
-                                    depth,
-                                );
-                            }
-                        });
-                    }
-                    _ => {}
-                }
-            }
-            changed
-        }
+        KindSchema::Struct { fields } => edit_struct(ui, schema, fields, value, id, depth),
+        KindSchema::TupleStruct { fields } => edit_tuple(ui, schema, fields, value, id, depth),
+        KindSchema::Option { some } => edit_option(ui, schema, some, value, id, depth),
+        KindSchema::List { item } => edit_list(ui, schema, item, value, id, depth),
+        KindSchema::Enum { variants } => edit_enum(ui, schema, variants, value, id, depth),
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "재귀 위젯의 문맥")]
-fn field_row(
+/// 구조체: 필드마다 한 줄.
+fn edit_struct(
     ui: &mut egui::Ui,
     schema: &EditorSchema,
-    name: &str,
-    docs: &str,
-    type_key: &str,
+    fields: &[FieldSchema],
     value: &mut Value,
     id: &str,
     depth: usize,
 ) -> bool {
+    let mut changed = false;
+    if let Some(values) = struct_fields(value) {
+        for field in fields {
+            let Some((_, v)) = values.iter_mut().find(|(n, _)| *n == field.name) else {
+                continue;
+            };
+            let child = format!("{id}.{}", field.name);
+            changed |= field_row(ui, schema, &Row::named(field), v, &child, depth);
+        }
+    }
+    changed
+}
+
+/// 튜플 구조체: 한 줄짜리 필드 하나면 이름 없이, 아니면 번호를 이름으로.
+fn edit_tuple(
+    ui: &mut egui::Ui,
+    schema: &EditorSchema,
+    fields: &[FieldSchema],
+    value: &mut Value,
+    id: &str,
+    depth: usize,
+) -> bool {
+    if !matches!(value, Value::Tuple(_)) {
+        let inner = std::mem::replace(value, Value::Unit);
+        *value = Value::Tuple(vec![inner]);
+    }
+    let Value::Tuple(items) = value else {
+        return false;
+    };
+    let mut changed = false;
+    for (i, (field, v)) in fields.iter().zip(items.iter_mut()).enumerate() {
+        let child = format!("{id}.{i}");
+        if fields.len() == 1 && is_inline(schema, &field.type_key) {
+            changed |= edit_depth(ui, schema, &field.type_key, v, &child, depth + 1);
+        } else {
+            let index = i.to_string();
+            let row = Row::indexed(&index, field);
+            changed |= field_row(ui, schema, &row, v, &child, depth);
+        }
+    }
+    changed
+}
+
+/// 있음·없음 체크 상자와 안쪽 값.
+fn edit_option(
+    ui: &mut egui::Ui,
+    schema: &EditorSchema,
+    some: &str,
+    value: &mut Value,
+    id: &str,
+    depth: usize,
+) -> bool {
+    // 파일에서는 `Some(..)`을 생략해 쓴다: Option이 아닌 값 = 있음.
+    let implicit = !matches!(value, Value::Option(_) | Value::Unit);
+    if implicit {
+        let inner = std::mem::replace(value, Value::Unit);
+        *value = Value::Option(Some(Box::new(inner)));
+    }
+    let mut on = matches!(value, Value::Option(Some(_)));
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        if ui.checkbox(&mut on, "").changed() {
+            *value = if on {
+                Value::Option(Some(Box::new(schema.zero(some))))
+            } else {
+                Value::Option(None)
+            };
+            changed = true;
+        }
+        if !on {
+            ui.weak("없음");
+        }
+    });
+    if let Value::Option(Some(inner)) = value {
+        ui.indent(format!("{id}?"), |ui| {
+            changed |= edit_depth(ui, schema, some, inner, &format!("{id}?"), depth + 1);
+        });
+    }
+    if implicit && let Value::Option(Some(inner)) = value {
+        let inner = std::mem::replace(inner.as_mut(), Value::Unit);
+        *value = inner;
+    }
+    changed
+}
+
+/// 목록: 항목마다 지우기 버튼과 값, 끝에 항목 추가.
+fn edit_list(
+    ui: &mut egui::Ui,
+    schema: &EditorSchema,
+    item: &str,
+    value: &mut Value,
+    id: &str,
+    depth: usize,
+) -> bool {
+    let Value::List(items) = value else {
+        ui.weak(engine_reflect::ron::to_string(value));
+        return false;
+    };
+    let mut changed = false;
+    let mut remove = None;
+    for (i, v) in items.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            if ui.small_button("✕").on_hover_text("항목 지우기").clicked() {
+                remove = Some(i);
+            }
+            ui.label(format!("[{i}]"));
+            ui.vertical(|ui| {
+                changed |= edit_depth(ui, schema, item, v, &format!("{id}[{i}]"), depth + 1);
+            });
+        });
+    }
+    if let Some(i) = remove {
+        items.remove(i);
+        changed = true;
+    }
+    if ui.small_button("+ 항목").clicked() {
+        items.push(schema.zero(item));
+        changed = true;
+    }
+    changed
+}
+
+/// 열거형: 변형 고르기와 고른 변형의 필드.
+fn edit_enum(
+    ui: &mut egui::Ui,
+    schema: &EditorSchema,
+    variants: &[VariantSchema],
+    value: &mut Value,
+    id: &str,
+    depth: usize,
+) -> bool {
+    let current = match value {
+        Value::Enum { variant, .. } => variant.clone(),
+        Value::String(s) => s.clone(),
+        _ => String::new(),
+    };
+    let mut chosen = current.clone();
+    egui::ComboBox::from_id_salt(format!("{id}#variant"))
+        .selected_text(&chosen)
+        .show_ui(ui, |ui| {
+            for v in variants {
+                ui.selectable_value(&mut chosen, v.name.clone(), &v.name)
+                    .on_hover_text(&v.docs);
+            }
+        });
+    let mut changed = false;
+    if chosen != current
+        && let Some(v) = variants.iter().find(|v| v.name == chosen)
+    {
+        *value = schema.variant_zero(&v.name, &v.shape, &v.fields, depth);
+        changed = true;
+    }
+    let Some(variant) = variants.iter().find(|v| v.name == chosen) else {
+        return changed;
+    };
+    changed | variant_data(ui, schema, variant, value, id, depth)
+}
+
+/// 고른 변형이 가진 필드(구조체·튜플 모양)를 들여 그린다.
+fn variant_data(
+    ui: &mut egui::Ui,
+    schema: &EditorSchema,
+    variant: &VariantSchema,
+    value: &mut Value,
+    id: &str,
+    depth: usize,
+) -> bool {
+    let mut changed = false;
+    if let Value::Enum { data, .. } = value {
+        match data.as_mut() {
+            Value::Struct(values) => {
+                ui.indent(format!("{id}#data"), |ui| {
+                    for field in &variant.fields {
+                        if let Some((_, v)) = values.iter_mut().find(|(n, _)| *n == field.name) {
+                            let child = format!("{id}.{}", field.name);
+                            changed |= field_row(ui, schema, &Row::named(field), v, &child, depth);
+                        }
+                    }
+                });
+            }
+            Value::Tuple(values) => {
+                ui.indent(format!("{id}#data"), |ui| {
+                    for (i, (field, v)) in variant.fields.iter().zip(values.iter_mut()).enumerate()
+                    {
+                        let child = format!("{id}.{i}");
+                        let index = i.to_string();
+                        let row = Row::indexed(&index, field);
+                        changed |= field_row(ui, schema, &row, v, &child, depth);
+                    }
+                });
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// 필드 하나: 한 줄 타입은 이름 옆에, 아니면 접는 머리말 아래에.
+fn field_row(
+    ui: &mut egui::Ui,
+    schema: &EditorSchema,
+    row: &Row<'_>,
+    value: &mut Value,
+    id: &str,
+    depth: usize,
+) -> bool {
+    let (name, docs, type_key) = (row.name, row.docs, row.type_key);
     if is_inline(schema, type_key) {
         labeled(ui, name, docs, |ui| {
             edit_depth(ui, schema, type_key, value, id, depth + 1)

@@ -1,0 +1,318 @@
+//! 편집 중인 씬 문서, 편집 연산([`EditOp`], 적용하면 역연산을 돌려준다), Undo/Redo.
+//! `scene`은 파일 그대로이고 `view`는 프리팹 인스턴스를 펼친 모양이다.
+
+mod apply;
+mod history;
+mod subtree;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use engine_reflect::Value;
+use engine_scene::prefab::{self, Expanded, PrefabLink};
+use engine_scene::{SceneDoc, SceneEntityDoc};
+
+pub use self::history::History;
+
+/// 편집 연산 하나. 적용하면 역연산이 나온다.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditOp {
+    /// 컴포넌트를 넣거나 바꾸거나(`Some`) 뺀다(`None`).
+    SetComponent {
+        /// 엔티티 키.
+        key: String,
+        /// 컴포넌트 이름.
+        name: String,
+        /// 새 값 (파일 모양). `None`이면 제거.
+        value: Option<Value>,
+    },
+    /// 엔티티를 `index` 자리에 넣는다.
+    InsertEntity {
+        /// 문서 속 순서.
+        index: usize,
+        /// 엔티티.
+        entity: SceneEntityDoc,
+    },
+    /// 엔티티 하나를 뺀다 (자식은 그대로 — 자식까지 지우려면 [`remove_subtree`]).
+    RemoveEntity {
+        /// 엔티티 키.
+        key: String,
+    },
+    /// 부모를 바꾼다.
+    SetParent {
+        /// 엔티티 키.
+        key: String,
+        /// 새 부모 키 (`None` = 최상위).
+        parent: Option<String>,
+    },
+    /// 프리팹 인스턴스 안 엔티티의 컴포넌트 덮어쓰기를 바꾼다 (루트는 `local`이 빈 문자열).
+    SetPrefabOverride {
+        /// 인스턴스 엔티티 키.
+        instance: String,
+        /// 인스턴스 안 로컬 키.
+        local: String,
+        /// 컴포넌트 이름.
+        name: String,
+        /// 덮어쓸 부분 값 (`None` = 덮어쓰지 않음, 프리팹 값 그대로).
+        value: Option<Value>,
+        /// 이 컴포넌트를 뺐는지.
+        removed: bool,
+    },
+    /// 엔티티 하나를 통째로 바꾼다 (키는 같아야 함). 프리팹 풀기에 쓴다.
+    ReplaceEntity {
+        /// 새 내용.
+        entity: SceneEntityDoc,
+    },
+    /// 여러 연산을 하나로 (Undo 한 번에 모두 되돌아감).
+    Batch(Vec<EditOp>),
+}
+
+/// 편집 실패.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditError(pub String);
+
+impl std::fmt::Display for EditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for EditError {}
+
+fn error(message: impl Into<String>) -> EditError {
+    EditError(message.into())
+}
+
+/// 편집 중인 문서.
+#[derive(Debug, Clone, Default)]
+pub struct EditorDoc {
+    /// 씬 내용.
+    pub scene: SceneDoc,
+    /// 파일 경로 (새 문서면 `None`).
+    pub path: Option<PathBuf>,
+    /// 바뀔 때마다 1씩 오른다 (미리 보기 동기화·저장 표시용).
+    pub revision: u64,
+    /// 마지막으로 저장(또는 연) 때의 `revision`.
+    pub saved_revision: u64,
+    /// 마지막으로 읽거나 쓴 파일 텍스트와 그 문서 (저장 때 원본 줄 보존용).
+    pub source: Option<(String, SceneDoc)>,
+    /// 프리팹을 펼친 모양 (`revision`마다 다시 만든다).
+    pub view: Expanded,
+    /// `view`를 만든 `revision`.
+    pub view_revision: Option<u64>,
+    /// 펼치기 실패 이유 (없는 프리팹 등). 실패하면 `view`는 인스턴스를 펼치지 않은 문서.
+    pub view_error: Option<String>,
+    /// 읽어 둔 프리팹 파일 텍스트 (에셋 폴더 기준 경로 → 텍스트).
+    pub prefab_texts: BTreeMap<String, String>,
+    /// 프리팹 UID → 경로.
+    pub prefab_uids: BTreeMap<String, String>,
+}
+
+impl EditorDoc {
+    /// 저장할 텍스트: 바꾸지 않은 엔티티는 원본 줄 그대로 (`text::render_preserving`).
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        match &self.source {
+            Some((text, before)) => crate::text::render_preserving(text, before, &self.scene),
+            None => self.scene.to_ron(),
+        }
+    }
+
+    /// 저장 뒤 바뀌었는지.
+    #[must_use]
+    pub fn dirty(&self) -> bool {
+        match &self.source {
+            Some((_, saved)) => *saved != self.scene,
+            None => self.revision != self.saved_revision,
+        }
+    }
+
+    /// 키로 엔티티 순서를 찾는다 (파일 문서).
+    #[must_use]
+    pub fn index_of(&self, key: &str) -> Option<usize> {
+        self.scene.entities.iter().position(|e| e.key == key)
+    }
+
+    /// 화면에 보이는 문서: 프리팹을 펼친 `view` (아직 만들지 않았으면 파일 문서).
+    #[must_use]
+    pub fn shown(&self) -> &SceneDoc {
+        if self.view_revision == Some(self.revision) {
+            &self.view.doc
+        } else {
+            &self.scene
+        }
+    }
+
+    /// 키로 엔티티를 찾는다 (펼친 모양 — 프리팹 안 엔티티 포함, 값은 덮어쓰기 반영).
+    #[must_use]
+    pub fn entity(&self, key: &str) -> Option<&SceneEntityDoc> {
+        self.shown().entity(key)
+    }
+
+    /// 파일 문서의 엔티티 (프리팹 안 엔티티는 없다).
+    #[must_use]
+    pub fn raw_entity(&self, key: &str) -> Option<&SceneEntityDoc> {
+        self.scene.entity(key)
+    }
+
+    /// 프리팹에서 온 엔티티면 링크 (인스턴스 루트 포함).
+    #[must_use]
+    pub fn link(&self, key: &str) -> Option<&PrefabLink> {
+        if self.view_revision != Some(self.revision) {
+            return None;
+        }
+        self.view.link(key)
+    }
+
+    /// 프리팹 안 엔티티(루트 아님)인지 — 지우기·옮기기를 할 수 없다.
+    #[must_use]
+    pub fn is_part(&self, key: &str) -> bool {
+        self.link(key).is_some_and(|l| !l.local.is_empty())
+    }
+
+    /// 컴포넌트가 프리팹 값과 다른지 (덮어썼거나 뺐는지). 프리팹에서 오지 않은 엔티티면 `false`.
+    #[must_use]
+    pub fn is_overridden(&self, key: &str, name: &str) -> bool {
+        let Some(link) = self.link(key) else {
+            return false;
+        };
+        let Some(prefab) = self
+            .raw_entity(&link.instance)
+            .and_then(|e| e.prefab.as_ref())
+        else {
+            return false;
+        };
+        if link.local.is_empty() {
+            prefab.removed.iter().any(|n| n == name)
+                || self
+                    .raw_entity(&link.instance)
+                    .is_some_and(|e| e.components.iter().any(|(n, _)| n == name))
+        } else {
+            prefab.override_of(&link.local).is_some_and(|o| {
+                o.removed.iter().any(|n| n == name) || o.components.iter().any(|(n, _)| n == name)
+            })
+        }
+    }
+
+    /// 프리팹 안 엔티티에서 뺀 컴포넌트 이름.
+    #[must_use]
+    pub fn removed_components(&self, key: &str) -> Vec<String> {
+        let Some(link) = self.link(key) else {
+            return Vec::new();
+        };
+        let Some(prefab) = self
+            .raw_entity(&link.instance)
+            .and_then(|e| e.prefab.as_ref())
+        else {
+            return Vec::new();
+        };
+        if link.local.is_empty() {
+            prefab.removed.clone()
+        } else {
+            prefab
+                .override_of(&link.local)
+                .map_or_default(|o| o.removed.clone())
+        }
+    }
+
+    /// 부모로 둘 수 있는 키인지 (펼친 엔티티·아직 펼치지 않은 인스턴스 안쪽 키 포함).
+    fn parent_exists(&self, key: &str) -> bool {
+        self.raw_entity(key).is_some()
+            || self.entity(key).is_some()
+            || self.scene.entities.iter().any(|e| {
+                e.prefab.is_some()
+                    && key
+                        .strip_prefix(e.key.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+    }
+
+    /// 읽어 둔 `prefab_texts`로 파일 문서를 다시 펼친다.
+    pub fn rebuild_view(&mut self) {
+        let texts = &self.prefab_texts;
+        let uids = &self.prefab_uids;
+        let result = prefab::expand(&self.scene, &mut |source| {
+            let path = source
+                .uid
+                .as_ref()
+                .and_then(|u| uids.get(u))
+                .map_or(source.path.as_str(), String::as_str);
+            texts
+                .get(path)
+                .cloned()
+                .ok_or_else(|| "에디터가 아직 읽지 않은 프리팹".to_owned())
+        });
+        match result {
+            Ok(view) => {
+                self.view = view;
+                self.view_error = None;
+            }
+            Err(e) => {
+                let mut doc = self.scene.clone();
+                for entity in &mut doc.entities {
+                    entity.prefab = None;
+                }
+                self.view = Expanded {
+                    links: vec![None; doc.entities.len()],
+                    doc,
+                    instances: Vec::new(),
+                };
+                self.view_error = Some(e.to_string());
+            }
+        }
+        self.view_revision = Some(self.revision);
+    }
+
+    /// 컴포넌트 값 (파일 모양).
+    #[must_use]
+    pub fn component(&self, key: &str, name: &str) -> Option<&Value> {
+        self.entity(key)?
+            .components
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v)
+    }
+
+    /// 직계 자식 키 (펼친 문서 순서).
+    #[must_use]
+    pub fn children(&self, key: &str) -> Vec<String> {
+        self.shown()
+            .entities
+            .iter()
+            .filter(|e| e.parent.as_deref() == Some(key))
+            .map(|e| e.key.clone())
+            .collect()
+    }
+
+    /// `ancestor`가 `key`의 조상(또는 자기 자신)인지.
+    #[must_use]
+    pub fn is_ancestor(&self, ancestor: &str, key: &str) -> bool {
+        let mut cursor = Some(key.to_owned());
+        let mut steps = 0;
+        while let Some(current) = cursor {
+            if current == ancestor {
+                return true;
+            }
+            steps += 1;
+            if steps > self.shown().entities.len() {
+                return false;
+            }
+            cursor = self.entity(&current).and_then(|e| e.parent.clone());
+        }
+        false
+    }
+
+    /// 쓰이지 않은 키를 만든다: `base`, `base_2`, `base_3`, ...
+    #[must_use]
+    pub fn unique_key(&self, base: &str) -> String {
+        let base = if base.is_empty() { "entity" } else { base };
+        let free = |k: &str| self.entity(k).is_none() && self.raw_entity(k).is_none();
+        if free(base) {
+            return base.to_owned();
+        }
+        (2..100_000)
+            .map(|n| format!("{base}_{n}"))
+            .find(|k| free(k))
+            .unwrap_or_else(|| base.to_owned())
+    }
+}
