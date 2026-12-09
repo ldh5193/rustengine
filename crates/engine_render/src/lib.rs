@@ -1,25 +1,18 @@
 //! 렌더러 (wgpu): 2D 스프라이트·디버그 선·3D를 그리고, 스크린숏과 GPU 시간을 제공한다. wgpu 타입은 밖으로 노출하지 않는다.
 
-mod batches;
 mod bloom;
-mod decal;
 mod extract;
-mod fade;
 mod gpu;
-mod gpu_particles;
 mod graph;
-mod light2d;
-mod material2d;
-mod normals2d;
-mod occlusion;
+mod output;
 mod pipeline;
-mod probe;
-mod render3d;
 mod renderer;
 mod shaders;
-mod ssao;
-mod taa;
-mod water;
+mod textures;
+mod three;
+mod timer;
+mod two;
+mod ui;
 
 #[cfg(test)]
 mod gpu_tests;
@@ -34,7 +27,8 @@ use engine_graphics::{RendererAvailable, ScreenshotRequest};
 use engine_window::{PrimaryWindow, WindowScaleFactor, WindowSize};
 
 use crate::extract::ExtractedFrame;
-use crate::renderer::{Renderer, TargetKind};
+use crate::output::TargetKind;
+use crate::renderer::Renderer;
 
 /// 렌더 대상.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,12 +77,12 @@ impl Plugin for RenderPlugin {
             .insert_resource(RendererAvailable)
             .insert_resource(self.target)
             .add_systems(Stage::First, sync_viewport)
-            .add_systems(Stage::Extract, extract::extract)
-            .add_systems(Stage::Extract, extract::extract_fx)
-            .add_systems(Stage::Extract, extract::extract_fade)
-            .add_systems(Stage::Extract, extract::extract_batches)
-            .add_systems(Stage::Extract, extract::extract_lights)
-            .add_systems(Stage::Extract, extract::extract_3d)
+            .add_systems(Stage::Extract, two::extract::extract)
+            .add_systems(Stage::Extract, two::extract::extract_fx)
+            .add_systems(Stage::Extract, two::extract::extract_fade)
+            .add_systems(Stage::Extract, two::extract::extract_batches)
+            .add_systems(Stage::Extract, two::extract::extract_lights)
+            .add_systems(Stage::Extract, three::extract::extract_3d)
             .add_systems(Stage::Render, render_frame);
     }
 }
@@ -116,7 +110,7 @@ fn sync_viewport(world: &mut World) {
 }
 
 /// 만드는 중인 렌더러 (웹에서 장치 요청을 기다리는 동안).
-struct PendingRenderer(engine_platform::task::Pending<Result<Renderer, renderer::RenderError>>);
+struct PendingRenderer(engine_platform::task::Pending<Result<Renderer, output::RenderError>>);
 
 fn init(world: &mut World, target: RenderTarget) -> bool {
     if world.contains_resource::<Renderer>() {
@@ -232,8 +226,8 @@ fn render_frame(world: &mut World) {
 }
 
 #[cfg(feature = "ui")]
-pub(crate) fn take_ui(world: &mut World) -> renderer::UiFrames {
-    renderer::UiFrames {
+pub(crate) fn take_ui(world: &mut World) -> ui::UiFrames {
+    ui::UiFrames {
         tools: world.remove_resource::<engine_ui::UiFrame>(),
         game: world
             .remove_resource::<engine_ui::GameUiFrame>()
@@ -242,7 +236,7 @@ pub(crate) fn take_ui(world: &mut World) -> renderer::UiFrames {
 }
 
 #[cfg(feature = "ui")]
-pub(crate) fn put_ui(world: &mut World, ui: renderer::UiFrames) {
+pub(crate) fn put_ui(world: &mut World, ui: ui::UiFrames) {
     if let Some(tools) = ui.tools {
         world.insert_resource(tools);
     }
@@ -252,9 +246,9 @@ pub(crate) fn put_ui(world: &mut World, ui: renderer::UiFrames) {
 }
 
 #[cfg(not(feature = "ui"))]
-pub(crate) fn take_ui(_world: &mut World) -> renderer::UiFrames {
-    renderer::UiFrames::default()
+pub(crate) fn take_ui(_world: &mut World) -> ui::UiFrames {
+    ui::UiFrames::default()
 }
 
 #[cfg(not(feature = "ui"))]
-pub(crate) fn put_ui(_world: &mut World, _ui: renderer::UiFrames) {}
+pub(crate) fn put_ui(_world: &mut World, _ui: ui::UiFrames) {}

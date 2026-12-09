@@ -3,6 +3,10 @@
 use std::path::{Path, PathBuf};
 
 /// 엔진 공통 인자. [`AppArgs::from_env`]로 만든다.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "명령줄 플래그마다 필드 하나: 서로 독립이라 상태 조합을 이루지 않는다"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppArgs {
     /// 창·GPU 없이 실행.
@@ -11,6 +15,8 @@ pub struct AppArgs {
     pub frames: Option<u64>,
     /// 난수 시드.
     pub seed: u64,
+    /// 멈춘 채 시작한다 (`time.step`으로만 진행).
+    pub paused: bool,
     /// 로그 필터. `None`이면 기본값.
     pub log_filter: Option<String>,
     /// JSON 로그 디렉터리.
@@ -53,6 +59,7 @@ impl Default for AppArgs {
             headless: false,
             frames: None,
             seed: 0,
+            paused: false,
             log_filter: None,
             log_dir: PathBuf::from("saved/logs"),
             crash_dir: PathBuf::from("saved/crashes"),
@@ -143,6 +150,7 @@ impl AppArgs {
             let mut value = |flag: &str| iter.next().ok_or(ArgsError::MissingValue(flag.into()));
             match arg.as_str() {
                 "--headless" => out.headless = true,
+                "--paused" => out.paused = true,
                 "--frames" => out.frames = Some(parse_u64("--frames", value("--frames")?)?),
                 "--seed" => out.seed = parse_u64("--seed", value("--seed")?)?,
                 "--log" => out.log_filter = Some(value("--log")?),

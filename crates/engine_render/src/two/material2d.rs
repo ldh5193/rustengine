@@ -4,10 +4,12 @@ use std::collections::HashMap;
 
 use engine_graphics::MaterialReport;
 
-use crate::extract::{ExtractedFrame, FxData, ShaderData};
+use super::shaders;
+use super::sprite::{INSTANCE_FLOATS, SPRITE_ATTRIBUTES};
+use crate::extract::ExtractedFrame;
 use crate::gpu;
-use crate::renderer::{INSTANCE_FLOATS, SPRITE_ATTRIBUTES, alpha_target};
-use crate::shaders;
+use crate::output::alpha_target;
+use crate::two::extract::{FxData, ShaderData};
 
 /// 효과 인스턴스 하나의 f32 수 (기본 16 + 효과 24).
 pub(crate) const FX_FLOATS: usize = INSTANCE_FLOATS + 24;

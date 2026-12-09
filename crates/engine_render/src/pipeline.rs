@@ -15,7 +15,8 @@ use engine_window::WindowSize;
 
 use crate::RenderInfo;
 use crate::extract::ExtractedFrame;
-use crate::renderer::{Renderer, UiFrames, UiInput};
+use crate::renderer::Renderer;
+use crate::ui::{UiFrames, UiInput};
 
 struct Job {
     frame_no: u64,

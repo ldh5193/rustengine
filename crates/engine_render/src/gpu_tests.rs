@@ -4,9 +4,12 @@ use engine_asset::{Assets, Image};
 use engine_graphics::Color;
 use glam::{Mat4, Quat, Vec3};
 
-use crate::extract::{ExtractedFrame, FxData, MeshKey, NO_FX, Object3d, ShaderData, SpriteData};
-use crate::render3d::ObjectUniform;
-use crate::renderer::{Renderer, TargetKind};
+use crate::extract::ExtractedFrame;
+use crate::output::TargetKind;
+use crate::renderer::Renderer;
+use crate::three::ObjectUniform;
+use crate::three::extract::{MeshKey, Object3d};
+use crate::two::extract::{FxData, NO_FX, ShaderData, SpriteData};
 
 const SIZE: u32 = 64;
 
@@ -77,7 +80,7 @@ fn center_pixel(renderer: &mut Renderer, frame: &ExtractedFrame, name: &str) -> 
         &images,
         &Assets::default(),
         Some((path.as_path(), false)),
-        &mut crate::renderer::UiFrames::default(),
+        &mut crate::ui::UiFrames::default(),
     );
     let bytes = engine_platform::fs::read_bytes(&path).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
@@ -172,7 +175,7 @@ fn pixels(renderer: &mut Renderer, frame: &ExtractedFrame, name: &str) -> (u32, 
         &Assets::<Image>::default(),
         &Assets::default(),
         Some((path.as_path(), false)),
-        &mut crate::renderer::UiFrames::default(),
+        &mut crate::ui::UiFrames::default(),
     );
     let bytes = engine_platform::fs::read_bytes(&path).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));

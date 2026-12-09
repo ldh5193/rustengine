@@ -2,9 +2,10 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::extract::{Volumetric3dData, Water3dData};
-use crate::render3d::HDR_FORMAT;
-use crate::{gpu, shaders};
+use super::shaders;
+use crate::gpu;
+use crate::three::HDR_FORMAT;
+use crate::three::extract::{Volumetric3dData, Water3dData};
 
 /// 처음 잡아 두는 물 개수.
 const INITIAL_WATERS: u64 = 4;
@@ -27,21 +28,6 @@ struct VolumetricUniform {
     params: [f32; 4],
 }
 
-/// 물과 체적 안개.
-pub(crate) struct WaterFog {
-    pub water: Water,
-    pub fog: Volumetric,
-}
-
-impl WaterFog {
-    pub(crate) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Self {
-        Self {
-            water: Water::new(device),
-            fog: Volumetric::new(device, frame_layout),
-        }
-    }
-}
-
 /// 물 파이프라인과 버퍼.
 pub(crate) struct Water {
     layout: wgpu::BindGroupLayout,
@@ -52,7 +38,7 @@ pub(crate) struct Water {
 }
 
 impl Water {
-    fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let layout = gpu::layout(
             device,
             "water3d",
@@ -212,7 +198,7 @@ pub(crate) struct Volumetric {
 }
 
 impl Volumetric {
-    fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, frame_layout: &wgpu::BindGroupLayout) -> Self {
         let layout = gpu::layout(
             device,
             "volumetric3d",
@@ -227,7 +213,7 @@ impl Volumetric {
             &[
                 shaders::FRAME3D,
                 shaders::PBR_LIGHT,
-                shaders::FULLSCREEN_VS,
+                crate::shaders::FULLSCREEN_VS,
                 shaders::DEPTH_POSITION,
                 shaders::VOLUMETRIC,
             ],

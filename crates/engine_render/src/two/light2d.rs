@@ -1,9 +1,9 @@
 //! 2D 조명: 조명 텍스처(환경광 + 점광원, 가림막 그림자)를 그려 메인 텍스처에 곱한다.
 
+use super::shaders;
 use crate::extract::ExtractedFrame;
 use crate::gpu;
-use crate::renderer::MAIN_FORMAT;
-use crate::shaders;
+use crate::output::MAIN_FORMAT;
 
 const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
@@ -455,7 +455,7 @@ fn apply_pipeline(device: &wgpu::Device, texture: &wgpu::BindGroupLayout) -> wgp
     let module = gpu::shader(
         device,
         "light2d apply",
-        &[shaders::FULLSCREEN_UV_VS, shaders::LIGHT2D_APPLY],
+        &[crate::shaders::FULLSCREEN_UV_VS, shaders::LIGHT2D_APPLY],
     );
     let target = gpu::color_target(MAIN_FORMAT, Some(MULTIPLY));
     gpu::fullscreen_pipeline(

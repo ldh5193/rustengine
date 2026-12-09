@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 
-use crate::extract::BatchData;
 use crate::gpu;
+use crate::two::extract::BatchData;
 
 /// GPU에 올린 묶음 하나.
 pub(crate) struct GpuBatch {
@@ -113,10 +113,10 @@ pub(crate) fn visible(batch: &BatchData, half: [f32; 2]) -> bool {
 }
 
 fn instances(batch: &BatchData, image: [f32; 2], linear: bool) -> Vec<f32> {
-    let mut out = Vec::with_capacity(batch.sprites.len() * super::renderer::INSTANCE_FLOATS);
+    let mut out = Vec::with_capacity(batch.sprites.len() * super::sprite::INSTANCE_FLOATS);
     for s in batch.sprites.iter() {
         let rect = [s.rect.x, s.rect.y, s.rect.w, s.rect.h];
-        let (_, uv) = super::renderer::sprite_uv(rect, image, linear);
+        let (_, uv) = super::sprite::sprite_uv(rect, image, linear);
         out.extend_from_slice(&[
             s.center.x, s.center.y, s.size.x, s.size.y, 1.0, 0.0, 0.5, 0.5, s.color.r, s.color.g,
             s.color.b, s.color.a, uv[0], uv[1], uv[2], uv[3],

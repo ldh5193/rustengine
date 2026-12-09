@@ -2,8 +2,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use super::shaders;
 use crate::gpu::{self, DEPTH_FORMAT};
-use crate::shaders;
 
 const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// 차폐 반지름 하한 (m).
@@ -61,7 +61,7 @@ impl Ssao {
             device,
             "ssao",
             &[
-                shaders::FULLSCREEN_VS,
+                crate::shaders::FULLSCREEN_VS,
                 shaders::DEPTH_POSITION,
                 shaders::SSAO,
             ],

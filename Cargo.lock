@@ -952,6 +952,7 @@ dependencies = [
  "engine_app",
  "engine_asset",
  "engine_audio",
+ "engine_camera",
  "engine_command",
  "engine_devtools",
  "engine_diag",
@@ -1071,6 +1072,22 @@ dependencies = [
  "kira",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "engine_camera"
+version = "0.1.0"
+dependencies = [
+ "engine_app",
+ "engine_command",
+ "engine_ecs",
+ "engine_input",
+ "engine_physics_3d",
+ "engine_reflect",
+ "engine_scene",
+ "engine_time",
+ "engine_transform",
+ "glam 0.34.3",
 ]
 
 [[package]]
@@ -1392,7 +1409,6 @@ dependencies = [
  "engine_diag",
  "engine_ecs",
  "engine_graphics",
- "engine_input",
  "engine_reflect",
  "engine_scene",
  "engine_time",

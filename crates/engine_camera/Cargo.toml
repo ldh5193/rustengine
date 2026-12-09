@@ -1,0 +1,22 @@
+[package]
+name = "engine_camera"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine_app.workspace = true
+engine_command.workspace = true
+engine_ecs.workspace = true
+engine_input.workspace = true
+engine_physics_3d.workspace = true
+engine_reflect.workspace = true
+engine_scene.workspace = true
+engine_time.workspace = true
+engine_transform.workspace = true
+glam.workspace = true
+
+[lints]
+workspace = true

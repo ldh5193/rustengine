@@ -9,7 +9,6 @@
 //! }
 //! ```
 
-mod camera;
 mod character;
 mod commands;
 mod joints;
@@ -26,7 +25,6 @@ use engine_reflect::Reflect;
 use engine_scene::SceneAppExt;
 use glam::{DVec3, Vec3};
 
-pub use camera::{CameraFollow3d, CameraFollow3dCache};
 pub use character::{CharacterController3d, CharacterState3d, CharacterTimers3d};
 pub use commands::{
     Physics3dContacts, Physics3dDebug, Physics3dOverlap, Physics3dRaycast, Physics3dRestore,
@@ -410,8 +408,6 @@ impl Plugin for Physics3dPlugin {
             .register_component::<CharacterController3d>()
             .register_component::<MeshCollider3d>()
             .register_component::<Joint3d>()
-            .register_component::<CameraFollow3d>()
-            .add_systems(Stage::Update, camera::follow_cameras)
             .add_systems(Stage::Update, mesh_collider::build_mesh_colliders)
             .register_component::<RigidBody3d>()
             .register_component::<Velocity3d>()
@@ -430,7 +426,6 @@ impl Plugin for Physics3dPlugin {
             .register_command::<Physics3dSnapshot>()
             .register_command::<Physics3dRestore>()
             .register_command::<commands::Physics3dCharacter>()
-            .register_command::<commands::Physics3dJoints>()
-            .register_command::<commands::Camera3dStatus>();
+            .register_command::<commands::Physics3dJoints>();
     }
 }

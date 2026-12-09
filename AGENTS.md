@@ -54,7 +54,7 @@ Rust로 만드는 AI 에이전트 친화적 2D/3D 게임 엔진. 사람이 UI로
 | 배포 묶음 | `cargo run -q -p engine_cli -- package dodge` (`--ship --pak`, `--web`) |
 | 라이브 코딩 | `cargo run -q -p engine_cli -- live dodge -- --headless` |
 
-엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--remote PORT`(0 = 자동), `--offscreen`, `--size WxH`, `--assets DIR`, `--replay PATH`, `--threads N`, `--render-thread` (전체는 `docs/REFERENCE.md`).
+엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--paused`, `--log FILTER`, `--remote PORT`(0 = 자동), `--offscreen`, `--size WxH`, `--assets DIR`, `--replay PATH`, `--threads N`, `--render-thread` (전체는 `docs/REFERENCE.md`).
 종료 코드: 0 정상, 1 창·이벤트 루프 오류, 2 GPU 초기화 실패, 101 패닉 (크래시 리포트 `saved/crashes/`, 로그 `saved/logs/*.jsonl`).
 
 ## 구조 (요약)

@@ -73,7 +73,8 @@
 별도 바이너리:  engine_mcp  ─ MCP(stdio) ↔ 엔진 JSON-RPC 브리지 (AI 에이전트용)
 ```
 
-의존 방향은 위에서 아래로만.
+의존 방향은 위에서 아래로만. 실제 크레이트의 계층표는 `xtask/src/layers.rs`에 있고 `cargo xtask policy`가 검사한다 (같은 계층끼리의 의존도 금지).
+렌더러는 크레이트 하나(`engine_render`, wgpu를 한 곳에 가두기 위해)이고, 그림의 render 코어 / render_2d / render_3d는 그 안의 공용 모듈 / `two` / `three` 모듈이다 — 경계는 같은 검사가 지킨다.
 
 ---
 

@@ -1,8 +1,8 @@
 //! 화면 페이드: 메인 텍스처 전체에 색을 알파로 섞는다 (월드 위, 게임 UI 아래).
 
+use super::shaders;
 use crate::gpu;
-use crate::renderer::alpha_target;
-use crate::shaders;
+use crate::output::alpha_target;
 
 pub(crate) struct Fade {
     pipeline: wgpu::RenderPipeline,
@@ -20,7 +20,11 @@ impl Fade {
         );
         let uniform = gpu::uniform_for::<[f32; 4]>(device, "fade color");
         let group = gpu::bind_group(device, "fade", &layout, &[uniform.as_entire_binding()]);
-        let module = gpu::shader(device, "fade", &[shaders::FULLSCREEN_VS, shaders::FADE]);
+        let module = gpu::shader(
+            device,
+            "fade",
+            &[crate::shaders::FULLSCREEN_VS, shaders::FADE],
+        );
         let target = alpha_target();
         let pipeline =
             gpu::fullscreen_pipeline(device, "fade", &[&layout], &module, "fs_main", target);

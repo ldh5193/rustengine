@@ -1,4 +1,4 @@
-//! 코딩 표준 정책 검사: clippy가 모르는 저장소 규칙 (unsafe 허용 목록, 플랫폼·wgpu 경계, UTF-8, 에이전트 설정).
+//! 코딩 표준 정책 검사: clippy가 모르는 저장소 규칙 (unsafe 허용 목록, 플랫폼·wgpu 경계, 크레이트 계층, UTF-8, 에이전트 설정).
 
 use std::path::{Path, PathBuf};
 
@@ -54,6 +54,7 @@ pub fn check(root: &Path) -> Result<()> {
             }
         }
     }
+    violations.extend(crate::layers::violations(root, &crate_dirs(root)?)?);
     violations.extend(encoding_violations(root)?);
     violations.extend(agent_config_violations(root));
 
@@ -401,7 +402,7 @@ fn crate_dirs(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
-fn rust_files(dir: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn rust_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     if !dir.exists() {
         return Ok(out);

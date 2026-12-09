@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use engine_command::{Access, Command, CommandContext, CommandError, Json, codes, json, name_of};
-use engine_ecs::{Entity, World};
+use engine_ecs::World;
 use engine_reflect::Reflect;
 use engine_scene::{TypeRegistry, WorldState, capture_state, restore_state};
 use glam::{DVec3, Vec3};
@@ -355,46 +355,5 @@ impl Command for Physics3dJoints {
             })
             .collect();
         Ok(json!({ "joints": list }))
-    }
-}
-
-/// 3인칭 카메라 상태: 대상·각도·원하는 거리·실제 거리(벽에 막힘).
-#[derive(Reflect, Default)]
-pub struct Camera3dStatus {
-    /// 카메라 엔티티 (빼면 첫 `CameraFollow3d`)
-    entity: Option<String>,
-}
-
-impl Command for Camera3dStatus {
-    const NAME: &'static str = "camera3d.status";
-    const ACCESS: Access = Access::Read;
-
-    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let entity = match &self.entity {
-            Some(e) => ctx.resolve_entity(e)?,
-            None => ctx
-                .world
-                .query::<(Entity, &crate::CameraFollow3d)>()
-                .map(|(e, _)| e)
-                .next()
-                .ok_or_else(|| {
-                    CommandError::new(codes::INVALID_VALUE, "CameraFollow3d가 없습니다")
-                })?,
-        };
-        let c = ctx
-            .world
-            .get::<crate::CameraFollow3d>(entity)
-            .cloned()
-            .ok_or_else(|| CommandError::new(codes::INVALID_VALUE, "CameraFollow3d가 없습니다"))?;
-        let position = ctx
-            .world
-            .get::<engine_transform::Transform>(entity)
-            .map_or(DVec3::ZERO, |t| t.translation);
-        Ok(json!({
-            "entity": entity.to_string(), "target": c.target,
-            "yaw": c.yaw, "pitch": c.pitch, "distance": c.distance,
-            "actual_distance": c.cache.actual, "blocked": c.cache.blocked,
-            "position": d3(position), "pivot": c.cache.pivot.map(d3),
-        }))
     }
 }

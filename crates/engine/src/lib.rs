@@ -19,6 +19,8 @@ pub use engine_app as app;
 pub use engine_asset as asset;
 #[cfg(feature = "audio")]
 pub use engine_audio as audio;
+#[cfg(feature = "physics3d")]
+pub use engine_camera as camera;
 pub use engine_command as command;
 #[cfg(feature = "devtools")]
 pub use engine_devtools as devtools;
@@ -91,6 +93,8 @@ pub mod prelude {
         Audio, AudioBus, AudioBuses, AudioListener, AudioSettings, AudioSource, Ducking,
         PlayRequest,
     };
+    #[cfg(feature = "physics3d")]
+    pub use engine_camera::CameraFollow3d;
     pub use engine_command::{
         Access, Command, CommandAppExt, CommandContext, CommandError, Json, json,
     };
@@ -129,9 +133,8 @@ pub mod prelude {
     };
     #[cfg(feature = "physics3d")]
     pub use engine_physics_3d::{
-        CameraFollow3d, CharacterController3d, Collider3d, Collision3d, CollisionEvents3d, Joint3d,
-        Joint3dKind, MeshCollider3d, PhysicsMaterial3d, PhysicsWorld3d, RigidBody3d, Shape3d,
-        Velocity3d,
+        CharacterController3d, Collider3d, Collision3d, CollisionEvents3d, Joint3d, Joint3dKind,
+        MeshCollider3d, PhysicsMaterial3d, PhysicsWorld3d, RigidBody3d, Shape3d, Velocity3d,
     };
     pub use engine_reflect::Reflect;
     pub use engine_scene::{SceneAppExt, load_scene, save_scene};
@@ -201,6 +204,65 @@ impl DefaultPlugins {
     }
 }
 
+/// 켜진 기능(Cargo feature)의 플러그인을 넣는다. 순서가 시스템 실행 순서를 정한다.
+#[cfg_attr(
+    not(any(
+        feature = "ai",
+        feature = "anim",
+        feature = "tilemap",
+        feature = "particles",
+        feature = "tween",
+        feature = "terrain",
+        feature = "nav3d",
+        feature = "flow",
+        feature = "nav",
+        feature = "physics",
+        feature = "physics3d",
+        feature = "script",
+        feature = "audio",
+        feature = "net",
+        feature = "ui"
+    )),
+    expect(
+        unused_variables,
+        reason = "기능이 하나도 켜지지 않은 빌드에서는 넣을 플러그인이 없다"
+    )
+)]
+fn add_features(app: &mut App) {
+    #[cfg(feature = "ai")]
+    app.add_plugins(engine_ai::AiPlugin);
+    #[cfg(feature = "anim")]
+    app.add_plugins(engine_anim::AnimPlugin);
+    #[cfg(feature = "tilemap")]
+    app.add_plugins(engine_tilemap::TilemapPlugin);
+    #[cfg(feature = "particles")]
+    app.add_plugins(engine_particles::ParticlesPlugin);
+    #[cfg(feature = "tween")]
+    app.add_plugins(engine_tween::TweenPlugin);
+    #[cfg(feature = "terrain")]
+    app.add_plugins(engine_terrain::TerrainPlugin);
+    #[cfg(feature = "nav3d")]
+    app.add_plugins(engine_nav3d::Nav3dPlugin);
+    #[cfg(feature = "flow")]
+    app.add_plugins(engine_flow::FlowPlugin);
+    #[cfg(feature = "nav")]
+    app.add_plugins(engine_nav::NavPlugin);
+    #[cfg(feature = "physics")]
+    app.add_plugins(engine_physics_2d::PhysicsPlugin);
+    #[cfg(feature = "physics3d")]
+    app.add_plugins(engine_physics_3d::Physics3dPlugin);
+    #[cfg(feature = "physics3d")]
+    app.add_plugins(engine_camera::CameraPlugin);
+    #[cfg(feature = "script")]
+    app.add_plugins(engine_script::ScriptPlugin);
+    #[cfg(feature = "audio")]
+    app.add_plugins(engine_audio::AudioPlugin);
+    #[cfg(feature = "net")]
+    app.add_plugins(engine_net::NetPlugin);
+    #[cfg(feature = "ui")]
+    app.add_plugins(engine_widgets::WidgetsPlugin);
+}
+
 impl Plugin for DefaultPlugins {
     fn build(&self, app: &mut App) {
         let args = &self.args;
@@ -241,6 +303,11 @@ impl Plugin for DefaultPlugins {
         app.insert_resource(engine_render::RenderPipeline {
             enabled: args.render_thread,
         });
+        if args.paused
+            && let Some(time) = app.world_mut().resource_mut::<Time>()
+        {
+            time.set_paused(true);
+        }
         app.insert_resource(args.clone())
             .insert_resource(Rng::new(args.seed))
             .set_frame_limit(args.frames)
@@ -253,36 +320,7 @@ impl Plugin for DefaultPlugins {
             .add_plugins(prefab_reload::PrefabReloadPlugin)
             .add_plugins(engine_graphics::GraphicsPlugin)
             .add_plugins(engine_graph::GraphPlugin);
-        #[cfg(feature = "ai")]
-        app.add_plugins(engine_ai::AiPlugin);
-        #[cfg(feature = "anim")]
-        app.add_plugins(engine_anim::AnimPlugin);
-        #[cfg(feature = "tilemap")]
-        app.add_plugins(engine_tilemap::TilemapPlugin);
-        #[cfg(feature = "particles")]
-        app.add_plugins(engine_particles::ParticlesPlugin);
-        #[cfg(feature = "tween")]
-        app.add_plugins(engine_tween::TweenPlugin);
-        #[cfg(feature = "terrain")]
-        app.add_plugins(engine_terrain::TerrainPlugin);
-        #[cfg(feature = "nav3d")]
-        app.add_plugins(engine_nav3d::Nav3dPlugin);
-        #[cfg(feature = "flow")]
-        app.add_plugins(engine_flow::FlowPlugin);
-        #[cfg(feature = "nav")]
-        app.add_plugins(engine_nav::NavPlugin);
-        #[cfg(feature = "physics")]
-        app.add_plugins(engine_physics_2d::PhysicsPlugin);
-        #[cfg(feature = "physics3d")]
-        app.add_plugins(engine_physics_3d::Physics3dPlugin);
-        #[cfg(feature = "script")]
-        app.add_plugins(engine_script::ScriptPlugin);
-        #[cfg(feature = "audio")]
-        app.add_plugins(engine_audio::AudioPlugin);
-        #[cfg(feature = "net")]
-        app.add_plugins(engine_net::NetPlugin);
-        #[cfg(feature = "ui")]
-        app.add_plugins(engine_widgets::WidgetsPlugin);
+        add_features(app);
         app.add_plugins(engine_live::LivePlugin);
         #[cfg(all(feature = "remote", not(feature = "ship")))]
         app.add_plugins(engine_remote::RemotePlugin);

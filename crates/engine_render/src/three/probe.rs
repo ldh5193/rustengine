@@ -2,9 +2,14 @@
 
 use glam::{Mat4, Vec3};
 
+use super::frame::{Frame, FrameTextures, FrameUniform};
+use super::geometry::{Geometry, PbrKind};
+use super::materials::Materials;
+use super::pipelines::pbr_pipeline;
+use super::sky::sky_pipeline;
+use super::targets::HDR_FORMAT;
 use crate::gpu::{self, DEPTH_FORMAT};
-use crate::render3d::HDR_FORMAT;
-use crate::shaders;
+use crate::three::extract::Probe3dData;
 
 /// 프로브 칸 수.
 pub(crate) const PROBES: usize = 4;
@@ -119,7 +124,7 @@ impl ProbeTargets {
         let module = gpu::shader(
             device,
             "probe3d mip",
-            &[shaders::FULLSCREEN_UV_VS, shaders::BLIT],
+            &[crate::shaders::FULLSCREEN_UV_VS, crate::shaders::BLIT],
         );
         let mip_pipeline = gpu::fullscreen_pipeline(
             device,
@@ -168,6 +173,171 @@ impl ProbeTargets {
                 );
             }
         }
+    }
+}
+
+/// 프로브 굽기: 면 여섯의 프레임 값·그룹, 표본 1개 파이프라인, 칸마다 구운 열쇠.
+pub(crate) struct Probes {
+    targets: ProbeTargets,
+    buffers: Vec<wgpu::Buffer>,
+    groups: Vec<wgpu::BindGroup>,
+    pbr: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
+    baked: [Option<u64>; PROBES],
+    /// 이번 프레임에 굽는 칸
+    slot: Option<usize>,
+    /// 지금까지 구운 수
+    bakes: u32,
+}
+
+/// 프로브 면에 그릴 장면.
+pub(crate) struct CaptureScene<'a> {
+    pub geometry: &'a Geometry,
+    pub materials: &'a Materials,
+    pub sky: bool,
+}
+
+impl Probes {
+    /// `layouts` = 프레임·물체·머티리얼.
+    pub(crate) fn new(device: &wgpu::Device, layouts: &[&wgpu::BindGroupLayout; 3]) -> Self {
+        Self {
+            targets: ProbeTargets::new(device),
+            buffers: (0..CUBE_FACES)
+                .map(|_| gpu::uniform_for::<FrameUniform>(device, "probe3d frame"))
+                .collect(),
+            groups: Vec::new(),
+            pbr: pbr_pipeline(device, layouts, PbrKind::DoubleSided, 1),
+            sky: sky_pipeline(device, layouts[0], 1),
+            baked: [None; PROBES],
+            slot: None,
+            bakes: 0,
+        }
+    }
+
+    /// 장면이 읽는 프로브 큐브 배열.
+    pub(crate) fn array(&self) -> &wgpu::TextureView {
+        &self.targets.array
+    }
+
+    /// 이번 프레임에 굽는지.
+    pub(crate) fn baking(&self) -> bool {
+        self.slot.is_some()
+    }
+
+    /// 면 여섯의 프레임 묶음을 만든다 (굽는 중에는 빈 프로브를 읽는다).
+    pub(crate) fn face_groups(
+        &self,
+        device: &wgpu::Device,
+        frame: &Frame,
+        textures: &FrameTextures<'_>,
+    ) -> Vec<wgpu::BindGroup> {
+        let face = FrameTextures {
+            probes: &self.targets.dummy,
+            ..*textures
+        };
+        self.buffers
+            .iter()
+            .map(|buffer| frame.group_with(device, buffer, &face))
+            .collect()
+    }
+
+    /// 프레임 묶음이 바뀐 뒤 새로 만든 면 묶음을 넣는다.
+    pub(crate) fn set_face_groups(&mut self, groups: Vec<wgpu::BindGroup>) {
+        self.groups = groups;
+    }
+
+    /// 다시 구울 프로브를 하나 골라 면 여섯의 프레임 값을 쓴다 (한 프레임에 하나).
+    pub(crate) fn choose(
+        &mut self,
+        queue: &wgpu::Queue,
+        probes: &[Probe3dData],
+        uniform: &FrameUniform,
+    ) {
+        self.slot = None;
+        for (slot, probe) in probes.iter().enumerate().take(PROBES) {
+            if self.baked[slot] == Some(probe.key) {
+                continue;
+            }
+            for (face, buffer) in self.buffers.iter().enumerate() {
+                let mut u = *uniform;
+                let m = face_view_proj(face, probe.position);
+                u.view_proj = m.to_cols_array_2d();
+                u.inv_view_proj = m.inverse().to_cols_array_2d();
+                u.params[0] = 1.0;
+                u.probes = [[0.0; 4]; 8];
+                queue.write_buffer(buffer, 0, bytemuck::bytes_of(&u));
+            }
+            self.baked[slot] = Some(probe.key);
+            self.slot = Some(slot);
+            self.bakes += 1;
+            break;
+        }
+    }
+
+    /// 굽기 그리기 수 (이번 프레임에 굽지 않으면 0).
+    pub(crate) fn draws(&self, geometry: &Geometry) -> u32 {
+        if self.slot.is_some() {
+            u32::try_from(CUBE_FACES * (geometry.capture_batches.len() + 1)).unwrap_or(u32::MAX)
+        } else {
+            0
+        }
+    }
+
+    /// 프로브 하나를 굽는다: 면 여섯에 불투명·하늘을 그리고 밉을 만든다.
+    pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, scene: &CaptureScene<'_>) {
+        let Some(slot) = self.slot else {
+            return;
+        };
+        for face in 0..CUBE_FACES {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("probe3d pass"),
+                color_attachments: &[Some(gpu::color_attachment(
+                    self.targets.face(slot, face),
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                ))],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.targets.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            let Some(group) = self.groups.get(face) else {
+                continue;
+            };
+            pass.set_bind_group(0, group, &[]);
+            pass.set_bind_group(1, scene.geometry.group(), &[]);
+            pass.set_pipeline(&self.pbr);
+            for batch in &scene.geometry.capture_batches {
+                let Some(material) = scene
+                    .materials
+                    .get(&batch.material)
+                    .filter(|_| scene.geometry.has_mesh(&batch.mesh))
+                else {
+                    continue;
+                };
+                pass.set_bind_group(2, material, &[]);
+                scene.geometry.draw(&mut pass, batch);
+            }
+            if scene.sky {
+                pass.set_pipeline(&self.sky);
+                pass.set_bind_group(0, group, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+        self.targets.build_mips(encoder, slot);
+    }
+
+    /// 자원 설명 한 줄.
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "큐브 배열 {PROBE_SIZE}×{PROBE_SIZE} × {PROBES}칸, 밉 {PROBE_MIPS} (구움 {}번, 굽힌 칸 {})",
+            self.bakes,
+            self.baked.iter().filter(|b| b.is_some()).count()
+        )
     }
 }
 

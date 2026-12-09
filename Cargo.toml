@@ -25,6 +25,7 @@ engine_flow = { path = "crates/engine_flow" }
 engine_nav = { path = "crates/engine_nav" }
 engine_app = { path = "crates/engine_app" }
 engine_asset = { path = "crates/engine_asset" }
+engine_camera = { path = "crates/engine_camera" }
 engine_command = { path = "crates/engine_command" }
 engine_diag = { path = "crates/engine_diag" }
 engine_graph = { path = "crates/engine_graph" }

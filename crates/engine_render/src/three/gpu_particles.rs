@@ -4,10 +4,10 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::extract::GpuEmitterData;
+use super::shaders;
 use crate::gpu::{self, DEPTH_FORMAT};
-use crate::render3d::HDR_FORMAT;
-use crate::shaders;
+use crate::three::HDR_FORMAT;
+use crate::three::extract::GpuEmitterData;
 
 /// 입자 하나 (위치·나이, 속도·수명) 32바이트.
 const PARTICLE_BYTES: u64 = 32;
@@ -314,6 +314,17 @@ impl GpuParticles {
     }
 
     /// 이미터 상태.
+    /// 자원 설명 한 줄.
+    pub(crate) fn describe(&self) -> String {
+        let emitters = self.stats();
+        format!(
+            "이미터 {}, 용량 {}, 뿜은 수 {}",
+            emitters.len(),
+            emitters.iter().map(|s| u64::from(s.capacity)).sum::<u64>(),
+            emitters.iter().map(|s| s.emitted).sum::<u64>()
+        )
+    }
+
     pub(crate) fn stats(&self) -> Vec<GpuEmitterStat> {
         self.order
             .iter()

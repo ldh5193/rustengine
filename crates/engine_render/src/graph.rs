@@ -115,6 +115,34 @@ pub(crate) fn schedule(passes: &[Pass], external: &[&str], outputs: &[&str]) -> 
     }
 }
 
+/// 패스 하나가 그릴 때 받는 것.
+pub(crate) struct PassContext<'a> {
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    /// 화면 색 (톤매핑 뒤, 2D가 그리는 곳)
+    pub main: &'a wgpu::TextureView,
+    /// 이미지 에셋의 GPU 텍스처
+    pub textures: &'a crate::textures::Textures,
+    /// 이 패스가 화면 색을 처음 쓰면 지울 색
+    pub clear: Option<wgpu::Color>,
+    /// 이 패스가 스텐실을 처음 쓴다
+    pub clear_stencil: bool,
+    pub game_ui: Option<&'a crate::ui::UiInput>,
+    /// 스크린숏 패스가 채운다: (읽기 버퍼, 줄 바이트 수)
+    pub readback: Option<(wgpu::Buffer, u32)>,
+}
+
+/// 패스 선언과 그리는 함수 한 쌍. `R` = 그리는 쪽 (2D 또는 3D 렌더러).
+pub(crate) struct Step<R> {
+    pub pass: Pass,
+    pub run: fn(&R, &mut PassContext<'_>),
+}
+
+impl<R> Step<R> {
+    pub(crate) fn new(pass: Pass, run: fn(&R, &mut PassContext<'_>)) -> Self {
+        Self { pass, run }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

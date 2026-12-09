@@ -7,7 +7,7 @@ use engine_time::Time;
 use engine_transform::{GlobalTransform, Transform};
 use glam::{DVec3, Quat, Vec3};
 
-use crate::PhysicsWorld3d;
+use engine_physics_3d::PhysicsWorld3d;
 
 /// 이 카메라 엔티티(부모 없음)가 `target`을 따라간다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]

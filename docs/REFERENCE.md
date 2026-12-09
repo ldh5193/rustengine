@@ -89,7 +89,7 @@
 | 크래시 리포트 시연 | `cargo run -p hello -- --headless --crash-at-frame 30` |
 | 로그 상세도 | `--log debug` 또는 환경 변수 `RUST_LOG=engine_app=trace` |
 
-엔진 공통 인자 (멀티플레이 `--serve PORT`, `--connect ADDR`): `--headless`, `--frames N`, `--seed N`, `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`, `--restore PATH`(라이브 스냅샷으로 시작), `--threads N`(잡 시스템, 0 = 코어 수, 1 = 순차), `--render-thread`(M13).
+엔진 공통 인자 (멀티플레이 `--serve PORT`, `--connect ADDR`): `--headless`, `--frames N`, `--seed N`, `--paused`(멈춘 채 시작, `time.step`으로만 진행 — 실행마다 같은 프레임을 얻을 때), `--log FILTER`, `--log-dir DIR`, `--crash-dir DIR`, `--export-schema PATH`, `--remote PORT`(0=자동), `--remote-info PATH`, `--journal-dir DIR`, `--replay PATH`, `--offscreen`, `--size WxH`, `--assets DIR`, `--restore PATH`(라이브 스냅샷으로 시작), `--threads N`(잡 시스템, 0 = 코어 수, 1 = 순차), `--render-thread`(M13).
 
 ## 실행 결과 읽기
 
@@ -139,7 +139,8 @@ crates/
   engine_tween      트윈 (M28): Tween·TweenTrack(필드 경로·이징·반복·왕복), TweenEvents, tween.* 명령, Luau tween.to
   engine_nav        길찾기 (M23): 타일맵 충돌 층 → 격자 A*·다듬기, NavAgent, nav.* 명령, BT MoveToPath
   engine_ai         비헤이비어 트리 (M10): BehaviorTree·Blackboard 컴포넌트, 그래프 → 실행 트리 컴파일(리플렉션은 로드 때 한 번), 메모리형 실행 + 데코레이터 abort, register_bt_action, 핫 리로드, bt.status
-  engine_physics_3d 3D 물리 (M11, rapier3d f32·enhanced-determinism): Collider3d(볼록 껍질·삼각형 메시, MeshCollider3d)·RigidBody3d·Velocity3d·PhysicsMaterial3d, CharacterController3d·Joint3d·CameraFollow3d(M46), 고정 틱 동기화(밖에서 바꾼 Transform·Velocity3d 반영), CollisionEvents3d(impact_speed), PhysicsWorld3d(raycast·overlap_sphere·touching), physics3d.* 명령, 되감기
+  engine_physics_3d 3D 물리 (M11, rapier3d f32·enhanced-determinism): Collider3d(볼록 껍질·삼각형 메시, MeshCollider3d)·RigidBody3d·Velocity3d·PhysicsMaterial3d, CharacterController3d·Joint3d(M46), 고정 틱 동기화(밖에서 바꾼 Transform·Velocity3d 반영), CollisionEvents3d(impact_speed), PhysicsWorld3d(raycast·overlap_sphere·touching), physics3d.* 명령, 되감기
+  engine_camera     3인칭 카메라 CameraFollow3d (M46, 입력으로 돌리고 3D 물리 광선으로 벽을 피함), camera3d.status
   engine_audio      오디오 (M11, kira): AudioSource·AudioListener·Audio(한 번 재생), 버스·페이드·덕킹(AudioBuses, M35), 공간 음향(UE식 진폭 직선 감쇠, 리스너 기준 상대 좌표), 출력 = 장치(cpal, 창) / 게임 시간 구동(헤드리스), 녹음 탭 10초 + audio.capture, audio.* 명령, Luau audio.play
   engine_live       라이브 코딩: live.snapshot/status/doctor, --restore 복원, (hotpatch) dx 패치를 프레임 경계에 적용·dirty-schema
   engine_graphics   Sprite(정렬 레이어·order, M33), SortingLayers, Camera2d(따라가기·흔들림·픽셀 스냅·픽셀 퍼펙트·CameraView2d, M26·M33), Color, ClearColor, DebugDraw, 3D(Camera3d·Mesh3d·Material3d·광원·MeshData), debug.draw·render.screenshot·render.graph 명령 (wgpu 없음)
@@ -150,6 +151,7 @@ crates/
   engine_diag       로그(콘솔/JSONL/링버퍼), 프레임 번호, 크래시 리포트, check/ensure, profile_scope!·Tracy
   engine_window     winit 창 + 이벤트 루프 러너, 입력 전달, 이벤트 훅, 게임패드 읽기(gilrs, 기능 gamepad)
   engine_render     wgpu: 3D PBR(노멀·차폐·발광·알파, 해 캐스케이드·스폿·점 그림자, 하늘·IBL 근사·안개, M47), 2D 조명·9-슬라이스(M29), 스프라이트 효과·사용자 셰이더·마스크(M36), 렌더 스레드(선택, pipeline: 한 프레임 앞서 가기·바뀐 에셋만 전달), 렌더 그래프, 3D(그림자 → PBR HDR → ACES 톤매핑), 스프라이트 일괄 처리·디버그 선·egui·스크린숏·GPU 타임스탬프, --offscreen
+                    내부: 공용(gpu·graph 패스 표·output 메인 텍스처/서피스·textures·timer·ui·bloom) / two(Renderer2d: 스프라이트·효과·조명·페이드) / three(Renderer3d = targets·frame·geometry·materials·pipelines·shadow·prepass·sky·post·lines + ssao·decal·occlusion·water·taa·probe·gpu_particles, 패스 표 passes.rs) — two와 three는 서로를 모른다
   engine_platform   OS 의존 코드 (파일 출력, 시계, 스레드, 할당 집계, 잡 워커 풀 `jobs`(rayon, worker-N))
   engine_reflect    Reflect 트레이트, Value 트리, RON 읽기·쓰기 (직접 구현)
   engine_macros     #[derive(Component, Reflect)]

@@ -3,9 +3,9 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec3};
 
+use super::shaders;
 use crate::gpu;
-use crate::render3d::HDR_FORMAT;
-use crate::shaders;
+use crate::three::HDR_FORMAT;
 
 /// 섞을 때 지금 프레임 색의 비율.
 const CURRENT_WEIGHT: f32 = 0.1;
@@ -100,7 +100,7 @@ impl Taa {
             device,
             "taa3d",
             &[
-                shaders::FULLSCREEN_VS,
+                crate::shaders::FULLSCREEN_VS,
                 shaders::DEPTH_POSITION,
                 shaders::TAA,
             ],

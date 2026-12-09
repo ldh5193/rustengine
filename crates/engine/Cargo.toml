@@ -28,6 +28,7 @@ engine_graphics.workspace = true
 engine_input.workspace = true
 engine_live.workspace = true
 engine_physics_2d = { workspace = true, optional = true }
+engine_camera = { workspace = true, optional = true }
 engine_physics_3d = { workspace = true, optional = true }
 engine_net = { workspace = true, optional = true }
 engine_platform.workspace = true
@@ -67,7 +68,7 @@ audio = ["dep:engine_audio"]
 # 출시용: 원격 제어·개발 도구를 빼고 빌드한다 (기능이 켜져 있어도 등록하지 않음).
 ship = []
 # 3D 물리 (M11, rapier3d): `Collider3d`·`RigidBody3d`, `physics3d.*` 명령. 3D 게임만 켠다
-physics3d = ["dep:engine_physics_3d", "engine_terrain?/physics3d", "engine_anim?/physics3d"]
+physics3d = ["dep:engine_physics_3d", "dep:engine_camera", "engine_terrain?/physics3d", "engine_anim?/physics3d"]
 # 애니메이션 (M19): 스프라이트 시트 `*.sheet.ron` + `SpriteAnimator`, `anim.*` 명령. 창 없이도 동작
 anim = ["dep:engine_anim"]
 # 타일맵 (M20): 글자 격자 `Tilemap`, 청크 그리기 묶음, 충돌 층 → 정적 콜라이더(physics), `tilemap.*` 명령

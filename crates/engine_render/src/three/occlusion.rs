@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use glam::{DVec3, Mat4, Vec3};
 
-use crate::{gpu, shaders};
+use super::shaders;
+use crate::gpu;
 
 /// 타일 한 변 (픽셀).
 const TILE: u32 = 16;
@@ -132,7 +133,7 @@ impl Occlusion {
         let module = gpu::shader(
             device,
             "occlusion3d",
-            &[shaders::FULLSCREEN_VS, shaders::OCCLUSION_TILES],
+            &[crate::shaders::FULLSCREEN_VS, shaders::OCCLUSION_TILES],
         );
         let pipeline = gpu::fullscreen_pipeline(
             device,

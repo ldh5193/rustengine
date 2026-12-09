@@ -13,7 +13,6 @@ engine_command.workspace = true
 engine_diag.workspace = true
 engine_ecs.workspace = true
 engine_graphics.workspace = true
-engine_input.workspace = true
 engine_reflect.workspace = true
 engine_scene.workspace = true
 engine_time.workspace = true

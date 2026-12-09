@@ -397,3 +397,68 @@ pub(crate) fn write_rgba8(
         },
     );
 }
+
+/// 1×1 텍스처 하나.
+pub(crate) fn solid_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    rgba: [u8; 4],
+) -> wgpu::TextureView {
+    upload_mips(device, queue, label, (1, 1), &rgba, false).0
+}
+
+/// 한 단계 작은 밉 (2×2 상자 평균).
+fn half_mip(level: &[u8], (w, h): (u32, u32)) -> (Vec<u8>, (u32, u32)) {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut next = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        for x in 0..nw {
+            for c in 0..4 {
+                let mut sum = 0u32;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (sx, sy) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
+                    sum += u32::from(level[((sy * w + sx) * 4 + c) as usize]);
+                }
+                next[((y * nw + x) * 4 + c) as usize] = u8::try_from(sum / 4).unwrap_or(u8::MAX);
+            }
+        }
+    }
+    (next, (nw, nh))
+}
+
+/// RGBA8 이미지를 밉 체인과 함께 올린다.
+pub(crate) fn upload_mips(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    (width, height): (u32, u32),
+    rgba: &[u8],
+    srgb: bool,
+) -> (wgpu::TextureView, u32) {
+    let mips = 32 - width.max(height).max(1).leading_zeros();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: mips,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: rgba8(srgb),
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let mut level: Vec<u8> = rgba.to_vec();
+    let mut size = (width, height);
+    for mip in 0..mips {
+        write_rgba8(queue, &texture, mip, size, &level);
+        (level, size) = half_mip(&level, size);
+    }
+    (
+        texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        mips,
+    )
+}

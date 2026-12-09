@@ -70,10 +70,13 @@ Rust 표준 명명을 따른다 (`snake_case` 함수·변수·모듈, `UpperCame
 - 시간은 `Time` 리소스, 난수는 `Rng` 리소스로만. 게임플레이 시뮬레이션은 고정 틱.
 - `Entity`를 저장·네트워크 데이터에 직접 쓰지 않는다.
 
-## 9. 플랫폼 경계 (`cargo xtask policy` 검사)
+## 9. 모듈 경계 (`cargo xtask policy` 검사)
 
 - 플랫폼 분기(`cfg(target_os)` 등), `std::fs`, 스레드 생성, 시계(`Instant`·`SystemTime`)는 `engine_platform`에서만. 예외: `engine_window`의 winit 웹 확장 호출.
 - `wgpu` 타입은 `engine_render` 밖으로 내보내지 않는다.
+- **크레이트는 더 낮은 계층에만 의존한다** (같은 계층끼리도 금지). 계층표는 `xtask/src/layers.rs` — 새 크레이트는 여기에 넣어야 검사를 통과한다. 두 기능을 잇는 코드는 둘보다 높은 계층의 크레이트에 둔다 (예: 입력 + 3D 물리 = `engine_camera`).
+- `engine_render` 안: `two/`(2D)와 `three/`(3D)는 서로를 쓰지 않고, 공용 모듈(`gpu`·`graph`·`output`·`textures`·`timer`·`ui`·`bloom`·`shaders`)은 둘 다 쓰지 않는다. 둘을 묶는 곳은 `renderer.rs`·`extract.rs`·`pipeline.rs`·`lib.rs`뿐.
+- 한 타입은 한 가지 일만 맡는다: 필드가 스무 개를 넘거나 서로 다른 자원 묶음을 함께 들면 구성요소로 나눈다. 새 렌더 패스는 패스 표(`three/passes.rs`, `two/mod.rs`의 `passes`)에 선언과 그리는 함수를 한 항목으로 넣는다 — 이름 문자열로 분기하지 않는다.
 
 ## 10. 의존성·git
 

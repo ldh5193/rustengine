@@ -1,9 +1,9 @@
 //! 노멀맵 스프라이트 → 노멀 텍스처 (2D 조명이 픽셀마다 읽는다).
 
+use super::shaders;
+use super::sprite::SPRITE_ATTRIBUTES;
 use crate::gpu;
-use crate::light2d::{Lights2d, NORMAL_FORMAT};
-use crate::renderer::SPRITE_ATTRIBUTES;
-use crate::shaders;
+use crate::two::light2d::{Lights2d, NORMAL_FORMAT};
 
 pub(crate) struct Normals2d {
     pipeline: wgpu::RenderPipeline,

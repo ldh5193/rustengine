@@ -4,10 +4,10 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 
-use crate::extract::Decal3dData;
+use super::shaders;
 use crate::gpu;
-use crate::render3d::HDR_FORMAT;
-use crate::shaders;
+use crate::three::HDR_FORMAT;
+use crate::three::extract::Decal3dData;
 
 /// 처음 만드는 버퍼에 들어가는 데칼 수.
 const INITIAL_DECALS: u64 = 16;
