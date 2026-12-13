@@ -202,13 +202,17 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
     if options.profile == "release" {
         build.arg("--release");
     }
-    let target = if options.ship {
-        "target/ship"
-    } else {
-        "target"
+    let target = match (options.ship, options.profile) {
+        (true, _) => "target/ship",
+        (false, "release") => "target/package",
+        _ => "target",
     };
     if options.ship {
-        build.args(["--features", "ship", "--target-dir", target]);
+        build.args(["--features", "ship"]);
+    }
+    if target != "target" {
+        build.args(["--target-dir", target]);
+        hide_build_paths(&mut build);
     }
     if !build.status().context("cargo 실행")?.success() {
         bail!("{game} 빌드 실패");
@@ -262,15 +266,49 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
     Ok(true)
 }
 
+/// 실행 파일에 빌드한 컴퓨터의 경로(작업 폴더, 사용자 홈 아래 cargo 폴더)가 남지 않게 한다.
+fn hide_build_paths(build: &mut Command) {
+    let mut rust = std::env::var("RUSTFLAGS").unwrap_or_default();
+    let mut native = Vec::new();
+    let cargo_home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| PathBuf::from(home).join(".cargo"))
+        });
+    let roots = [(std::env::current_dir().ok(), "."), (cargo_home, "cargo")];
+    for (from, to) in roots {
+        let Some(from) = from else { continue };
+        let from = from.display().to_string();
+        rust = format!("{rust} --remap-path-prefix={from}={to}");
+        native.push(if cfg!(windows) {
+            format!("/d1trimfile:{from}\\")
+        } else {
+            format!("-ffile-prefix-map={from}={to}")
+        });
+    }
+    build.env("RUSTFLAGS", rust.trim());
+    for name in ["CFLAGS", "CXXFLAGS"] {
+        let mut flags = std::env::var(name).unwrap_or_default();
+        for flag in &native {
+            flags.push(' ');
+            flags.push_str(flag);
+        }
+        build.env(name, flags.trim());
+    }
+}
+
 /// 묶음 폴더에서 헤드리스로 돌린다 → (종료 코드, 오류 줄 수, 오류 줄).
 fn check(dir: &Path, exe_name: &str, frames: u64) -> Result<(i32, usize, Vec<String>)> {
-    let logs = dir.join("saved").join("check-logs");
+    let relative = Path::new("saved").join("check-logs");
+    let logs = dir.join(&relative);
     let status = Command::new(dir.join(exe_name))
         .args(["--headless", "--frames", &frames.to_string()])
         .arg("--log-dir")
-        .arg(&logs)
+        .arg(&relative)
         .arg("--crash-dir")
-        .arg(&logs)
+        .arg(&relative)
         .current_dir(dir)
         .output()
         .context("묶은 게임 실행")?;
