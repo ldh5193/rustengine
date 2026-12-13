@@ -135,14 +135,100 @@ fn wrong(path: &str, expected: &str, value: &LuaValue) -> ConvertError {
     )
 }
 
+/// Luau 배열 → 튜플 (빠진 칸은 `items`의 값 유지).
+fn tuple_from_lua(value: &LuaValue, items: &[Value], path: &str) -> Result<Value, ConvertError> {
+    let t = table(value, path)?;
+    let mut out = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        let v: LuaValue = t.raw_get(i + 1).map_err(|e| lua_err(path, &e))?;
+        out.push(if v.is_nil() {
+            item.clone()
+        } else {
+            from_lua(&v, item, &join(path, &i.to_string()))?
+        });
+    }
+    Ok(Value::Tuple(out))
+}
+
+/// Luau 배열 → 목록 (칸 모양은 `items`의 첫 칸을 따른다).
+fn list_from_lua(value: &LuaValue, items: &[Value], path: &str) -> Result<Value, ConvertError> {
+    let t = table(value, path)?;
+    let mut out = Vec::new();
+    for (i, v) in t.sequence_values::<LuaValue>().enumerate() {
+        let v = v.map_err(|e| lua_err(path, &e))?;
+        let item_path = join(path, &i.to_string());
+        out.push(match items.first() {
+            Some(item) => from_lua(&v, item, &item_path)?,
+            None => infer(&v, &item_path)?,
+        });
+    }
+    Ok(Value::List(out))
+}
+
+/// Luau 표 → 구조체 (빠진 필드는 `fields`의 값 유지).
+fn struct_from_lua(
+    value: &LuaValue,
+    fields: &[(String, Value)],
+    path: &str,
+) -> Result<Value, ConvertError> {
+    let t = table(value, path)?;
+    let mut out = Vec::with_capacity(fields.len());
+    for (key, field) in fields {
+        let v: LuaValue = t.raw_get(key.as_str()).map_err(|e| lua_err(path, &e))?;
+        let converted = match (&v, field) {
+            (LuaValue::Nil, Value::Option(_)) => Value::Option(None),
+            (LuaValue::Nil, _) => field.clone(),
+            _ => from_lua(&v, field, &join(path, key))?,
+        };
+        out.push((key.clone(), converted));
+    }
+    Ok(Value::Struct(out))
+}
+
+/// Luau 문자열(`"Idle"`)이나 `{ Variant = 데이터 }` 표 → enum 값.
+fn enum_from_lua(
+    value: &LuaValue,
+    variant: &str,
+    data: &Value,
+    path: &str,
+) -> Result<Value, ConvertError> {
+    match value {
+        LuaValue::String(s) => Ok(Value::Enum {
+            variant: s.to_string_lossy(),
+            data: Box::new(Value::Unit),
+        }),
+        LuaValue::Table(t) => {
+            let mut pairs = t.pairs::<String, LuaValue>();
+            let Some(pair) = pairs.next() else {
+                return Err(fail(
+                    path,
+                    "enum 테이블이 비었습니다 ({ Variant = 데이터 })",
+                ));
+            };
+            let (name, inner) = pair.map_err(|e| lua_err(path, &e))?;
+            let inner_path = join(path, &name);
+            let data = if name == variant {
+                from_lua(&inner, data, &inner_path)?
+            } else {
+                infer(&inner, &inner_path)?
+            };
+            Ok(Value::Enum {
+                variant: name,
+                data: Box::new(data),
+            })
+        }
+        other => Err(wrong(
+            path,
+            "enum(문자열 \"Idle\" 또는 { Variant = 데이터 })",
+            other,
+        )),
+    }
+}
+
 /// Luau 값 → `Value`. `template`(현재 값 또는 기본값)의 모양을 따르고, 없는 필드는 유지한다.
 ///
 /// # Errors
 /// 모양이 틀리면 필드 경로와 원인.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Value 변형마다 한 갈래 — 나누면 규칙이 흩어진다"
-)]
 pub fn from_lua(value: &LuaValue, template: &Value, path: &str) -> Result<Value, ConvertError> {
     Ok(match template {
         Value::Unit => Value::Unit,
@@ -168,80 +254,11 @@ pub fn from_lua(value: &LuaValue, template: &Value, path: &str) -> Result<Value,
         Value::Tuple(items) if items.len() == 1 => {
             Value::Tuple(vec![from_lua(value, &items[0], path)?])
         }
-        Value::Tuple(items) => {
-            let t = table(value, path)?;
-            let mut out = Vec::with_capacity(items.len());
-            for (i, item) in items.iter().enumerate() {
-                let v: LuaValue = t.raw_get(i + 1).map_err(|e| lua_err(path, &e))?;
-                out.push(if v.is_nil() {
-                    item.clone()
-                } else {
-                    from_lua(&v, item, &join(path, &i.to_string()))?
-                });
-            }
-            Value::Tuple(out)
-        }
-        Value::List(items) => {
-            let t = table(value, path)?;
-            let mut out = Vec::new();
-            for (i, v) in t.sequence_values::<LuaValue>().enumerate() {
-                let v = v.map_err(|e| lua_err(path, &e))?;
-                let item_path = join(path, &i.to_string());
-                out.push(match items.first() {
-                    Some(item) => from_lua(&v, item, &item_path)?,
-                    None => infer(&v, &item_path)?,
-                });
-            }
-            Value::List(out)
-        }
-        Value::Struct(fields) => {
-            let t = table(value, path)?;
-            let mut out = Vec::with_capacity(fields.len());
-            for (key, field) in fields {
-                let v: LuaValue = t.raw_get(key.as_str()).map_err(|e| lua_err(path, &e))?;
-                let converted = match (&v, field) {
-                    (LuaValue::Nil, Value::Option(_)) => Value::Option(None),
-                    (LuaValue::Nil, _) => field.clone(),
-                    _ => from_lua(&v, field, &join(path, key))?,
-                };
-                out.push((key.clone(), converted));
-            }
-            Value::Struct(out)
-        }
+        Value::Tuple(items) => tuple_from_lua(value, items, path)?,
+        Value::List(items) => list_from_lua(value, items, path)?,
+        Value::Struct(fields) => struct_from_lua(value, fields, path)?,
         Value::Map(_) => infer(value, path)?,
-        Value::Enum { variant, data } => match value {
-            LuaValue::String(s) => Value::Enum {
-                variant: s.to_string_lossy(),
-                data: Box::new(Value::Unit),
-            },
-            LuaValue::Table(t) => {
-                let mut pairs = t.pairs::<String, LuaValue>();
-                let Some(pair) = pairs.next() else {
-                    return Err(fail(
-                        path,
-                        "enum 테이블이 비었습니다 ({ Variant = 데이터 })",
-                    ));
-                };
-                let (name, inner) = pair.map_err(|e| lua_err(path, &e))?;
-                let inner_path = join(path, &name);
-                let data = if &name == variant {
-                    from_lua(&inner, data, &inner_path)?
-                } else {
-                    infer(&inner, &inner_path)?
-                };
-                Value::Enum {
-                    variant: name,
-                    data: Box::new(data),
-                }
-            }
-            other => {
-                return Err(wrong(
-                    path,
-                    "enum(문자열 \"Idle\" 또는 { Variant = 데이터 })",
-                    other,
-                ));
-            }
-        },
+        Value::Enum { variant, data } => enum_from_lua(value, variant, data, path)?,
         Value::Option(inner) => match (value, inner) {
             (LuaValue::Nil, _) => Value::Option(None),
             (v, Some(inner)) => Value::Option(Some(Box::new(from_lua(v, inner, path)?))),

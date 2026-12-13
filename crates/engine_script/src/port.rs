@@ -179,22 +179,20 @@ fn snake(name: &str) -> String {
     out
 }
 
-/// Luau 비헤이비어 스크립트를 읽어 Rust 골격을 만든다 (흔한 모양만 알아보는 정적 분석).
-#[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "분석 → 코드 출력이 한 흐름 — 나누면 오히려 읽기 어렵다"
-)]
-pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
-    let code: Vec<&str> = source
-        .lines()
-        .map(|l| l.split("--").next().unwrap_or(""))
-        .collect();
+/// 스크립트가 읽고 쓰는 컴포넌트와 엔티티별 상태 이름.
+struct Usage {
+    reads: Vec<String>,
+    writes: Vec<String>,
+    state: Vec<String>,
+}
+
+/// `self.X` 읽기·대입을 훑어 쓰임을 모은다.
+fn usage(code: &[&str], registry: &TypeRegistry) -> Usage {
     let mut reads = BTreeSet::new();
     let mut writes = BTreeSet::new();
     let mut state = BTreeSet::new();
     let mut aliases: BTreeMap<String, String> = BTreeMap::new();
-    for line in &code {
+    for line in code {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("local ")
             && let Some((name, value)) = rest.split_once('=')
@@ -207,7 +205,7 @@ pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
             }
         }
     }
-    for line in &code {
+    for line in code {
         let target = assignment_target(line).filter(|t| !t.starts_with("local "));
         for (name, _) in after(line, "self.") {
             if registry.get(name).is_some() {
@@ -235,10 +233,15 @@ pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
     let reads: Vec<String> = reads.difference(&writes).cloned().collect();
     let writes: Vec<String> = writes.into_iter().collect();
     let state: Vec<String> = state.into_iter().collect();
+    Usage {
+        reads,
+        writes,
+        state,
+    }
+}
 
-    let text = code.join("\n");
-    let uses_input = text.contains("input.");
-    let uses_world = text.contains("world.");
+/// 그대로 옮길 수 없는 Luau 기능에 대한 안내.
+fn port_notes(text: &str) -> Vec<String> {
     let mut notes = Vec::new();
     if text.contains("wait(") || text.contains("task.") {
         notes.push(
@@ -264,7 +267,16 @@ pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
     notes.push(
         "실행 순서: Luau 스크립트는 Update 맨 앞에서 돈다 → 이 시스템도 게임의 다른 Update 시스템보다 먼저 등록".to_owned(),
     );
+    notes
+}
 
+/// 골격 Rust 코드: 상태 컴포넌트, 시스템 틀, 등록 예시, Luau 원본 주석.
+fn emit(path: &str, source: &str, usage: &Usage, uses_input: bool, uses_world: bool) -> String {
+    let Usage {
+        reads,
+        writes,
+        state,
+    } = usage;
     let stem = path
         .rsplit('/')
         .next()
@@ -290,7 +302,7 @@ pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
         rust,
         "    /// `on_start`를 실행했는지\n    pub started: bool,"
     );
-    for field in &state {
+    for field in state {
         let _ = writeln!(
             rust,
             "    /// Luau `self.{field}` (타입은 쓰임을 보고 정한다)\n    pub {field}: f64,"
@@ -341,12 +353,31 @@ pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
         let _ = writeln!(rust, "{}", line.replace("*/", "* /"));
     }
     let _ = writeln!(rust, "*/");
+    rust
+}
 
+/// Luau 비헤이비어 스크립트를 읽어 Rust 골격을 만든다 (흔한 모양만 알아보는 정적 분석).
+#[must_use]
+pub fn skeleton(path: &str, source: &str, registry: &TypeRegistry) -> Skeleton {
+    let code: Vec<&str> = source
+        .lines()
+        .map(|l| l.split("--").next().unwrap_or(""))
+        .collect();
+    let usage = usage(&code, registry);
+    let text = code.join("\n");
+    let notes = port_notes(&text);
+    let rust = emit(
+        path,
+        source,
+        &usage,
+        text.contains("input."),
+        text.contains("world."),
+    );
     Skeleton {
         rust,
-        reads,
-        writes,
-        state,
+        reads: usage.reads,
+        writes: usage.writes,
+        state: usage.state,
         notes,
     }
 }

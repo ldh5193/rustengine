@@ -545,7 +545,8 @@ impl Plugin for InputPlugin {
             app.insert_resource(ActionMap::default());
         }
         app.add_systems(Stage::First, collect_input)
-            .add_systems(Stage::First, update_input)
+            .add_systems(Stage::First, begin_input_frame)
+            .add_systems(Stage::First, apply_input_events)
             .add_systems(Stage::First, update_actions)
             .register_command::<InputKey>()
             .register_command::<InputMouse>()
@@ -706,13 +707,9 @@ fn collect_input(world: &mut World) {
     world.insert_resource(scratch);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "입력 장치 리소스마다 매개변수 하나"
-)]
-fn update_input(
+/// 지난 프레임의 순간 상태를 지우고, 이번 프레임에 떼기로 예약된 입력을 적용한다.
+fn begin_input_frame(
     mut pending: ResMut<PendingRelease>,
-    scratch: Res<Scratch>,
     mut keys: ResMut<Keys>,
     mut buttons: ResMut<MouseButtons>,
     mut mouse: ResMut<Mouse>,
@@ -741,11 +738,31 @@ fn update_input(
     for event in pending.next.drain(..) {
         apply(event, &mut input);
     }
+    let PendingRelease { next, requested } = &mut *pending;
+    std::mem::swap(next, requested);
+}
+
+/// 이번 프레임에 들어온 입력 이벤트를 장치 상태에 적용한다 (`begin_input_frame` 뒤).
+fn apply_input_events(
+    scratch: Res<Scratch>,
+    mut keys: ResMut<Keys>,
+    mut buttons: ResMut<MouseButtons>,
+    mut mouse: ResMut<Mouse>,
+    mut pads: ResMut<Gamepads>,
+    mut text: ResMut<TextInput>,
+    mut touches: ResMut<Touches>,
+) {
+    let mut input = InputMut {
+        touches: &mut touches,
+        text: &mut text,
+        keys: &mut keys,
+        buttons: &mut buttons,
+        mouse: &mut mouse,
+        pads: &mut pads,
+    };
     for &(event, _) in &scratch.0 {
         apply(event, &mut input);
     }
-    let PendingRelease { next, requested } = &mut *pending;
-    std::mem::swap(next, requested);
 }
 
 /// 액션이 눌린 것으로 치는 세기.

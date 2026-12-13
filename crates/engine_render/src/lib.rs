@@ -77,6 +77,7 @@ impl Plugin for RenderPlugin {
             .insert_resource(RendererAvailable)
             .insert_resource(self.target)
             .add_systems(Stage::First, sync_viewport)
+            .add_systems(Stage::Extract, two::extract::extract_view)
             .add_systems(Stage::Extract, two::extract::extract)
             .add_systems(Stage::Extract, two::extract::extract_fx)
             .add_systems(Stage::Extract, two::extract::extract_fade)

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use crate::{CHUNK, EMPTY, Grid, TileFrames, TileLayer, TileLegend, Tilemap, cell_frame};
+use crate::chunks::{TileFrames, cell_frame};
+use crate::{CHUNK, EMPTY, Grid, TileLayer, TileLegend, Tilemap};
 
 fn map(rows: &[&str]) -> Tilemap {
     Tilemap {

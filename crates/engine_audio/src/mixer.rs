@@ -486,11 +486,118 @@ fn source_request(source: &AudioSource, position: Option<DVec3>) -> PlayRequest 
     }
 }
 
+/// 이번 프레임의 소리 소스: 엔티티 번호순.
+type Sources = [(Entity, AudioSource, Option<DVec3>)];
+
+fn find_source(sources: &Sources, key: u64) -> Option<&(Entity, AudioSource, Option<DVec3>)> {
+    sources
+        .binary_search_by_key(&key, |(e, ..)| e.to_bits())
+        .ok()
+        .map(|i| &sources[i])
+}
+
+impl AudioEngine {
+    /// 바뀐 소리 파일을 버리고, 그 파일을 쓰던 소스의 소리를 멈춘다.
+    fn reload_changed(&mut self, server: &AssetServer, changed: &[AssetId]) {
+        for id in changed {
+            self.clips.remove(id);
+            if let Some(entry) = server.entry(*id) {
+                let path = entry.path.clone();
+                tracing::info!(%path, "소리 다시 읽음");
+                self.sources.retain(|_, s| s.clip.path != path);
+                for voice in &mut self.voices {
+                    if voice.entity.is_some() && voice.clip == path {
+                        voice.handle.stop(Tween::default());
+                    }
+                }
+            }
+        }
+    }
+
+    /// 리스너 위치를 기억하고 방향을 맞춘다.
+    fn place_listener(&mut self, world: &mut World) {
+        let listener = world
+            .query::<(engine_ecs::Entity, &AudioListener, &GlobalTransform)>()
+            .next()
+            .map(|(e, _, g)| (e, g.translation, g.rotation));
+        self.listener_at = listener.map(|(e, p, _)| (e, p));
+        if let (Some(handle), Some((_, _, rotation))) = (&self.listener, listener)
+            && let Ok(mut handle) = handle.lock()
+        {
+            handle.set_position(Vec3::ZERO, Tween::default());
+            handle.set_orientation(rotation, Tween::default());
+        }
+    }
+
+    /// 사라진 소스의 소리를 멈추고, 새로 생기거나 바뀐 소스는 다시 시작한다.
+    fn sync_sources(&mut self, server: &mut AssetServer, sources: &Sources, frame: u64) {
+        self.sources
+            .retain(|key, _| find_source(sources, *key).is_some());
+        for voice in &mut self.voices {
+            if let Some(entity) = voice.entity
+                && find_source(sources, entity.to_bits()).is_none()
+            {
+                voice.handle.stop(Tween::default());
+            }
+        }
+        for (entity, source, at) in sources {
+            let key = entity.to_bits();
+            let known = self.sources.get(&key);
+            if known == Some(source) {
+                continue;
+            }
+            for voice in &mut self.voices {
+                if voice.entity == Some(*entity) {
+                    voice.handle.stop(Tween::default());
+                    voice.entity = None;
+                }
+            }
+            self.sources.insert(key, source.clone());
+            if source.autoplay {
+                let request = source_request(source, *at);
+                if let Err(error) = self.start(server, &request, Some(*entity), frame) {
+                    tracing::warn!(entity = %entity, %error, "소리를 재생할 수 없습니다");
+                }
+            }
+        }
+    }
+
+    /// 공간 음향 소리를 소스 위치로 옮기고 리스너와의 거리로 크기를 정한다.
+    fn place_voices(&mut self, sources: &Sources) {
+        let origin = self.listener_at.map_or(DVec3::ZERO, |(_, p)| p);
+        for voice in &mut self.voices {
+            if let Some(entity) = voice.entity
+                && let Some((_, source, Some(at))) = find_source(sources, entity.to_bits())
+                && source.spatial
+            {
+                voice.position = Some(*at);
+            }
+            if let (Some(track), Some(at)) = (&mut voice.track, voice.position) {
+                let relative = (at - origin).as_vec3();
+                track.set_position(relative, Tween::default());
+                let gain = falloff(relative.length(), voice.min_distance, voice.max_distance);
+                track.set_volume(amplitude_db(gain), Tween::default());
+            }
+        }
+    }
+
+    /// 장치 출력일 때 시간 정지에 맞춰 소리를 멈추거나 잇는다 (게임 시간 구동은 시간이 멈추면 저절로 멈춘다).
+    fn follow_pause(&mut self, paused: bool) {
+        if self.mode() != "device" || paused == self.paused {
+            return;
+        }
+        self.paused = paused;
+        for voice in &mut self.voices {
+            if paused {
+                voice.handle.pause(Tween::default());
+            } else {
+                voice.handle.resume(Tween::default());
+            }
+        }
+    }
+}
+
 /// `Last`: 리스너·소스 갱신, 한 번 재생 요청, 끝난 소리 정리, 게임 시간 구동.
-#[expect(
-    clippy::too_many_lines,
-    reason = "한 프레임의 오디오 갱신을 순서대로 한곳에"
-)]
 pub fn audio_update(world: &mut World) {
     let Some(mut engine) = world.remove_resource::<AudioEngine>() else {
         return;
@@ -510,32 +617,8 @@ pub fn audio_update(world: &mut World) {
                 )
             });
     let changed = server.take_changed("audio");
-    if !changed.is_empty() {
-        for id in &changed {
-            engine.clips.remove(id);
-            if let Some(entry) = server.entry(*id) {
-                let path = entry.path.clone();
-                tracing::info!(%path, "소리 다시 읽음");
-                engine.sources.retain(|_, s| s.clip.path != path);
-                for voice in &mut engine.voices {
-                    if voice.entity.is_some() && voice.clip == path {
-                        voice.handle.stop(Tween::default());
-                    }
-                }
-            }
-        }
-    }
-    let listener = world
-        .query::<(engine_ecs::Entity, &AudioListener, &GlobalTransform)>()
-        .next()
-        .map(|(e, _, g)| (e, g.translation, g.rotation));
-    engine.listener_at = listener.map(|(e, p, _)| (e, p));
-    if let (Some(handle), Some((_, _, rotation))) = (&engine.listener, listener)
-        && let Ok(mut handle) = handle.lock()
-    {
-        handle.set_position(Vec3::ZERO, Tween::default());
-        handle.set_orientation(rotation, Tween::default());
-    }
+    engine.reload_changed(&server, &changed);
+    engine.place_listener(world);
     let mut sources: Vec<(Entity, AudioSource, Option<DVec3>)> = world
         .query::<(Entity, &AudioSource)>()
         .map(|(e, s)| (e, s.clone()))
@@ -547,40 +630,7 @@ pub fn audio_update(world: &mut World) {
         })
         .collect();
     sources.sort_by_key(|(e, ..)| e.to_bits());
-    let find = |key: u64| {
-        sources
-            .binary_search_by_key(&key, |(e, ..)| e.to_bits())
-            .ok()
-            .map(|i| &sources[i])
-    };
-    engine.sources.retain(|key, _| find(*key).is_some());
-    for voice in &mut engine.voices {
-        if let Some(entity) = voice.entity
-            && find(entity.to_bits()).is_none()
-        {
-            voice.handle.stop(Tween::default());
-        }
-    }
-    for (entity, source, at) in &sources {
-        let key = entity.to_bits();
-        let known = engine.sources.get(&key);
-        if known == Some(source) {
-            continue;
-        }
-        for voice in &mut engine.voices {
-            if voice.entity == Some(*entity) {
-                voice.handle.stop(Tween::default());
-                voice.entity = None;
-            }
-        }
-        engine.sources.insert(key, source.clone());
-        if source.autoplay {
-            let request = source_request(source, *at);
-            if let Err(error) = engine.start(&mut server, &request, Some(*entity), frame) {
-                tracing::warn!(entity = %entity, %error, "소리를 재생할 수 없습니다");
-            }
-        }
-    }
+    engine.sync_sources(&mut server, &sources, frame);
     let requests = world
         .resource_mut::<Audio>()
         .map_or_else(Vec::new, |a| std::mem::take(&mut a.queue));
@@ -589,32 +639,8 @@ pub fn audio_update(world: &mut World) {
             tracing::warn!(%error, "소리를 재생할 수 없습니다");
         }
     }
-    let origin = engine.listener_at.map_or(DVec3::ZERO, |(_, p)| p);
-    for voice in &mut engine.voices {
-        if let Some(entity) = voice.entity
-            && let Some((_, source, Some(at))) = find(entity.to_bits())
-            && source.spatial
-        {
-            voice.position = Some(*at);
-        }
-        if let (Some(track), Some(at)) = (&mut voice.track, voice.position) {
-            let relative = (at - origin).as_vec3();
-            track.set_position(relative, Tween::default());
-            let gain = falloff(relative.length(), voice.min_distance, voice.max_distance);
-            track.set_volume(amplitude_db(gain), Tween::default());
-        }
-    }
-    // 게임 시간 구동은 시간이 멈추면 저절로 멈추므로 장치 출력만.
-    if engine.mode() == "device" && paused != engine.paused {
-        engine.paused = paused;
-        for voice in &mut engine.voices {
-            if paused {
-                voice.handle.pause(Tween::default());
-            } else {
-                voice.handle.resume(Tween::default());
-            }
-        }
-    }
+    engine.place_voices(&sources);
+    engine.follow_pause(paused);
     if let Some(buses) = world.resource::<AudioBuses>() {
         engine.apply_buses(buses);
     }

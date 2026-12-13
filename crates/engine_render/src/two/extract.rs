@@ -114,24 +114,33 @@ fn relative(position: DVec3, camera: DVec3) -> [f32; 2] {
     [d.x as f32, d.y as f32]
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "시스템 매개변수 (리소스마다 하나)"
-)]
+/// 화면 설정(줌·배경색)과 디버그 선을 옮긴다.
+pub(crate) fn extract_view(
+    view: Res<CameraView2d>,
+    debug: Res<DebugDraw>,
+    clear: Res<ClearColor>,
+    mut frame: ResMut<ExtractedFrame>,
+) {
+    frame.zoom = view.zoom;
+    frame.clear = clear.0;
+    frame.lines.clear();
+    let camera_2d = view.position.truncate();
+    debug.for_each_segment(|from, to, color| {
+        let rel = |p: glam::DVec2| relative((p - camera_2d).extend(0.0), DVec3::ZERO);
+        frame.lines.push((rel(from), rel(to), color.to_array()));
+    });
+}
+
+/// 스프라이트를 카메라 기준으로 옮기고 그릴 순서로 정렬한다.
 pub(crate) fn extract(
     sprites: Query<(Entity, &Sprite, &GlobalTransform)>,
     view: Res<CameraView2d>,
     layers: Res<SortingLayers>,
-    debug: Res<DebugDraw>,
-    clear: Res<ClearColor>,
     mut server: ResMut<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut frame: ResMut<ExtractedFrame>,
 ) {
-    let (zoom, camera) = (view.zoom, view.position);
-    let frame = &mut *frame;
-    frame.zoom = zoom;
-    frame.clear = clear.0;
+    let camera = view.position;
     frame.sprites.clear();
     for (entity, sprite, global) in &sprites {
         let (image, missing) = match &sprite.image {
@@ -183,13 +192,6 @@ pub(crate) fn extract(
     frame
         .sprites
         .sort_by(|a, b| a.sort.draw_cmp(&b.sort).then(a.image.cmp(&b.image)));
-
-    frame.lines.clear();
-    let camera_2d = camera.truncate();
-    debug.for_each_segment(|from, to, color| {
-        let rel = |p: glam::DVec2| relative((p - camera_2d).extend(0.0), DVec3::ZERO);
-        frame.lines.push((rel(from), rel(to), color.to_array()));
-    });
 }
 
 /// 노멀맵 이미지를 요청하고 그 번호를 돌려준다.

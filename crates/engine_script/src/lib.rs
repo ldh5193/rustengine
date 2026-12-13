@@ -222,10 +222,6 @@ impl Vm {
     }
 
     /// 월드에 닿는 엔진 함수를 `api` 표에 채운 상태로 `body`를 실행한다.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "엔진 API 함수 표 — 함수마다 짧은 블록 하나"
-    )]
     fn scoped<R>(
         &self,
         world: &mut World,
@@ -237,174 +233,9 @@ impl Vm {
         let w = &cell;
         self.lua.scope(|scope| {
             let api = &self.api;
-            api.raw_set(
-                "get",
-                scope.create_function(move |lua, (id, name): (f64, String)| {
-                    let world = w.borrow();
-                    let (Some(registration), Some(entity)) =
-                        (registry.get(&name), live(&world, id))
-                    else {
-                        return Ok(LuaValue::Nil);
-                    };
-                    match registration.value_of(&world, entity) {
-                        Some(value) => to_lua(lua, &value),
-                        None => Ok(LuaValue::Nil),
-                    }
-                })?,
-            )?;
-            api.raw_set(
-                "set",
-                scope.create_function(move |_, (id, name, value): (f64, String, LuaValue)| {
-                    let mut world = w.borrow_mut();
-                    let Some(registration) = registry.get(&name) else {
-                        return Err(runtime_error(format!(
-                            "`{name}`은(는) 등록된 컴포넌트가 아닙니다"
-                        )));
-                    };
-                    let Some(entity) = live(&world, id) else {
-                        return Ok(());
-                    };
-                    let template = registration
-                        .value_of(&world, entity)
-                        .unwrap_or_else(|| registration.default_value().clone());
-                    let new = from_lua(&value, &template, "")
-                        .map_err(|e| runtime_error(format!("{name}.{e}")))?;
-                    if new != template {
-                        registration
-                            .insert(&mut world, entity, &new)
-                            .map_err(|e| runtime_error(format!("{name}: {e}")))?;
-                    }
-                    Ok(())
-                })?,
-            )?;
-            api.raw_set(
-                "has",
-                scope.create_function(move |_, (id, name): (f64, String)| {
-                    let world = w.borrow();
-                    Ok(registry
-                        .get(&name)
-                        .zip(live(&world, id))
-                        .is_some_and(|(registration, entity)| registration.present(&world, entity)))
-                })?,
-            )?;
-            api.raw_set(
-                "is_component",
-                scope.create_function(move |_, name: String| Ok(registry.get(&name).is_some()))?,
-            )?;
-            api.raw_set(
-                "find",
-                scope.create_function(move |_, name: String| {
-                    let mut world = w.borrow_mut();
-                    Ok(engine_command::resolve_entity(&mut world, &name)
-                        .ok()
-                        .map(id_of))
-                })?,
-            )?;
-            api.raw_set(
-                "spawn",
-                scope.create_function(move |_, components: Table| {
-                    let mut world = w.borrow_mut();
-                    let entity = world.spawn_empty();
-                    let mut fill = || -> mlua::Result<()> {
-                        for pair in components.pairs::<String, LuaValue>() {
-                            let (name, value) = pair?;
-                            let Some(registration) = registry.get(&name) else {
-                                return Err(runtime_error(format!(
-                                    "spawn: `{name}`은(는) 등록된 컴포넌트가 아닙니다"
-                                )));
-                            };
-                            let full = from_lua(&value, registration.default_value(), "")
-                                .map_err(|e| runtime_error(format!("spawn: {name}.{e}")))?;
-                            registration
-                                .insert(&mut world, entity, &full)
-                                .map_err(|e| runtime_error(format!("spawn: {name}: {e}")))?;
-                        }
-                        Ok(())
-                    };
-                    match fill() {
-                        Ok(()) => Ok(id_of(entity)),
-                        Err(error) => {
-                            world.despawn(entity);
-                            Err(error)
-                        }
-                    }
-                })?,
-            )?;
-            api.raw_set(
-                "despawn",
-                scope.create_function(move |_, id: f64| {
-                    let mut world = w.borrow_mut();
-                    if let Some(entity) = live(&world, id) {
-                        world.despawn_recursive(entity);
-                    }
-                    Ok(())
-                })?,
-            )?;
-            api.raw_set(
-                "each",
-                scope.create_function(move |_, name: String| {
-                    let world = w.borrow();
-                    let Some(registration) = registry.get(&name) else {
-                        return Ok(Vec::new());
-                    };
-                    Ok(world
-                        .iter_entities()
-                        .filter(|&e| registration.present(&world, e))
-                        .map(id_of)
-                        .collect::<Vec<f64>>())
-                })?,
-            )?;
-            api.raw_set(
-                "id_string",
-                scope.create_function(move |_, id: f64| Ok(entity_of(id).to_string()))?,
-            )?;
-            api.raw_set(
-                "pressed",
-                scope.create_function(move |_, action: String| {
-                    Ok(w.borrow()
-                        .resource::<Actions>()
-                        .is_some_and(|a| a.pressed(&action)))
-                })?,
-            )?;
-            api.raw_set(
-                "just_pressed",
-                scope.create_function(move |_, action: String| {
-                    Ok(w.borrow()
-                        .resource::<Actions>()
-                        .is_some_and(|a| a.just_pressed(&action)))
-                })?,
-            )?;
-            api.raw_set(
-                "axis",
-                scope.create_function(move |_, (negative, positive): (String, String)| {
-                    Ok(w.borrow()
-                        .resource::<Actions>()
-                        .map_or(0.0, |a| a.axis(&negative, &positive)))
-                })?,
-            )?;
-            api.raw_set(
-                "elapsed",
-                scope.create_function(move |_, ()| {
-                    Ok(w.borrow()
-                        .resource::<Time>()
-                        .map_or(0.0, Time::elapsed_secs))
-                })?,
-            )?;
-            api.raw_set(
-                "frame",
-                scope.create_function(move |_, ()| {
-                    Ok(w.borrow().resource::<Time>().map_or(0, Time::frame))
-                })?,
-            )?;
-            api.raw_set(
-                "random",
-                scope.create_function(move |_, ()| {
-                    #[expect(clippy::cast_precision_loss, reason = "53비트만 써서 [0, 1) 실수로")]
-                    Ok(w.borrow_mut()
-                        .resource_mut::<engine_app::Rng>()
-                        .map_or(0.0, |r| (r.next_u64() >> 11) as f64 / (1u64 << 53) as f64))
-                })?,
-            )?;
+            component_api(api, scope, w, registry)?;
+            entity_api(api, scope, w, registry)?;
+            input_api(api, scope, w)?;
             let proxy = &self.proxy;
             api.raw_set(
                 "ext",
@@ -441,6 +272,210 @@ impl Vm {
             body(w)
         })
     }
+}
+
+/// `api`에 컴포넌트 읽기·쓰기 함수(`get`·`set`·`has`·`is_component`)를 채운다.
+fn component_api<'scope, 'a: 'scope>(
+    api: &Table,
+    scope: &'scope mlua::Scope<'scope, '_>,
+    w: &'a RefCell<&mut World>,
+    registry: &'a TypeRegistry,
+) -> mlua::Result<()> {
+    api.raw_set(
+        "get",
+        scope.create_function(move |lua, (id, name): (f64, String)| {
+            let world = w.borrow();
+            let (Some(registration), Some(entity)) = (registry.get(&name), live(&world, id)) else {
+                return Ok(LuaValue::Nil);
+            };
+            match registration.value_of(&world, entity) {
+                Some(value) => to_lua(lua, &value),
+                None => Ok(LuaValue::Nil),
+            }
+        })?,
+    )?;
+    api.raw_set(
+        "set",
+        scope.create_function(move |_, (id, name, value): (f64, String, LuaValue)| {
+            let mut world = w.borrow_mut();
+            let Some(registration) = registry.get(&name) else {
+                return Err(runtime_error(format!(
+                    "`{name}`은(는) 등록된 컴포넌트가 아닙니다"
+                )));
+            };
+            let Some(entity) = live(&world, id) else {
+                return Ok(());
+            };
+            let template = registration
+                .value_of(&world, entity)
+                .unwrap_or_else(|| registration.default_value().clone());
+            let new = from_lua(&value, &template, "")
+                .map_err(|e| runtime_error(format!("{name}.{e}")))?;
+            if new != template {
+                registration
+                    .insert(&mut world, entity, &new)
+                    .map_err(|e| runtime_error(format!("{name}: {e}")))?;
+            }
+            Ok(())
+        })?,
+    )?;
+    api.raw_set(
+        "has",
+        scope.create_function(move |_, (id, name): (f64, String)| {
+            let world = w.borrow();
+            Ok(registry
+                .get(&name)
+                .zip(live(&world, id))
+                .is_some_and(|(registration, entity)| registration.present(&world, entity)))
+        })?,
+    )?;
+    api.raw_set(
+        "is_component",
+        scope.create_function(move |_, name: String| Ok(registry.get(&name).is_some()))?,
+    )?;
+    Ok(())
+}
+
+/// `api`에 엔티티 함수(`find`·`spawn`·`despawn`·`each`·`id_string`)를 채운다.
+fn entity_api<'scope, 'a: 'scope>(
+    api: &Table,
+    scope: &'scope mlua::Scope<'scope, '_>,
+    w: &'a RefCell<&mut World>,
+    registry: &'a TypeRegistry,
+) -> mlua::Result<()> {
+    api.raw_set(
+        "find",
+        scope.create_function(move |_, name: String| {
+            let mut world = w.borrow_mut();
+            Ok(engine_command::resolve_entity(&mut world, &name)
+                .ok()
+                .map(id_of))
+        })?,
+    )?;
+    api.raw_set(
+        "spawn",
+        scope.create_function(move |_, components: Table| {
+            let mut world = w.borrow_mut();
+            let entity = world.spawn_empty();
+            let mut fill = || -> mlua::Result<()> {
+                for pair in components.pairs::<String, LuaValue>() {
+                    let (name, value) = pair?;
+                    let Some(registration) = registry.get(&name) else {
+                        return Err(runtime_error(format!(
+                            "spawn: `{name}`은(는) 등록된 컴포넌트가 아닙니다"
+                        )));
+                    };
+                    let full = from_lua(&value, registration.default_value(), "")
+                        .map_err(|e| runtime_error(format!("spawn: {name}.{e}")))?;
+                    registration
+                        .insert(&mut world, entity, &full)
+                        .map_err(|e| runtime_error(format!("spawn: {name}: {e}")))?;
+                }
+                Ok(())
+            };
+            match fill() {
+                Ok(()) => Ok(id_of(entity)),
+                Err(error) => {
+                    world.despawn(entity);
+                    Err(error)
+                }
+            }
+        })?,
+    )?;
+    api.raw_set(
+        "despawn",
+        scope.create_function(move |_, id: f64| {
+            let mut world = w.borrow_mut();
+            if let Some(entity) = live(&world, id) {
+                world.despawn_recursive(entity);
+            }
+            Ok(())
+        })?,
+    )?;
+    api.raw_set(
+        "each",
+        scope.create_function(move |_, name: String| {
+            let world = w.borrow();
+            let Some(registration) = registry.get(&name) else {
+                return Ok(Vec::new());
+            };
+            Ok(world
+                .iter_entities()
+                .filter(|&e| registration.present(&world, e))
+                .map(id_of)
+                .collect::<Vec<f64>>())
+        })?,
+    )?;
+    api.raw_set(
+        "id_string",
+        scope.create_function(move |_, id: f64| Ok(entity_of(id).to_string()))?,
+    )?;
+    Ok(())
+}
+
+/// `api`에 입력·시간·난수 함수(`pressed`·`just_pressed`·`axis`·`elapsed`·`frame`·`random`)를 채운다.
+fn input_api<'scope, 'a: 'scope>(
+    api: &Table,
+    scope: &'scope mlua::Scope<'scope, '_>,
+    w: &'a RefCell<&mut World>,
+) -> mlua::Result<()> {
+    api.raw_set(
+        "pressed",
+        scope.create_function(move |_, action: String| {
+            Ok(w.borrow()
+                .resource::<Actions>()
+                .is_some_and(|a| a.pressed(&action)))
+        })?,
+    )?;
+    api.raw_set(
+        "just_pressed",
+        scope.create_function(move |_, action: String| {
+            Ok(w.borrow()
+                .resource::<Actions>()
+                .is_some_and(|a| a.just_pressed(&action)))
+        })?,
+    )?;
+    api.raw_set(
+        "axis",
+        scope.create_function(move |_, (negative, positive): (String, String)| {
+            Ok(w.borrow()
+                .resource::<Actions>()
+                .map_or(0.0, |a| a.axis(&negative, &positive)))
+        })?,
+    )?;
+    api.raw_set(
+        "elapsed",
+        scope.create_function(move |_, ()| {
+            Ok(w.borrow()
+                .resource::<Time>()
+                .map_or(0.0, Time::elapsed_secs))
+        })?,
+    )?;
+    api.raw_set(
+        "frame",
+        scope.create_function(move |_, ()| {
+            Ok(w.borrow().resource::<Time>().map_or(0, Time::frame))
+        })?,
+    )?;
+    api.raw_set(
+        "random",
+        scope.create_function(move |_, ()| {
+            #[expect(clippy::cast_precision_loss, reason = "53비트만 써서 [0, 1) 실수로")]
+            Ok(w.borrow_mut()
+                .resource_mut::<engine_app::Rng>()
+                .map_or(0.0, |r| (r.next_u64() >> 11) as f64 / (1u64 << 53) as f64))
+        })?,
+    )?;
+    Ok(())
+}
+
+/// 한 프레임에 실행할 것: 다시 읽을 스크립트, 스크립트가 붙은 엔티티, 대기 중인 콜백.
+#[derive(Default)]
+struct FrameWork<'a> {
+    changed: &'a [AssetId],
+    targets: &'a [(Entity, AssetId)],
+    callbacks: Vec<(Entity, &'static str, Vec<ScriptValue>)>,
+    dt: f32,
 }
 
 impl ScriptRuntime {
@@ -488,20 +523,19 @@ impl ScriptRuntime {
     }
 
     /// 한 프레임: 바뀐 파일 리로드 → 스크립트가 붙은 엔티티마다 실행.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "한 프레임 실행에 필요한 입력 묶음 (내부 함수)"
-    )]
     fn frame(
         &mut self,
         world: &mut World,
         registry: &TypeRegistry,
         functions: &ScriptFunctions,
-        changed: &[AssetId],
-        targets: &[(Entity, AssetId)],
-        callbacks: Vec<(Entity, &'static str, Vec<ScriptValue>)>,
-        dt: f32,
+        work: FrameWork<'_>,
     ) {
+        let FrameWork {
+            changed,
+            targets,
+            callbacks,
+            dt,
+        } = work;
         let Self {
             vm,
             modules,
@@ -582,7 +616,11 @@ impl ScriptRuntime {
         let functions = world
             .remove_resource::<ScriptFunctions>()
             .unwrap_or_default();
-        self.frame(world, &registry, &functions, &ids, &[], Vec::new(), 0.0);
+        let work = FrameWork {
+            changed: &ids,
+            ..FrameWork::default()
+        };
+        self.frame(world, &registry, &functions, work);
         world.insert_resource(registry);
         world.insert_resource(functions);
         ids.len()
@@ -842,9 +880,13 @@ fn run_scripts(world: &mut World) {
         .remove_resource::<ScriptFunctions>()
         .unwrap_or_default();
     runtime.forget_dead(world);
-    runtime.frame(
-        world, &registry, &functions, &changed, &resolved, callbacks, dt,
-    );
+    let work = FrameWork {
+        changed: &changed,
+        targets: &resolved,
+        callbacks,
+        dt,
+    };
+    runtime.frame(world, &registry, &functions, work);
     world.insert_resource(registry);
     world.insert_resource(functions);
     world.insert_resource(runtime);
