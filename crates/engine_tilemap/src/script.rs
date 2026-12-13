@@ -68,7 +68,8 @@ pub(crate) fn install(app: &mut App) {
                 .get_mut::<Tilemap>(entity)
                 .ok_or("Tilemap이 없습니다")?;
             let index = layer(map, args, 4)?;
-            map.set_tile(index, x, y, symbol)?;
+            map.set_tile(index, x, y, symbol)
+                .map_err(|e| e.to_string())?;
             Ok(ScriptValue::Nil)
         },
     );

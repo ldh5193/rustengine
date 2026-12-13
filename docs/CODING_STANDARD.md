@@ -31,7 +31,7 @@ Rust 표준 명명을 따른다 (`snake_case` 함수·변수·모듈, `UpperCame
 | 상황 | 쓰는 것 |
 |---|---|
 | 실패할 수 있는 작업 | `Result<T, E>` |
-| 라이브러리 크레이트의 에러 타입 | 크레이트별 `enum Error` (`thiserror`). 새 코드에서 `Result<_, String>`을 늘리지 않는다 |
+| 라이브러리 크레이트의 에러 타입 | 크레이트별 에러 enum (`thiserror`, 예: `AssetError`·`FlowError`). `Result<_, String>`은 메시지를 게임·스크립트가 직접 쓰는 콜백(스크립트 확장 함수, 프리팹 로더, 저장 마이그레이션)에만 |
 | 도구·바이너리 (`tools/`, `xtask`) | `anyhow` |
 | 깨지면 안 되는 불변식 | `engine_check!(cond, "msg")` — 릴리스에서도 검사, 크래시 리포트 후 종료 (UE `check`) |
 | 이상하지만 계속 진행 가능 | `engine_ensure!(cond, "msg")` — 처음 한 번 에러 로그 (UE `ensure`) |

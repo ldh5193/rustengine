@@ -26,7 +26,8 @@ pub(super) fn paint_tiles(
         let mut map = engine::tilemap::Tilemap::from_value(&schema.filled("Tilemap", stored))
             .map_err(|e| e.to_string())?;
         for &(x, y) in cells {
-            map.set_tile(layer, x, y, symbol)?;
+            map.set_tile(layer, x, y, symbol)
+                .map_err(|e| e.to_string())?;
         }
         Ok::<Value, String>(schema.stored("Tilemap", &map.to_value()))
     })();

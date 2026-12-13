@@ -84,8 +84,9 @@ impl Command for ScriptCheck {
         let mut errors = Vec::new();
         for (id, path) in &scripts {
             let text = server.read_text(*id);
+            let text = text.map_err(crate::ScriptError::from);
             if let Err(message) = text.and_then(|t| crate::types::compile_check(path, &t)) {
-                errors.push(json!({ "path": path, "error": message }));
+                errors.push(json!({ "path": path, "error": message.to_string() }));
             }
         }
         Ok(json!({ "checked": scripts.len(), "errors": errors }))
@@ -113,7 +114,7 @@ impl Command for ScriptEval {
         let result = runtime.eval(ctx.world, &self.code);
         ctx.world.insert_resource(runtime);
         let value = result.map_err(|message| {
-            CommandError::new("SCRIPT_ERROR", message)
+            CommandError::new("SCRIPT_ERROR", message.to_string())
                 .hint("줄 번호는 eval:<줄>. 엔티티는 world.find(\"이름\"), 컴포넌트는 .Transform처럼 읽는다")
         })?;
         Ok(json!({ "result": value, "frame": ctx.frame() }))
@@ -136,7 +137,7 @@ impl Command for ScriptTypes {
             .path
             .unwrap_or_else(|| ".engine/engine.d.luau".to_owned());
         let count = crate::types::write(ctx.world, std::path::Path::new(&path))
-            .map_err(|e| CommandError::new(codes::IO, e))?;
+            .map_err(|e| CommandError::new(codes::IO, e.to_string()))?;
         Ok(json!({ "path": path, "components": count }))
     }
 }

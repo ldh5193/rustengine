@@ -22,8 +22,8 @@ impl Command for LiveSnapshot {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let path = PathBuf::from(self.path.as_deref().unwrap_or(DEFAULT_SNAPSHOT));
-        let summary =
-            write_snapshot(ctx.world, &path).map_err(|e| CommandError::new(codes::IO, e))?;
+        let summary = write_snapshot(ctx.world, &path)
+            .map_err(|e| CommandError::new(codes::IO, e.to_string()))?;
         Ok(json!({
             "path": path.display().to_string(),
             "entities": summary.entities,

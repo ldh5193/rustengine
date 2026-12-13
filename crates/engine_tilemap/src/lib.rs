@@ -15,7 +15,7 @@ use engine_scene::SceneAppExt;
 pub use chunks::TilemapCache;
 pub use commands::{TilemapFill, TilemapGet, TilemapPick, TilemapSet};
 pub use grid::{CHUNK, EMPTY, Grid, is_blank};
-pub use map::{TileCollider, TileLayer, TileLegend, TileShape, Tilemap};
+pub use map::{TileCollider, TileLayer, TileLegend, TileShape, Tilemap, TilemapError};
 
 /// 타일맵 기능: `Tilemap` 등록, 청크 그리기 묶음·충돌, `tilemap.*` 명령.
 #[derive(Debug, Clone, Copy, Default)]

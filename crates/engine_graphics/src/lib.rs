@@ -26,8 +26,8 @@ pub use commands::{
 };
 pub use debug_draw::{DebugDraw, DebugShape};
 pub use gltf::{
-    ChannelPath, GltfAnimation, GltfChannel, GltfImage, GltfMaterial, GltfModel, GltfNode,
-    GltfNodes, GltfPart, GltfScene, GltfSkin, SkinnedMesh, parse_gltf,
+    ChannelPath, GltfAnimation, GltfChannel, GltfError, GltfImage, GltfMaterial, GltfModel,
+    GltfNode, GltfNodes, GltfPart, GltfScene, GltfSkin, SkinnedMesh, parse_gltf,
 };
 pub use three::{
     AlphaMode3d, AmbientLight, Billboard3d, Billboards3d, Camera3d, Decal3d, DirectionalLight,

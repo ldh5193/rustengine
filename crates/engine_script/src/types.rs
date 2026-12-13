@@ -8,7 +8,7 @@ use engine_ecs::World;
 use engine_reflect::{FieldInfo, TypeInfo, TypeKind, VariantKind};
 use engine_scene::TypeRegistry;
 
-use crate::ScriptFunctions;
+use crate::{ScriptError, ScriptFunctions};
 
 const NUMBERS: &[&str] = &[
     "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128",
@@ -172,14 +172,14 @@ pub fn definitions(registry: &TypeRegistry, extensions: &ScriptFunctions) -> Str
 ///
 /// # Errors
 /// 레지스트리가 없거나 파일을 쓸 수 없으면.
-pub fn write(world: &World, path: &Path) -> Result<usize, String> {
+pub fn write(world: &World, path: &Path) -> Result<usize, ScriptError> {
     let registry = world
         .resource::<TypeRegistry>()
-        .ok_or_else(|| "TypeRegistry가 없습니다".to_owned())?;
+        .ok_or(ScriptError::NoRegistry)?;
     let empty = ScriptFunctions::default();
     let extensions = world.resource::<ScriptFunctions>().unwrap_or(&empty);
     let text = definitions(registry, extensions);
-    engine_platform::fs::write_output_file(path, text.as_bytes()).map_err(|e| e.to_string())?;
+    engine_platform::fs::write_output_file(path, text.as_bytes())?;
     tracing::info!(path = %path.display(), components = registry.len(), "Luau 타입 정의를 썼습니다");
     Ok(registry.len())
 }
@@ -188,13 +188,13 @@ pub fn write(world: &World, path: &Path) -> Result<usize, String> {
 ///
 /// # Errors
 /// `경로:줄: 원인`.
-pub fn compile_check(path: &str, source: &str) -> Result<(), String> {
+pub fn compile_check(path: &str, source: &str) -> Result<(), ScriptError> {
     mlua::chunk::Compiler::new()
         .compile(source)
         .map(|_| ())
         .map_err(|e| {
             let text = e.to_string();
             let text = text.trim().trim_start_matches("syntax error: ");
-            format!("{path}{text}")
+            ScriptError::Lua(format!("{path}{text}"))
         })
 }

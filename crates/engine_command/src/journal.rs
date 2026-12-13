@@ -9,6 +9,28 @@ use serde_json::{Value as Json, json};
 
 use crate::{CommandRequest, Source};
 
+/// 저널을 읽지 못한 까닭.
+#[derive(Debug, thiserror::Error)]
+pub enum JournalError {
+    /// 파일을 읽을 수 없다.
+    #[error("{0}")]
+    Read(#[from] std::io::Error),
+    /// JSON이 아닌 줄.
+    #[error("{line}: {source}")]
+    Json {
+        /// 줄 번호 (1부터).
+        line: usize,
+        /// 파서가 알려 준 원인.
+        source: serde_json::Error,
+    },
+    /// `frame`이 없는 줄.
+    #[error("{line}: frame이 없습니다")]
+    MissingFrame {
+        /// 줄 번호 (1부터).
+        line: usize,
+    },
+}
+
 /// 저널 한 줄.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JournalEntry {
@@ -143,8 +165,8 @@ impl Replay {
     ///
     /// # Errors
     /// 파일을 읽을 수 없거나 줄이 잘못됐으면 `줄 번호: 원인`.
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let text = engine_platform::fs::read_text(path).map_err(|e| e.to_string())?;
+    pub fn load(path: &Path) -> Result<Self, JournalError> {
+        let text = engine_platform::fs::read_text(path)?;
         Self::parse(&text)
     }
 
@@ -152,14 +174,18 @@ impl Replay {
     ///
     /// # Errors
     /// JSON이 아니거나 `frame`이 없는 줄이 있으면 `줄 번호: 원인`.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, JournalError> {
         let mut replay = Self::default();
         for (index, line) in text.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
+            let line_number = index + 1;
             let mut value: Json =
-                serde_json::from_str(line).map_err(|e| format!("{}: {e}", index + 1))?;
+                serde_json::from_str(line).map_err(|source| JournalError::Json {
+                    line: line_number,
+                    source,
+                })?;
             if value.get("journal").is_some() {
                 replay.header = value;
                 continue;
@@ -167,7 +193,7 @@ impl Replay {
             let frame = value
                 .get("frame")
                 .and_then(Json::as_u64)
-                .ok_or_else(|| format!("{}: frame이 없습니다", index + 1))?;
+                .ok_or(JournalError::MissingFrame { line: line_number })?;
             replay.last_frame = replay.last_frame.max(frame);
             if let Some(method) = value.get("method").and_then(Json::as_str) {
                 replay.entries.push_back(JournalEntry {

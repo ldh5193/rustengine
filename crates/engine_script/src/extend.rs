@@ -7,6 +7,8 @@ use std::sync::Arc;
 use engine_app::App;
 use engine_ecs::{Entity, World};
 
+use crate::ScriptError;
+
 /// Rust ↔ Luau로 오가는 값.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum ScriptValue {
@@ -226,10 +228,10 @@ impl ScriptExtendExt for App {
 const MAX_DEPTH: usize = 16;
 
 /// Luau 값 → [`ScriptValue`].
-pub(crate) fn from_lua(value: &mlua::Value, depth: usize) -> Result<ScriptValue, String> {
+pub(crate) fn from_lua(value: &mlua::Value, depth: usize) -> Result<ScriptValue, ScriptError> {
     use mlua::Value;
     if depth > MAX_DEPTH {
-        return Err("표가 너무 깊게 중첩됨".to_owned());
+        return Err(ScriptError::TooDeep);
     }
     Ok(match value {
         Value::Nil => ScriptValue::Nil,
@@ -249,16 +251,16 @@ pub(crate) fn from_lua(value: &mlua::Value, depth: usize) -> Result<ScriptValue,
             if len > 0 {
                 let mut items = Vec::with_capacity(len);
                 for n in 1..=len {
-                    let item: mlua::Value = table.raw_get(n).map_err(|e| e.to_string())?;
+                    let item: mlua::Value = table.raw_get(n)?;
                     items.push(from_lua(&item, depth + 1)?);
                 }
                 ScriptValue::List(items)
             } else {
                 let mut fields = Vec::new();
                 for pair in table.pairs::<mlua::Value, mlua::Value>() {
-                    let (key, item) = pair.map_err(|e| e.to_string())?;
+                    let (key, item) = pair?;
                     let mlua::Value::String(key) = key else {
-                        return Err("표의 키는 문자열이어야 합니다".to_owned());
+                        return Err(ScriptError::KeyNotString);
                     };
                     fields.push((key.to_string_lossy(), from_lua(&item, depth + 1)?));
                 }
@@ -266,7 +268,7 @@ pub(crate) fn from_lua(value: &mlua::Value, depth: usize) -> Result<ScriptValue,
                 ScriptValue::Table(fields)
             }
         }
-        other => return Err(format!("넘길 수 없는 값: {}", other.type_name())),
+        other => return Err(ScriptError::Unsupported(other.type_name())),
     })
 }
 

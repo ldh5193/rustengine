@@ -60,7 +60,7 @@ fn broken_sheets_report_every_problem() {
                     (name: "b", frames: [1], events: [(frame: 3, name: "x")])])"#,
     )
     .err()
-    .unwrap_or_default();
+    .map_or_else(String::new, |e| e.to_string());
     for part in [
         "프레임 5이 없습니다",
         "두 번",
@@ -117,7 +117,8 @@ fn machine_errors_name_the_missing_piece() {
             machine: (params: [(name: "speed")], states: [(name: "idle", clip: "idle"), (name: "run", clip: "run")],
                       transitions: [(from: "idle", to: "fly", when: [(param: "sped", value: 1.0)], trigger: "jump")]))"#,
     )
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     for needle in [
         "클립 `run`",
         "to 상태 `fly`",

@@ -193,7 +193,7 @@ impl Command for TerrainSave {
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let (entity, ..) = terrain_at(ctx, &self.entity)?;
         let written = crate::save(ctx.world, entity).map_err(|e| {
-            CommandError::new(codes::INVALID_VALUE, e)
+            CommandError::new(codes::INVALID_VALUE, e.to_string())
                 .hint("Terrain.heightmap에 저장할 PNG 경로를 넣으세요")
         })?;
         Ok(json!({ "entity": entity.to_string(), "written": written }))

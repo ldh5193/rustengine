@@ -23,11 +23,31 @@ pub(crate) struct GraphWindow {
     frames: u64,
 }
 
-fn load(world: &World, path: &str) -> Result<(GraphDoc, Layout, String), String> {
+#[derive(Debug, thiserror::Error)]
+enum OpenError {
+    #[error("{path}: {source}")]
+    Read {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("{path}: {source}")]
+    Parse {
+        path: String,
+        source: engine_graph::GraphError,
+    },
+}
+
+fn load(world: &World, path: &str) -> Result<(GraphDoc, Layout, String), OpenError> {
     let text =
         engine_platform::fs::read_text(&engine_asset::AssetServer::resolve_path(world, path))
-            .map_err(|e| format!("{path}: {e}"))?;
-    let doc = GraphDoc::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+            .map_err(|source| OpenError::Read {
+                path: path.to_owned(),
+                source,
+            })?;
+    let doc = GraphDoc::parse(&text).map_err(|source| OpenError::Parse {
+        path: path.to_owned(),
+        source,
+    })?;
     let layout = engine_platform::fs::read_text(&engine_asset::AssetServer::resolve_path(
         world,
         &engine_graph::layout_path(path),
@@ -56,7 +76,7 @@ impl GraphWindow {
             Err(message) => {
                 tracing::warn!(%message, "그래프를 열 수 없습니다");
                 if let Some(current) = &mut self.current {
-                    current.message = message;
+                    current.message = message.to_string();
                 }
             }
         }

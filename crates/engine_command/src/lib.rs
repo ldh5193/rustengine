@@ -41,7 +41,7 @@ pub type JsonMap = serde_json::Map<String, Json>;
 
 pub use entity_ref::{describe_entity, name_of, resolve_entity};
 pub use error::{CommandError, codes};
-pub use journal::{Journal, JournalEntry, Replay};
+pub use journal::{Journal, JournalEntry, JournalError, Replay};
 pub use queue::{
     CommandBarrier, CommandQueue, CommandRequest, CommandResponse, CommandSender, Reply, Source,
 };

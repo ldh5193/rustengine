@@ -4,6 +4,7 @@ use engine_asset::AssetRef;
 use engine_graphics::ImageRect;
 use engine_reflect::{Reflect, ron};
 
+use crate::AnimError;
 use crate::machine::AnimMachine;
 use glam::Vec2;
 
@@ -134,15 +135,15 @@ impl SpriteSheet {
     ///
     /// # Errors
     /// 문법·타입 오류, 또는 [`SpriteSheet::check`]의 문제.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let value = ron::from_str(text).map_err(|e| e.to_string())?;
-        let mut sheet = Self::from_value(&value).map_err(|e| e.to_string())?;
+    pub fn parse(text: &str) -> Result<Self, AnimError> {
+        let value = ron::from_str(text)?;
+        let mut sheet = Self::from_value(&value)?;
         let problems = sheet.check();
         if problems.is_empty() {
             sheet.cache.0 = sheet.compute_frames();
             Ok(sheet)
         } else {
-            Err(problems.join("; "))
+            Err(AnimError::Invalid(problems))
         }
     }
 

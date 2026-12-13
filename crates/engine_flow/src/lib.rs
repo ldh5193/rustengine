@@ -1,6 +1,7 @@
 //! 게임 흐름: 씬 바꾸기·덧붙이기(`SceneFlow`), 문자열 상태(`GameState`), 저장 슬롯(`Saved`).
 
 mod commands;
+mod error;
 mod loading;
 #[cfg(feature = "script")]
 mod script;
@@ -18,6 +19,7 @@ use engine_scene::{SceneAppExt, SceneDoc, SceneKey, TypeRegistry};
 pub use commands::{
     SaveList, SaveRead, SaveWrite, SceneLoad, SceneStatus, SceneUnload, StateGet, StateSet,
 };
+pub use error::FlowError;
 pub use loading::{LoadPhase, Loading, SceneChange, SceneProgress};
 
 /// 씬을 바꿔도 남는 엔티티 (자식 포함).
@@ -247,10 +249,7 @@ pub fn apply_scene_requests(world: &mut World) {
                         flow.loading = Some(Loading::new(change.clone()));
                         Ok(())
                     }
-                    _ => Err(format!(
-                        "이미 씬을 바꾸는 중이라 {}를 건너뜁니다",
-                        change.path
-                    )),
+                    _ => Err(FlowError::Busy(change.path.clone())),
                 }
             }
             Request::Add(path) => add(world, path),
@@ -263,23 +262,22 @@ pub fn apply_scene_requests(world: &mut World) {
             tracing::error!(?request, %error, "씬 요청 실패");
         }
         if let Some(flow) = world.resource_mut::<SceneFlow>() {
-            flow.error = result.err();
+            flow.error = result.err().map(|e| e.to_string());
         }
     }
 }
 
-fn load(world: &mut World, path: &str) -> Result<(), String> {
+fn load(world: &mut World, path: &str) -> Result<(), FlowError> {
     let file = AssetServer::resolve_path(world, path);
-    let text =
-        engine_platform::fs::read_text(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let text = engine_platform::fs::read_text(&file).map_err(|e| FlowError::file(&file, e))?;
     replace_scene(world, path, &text)
 }
 
 /// 지금 씬의 엔티티(`Persistent`와 그 자식, `Transient` 빼고)를 지운다.
-pub(crate) fn clear_scene(world: &mut World) -> Result<(), String> {
+pub(crate) fn clear_scene(world: &mut World) -> Result<(), FlowError> {
     let registry = world
         .remove_resource::<TypeRegistry>()
-        .ok_or("TypeRegistry가 없습니다")?;
+        .ok_or(FlowError::NoRegistry)?;
     let targets: Vec<Entity> = world
         .iter_entities()
         .filter(|&e| {
@@ -317,11 +315,11 @@ fn drop_duplicates(world: &mut World, kept: &[String], spawned: &[(String, Entit
 }
 
 /// 지금 씬(`Persistent` 아닌 것)을 지우고 `text`를 읽어 넣는다.
-pub(crate) fn replace_scene(world: &mut World, path: &str, text: &str) -> Result<(), String> {
-    SceneDoc::parse(text).map_err(|e| format!("{path}: {e}"))?;
+pub(crate) fn replace_scene(world: &mut World, path: &str, text: &str) -> Result<(), FlowError> {
+    SceneDoc::parse(text).map_err(|e| FlowError::scene(path, e))?;
     clear_scene(world)?;
     let kept = persistent_names(world);
-    let report = engine_scene::load_scene(world, text).map_err(|e| format!("{path}: {e}"))?;
+    let report = engine_scene::load_scene(world, text).map_err(|e| FlowError::scene(path, e))?;
     drop_duplicates(world, &kept, &report.entities);
     if let Some(flow) = world.resource_mut::<SceneFlow>() {
         flow.current = Some(path.to_owned());
@@ -331,7 +329,7 @@ pub(crate) fn replace_scene(world: &mut World, path: &str, text: &str) -> Result
     Ok(())
 }
 
-fn add(world: &mut World, path: &str) -> Result<(), String> {
+fn add(world: &mut World, path: &str) -> Result<(), FlowError> {
     let file = AssetServer::resolve_path(world, path);
     let report = engine_scene::load_scene_file(world, &file)?;
     if let Some(flow) = world.resource_mut::<SceneFlow>() {
@@ -353,13 +351,13 @@ fn unload(world: &mut World, path: &str) {
     }
 }
 
-fn slot_file(world: &World, slot: &str) -> Result<PathBuf, String> {
+fn slot_file(world: &World, slot: &str) -> Result<PathBuf, FlowError> {
     if slot.is_empty()
         || !slot
             .chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
     {
-        return Err(format!("슬롯 이름은 글자·숫자·`_`·`-`만 (`{slot}`)"));
+        return Err(FlowError::SlotName(slot.to_owned()));
     }
     let dir = world
         .resource::<SaveDir>()
@@ -371,11 +369,11 @@ fn slot_file(world: &World, slot: &str) -> Result<PathBuf, String> {
 ///
 /// # Errors
 /// 슬롯 이름이 잘못됐거나 파일을 쓸 수 없으면.
-pub fn save_slot(world: &World, slot: &str) -> Result<usize, String> {
+pub fn save_slot(world: &World, slot: &str) -> Result<usize, FlowError> {
     let file = slot_file(world, slot)?;
     let registry = world
         .resource::<TypeRegistry>()
-        .ok_or("TypeRegistry가 없습니다")?;
+        .ok_or(FlowError::NoRegistry)?;
     let mut doc = engine_scene::snapshot_where(world, registry, |e| world.has::<Saved>(e));
     let version = world.resource::<SaveVersion>().map_or(1, |v| v.current);
     doc.entities.push(engine_scene::SceneEntityDoc::new(
@@ -389,7 +387,7 @@ pub fn save_slot(world: &World, slot: &str) -> Result<usize, String> {
         )],
     ));
     engine_platform::fs::write_output_file(&file, doc.to_ron().as_bytes())
-        .map_err(|e| format!("{}: {e}", file.display()))?;
+        .map_err(|e| FlowError::file(&file, e))?;
     Ok(doc.entities.len() - 1)
 }
 
@@ -397,7 +395,7 @@ pub fn save_slot(world: &World, slot: &str) -> Result<usize, String> {
 ///
 /// # Errors
 /// 슬롯이 없거나 형식이 잘못됐거나 더 새 버전 파일이면.
-pub fn load_slot(world: &mut World, slot: &str) -> Result<usize, String> {
+pub fn load_slot(world: &mut World, slot: &str) -> Result<usize, FlowError> {
     load_slot_report(world, slot).map(|r| r.entities)
 }
 
@@ -405,27 +403,32 @@ pub fn load_slot(world: &mut World, slot: &str) -> Result<usize, String> {
 ///
 /// # Errors
 /// 슬롯이 없거나 형식이 잘못됐거나 더 새 버전이거나 고치는 함수가 실패하면.
-pub fn load_slot_report(world: &mut World, slot: &str) -> Result<SlotLoad, String> {
+pub fn load_slot_report(world: &mut World, slot: &str) -> Result<SlotLoad, FlowError> {
     let file = slot_file(world, slot)?;
-    let text =
-        engine_platform::fs::read_text(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut doc = SceneDoc::parse(&text).map_err(|e| format!("{slot}: {e}"))?;
+    let text = engine_platform::fs::read_text(&file).map_err(|e| FlowError::file(&file, e))?;
+    let mut doc = SceneDoc::parse(&text).map_err(|e| FlowError::scene(slot, e))?;
     let version = take_version(&mut doc);
     let versions = world.resource::<SaveVersion>().cloned().unwrap_or_default();
     if version > versions.current {
-        return Err(format!(
-            "{slot}: 더 새 버전({version}) 저장입니다 (게임은 {})",
-            versions.current
-        ));
+        return Err(FlowError::NewerSave {
+            slot: slot.to_owned(),
+            version,
+            current: versions.current,
+        });
     }
     for from in version..versions.current {
         for (_, migration) in versions.migrations.iter().filter(|(f, _)| *f == from) {
-            migration(&mut doc).map_err(|e| format!("{slot}: 버전 {from} → {}: {e}", from + 1))?;
+            migration(&mut doc).map_err(|message| FlowError::Migration {
+                slot: slot.to_owned(),
+                from,
+                to: from + 1,
+                message,
+            })?;
         }
     }
     let registry = world
         .remove_resource::<TypeRegistry>()
-        .ok_or("TypeRegistry가 없습니다")?;
+        .ok_or(FlowError::NoRegistry)?;
     let result = apply_doc(world, &registry, &doc);
     world.insert_resource(registry);
     Ok(SlotLoad {
@@ -455,7 +458,11 @@ fn take_version(doc: &mut SceneDoc) -> u32 {
         .unwrap_or(1)
 }
 
-fn apply_doc(world: &mut World, registry: &TypeRegistry, doc: &SceneDoc) -> Result<usize, String> {
+fn apply_doc(
+    world: &mut World,
+    registry: &TypeRegistry,
+    doc: &SceneDoc,
+) -> Result<usize, FlowError> {
     let by_key: BTreeMap<String, Entity> = world
         .query::<(Entity, &SceneKey)>()
         .map(|(e, k)| (k.key.clone(), e))
@@ -477,13 +484,16 @@ fn apply_doc(world: &mut World, registry: &TypeRegistry, doc: &SceneDoc) -> Resu
                 engine_scene::prefab::merge(r.default_value(), value)
             };
             r.insert(world, target, &full)
-                .map_err(|e| format!("{}.{name}: {e}", entity.key))?;
+                .map_err(|source| FlowError::Component {
+                    entity: entity.key.clone(),
+                    component: name.clone(),
+                    source,
+                })?;
         }
         count += 1;
     }
     if !missing.entities.is_empty() {
-        count += engine_scene::spawn_scene(world, registry, &missing)
-            .map_err(|e| e.to_string())?
+        count += engine_scene::spawn_scene(world, registry, &missing)?
             .entities
             .len();
     }

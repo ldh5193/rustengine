@@ -10,6 +10,51 @@ mod scene;
 mod tests;
 
 pub use parse::parse_gltf;
+
+/// glTF를 읽지 못한 까닭.
+#[derive(Debug, thiserror::Error)]
+pub enum GltfError {
+    /// 원본 에셋을 읽을 수 없다.
+    #[error("{0}")]
+    Asset(#[from] engine_asset::AssetError),
+    /// glTF 형식이 아니다.
+    #[error("{0}")]
+    Format(#[from] gltf::Error),
+    /// base64에 쓸 수 없는 글자.
+    #[error("base64에 쓸 수 없는 글자 {0}")]
+    Base64(char),
+    /// base64가 아닌 data URI.
+    #[error("base64가 아닌 data URI")]
+    DataUri,
+    /// 외부 파일을 읽을 수 없다.
+    #[error("{}: {source}", path.display())]
+    Read {
+        /// 읽으려던 파일.
+        path: std::path::PathBuf,
+        /// 운영체제가 알려 준 원인.
+        source: std::io::Error,
+    },
+    /// GLB에 바이너리 덩어리가 없다.
+    #[error("GLB 바이너리 덩어리가 없음")]
+    NoBlob,
+    /// 메시에 위치 속성이 없다.
+    #[error("메시 {0}: 위치가 없음")]
+    NoPositions(usize),
+    /// 메시 데이터가 맞지 않는다.
+    #[error("메시 {mesh}: {source}")]
+    Mesh {
+        /// 메시 번호.
+        mesh: usize,
+        /// 원인.
+        source: crate::MeshError,
+    },
+    /// 씬이 하나도 없다.
+    #[error("씬이 없음")]
+    NoScene,
+    /// 이미지가 버퍼 범위를 벗어난다.
+    #[error("이미지 버퍼 범위 밖")]
+    ImageRange,
+}
 pub(crate) use scene::expand_gltf_scenes;
 pub use scene::{GltfNodes, GltfPart, GltfScene, SkinnedMesh};
 

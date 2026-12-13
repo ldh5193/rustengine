@@ -641,10 +641,25 @@ pub mod hotpatch {
         unsafe_code,
         reason = "실행 중인 프로세스의 함수 표를 바꾼다 — subsecond의 unsafe API"
     )]
-    pub fn apply(table: subsecond::JumpTable) -> Result<(), String> {
+    pub fn apply(table: subsecond::JumpTable) -> Result<(), PatchError> {
         // SAFETY: dx가 이 프로세스용으로 링크한 테이블이고, 프레임 경계라 대상 함수가 실행 중이 아니다.
-        unsafe { subsecond::apply_patch(table) }.map_err(|e| format!("{e:?}"))
+        unsafe { subsecond::apply_patch(table) }.map_err(|e| PatchError(format!("{e:?}")))
     }
+
+    /// 패치를 적용하지 못한 까닭 (subsecond가 알려 준 원인).
+    #[cfg(feature = "hotpatch")]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct PatchError(String);
+
+    #[cfg(feature = "hotpatch")]
+    impl std::fmt::Display for PatchError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    #[cfg(feature = "hotpatch")]
+    impl std::error::Error for PatchError {}
 }
 
 pub mod task {

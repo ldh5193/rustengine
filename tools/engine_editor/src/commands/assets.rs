@@ -59,8 +59,8 @@ impl Command for EditorSheetClip {
             .ok_or_else(|| missing("AssetServer"))?;
         let text = engine_platform::fs::read_text(&file)
             .map_err(|e| CommandError::new(codes::IO, format!("{}: {e}", file.display())))?;
-        let mut sheet =
-            SpriteSheet::parse(&text).map_err(|e| CommandError::new(codes::INVALID_VALUE, e))?;
+        let mut sheet = SpriteSheet::parse(&text)
+            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
         let index = sheet.clips.iter().position(|c| c.name == self.name);
         if self.remove == Some(true) {
             if let Some(i) = index {
@@ -94,7 +94,8 @@ impl Command for EditorSheetClip {
             }
         }
         let body = engine_reflect::ron::to_string(&sheet.to_value());
-        SpriteSheet::parse(&body).map_err(|e| CommandError::new(codes::INVALID_VALUE, e))?;
+        SpriteSheet::parse(&body)
+            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
         engine_platform::fs::write_output_file(&file, format!("{body}\n").as_bytes())
             .map_err(|e| CommandError::new(codes::IO, e.to_string()))?;
         let clips: Vec<Json> = sheet

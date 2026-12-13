@@ -18,6 +18,7 @@ use kira::track::{
 };
 use kira::{AudioManager, AudioManagerSettings, Capacities, Decibels, PlaybackRate, Tween};
 
+use crate::AudioError;
 use crate::tap::{Ring, SharedGain, SharedRing, TapBuilder, set_gain};
 use crate::{
     Audio, AudioBuses, AudioListener, AudioSettings, AudioSource, DEFAULT_BUS, PlayRequest,
@@ -37,17 +38,14 @@ pub struct ClockBackend {
 
 impl Backend for ClockBackend {
     type Settings = SharedRenderer;
-    type Error = String;
+    type Error = AudioError;
 
     fn setup(settings: Self::Settings, _buffer: usize) -> Result<(Self, u32), Self::Error> {
         Ok((Self { renderer: settings }, CLOCK_SAMPLE_RATE))
     }
 
     fn start(&mut self, renderer: Renderer) -> Result<(), Self::Error> {
-        let mut slot = self
-            .renderer
-            .lock()
-            .map_err(|_| "렌더러 잠금 실패".to_owned())?;
+        let mut slot = self.renderer.lock().map_err(|_| AudioError::RendererLock)?;
         *slot = Some(renderer);
         Ok(())
     }
@@ -102,7 +100,7 @@ struct Clip {
 pub struct AudioEngine {
     output: Mutex<Output>,
     listener: Option<Mutex<ListenerHandle>>,
-    clips: HashMap<AssetId, Result<Clip, String>>,
+    clips: HashMap<AssetId, Result<Clip, AudioError>>,
     pub(crate) voices: Vec<Voice>,
     pub(crate) buses: HashMap<String, BusTrack>,
     sources: HashMap<u64, AudioSource>,
@@ -264,15 +262,20 @@ impl AudioEngine {
         &mut self,
         server: &mut AssetServer,
         reference: &AssetRef,
-    ) -> Result<StaticSoundData, String> {
+    ) -> Result<StaticSoundData, AudioError> {
         let id = server
             .resolve(reference)
-            .ok_or_else(|| format!("소리 에셋을 찾을 수 없습니다: {}", reference.path))?;
+            .ok_or_else(|| AudioError::NotFound(reference.path.clone()))?;
         let entry = self.clips.entry(id).or_insert_with(|| {
-            let (bytes, path) = server.read_bytes(id)?;
+            let (bytes, path) = server
+                .read_bytes(id)
+                .map_err(|e| AudioError::Read(e.to_string()))?;
             StaticSoundData::from_cursor(Cursor::new(bytes))
                 .map(|data| Clip { data })
-                .map_err(|e| format!("{}: 소리를 읽을 수 없습니다: {e}", path.display()))
+                .map_err(|e| AudioError::Decode {
+                    path,
+                    message: e.to_string(),
+                })
         });
         match entry {
             Ok(clip) => Ok(clip.data.clone()),
@@ -281,16 +284,16 @@ impl AudioEngine {
     }
 
     /// 버스 트랙 (없으면 만든다).
-    fn bus_track(&mut self, name: &str) -> Result<&mut TrackHandle, String> {
+    fn bus_track(&mut self, name: &str) -> Result<&mut TrackHandle, AudioError> {
         if !self.buses.contains_key(name) {
             let Ok(mut output) = self.output.lock() else {
-                return Err("오디오 출력 잠금 실패".to_owned());
+                return Err(AudioError::OutputLock);
             };
             let builder = TrackBuilder::new()
                 .sound_capacity(256)
                 .sub_track_capacity(256);
             let handle = manager!(&mut *output, m => m.add_sub_track(builder))
-                .map_err(|e| format!("버스 트랙: {e}"))?;
+                .map_err(|e| AudioError::BusTrack(e.to_string()))?;
             drop(output);
             self.buses.insert(
                 name.to_owned(),
@@ -304,7 +307,7 @@ impl AudioEngine {
         self.buses
             .get_mut(name)
             .map(|b| &mut b.handle)
-            .ok_or_else(|| "버스 트랙 없음".to_owned())
+            .ok_or(AudioError::NoBusTrack)
     }
 
     /// 버스 크기·음소거·덕킹을 트랙에 반영한다.
@@ -366,7 +369,7 @@ impl AudioEngine {
         request: &PlayRequest,
         entity: Option<Entity>,
         frame: u64,
-    ) -> Result<u64, String> {
+    ) -> Result<u64, AudioError> {
         let mut data = self
             .clip(server, &request.clip)?
             .volume(Decibels(request.volume_db))
@@ -398,12 +401,16 @@ impl AudioEngine {
                     .persist_until_sounds_finish(true);
                 let mut track = bus_track
                     .add_spatial_sub_track(listener, at, builder)
-                    .map_err(|e| format!("공간 트랙: {e}"))?;
-                let handle = track.play(data).map_err(|e| format!("재생: {e}"))?;
+                    .map_err(|e| AudioError::SpatialTrack(e.to_string()))?;
+                let handle = track
+                    .play(data)
+                    .map_err(|e| AudioError::Play(e.to_string()))?;
                 (handle, Some(track))
             }
         } else {
-            let handle = bus_track.play(data).map_err(|e| format!("재생: {e}"))?;
+            let handle = bus_track
+                .play(data)
+                .map_err(|e| AudioError::Play(e.to_string()))?;
             (handle, None)
         };
         let id = self.next_id;

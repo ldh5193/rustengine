@@ -59,7 +59,7 @@ pub(super) fn save(world: &mut World, path: Option<PathBuf>) {
             .and_then(|p| p.entity(&key));
         let result = entity.map_or_else(
             || Err("미리 보기에 없음".to_owned()),
-            |e| engine_terrain::save(world, e),
+            |e| engine_terrain::save(world, e).map_err(|e| e.to_string()),
         );
         let message = match result {
             Ok(files) => format!("지형 저장: {}", files.join(", ")),

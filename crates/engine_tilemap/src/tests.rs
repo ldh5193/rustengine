@@ -64,7 +64,7 @@ fn setting_outside_grows_rows_and_grid() {
     );
     assert_eq!(
         m.set_tile(0, 0, 0, '?'),
-        Err("범례에 없는 글자 `?`".to_owned())
+        Err(crate::TilemapError::UnknownSymbol('?'))
     );
     assert_eq!(m.set_tile(0, 0, 0, '.'), Ok(()));
     assert_eq!(m.tile(0, 0, 0), '.');

@@ -24,7 +24,7 @@ use engine_ecs::{Component, World};
 use engine_reflect::Reflect;
 
 pub use defaults::{fill_defaults, strip_defaults};
-pub use doc::{FORMAT, SceneDoc, SceneEntityDoc, SceneError};
+pub use doc::{FORMAT, SceneDoc, SceneEntityDoc, SceneError, SceneFileError};
 pub use prefab::{PrefabInstance, PrefabLoader, PrefabPart, PrefabRef};
 pub use registry::{ComponentRegistration, TypeRegistry};
 pub use rollback::{RestoreReport, WorldState, capture_state, restore_state};
@@ -138,19 +138,27 @@ pub fn load_scene(world: &mut World, text: &str) -> Result<LoadReport, SceneErro
 ///
 /// # Errors
 /// 레지스트리가 없거나 파일을 쓸 수 없으면 에러 메시지.
-pub fn save_scene_file(world: &World, path: &Path) -> Result<(), String> {
-    let text = save_scene(world).map_err(|e| e.to_string())?;
-    engine_platform::fs::write_output_file(path, text.as_bytes()).map_err(|e| e.to_string())
+pub fn save_scene_file(world: &World, path: &Path) -> Result<(), SceneFileError> {
+    let text = save_scene(world)?;
+    Ok(engine_platform::fs::write_output_file(
+        path,
+        text.as_bytes(),
+    )?)
 }
 
 /// 씬 파일을 읽어 월드에 엔티티를 만든다.
 ///
 /// # Errors
 /// 파일을 읽을 수 없거나 씬이 잘못됐으면 에러 메시지.
-pub fn load_scene_file(world: &mut World, path: &Path) -> Result<LoadReport, String> {
-    let text =
-        engine_platform::fs::read_text(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    load_scene(world, &text).map_err(|e| format!("{}: {e}", path.display()))
+pub fn load_scene_file(world: &mut World, path: &Path) -> Result<LoadReport, SceneFileError> {
+    let text = engine_platform::fs::read_text(path).map_err(|source| SceneFileError::Read {
+        path: path.to_owned(),
+        source,
+    })?;
+    load_scene(world, &text).map_err(|source| SceneFileError::Load {
+        path: path.to_owned(),
+        source: Box::new(source),
+    })
 }
 
 /// 스키마 파일의 기본 위치.

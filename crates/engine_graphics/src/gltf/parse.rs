@@ -7,10 +7,11 @@ use engine_transform::Vec3;
 use crate::MeshData;
 
 use super::{
-    ChannelPath, GltfAnimation, GltfChannel, GltfImage, GltfMaterial, GltfModel, GltfNode, GltfSkin,
+    ChannelPath, GltfAnimation, GltfChannel, GltfError, GltfImage, GltfMaterial, GltfModel,
+    GltfNode, GltfSkin,
 };
 
-pub(super) fn base64(text: &str) -> Result<Vec<u8>, String> {
+pub(super) fn base64(text: &str) -> Result<Vec<u8>, GltfError> {
     let mut out = Vec::with_capacity(text.len() * 3 / 4);
     let mut acc: u32 = 0;
     let mut bits = 0;
@@ -22,7 +23,7 @@ pub(super) fn base64(text: &str) -> Result<Vec<u8>, String> {
             b'+' | b'-' => 62,
             b'/' | b'_' => 63,
             b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
-            other => return Err(format!("base64에 쓸 수 없는 글자 {}", char::from(other))),
+            other => return Err(GltfError::Base64(char::from(other))),
         };
         acc = (acc << 6) | u32::from(v);
         bits += 6;
@@ -34,30 +35,25 @@ pub(super) fn base64(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn load_uri(uri: &str, base: &Path) -> Result<Vec<u8>, String> {
+fn load_uri(uri: &str, base: &Path) -> Result<Vec<u8>, GltfError> {
     if let Some(rest) = uri.strip_prefix("data:") {
-        let (_, data) = rest
-            .split_once(";base64,")
-            .ok_or_else(|| "base64가 아닌 data URI".to_owned())?;
+        let (_, data) = rest.split_once(";base64,").ok_or(GltfError::DataUri)?;
         return base64(data);
     }
     let path = base.join(uri.replace("%20", " "));
-    engine_platform::fs::read_bytes(&path).map_err(|e| format!("{}: {e}", path.display()))
+    engine_platform::fs::read_bytes(&path).map_err(|source| GltfError::Read { path, source })
 }
 
 /// 바이트(`.gltf` JSON 또는 `.glb`)를 읽는다. `base`는 외부 파일을 찾을 폴더.
 ///
 /// # Errors
 /// 형식 오류, 빠진 버퍼 등.
-pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
-    let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
+pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, GltfError> {
+    let gltf = gltf::Gltf::from_slice(bytes)?;
     let mut buffers: Vec<Vec<u8>> = Vec::new();
     for buffer in gltf.buffers() {
         buffers.push(match buffer.source() {
-            gltf::buffer::Source::Bin => gltf
-                .blob
-                .clone()
-                .ok_or_else(|| "GLB 바이너리 덩어리가 없음".to_owned())?,
+            gltf::buffer::Source::Bin => gltf.blob.clone().ok_or(GltfError::NoBlob)?,
             gltf::buffer::Source::Uri(uri) => load_uri(uri, base)?,
         });
     }
@@ -76,7 +72,7 @@ pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
             let reader = primitive.reader(|b| buffers.get(b.index()).map(Vec::as_slice));
             let positions: Vec<[f32; 3]> = reader
                 .read_positions()
-                .ok_or_else(|| format!("메시 {}: 위치가 없음", mesh.index()))?
+                .ok_or(GltfError::NoPositions(mesh.index()))?
                 .collect();
             let indices: Vec<u32> = reader.read_indices().map_or_else(
                 || (0..u32::try_from(positions.len()).unwrap_or(0)).collect(),
@@ -112,8 +108,10 @@ pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
                 joints: if skinned { joints } else { Vec::new() },
                 weights: if skinned { weights } else { Vec::new() },
             };
-            data.validate()
-                .map_err(|e| format!("메시 {}: {e}", mesh.index()))?;
+            data.validate().map_err(|source| GltfError::Mesh {
+                mesh: mesh.index(),
+                source,
+            })?;
             primitives.push((data, primitive.material().index()));
         }
         model.meshes.push(primitives);
@@ -137,7 +135,7 @@ pub fn parse_gltf(bytes: &[u8], base: &Path) -> Result<GltfModel, String> {
     let scene = gltf
         .default_scene()
         .or_else(|| gltf.scenes().next())
-        .ok_or_else(|| "씬이 없음".to_owned())?;
+        .ok_or(GltfError::NoScene)?;
     model.roots = scene.nodes().map(|n| n.index()).collect();
     Ok(model)
 }
@@ -222,7 +220,7 @@ fn read_images(
     gltf: &gltf::Gltf,
     buffers: &[Vec<u8>],
     base: &Path,
-) -> Result<Vec<GltfImage>, String> {
+) -> Result<Vec<GltfImage>, GltfError> {
     let mut images = Vec::new();
     let mut color_images = Vec::new();
     for material in gltf.materials() {
@@ -240,7 +238,7 @@ fn read_images(
                 .get(view.buffer().index())
                 .and_then(|b| b.get(view.offset()..view.offset() + view.length()))
                 .map(<[u8]>::to_vec)
-                .ok_or_else(|| "이미지 버퍼 범위 밖".to_owned())?,
+                .ok_or(GltfError::ImageRange)?,
             gltf::image::Source::Uri { uri, .. } => load_uri(uri, base)?,
         };
         let (width, height, rgba) = engine_asset::decode_png(data).unwrap_or_else(|error| {

@@ -337,9 +337,13 @@ fn check_sheet(
     let name = file.display().to_string();
     let text = std::fs::read_to_string(file).with_context(|| format!("{name} 읽기 실패"))?;
     let image = if name.ends_with(engine_asset::PARTICLE_SUFFIX) {
-        engine_particles::ParticleEffect::parse(&text).map(|e| e.image)
+        engine_particles::ParticleEffect::parse(&text)
+            .map(|e| e.image)
+            .map_err(|e| e.to_string())
     } else {
-        engine_anim::SpriteSheet::parse(&text).map(|s| Some(s.image))
+        engine_anim::SpriteSheet::parse(&text)
+            .map(|s| Some(s.image))
+            .map_err(|e| e.to_string())
     };
     match image {
         Err(message) => issues.push(CheckIssue {

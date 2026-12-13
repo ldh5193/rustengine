@@ -197,8 +197,10 @@ fn sheet_components(
     let server = world
         .resource_mut::<engine_asset::AssetServer>()
         .ok_or("AssetServer가 없습니다")?;
-    let text = server.read_text(engine_asset::AssetId::from_uid(uid))?;
-    let sheet = engine::anim::SpriteSheet::parse(&text)?;
+    let text = server
+        .read_text(engine_asset::AssetId::from_uid(uid))
+        .map_err(|e| e.to_string())?;
+    let sheet = engine::anim::SpriteSheet::parse(&text).map_err(|e| e.to_string())?;
     let clip = sheet
         .clips
         .first()

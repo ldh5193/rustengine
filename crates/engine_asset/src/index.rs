@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use crate::AssetError;
 use crate::meta::{ImageSettings, MetaFile};
 
 const SOURCE_EXTENSIONS: &[&str] = &[
@@ -100,10 +101,9 @@ impl AssetIndex {
     ///
     /// # Errors
     /// 폴더를 읽을 수 없으면 I/O 에러 메시지.
-    pub fn scan(root: &Path, create_missing: bool) -> Result<Self, String> {
+    pub fn scan(root: &Path, create_missing: bool) -> Result<Self, AssetError> {
         let create_missing = create_missing && !engine_platform::pack::is_packed(root);
-        let files = engine_platform::fs::list_files(root)
-            .map_err(|e| format!("{}: {e}", root.display()))?;
+        let files = engine_platform::fs::list_files(root).map_err(|e| AssetError::read(root, e))?;
         let mut index = Self::default();
         for file in &files {
             let rel = relative(root, file);
@@ -129,6 +129,7 @@ impl AssetIndex {
                         } else {
                             MetaFile::parse(&t).map(|m| (m, false))
                         }
+                        .map_err(|e| e.to_string())
                     });
                 match parsed {
                     Ok((meta, false)) => meta,

@@ -1,6 +1,7 @@
 //! 애니메이션: 스프라이트 시트 플립북·2D 뼈대, 3D 스켈레탈(`Animator3d`)·IK, 공용 상태 머신.
 
 mod commands;
+mod error;
 mod ik;
 mod machine;
 #[cfg(feature = "script")]
@@ -22,6 +23,7 @@ use engine_scene::SceneAppExt;
 use engine_time::Time;
 
 pub use commands::{AnimPlay, AnimSet, AnimStatus};
+pub use error::AnimError;
 pub use ik::{Anim3dIk, FootIk3d, FootIkState, IkChain, TwoBoneIk3d};
 pub use machine::{
     AnimMachine, AnimParam, AnimState, AnimTransition, BlendClip, BlendPoint2d, Compare, Condition,
@@ -163,7 +165,7 @@ pub struct AnimationEvents {
 /// 읽은 시트 (에셋 ID별). 오류도 남겨 `anim.status`가 보여 준다.
 #[derive(Debug, Default)]
 pub struct SpriteSheets {
-    sheets: HashMap<AssetId, Result<Arc<SpriteSheet>, String>>,
+    sheets: HashMap<AssetId, Result<Arc<SpriteSheet>, AnimError>>,
     ids: HashMap<AssetRef, AssetId>,
     generation: u64,
 }
@@ -171,7 +173,7 @@ pub struct SpriteSheets {
 impl SpriteSheets {
     /// 참조로 시트를 찾는다 (아직 안 읽었으면 `None`).
     #[must_use]
-    pub fn get(&self, reference: &AssetRef) -> Option<&Result<Arc<SpriteSheet>, String>> {
+    pub fn get(&self, reference: &AssetRef) -> Option<&Result<Arc<SpriteSheet>, AnimError>> {
         self.sheets.get(self.ids.get(reference)?)
     }
 
@@ -274,7 +276,7 @@ fn add_missing_sprites(
     }
 }
 
-fn read_sheet(server: &mut AssetServer, id: AssetId) -> Result<Arc<SpriteSheet>, String> {
+fn read_sheet(server: &mut AssetServer, id: AssetId) -> Result<Arc<SpriteSheet>, AnimError> {
     let text = server.read_text(id)?;
     SpriteSheet::parse(&text).map(Arc::new)
 }

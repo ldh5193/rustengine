@@ -238,13 +238,51 @@ pub struct TerrainChunk {
     pub terrain: Entity,
 }
 
+/// 지형 높이·스플랫 맵을 읽거나 쓰지 못한 까닭.
+#[derive(Debug, thiserror::Error)]
+pub enum TerrainError {
+    /// 원본 파일을 읽을 수 없다.
+    #[error("{0}")]
+    Asset(#[from] engine_asset::AssetError),
+    /// PNG를 풀 수 없다.
+    #[error("{0}")]
+    Decode(#[from] png::DecodingError),
+    /// PNG로 묶을 수 없다.
+    #[error("{0}")]
+    Encode(#[from] png::EncodingError),
+    /// 풀어 놓을 버퍼 크기를 셀 수 없다.
+    #[error("크기")]
+    BufferSize,
+    /// 한 변이 PNG 크기 범위를 넘는다.
+    #[error("{0}")]
+    Side(#[from] std::num::TryFromIntError),
+    /// 엔티티에 지형이 없다.
+    #[error("지형 없음")]
+    NoTerrain,
+    /// 높이 맵을 아직 읽지 않았다.
+    #[error("아직 읽히지 않은 지형")]
+    NotLoaded,
+    /// 월드에 에셋 서버가 없다.
+    #[error("AssetServer 없음")]
+    NoAssetServer,
+    /// 파일을 쓸 수 없다.
+    #[error("{0}")]
+    Write(#[from] std::io::Error),
+    /// 저장할 경로가 하나도 없다.
+    #[error("heightmap·splatmap 경로가 없습니다")]
+    NoPaths,
+}
+
 /// 높이 맵 PNG → (한 변, 0..1 높이). 16비트 회색은 그대로, 8비트·색은 밝기.
-fn decode_heights(bytes: &[u8]) -> Result<(usize, Vec<f32>), String> {
+fn decode_heights(bytes: &[u8]) -> Result<(usize, Vec<f32>), TerrainError> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND);
-    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let mut buf = vec![0; reader.output_buffer_size().ok_or("크기")?];
-    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let mut reader = decoder.read_info()?;
+    let bytes_needed = reader
+        .output_buffer_size()
+        .ok_or(TerrainError::BufferSize)?;
+    let mut buf = vec![0; bytes_needed];
+    let info = reader.next_frame(&mut buf)?;
     let (w, h) = (info.width as usize, info.height as usize);
     let channels = info.color_type.samples();
     let wide = info.bit_depth == png::BitDepth::Sixteen;
@@ -266,14 +304,14 @@ fn decode_heights(bytes: &[u8]) -> Result<(usize, Vec<f32>), String> {
 }
 
 /// 16비트 회색 PNG로 (저장용).
-pub(crate) fn encode_heights(side: usize, heights: &[f32]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_heights(side: usize, heights: &[f32]) -> Result<Vec<u8>, TerrainError> {
     let mut out = Vec::new();
     {
-        let side = u32::try_from(side).map_err(|e| e.to_string())?;
+        let side = u32::try_from(side)?;
         let mut encoder = png::Encoder::new(&mut out, side, side);
         encoder.set_color(png::ColorType::Grayscale);
         encoder.set_depth(png::BitDepth::Sixteen);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        let mut writer = encoder.write_header()?;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -283,20 +321,20 @@ pub(crate) fn encode_heights(side: usize, heights: &[f32]) -> Result<Vec<u8>, St
             .iter()
             .flat_map(|h| ((h.clamp(0.0, 1.0) * 65535.0).round() as u16).to_be_bytes())
             .collect();
-        writer.write_image_data(&data).map_err(|e| e.to_string())?;
+        writer.write_image_data(&data)?;
     }
     Ok(out)
 }
 
 /// RGBA PNG로 (스플랫 저장용).
-pub(crate) fn encode_splat(side: usize, splat: &[[f32; 4]]) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_splat(side: usize, splat: &[[f32; 4]]) -> Result<Vec<u8>, TerrainError> {
     let mut out = Vec::new();
     {
-        let side = u32::try_from(side).map_err(|e| e.to_string())?;
+        let side = u32::try_from(side)?;
         let mut encoder = png::Encoder::new(&mut out, side, side);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        let mut writer = encoder.write_header()?;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -306,7 +344,7 @@ pub(crate) fn encode_splat(side: usize, splat: &[[f32; 4]]) -> Result<Vec<u8>, S
             .iter()
             .flat_map(|w| w.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
             .collect();
-        writer.write_image_data(&data).map_err(|e| e.to_string())?;
+        writer.write_image_data(&data)?;
     }
     Ok(out)
 }
@@ -340,7 +378,8 @@ fn load(world: &mut World, entity: Entity) -> bool {
                 tracing::warn!(path = %reference.path, "지형 높이 맵을 찾을 수 없음 (평평하게)");
                 return finish_load(world, entity, None, &t);
             };
-            match server.read_bytes(id).and_then(|(b, _)| decode_heights(&b)) {
+            let read = server.read_bytes(id).map_err(TerrainError::from);
+            match read.and_then(|(b, _)| decode_heights(&b)) {
                 Ok(h) => Some(h),
                 Err(error) => {
                     tracing::warn!(%error, "지형 높이 맵을 읽을 수 없음 (평평하게)");
@@ -745,27 +784,29 @@ fn rebuild(world: &mut World, entity: Entity, terrain: &Terrain) {
 ///
 /// # Errors
 /// 지형·에셋 서버가 없거나, 경로가 없거나, 쓰기에 실패하면.
-pub fn save(world: &World, entity: Entity) -> Result<Vec<String>, String> {
-    let t = world.get::<Terrain>(entity).ok_or("지형 없음")?;
+pub fn save(world: &World, entity: Entity) -> Result<Vec<String>, TerrainError> {
+    let t = world
+        .get::<Terrain>(entity)
+        .ok_or(TerrainError::NoTerrain)?;
     if t.data.side == 0 {
-        return Err("아직 읽히지 않은 지형".to_owned());
+        return Err(TerrainError::NotLoaded);
     }
-    let server = world.resource::<AssetServer>().ok_or("AssetServer 없음")?;
+    let server = world
+        .resource::<AssetServer>()
+        .ok_or(TerrainError::NoAssetServer)?;
     let mut written = Vec::new();
     if let Some(reference) = &t.heightmap {
         let bytes = encode_heights(t.data.side, &t.data.heights)?;
-        engine_platform::fs::write_output_file(&server.path(&reference.path), &bytes)
-            .map_err(|e| e.to_string())?;
+        engine_platform::fs::write_output_file(&server.path(&reference.path), &bytes)?;
         written.push(reference.path.clone());
     }
     if let Some(reference) = &t.splatmap {
         let bytes = encode_splat(t.data.side, &t.data.splat)?;
-        engine_platform::fs::write_output_file(&server.path(&reference.path), &bytes)
-            .map_err(|e| e.to_string())?;
+        engine_platform::fs::write_output_file(&server.path(&reference.path), &bytes)?;
         written.push(reference.path.clone());
     }
     if written.is_empty() {
-        return Err("heightmap·splatmap 경로가 없습니다".to_owned());
+        return Err(TerrainError::NoPaths);
     }
     Ok(written)
 }

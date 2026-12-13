@@ -15,7 +15,7 @@ use engine_time::Time;
 
 pub use commands::{TweenPlay, TweenStatus, TweenStop};
 pub use ease::Ease;
-pub use target::Target;
+pub use target::{Target, TargetError};
 
 /// 필드 하나를 `from` → `to`로 바꾸는 트랙.
 #[derive(Reflect, Debug, Clone, PartialEq)]
@@ -326,7 +326,7 @@ fn begin(world: &mut World, entity: Entity, track: &mut TweenTrack) -> bool {
         Ok(target) => target,
         Err(error) => {
             tracing::warn!(%entity, path = %track.path, %error, "트윈 경로 오류");
-            track.cache.error = Some(error);
+            track.cache.error = Some(error.to_string());
             return false;
         }
     };

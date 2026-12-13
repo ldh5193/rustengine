@@ -2,9 +2,9 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use engine_reflect::{Reflect, ReflectError, Value, ron};
+use engine_reflect::{Reflect, Value, ron};
 
-use crate::index;
+use crate::{AssetError, index};
 
 /// `.meta` 형식 버전.
 pub const META_FORMAT: u32 = 1;
@@ -107,7 +107,7 @@ impl MetaFile {
     ///
     /// # Errors
     /// 문법 오류나 타입 불일치.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, AssetError> {
         let meta = Self::parse_with(
             text,
             Self {
@@ -118,7 +118,7 @@ impl MetaFile {
             },
         )?;
         if meta.uid.is_empty() {
-            return Err("uid가 없습니다".to_owned());
+            return Err(AssetError::MissingUid);
         }
         Ok(meta)
     }
@@ -127,7 +127,7 @@ impl MetaFile {
     ///
     /// # Errors
     /// 문법 오류나 타입 불일치.
-    pub fn parse_or_new_uid(text: &str, path: &str) -> Result<(Self, bool), String> {
+    pub fn parse_or_new_uid(text: &str, path: &str) -> Result<(Self, bool), AssetError> {
         let fresh = Self::new_for(path);
         let mut meta = Self::parse_with(
             text,
@@ -143,10 +143,10 @@ impl MetaFile {
         Ok((meta, false))
     }
 
-    fn parse_with(text: &str, defaults: Self) -> Result<Self, String> {
-        let value = ron::from_str(text).map_err(|e| e.to_string())?;
+    fn parse_with(text: &str, defaults: Self) -> Result<Self, AssetError> {
+        let value = ron::from_str(text)?;
         let merged = merge(defaults.to_value(), value);
-        Self::from_value(&merged).map_err(|e: ReflectError| e.to_string())
+        Ok(Self::from_value(&merged)?)
     }
 
     /// 파일로 쓸 텍스트 (필드마다 한 줄).

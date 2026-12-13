@@ -20,6 +20,7 @@ engine_scene.workspace = true
 engine_transform.workspace = true
 glam.workspace = true
 png.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [features]

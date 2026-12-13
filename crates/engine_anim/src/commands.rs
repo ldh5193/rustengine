@@ -141,7 +141,7 @@ impl Command for AnimStatus {
             .and_then(|s| s.get(&a.sheet))
         {
             None => out["error"] = json!("시트를 아직 읽지 않았습니다 (다음 프레임에 읽음)"),
-            Some(Err(error)) => out["error"] = json!(error),
+            Some(Err(error)) => out["error"] = json!(error.to_string()),
             Some(Ok(sheet)) => {
                 out["clips"] = sheet
                     .clips

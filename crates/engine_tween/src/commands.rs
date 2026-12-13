@@ -39,7 +39,7 @@ impl Command for TweenPlay {
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         let entity = ctx.resolve_entity(&self.entity)?;
         crate::Target::parse(ctx.world, &self.path)
-            .map_err(|e| CommandError::new(codes::INVALID_ARGS, e))?;
+            .map_err(|e| CommandError::new(codes::INVALID_ARGS, e.to_string()))?;
         let defaults = TweenTrack::default();
         let track = TweenTrack {
             name: self.name.unwrap_or_default(),

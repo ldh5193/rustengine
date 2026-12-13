@@ -1,6 +1,7 @@
 //! 씬 문서: 씬 파일(`*.scene.ron`)의 내용을 월드와 무관하게 다루는 모양.
 
 use std::fmt::Write as _;
+use std::path::PathBuf;
 
 use engine_ecs::HierarchyError;
 use engine_reflect::ron::{self, ParseError};
@@ -90,6 +91,39 @@ impl SceneEntityDoc {
             components,
             prefab: None,
         }
+    }
+}
+
+/// 씬 파일 저장·읽기 실패.
+#[derive(Debug, thiserror::Error)]
+pub enum SceneFileError {
+    /// 저장할 씬을 만들 수 없다.
+    #[error("{0}")]
+    Save(Box<SceneError>),
+    /// 파일을 쓸 수 없다.
+    #[error("{0}")]
+    Write(#[from] std::io::Error),
+    /// 파일을 읽을 수 없다.
+    #[error("{}: {source}", path.display())]
+    Read {
+        /// 읽으려던 파일.
+        path: PathBuf,
+        /// 운영체제가 알려 준 원인.
+        source: std::io::Error,
+    },
+    /// 읽은 씬이 잘못됐다.
+    #[error("{}: {source}", path.display())]
+    Load {
+        /// 읽은 파일.
+        path: PathBuf,
+        /// 씬 오류.
+        source: Box<SceneError>,
+    },
+}
+
+impl From<SceneError> for SceneFileError {
+    fn from(error: SceneError) -> Self {
+        Self::Save(Box::new(error))
     }
 }
 

@@ -75,6 +75,23 @@ pub(crate) struct ShaderData {
 }
 
 /// 읽은 셰이더 글자 캐시 (파일이 바뀌면 다시 읽는다).
+impl ShaderData {
+    fn read(
+        server: &mut AssetServer,
+        id: engine_asset::AssetId,
+        revision: u64,
+        path: &str,
+    ) -> Self {
+        let source = server.read_text(id).map(Arc::from);
+        Self {
+            id: id.0,
+            revision,
+            path: path.to_owned(),
+            source: source.map_err(|e| e.to_string()),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ShaderCache {
     entries: std::collections::HashMap<u64, ShaderData>,
@@ -276,16 +293,8 @@ pub(crate) fn extract_fx(world: &mut World) {
                 fx.shader = id.0;
                 if !cache.entries.contains_key(&id.0) {
                     cache.next += 1;
-                    let source = server.read_text(id).map(Arc::from);
-                    cache.entries.insert(
-                        id.0,
-                        ShaderData {
-                            id: id.0,
-                            revision: cache.next,
-                            path: m.shader.path.clone(),
-                            source,
-                        },
-                    );
+                    let data = ShaderData::read(server, id, cache.next, &m.shader.path);
+                    cache.entries.insert(id.0, data);
                 }
                 if !used.contains(&id.0) {
                     used.push(id.0);

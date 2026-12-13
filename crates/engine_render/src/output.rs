@@ -25,6 +25,22 @@ pub(crate) enum RenderError {
     UnsupportedSurface,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ScreenshotError {
+    #[error("{0}")]
+    Poll(#[from] wgpu::PollError),
+    #[error("{0}")]
+    Channel(#[from] std::sync::mpsc::RecvError),
+    #[error("{0}")]
+    Map(#[from] wgpu::BufferAsyncError),
+    #[error("{0}")]
+    Range(#[from] wgpu::MapRangeError),
+    #[error("{0}")]
+    File(#[from] std::io::Error),
+    #[error("{0}")]
+    Png(#[from] png::EncodingError),
+}
+
 pub(crate) enum TargetKind {
     Window(PrimaryWindow, u32, u32),
     Offscreen(u32, u32),
@@ -224,35 +240,31 @@ impl Output {
         buffer: &wgpu::Buffer,
         padded: u32,
         path: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<(), ScreenshotError> {
         let (tx, rx) = std::sync::mpsc::channel();
         buffer.map_async(wgpu::MapMode::Read, .., move |result| {
             // 받는 쪽이 먼저 오류로 돌아갔으면 결과를 버려도 된다.
             let _ = tx.send(result);
         });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| e.to_string())?;
-        rx.recv()
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
+        device.poll(wgpu::PollType::wait_indefinitely())?;
+        rx.recv()??;
         let (width, height) = self.size();
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);
         {
-            let data = buffer.get_mapped_range(..).map_err(|e| e.to_string())?;
+            let data = buffer.get_mapped_range(..)?;
             for row in data.chunks(padded as usize).take(height as usize) {
                 pixels.extend_from_slice(&row[..(width * 4) as usize]);
             }
         }
         buffer.unmap();
-        let file = engine_platform::fs::create_output_file(path).map_err(|e| e.to_string())?;
+        let file = engine_platform::fs::create_output_file(path)?;
         let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder
             .write_header()
-            .and_then(|mut writer| writer.write_image_data(&pixels))
-            .map_err(|e| e.to_string())
+            .and_then(|mut writer| writer.write_image_data(&pixels))?;
+        Ok(())
     }
 }
 

@@ -737,7 +737,7 @@ impl Command for SceneSave {
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
         engine_scene::save_scene_file(ctx.world, &PathBuf::from(&self.path))
-            .map_err(|e| CommandError::new(codes::IO, e))?;
+            .map_err(|e| CommandError::new(codes::IO, e.to_string()))?;
         Ok(json!({ "path": self.path, "frame": ctx.frame() }))
     }
 }
@@ -773,7 +773,7 @@ impl Command for SceneLoad {
         }
         let report =
             engine_scene::load_scene_file(ctx.world, &PathBuf::from(&self.path)).map_err(|e| {
-                CommandError::new(codes::INVALID_VALUE, e)
+                CommandError::new(codes::INVALID_VALUE, e.to_string())
                     .hint("rengine asset check로 씬 파일을 검사하세요")
             })?;
         Ok(json!({

@@ -20,6 +20,7 @@ engine_scene.workspace = true
 engine_script = { workspace = true, optional = true }
 engine_time.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [features]

@@ -59,12 +59,16 @@ pub(crate) fn install(app: &mut App) {
         |world, args| {
             let slot = text(args, "slot")?;
             #[expect(clippy::cast_precision_loss, reason = "엔티티 수")]
-            crate::save_slot(world, &slot).map(|n| ScriptValue::Number(n as f64))
+            crate::save_slot(world, &slot)
+                .map(|n| ScriptValue::Number(n as f64))
+                .map_err(|e| e.to_string())
         },
     )
     .add_script_function("save", "read", "(slot: string) -> number", |world, args| {
         let slot = text(args, "slot")?;
         #[expect(clippy::cast_precision_loss, reason = "엔티티 수")]
-        crate::load_slot(world, &slot).map(|n| ScriptValue::Number(n as f64))
+        crate::load_slot(world, &slot)
+            .map(|n| ScriptValue::Number(n as f64))
+            .map_err(|e| e.to_string())
     });
 }

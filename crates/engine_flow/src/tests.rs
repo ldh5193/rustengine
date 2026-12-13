@@ -168,7 +168,9 @@ fn old_saves_are_migrated_and_newer_saves_are_refused() {
         "saves/future.save.ron",
         "(format: 1, entities: {\"__save\": (components: {\"SaveInfo\": (version: 3)})})",
     );
-    let error = crate::load_slot_report(app.world_mut(), "future").unwrap_err();
+    let error = crate::load_slot_report(app.world_mut(), "future")
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("더 새 버전"), "{error}");
 }
 

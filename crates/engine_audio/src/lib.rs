@@ -11,6 +11,7 @@
 //! ```
 
 mod commands;
+mod error;
 mod mixer;
 #[cfg(feature = "script")]
 mod script;
@@ -25,6 +26,7 @@ use engine_scene::SceneAppExt;
 use glam::DVec3;
 
 pub use commands::{AudioBusCommand, AudioCapture, AudioPlay, AudioStatus, AudioVolume};
+pub use error::AudioError;
 pub use mixer::{AudioEngine, CAPTURE_SECONDS, CLOCK_SAMPLE_RATE, audio_update};
 
 /// 엔티티에 붙은 소리. 생기면 재생, 바뀌면 다시 시작, 엔티티가 사라지면 멈춘다.

@@ -4,6 +4,8 @@ use engine_ecs::World;
 use engine_reflect::Value;
 use engine_scene::TypeRegistry;
 
+use crate::UiError;
+
 /// 템플릿 조각.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
@@ -34,7 +36,7 @@ pub struct Binding {
 ///
 /// # Errors
 /// 닫히지 않은 `{`, `:`가 없는 바인딩, 잘못된 자릿수.
-pub fn parse(template: &str) -> Result<Vec<Part>, String> {
+pub fn parse(template: &str) -> Result<Vec<Part>, UiError> {
     let mut parts = Vec::new();
     let mut text = String::new();
     let mut chars = template.chars().peekable();
@@ -54,7 +56,7 @@ pub fn parse(template: &str) -> Result<Vec<Part>, String> {
                     match chars.next() {
                         Some('}') => break,
                         Some(c) => inner.push(c),
-                        None => return Err(format!("닫히지 않은 `{{{inner}`")),
+                        None => return Err(UiError::Unclosed(inner)),
                     }
                 }
                 if !text.is_empty() {
@@ -75,31 +77,53 @@ pub fn parse(template: &str) -> Result<Vec<Part>, String> {
     Ok(parts)
 }
 
+impl Binding {
+    fn unknown_component(&self) -> UiError {
+        UiError::UnknownComponent {
+            binding: self.source.clone(),
+            component: self.component.clone(),
+        }
+    }
+
+    fn missing_component(&self) -> UiError {
+        UiError::MissingComponent {
+            binding: self.source.clone(),
+            entity: self.entity.clone(),
+            component: self.component.clone(),
+        }
+    }
+
+    fn missing_field(&self, field: &str) -> UiError {
+        UiError::MissingField {
+            binding: self.source.clone(),
+            field: field.to_owned(),
+        }
+    }
+}
+
 /// `엔티티:컴포넌트.필드|자릿수` (중괄호 없이). 진행 막대 `bind`도 이 형식.
 ///
 /// # Errors
 /// `:`가 없거나 컴포넌트가 비었거나 자릿수가 숫자가 아니면.
-pub fn parse_binding(text: &str) -> Result<Binding, String> {
+pub fn parse_binding(text: &str) -> Result<Binding, UiError> {
     let (body, digits) = match text.rsplit_once('|') {
         Some((body, d)) => (
             body,
             Some(
                 d.trim()
                     .parse::<usize>()
-                    .map_err(|_| format!("`{text}`: `|` 뒤는 소수 자릿수(숫자)"))?,
+                    .map_err(|_| UiError::Digits(text.to_owned()))?,
             ),
         ),
         None => (text, None),
     };
     let Some((entity, path)) = body.rsplit_once(':') else {
-        return Err(format!(
-            "`{text}`: `엔티티:컴포넌트.필드` 형식이어야 합니다 (예: `Player:Player.coins`)"
-        ));
+        return Err(UiError::BindingFormat(text.to_owned()));
     };
     let mut segments = path.trim().split('.').map(str::to_owned);
     let component = segments.next().unwrap_or_default();
     if entity.trim().is_empty() || component.is_empty() {
-        return Err(format!("`{text}`: 엔티티와 컴포넌트 이름이 필요합니다"));
+        return Err(UiError::BindingNames(text.to_owned()));
     }
     Ok(Binding {
         entity: entity.trim().to_owned(),
@@ -114,27 +138,23 @@ pub fn parse_binding(text: &str) -> Result<Binding, String> {
 ///
 /// # Errors
 /// 엔티티·컴포넌트·필드가 없을 때 이유.
-pub fn read(world: &mut World, binding: &Binding) -> Result<Value, String> {
-    let entity = engine_command::resolve_entity(world, &binding.entity)
-        .map_err(|e| format!("`{}`: {}", binding.source, e.message))?;
+pub fn read(world: &mut World, binding: &Binding) -> Result<Value, UiError> {
+    let entity =
+        engine_command::resolve_entity(world, &binding.entity).map_err(|e| UiError::Entity {
+            binding: binding.source.clone(),
+            message: e.message,
+        })?;
     let registry = world
         .resource::<TypeRegistry>()
-        .ok_or_else(|| "TypeRegistry 없음".to_owned())?;
-    let registration = registry.get(&binding.component).ok_or_else(|| {
-        format!(
-            "`{}`: 등록되지 않은 컴포넌트 `{}`",
-            binding.source, binding.component
-        )
-    })?;
-    let mut value = registration.value_of(world, entity).ok_or_else(|| {
-        format!(
-            "`{}`: `{}`에 `{}` 컴포넌트가 없습니다",
-            binding.source, binding.entity, binding.component
-        )
-    })?;
+        .ok_or(UiError::NoRegistry)?;
+    let registration = registry
+        .get(&binding.component)
+        .ok_or_else(|| binding.unknown_component())?;
+    let mut value = registration
+        .value_of(world, entity)
+        .ok_or_else(|| binding.missing_component())?;
     for field in &binding.path {
-        value = field_of(value, field)
-            .ok_or_else(|| format!("`{}`: 필드 `{field}`가 없습니다", binding.source))?;
+        value = field_of(value, field).ok_or_else(|| binding.missing_field(field))?;
     }
     Ok(value)
 }
@@ -147,34 +167,33 @@ pub fn write_with(
     world: &mut World,
     binding: &Binding,
     f: impl FnOnce(&Value) -> Option<Value>,
-) -> Result<(), String> {
-    let entity = engine_command::resolve_entity(world, &binding.entity)
-        .map_err(|e| format!("`{}`: {}", binding.source, e.message))?;
+) -> Result<(), UiError> {
+    let entity =
+        engine_command::resolve_entity(world, &binding.entity).map_err(|e| UiError::Entity {
+            binding: binding.source.clone(),
+            message: e.message,
+        })?;
     let registry = world
         .remove_resource::<TypeRegistry>()
-        .ok_or_else(|| "TypeRegistry 없음".to_owned())?;
+        .ok_or(UiError::NoRegistry)?;
     let result = (|| {
-        let registration = registry.get(&binding.component).ok_or_else(|| {
-            format!(
-                "`{}`: 등록되지 않은 컴포넌트 `{}`",
-                binding.source, binding.component
-            )
-        })?;
-        let mut value = registration.value_of(world, entity).ok_or_else(|| {
-            format!(
-                "`{}`: `{}`에 `{}` 컴포넌트가 없습니다",
-                binding.source, binding.entity, binding.component
-            )
-        })?;
+        let registration = registry
+            .get(&binding.component)
+            .ok_or_else(|| binding.unknown_component())?;
+        let mut value = registration
+            .value_of(world, entity)
+            .ok_or_else(|| binding.missing_component())?;
         let mut leaf = &mut value;
         for field in &binding.path {
-            leaf = field_mut(leaf, field)
-                .ok_or_else(|| format!("`{}`: 필드 `{field}`가 없습니다", binding.source))?;
+            leaf = field_mut(leaf, field).ok_or_else(|| binding.missing_field(field))?;
         }
-        *leaf = f(leaf).ok_or_else(|| format!("`{}`: 값 종류가 맞지 않습니다", binding.source))?;
+        *leaf = f(leaf).ok_or_else(|| UiError::ValueKind(binding.source.clone()))?;
         registration
             .insert(world, entity, &value)
-            .map_err(|e| format!("`{}`: {e}", binding.source))
+            .map_err(|source| UiError::Insert {
+                binding: binding.source.clone(),
+                source,
+            })
     })();
     world.insert_resource(registry);
     result
@@ -280,7 +299,7 @@ pub fn render(world: &mut World, parts: &[Part], errors: &mut Vec<String>) -> St
                     out.push_str("{?");
                     out.push_str(&b.source);
                     out.push('}');
-                    errors.push(e);
+                    errors.push(e.to_string());
                 }
             },
         }
@@ -317,6 +336,7 @@ mod tests {
         assert!(
             parse("{Player.coins}")
                 .unwrap_err()
+                .to_string()
                 .contains("엔티티:컴포넌트")
         );
         assert!(parse_binding("P:Health.current|x").is_err());

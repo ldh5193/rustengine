@@ -24,7 +24,7 @@ pub use nodes::{
     IfCompare, IfSet, MoveTo, Root, Selector, Sequence, SetBool, Status, Wait, domain, task_spec,
 };
 pub use runner::{BtRunner, NodeResult, Transition};
-pub use tree::{BtActions, CompiledTree, build, compile};
+pub use tree::{BtActions, CompiledTree, TreeError, build, compile};
 
 /// 엔티티에 비헤이비어 트리를 붙인다. 씬에 저장된다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, Default)]
@@ -115,6 +115,7 @@ fn tree_for(world: &mut World, id: AssetId, reload: bool) -> Option<Arc<Compiled
         .map_or_else(String::new, |e| e.path.clone());
     let compiled = server
         .read_text(id)
+        .map_err(|e| e.to_string())
         .and_then(|text| GraphDoc::parse(&text).map_err(|e| e.to_string()))
         .map_err(|e| vec![e])
         .and_then(|doc| {

@@ -2,6 +2,7 @@
 
 mod commands;
 pub mod convert;
+mod error;
 mod extend;
 pub mod port;
 pub mod types;
@@ -24,6 +25,7 @@ use engine_time::Time;
 use mlua::{Function, Lua, MultiValue, Table, Value as LuaValue, VmState};
 
 pub use commands::{PortSkeleton, ScriptCheck, ScriptEval, ScriptList, ScriptReload, ScriptTypes};
+pub use error::ScriptError;
 pub use extend::{ScriptCallbacks, ScriptExtendExt, ScriptFn, ScriptFunctions, ScriptValue};
 pub use port::{ScriptAppExt, ScriptPorts};
 
@@ -483,9 +485,9 @@ impl ScriptRuntime {
     ///
     /// # Errors
     /// 프렐류드를 실행할 수 없으면.
-    pub fn new() -> Result<Self, String> {
+    pub fn new() -> Result<Self, ScriptError> {
         Ok(Self {
-            vm: Vm::new().map_err(|e| describe(&e))?,
+            vm: Vm::new().map_err(|e| ScriptError::Lua(describe(&e)))?,
             modules: BTreeMap::new(),
             started: HashSet::new(),
         })
@@ -578,9 +580,13 @@ impl ScriptRuntime {
     ///
     /// # Errors
     /// 컴파일·실행 오류 메시지.
-    pub fn eval(&mut self, world: &mut World, code: &str) -> Result<serde_json::Value, String> {
+    pub fn eval(
+        &mut self,
+        world: &mut World,
+        code: &str,
+    ) -> Result<serde_json::Value, ScriptError> {
         let Some(registry) = world.remove_resource::<TypeRegistry>() else {
-            return Err("TypeRegistry가 없습니다".to_owned());
+            return Err(ScriptError::NoRegistry);
         };
         let functions = world
             .remove_resource::<ScriptFunctions>()
@@ -598,13 +604,13 @@ impl ScriptRuntime {
                 }
                 Err(error) => {
                     let _ = vm.discard.call::<()>(());
-                    Ok(Err(describe(&error)))
+                    Ok(Err(ScriptError::Lua(describe(&error))))
                 }
             }
         });
         world.insert_resource(registry);
         world.insert_resource(functions);
-        result.map_err(|e| describe(&e))?
+        result.map_err(|e| ScriptError::Lua(describe(&e)))?
     }
 
     /// 불러온 스크립트를 모두 다시 불러오고 그 수를 돌려준다.
@@ -653,13 +659,14 @@ fn load_module(
         version: 0,
     });
     module.path.clone_from(&path);
+    let source = source.map_err(ScriptError::from);
     let result = source.and_then(|text| match vm.run_chunk(&path, &text) {
         Ok(LuaValue::Table(exports)) => Ok(exports),
-        Ok(other) => Err(format!(
-            "{path}: 스크립트는 모듈 표를 돌려줘야 합니다 (`return Module`), 받은 값: {}",
-            convert::lua_kind(&other)
-        )),
-        Err(error) => Err(describe(&error)),
+        Ok(other) => Err(ScriptError::NotModule {
+            path: path.clone(),
+            kind: convert::lua_kind(&other).to_owned(),
+        }),
+        Err(error) => Err(ScriptError::Lua(describe(&error))),
     });
     match result {
         Ok(exports) => {
@@ -677,7 +684,7 @@ fn load_module(
             } else {
                 tracing::error!(target: "script", path, "스크립트 컴파일 실패: {error}");
             }
-            module.error = Some(error);
+            module.error = Some(error.to_string());
         }
     }
 }

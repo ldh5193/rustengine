@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+use crate::AssetError;
 use crate::meta::ImageSettings;
 
 /// CPU 메모리의 이미지 (RGBA8). GPU 업로드는 렌더러가 한다.
@@ -28,13 +29,15 @@ const CACHE_MAGIC: &[u8; 6] = b"RIMG01";
 ///
 /// # Errors
 /// PNG가 아니거나 손상됐으면 원인.
-pub fn decode_png(bytes: Vec<u8>) -> Result<(u32, u32, Vec<u8>), String> {
+pub fn decode_png(bytes: Vec<u8>) -> Result<(u32, u32, Vec<u8>), AssetError> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
-    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let size = reader.output_buffer_size().ok_or("이미지가 너무 큽니다")?;
+    let mut reader = decoder.read_info()?;
+    let size = reader
+        .output_buffer_size()
+        .ok_or(AssetError::ImageTooLarge)?;
     let mut buffer = vec![0; size];
-    let info = reader.next_frame(&mut buffer).map_err(|e| e.to_string())?;
+    let info = reader.next_frame(&mut buffer)?;
     buffer.truncate(info.buffer_size());
     let rgba = match info.color_type {
         png::ColorType::Rgba => buffer,
@@ -51,7 +54,7 @@ pub fn decode_png(bytes: Vec<u8>) -> Result<(u32, u32, Vec<u8>), String> {
             .flat_map(|&[g, a]| [g, g, g, a])
             .collect(),
         png::ColorType::Grayscale => buffer.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::Indexed => return Err("팔레트 변환 실패".to_owned()),
+        png::ColorType::Indexed => return Err(AssetError::Palette),
     };
     Ok((info.width, info.height, rgba))
 }
@@ -80,15 +83,14 @@ pub(crate) fn import(
     source: &Path,
     cache: &Path,
     settings: ImageSettings,
-) -> Result<Imported, String> {
+) -> Result<Imported, AssetError> {
     let stamp = stamp(source, settings);
     if let (Some(stamp), Ok(bytes)) = (stamp, engine_platform::fs::read_bytes(cache))
         && let Some(hit) = read_cache(&bytes, &stamp)
     {
         return Ok(hit);
     }
-    let bytes = engine_platform::fs::read_bytes(source)
-        .map_err(|e| format!("{}: {e}", source.display()))?;
+    let bytes = engine_platform::fs::read_bytes(source).map_err(|e| AssetError::read(source, e))?;
     let (width, height, rgba) = decode_png(bytes)?;
     if let Some(stamp) = stamp {
         let mut out = Vec::with_capacity(rgba.len() + 32);

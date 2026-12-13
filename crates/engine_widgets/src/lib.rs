@@ -3,6 +3,7 @@
 mod bind;
 mod commands;
 mod controls;
+mod error;
 mod focus;
 pub mod layout;
 mod locale;
@@ -23,6 +24,7 @@ use glam::Vec2;
 pub use bind::{Binding, Part, parse as parse_template, parse_binding};
 pub use commands::{UiClick, UiFocus, UiHit, UiSet, UiTree, UiType};
 pub use controls::{ControlValue, UiDropdown, UiSlider, UiToggle, set_value as set_control_value};
+pub use error::UiError;
 pub use layout::Rect;
 pub use locale::{Localization, StringTable};
 
@@ -642,7 +644,7 @@ fn run_command(
     world: &mut World,
     command: &str,
     args: &str,
-) -> Result<engine_command::Json, String> {
+) -> Result<engine_command::Json, UiError> {
     run_command_in(world, None, command, args)
 }
 
@@ -652,23 +654,26 @@ fn run_command_in(
     registry: Option<&CommandRegistry>,
     command: &str,
     args: &str,
-) -> Result<engine_command::Json, String> {
+) -> Result<engine_command::Json, UiError> {
     let args = if args.trim().is_empty() {
         engine_command::json!({})
     } else {
-        serde_json::from_str(args).map_err(|e| format!("args JSON: {e}"))?
+        serde_json::from_str(args)?
     };
     let result = if let Some(registry) = registry {
         registry.execute(world, Source::Local, command, &args)
     } else {
         let registry = world
             .remove_resource::<CommandRegistry>()
-            .ok_or_else(|| "CommandRegistry 없음".to_owned())?;
+            .ok_or(UiError::NoCommands)?;
         let result = registry.execute(world, Source::Local, command, &args);
         world.insert_resource(registry);
         result
     };
-    result.map_err(|e| format!("{} ({})", e.message, e.code))
+    result.map_err(|e| UiError::Command {
+        message: e.message,
+        code: e.code.to_owned(),
+    })
 }
 
 fn label_of(world: &World, entity: Entity) -> String {
@@ -786,7 +791,7 @@ pub(crate) fn fill(
     match bind::parse(text) {
         Ok(parts) => bind::render(world, &parts, errors),
         Err(e) => {
-            errors.push(e);
+            errors.push(e.to_string());
             text.to_owned()
         }
     }
@@ -863,7 +868,7 @@ fn progress_ratio(world: &mut World, p: &UiProgress, errors: &mut Vec<String>) -
                 0.0
             }),
             Err(e) => {
-                errors.push(e);
+                errors.push(e.to_string());
                 0.0
             }
         }

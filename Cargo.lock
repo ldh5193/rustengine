@@ -1002,6 +1002,7 @@ dependencies = [
  "engine_transform",
  "glam 0.34.3",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1024,6 +1025,7 @@ dependencies = [
  "engine_transform",
  "glam 0.34.3",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1051,6 +1053,7 @@ dependencies = [
  "engine_reflect",
  "engine_scene",
  "png",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1071,6 +1074,7 @@ dependencies = [
  "glam 0.34.3",
  "kira",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1119,6 +1123,7 @@ dependencies = [
  "engine_scene",
  "engine_time",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1143,6 +1148,7 @@ dependencies = [
  "engine_ui",
  "glam 0.34.3",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1213,6 +1219,7 @@ dependencies = [
  "engine_script",
  "engine_time",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1283,6 +1290,7 @@ dependencies = [
  "engine_transform",
  "serde_json",
  "subsecond",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1378,6 +1386,7 @@ dependencies = [
  "engine_transform",
  "glam 0.34.3",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1512,6 +1521,7 @@ dependencies = [
  "engine_transform",
  "mlua",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1531,6 +1541,7 @@ dependencies = [
  "engine_transform",
  "glam 0.34.3",
  "png",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1560,6 +1571,7 @@ dependencies = [
  "engine_transform",
  "glam 0.34.3",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1594,6 +1606,7 @@ dependencies = [
  "engine_time",
  "engine_transform",
  "glam 0.34.3",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -1628,6 +1641,7 @@ dependencies = [
  "engine_window",
  "glam 0.34.3",
  "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

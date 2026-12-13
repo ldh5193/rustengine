@@ -58,7 +58,7 @@ fn rate_emits_per_second_and_fades_to_end_color() {
 fn bad_effects_report_every_problem() {
     let error = ParticleEffect::parse("(rate: 0.0, burst: 0, lifetime: (x: 2.0, y: 1.0), max: 0)")
         .err()
-        .unwrap_or_default();
+        .map_or_else(String::new, |e| e.to_string());
     for part in ["lifetime", "아무것도 뿜지", "max가 0"] {
         assert!(error.contains(part), "{part} 없음: {error}");
     }

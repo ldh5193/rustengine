@@ -13,6 +13,8 @@ use engine_scene::Transient;
 use engine_transform::{DVec3, Quat, Transform};
 use glam::Vec2;
 
+use crate::AnimError;
+
 /// 뼈 하나 (부모 기준 위치·각도).
 #[derive(Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
@@ -142,14 +144,14 @@ impl Skeleton2dFile {
     ///
     /// # Errors
     /// 문법·필드 오류나 모르는 뼈 이름.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let value = ron::from_str(text).map_err(|e| e.to_string())?;
-        let file = Self::from_value(&value).map_err(|e| e.to_string())?;
+    pub fn parse(text: &str) -> Result<Self, AnimError> {
+        let value = ron::from_str(text)?;
+        let file = Self::from_value(&value)?;
         let problems = file.check();
         if problems.is_empty() {
             Ok(file)
         } else {
-            Err(problems.join("; "))
+            Err(AnimError::Invalid(problems))
         }
     }
 
@@ -291,7 +293,7 @@ struct Expanded2d {
 /// 읽은 뼈대 파일 (에셋 번호 → 파일, 판).
 #[derive(Debug, Default)]
 pub struct Skeletons {
-    files: HashMap<AssetId, Result<(Arc<Skeleton2dFile>, u32), String>>,
+    files: HashMap<AssetId, Result<(Arc<Skeleton2dFile>, u32), AnimError>>,
 }
 
 impl Skeletons {
@@ -302,6 +304,7 @@ impl Skeletons {
         };
         let loaded = server
             .read_text(id)
+            .map_err(AnimError::from)
             .and_then(|t| Skeleton2dFile::parse(&t))
             .map(Arc::new);
         match loaded {

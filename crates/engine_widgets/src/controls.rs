@@ -6,7 +6,7 @@ use engine_reflect::{Reflect, Value};
 
 use engine_command::CommandRegistry;
 
-use crate::{UiState, bind, label_of, run_command_in};
+use crate::{UiError, UiState, bind, label_of, run_command_in};
 
 /// 슬라이더. 끌기·클릭, 포커스 중 왼쪽·오른쪽으로 값을 바꾼다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
@@ -186,7 +186,7 @@ pub fn value_json(world: &World, entity: Entity) -> Option<serde_json::Value> {
         .map(|d| serde_json::json!({ "index": d.selected, "text": d.current() }))
 }
 
-fn read_bound(world: &mut World, text: &str) -> Result<Option<Value>, String> {
+fn read_bound(world: &mut World, text: &str) -> Result<Option<Value>, UiError> {
     if text.trim().is_empty() {
         return Ok(None);
     }
@@ -213,7 +213,7 @@ pub(crate) fn sync(world: &mut World, errors: &mut Vec<String>) {
                 None => errors.push(format!("`{text}`: 수가 아닙니다")),
             },
             Ok(None) => {}
-            Err(e) => errors.push(e),
+            Err(e) => errors.push(e.to_string()),
         }
     }
     let toggles: Vec<(Entity, String)> = world
@@ -232,7 +232,7 @@ pub(crate) fn sync(world: &mut World, errors: &mut Vec<String>) {
                 None => errors.push(format!("`{text}`: bool·수가 아닙니다")),
             },
             Ok(None) => {}
-            Err(e) => errors.push(e),
+            Err(e) => errors.push(e.to_string()),
         }
     }
     let drops: Vec<(Entity, String, Vec<String>)> = world
@@ -245,7 +245,7 @@ pub(crate) fn sync(world: &mut World, errors: &mut Vec<String>) {
             Ok(Some(v)) => choice_of(&v, &options),
             Ok(None) => continue,
             Err(e) => {
-                errors.push(e);
+                errors.push(e.to_string());
                 continue;
             }
         };
@@ -303,7 +303,7 @@ fn coerce(old: &Value, new: &ControlValue, option: &str) -> Option<Value> {
 ///
 /// # Errors
 /// 위젯이 아니거나 값 종류가 맞지 않거나 묶인 값을 쓰지 못했을 때.
-pub fn set_value(world: &mut World, entity: Entity, value: &ControlValue) -> Result<bool, String> {
+pub fn set_value(world: &mut World, entity: Entity, value: &ControlValue) -> Result<bool, UiError> {
     set_value_in(world, None, entity, value)
 }
 
@@ -313,11 +313,11 @@ pub(crate) fn set_value_in(
     registry: Option<&CommandRegistry>,
     entity: Entity,
     value: &ControlValue,
-) -> Result<bool, String> {
+) -> Result<bool, UiError> {
     let (changed, value, text, bound, command, args) =
         if let Some(s) = world.get_mut::<UiSlider>(entity) {
             let ControlValue::Number(v) = value else {
-                return Err("슬라이더 값은 수입니다".into());
+                return Err(UiError::SliderValue);
             };
             let v = s.snap(*v);
             let changed = (v - s.value).abs() > f32::EPSILON;
@@ -334,7 +334,7 @@ pub(crate) fn set_value_in(
             let on = match value {
                 ControlValue::Bool(b) => *b,
                 ControlValue::Number(n) => *n != 0.0,
-                ControlValue::Choice(_) => return Err("토글 값은 true/false입니다".into()),
+                ControlValue::Choice(_) => return Err(UiError::ToggleValue),
             };
             let changed = on != t.on;
             t.on = on;
@@ -355,13 +355,13 @@ pub(crate) fn set_value_in(
             let index = match value {
                 ControlValue::Choice(i) => *i,
                 ControlValue::Number(n) if *n >= 0.0 => n.round() as u32,
-                _ => return Err("드롭다운 값은 번호입니다".into()),
+                _ => return Err(UiError::DropdownValue),
             };
             if usize::try_from(index).map_or(true, |i| i >= d.options.len()) {
-                return Err(format!(
-                    "번호 {index}가 목록({}개) 밖입니다",
-                    d.options.len()
-                ));
+                return Err(UiError::OutOfRange {
+                    index,
+                    count: d.options.len(),
+                });
             }
             let changed = index != d.selected;
             d.selected = index;
@@ -374,7 +374,7 @@ pub(crate) fn set_value_in(
                 d.args.replace("{index}", &index.to_string()),
             )
         } else {
-            return Err("값 위젯(UiSlider·UiToggle·UiDropdown)이 아닙니다".into());
+            return Err(UiError::NotControl);
         };
     if !changed {
         return Ok(false);

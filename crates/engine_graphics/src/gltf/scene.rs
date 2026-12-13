@@ -10,7 +10,7 @@ use engine_transform::{DVec3, Transform};
 
 use crate::{Color, Material3d, Mesh3d, MeshSource};
 
-use super::{GltfMaterial, GltfModel, parse_gltf};
+use super::{GltfError, GltfMaterial, GltfModel, parse_gltf};
 
 /// 3D 모델 파일을 씬에 놓는다: 로드되면 노드 계층을 자식 엔티티로 펼친다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
@@ -74,7 +74,7 @@ fn load_model(
     models: &mut Assets<GltfModel>,
     images: &mut Assets<Image>,
     id: AssetId,
-) -> Result<(), String> {
+) -> Result<(), GltfError> {
     let (bytes, path) = server.read_bytes(id)?;
     let base = path
         .parent()
@@ -84,7 +84,7 @@ fn load_model(
     let uid = server
         .entry(id)
         .map(|e| e.uid.clone())
-        .ok_or_else(|| "색인에 없는 에셋".to_owned())?;
+        .ok_or(engine_asset::AssetError::NotIndexed)?;
     for (i, image) in model.images.iter().enumerate() {
         images.insert(
             AssetId::from_uid(&format!("{uid}#image{i}")),

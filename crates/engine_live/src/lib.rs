@@ -17,6 +17,49 @@ use serde_json::{Value as Json, json};
 
 pub use commands::{LiveDoctor, LiveSnapshot, LiveStatus as LiveStatusCommand};
 
+/// 라이브 스냅샷을 쓰거나 되살리지 못한 까닭.
+#[derive(Debug, thiserror::Error)]
+pub enum LiveError {
+    /// 월드에 타입 레지스트리가 없다.
+    #[error("TypeRegistry가 없습니다")]
+    NoRegistry,
+    /// 스냅샷 파일을 읽거나 쓸 수 없다.
+    #[error("{}: {source}", path.display())]
+    File {
+        /// 스냅샷 경로.
+        path: PathBuf,
+        /// 운영체제가 알려 준 원인.
+        source: std::io::Error,
+    },
+    /// 스키마 정보를 JSON으로 만들 수 없다.
+    #[error("{0}")]
+    Meta(#[from] serde_json::Error),
+    /// 스냅샷의 씬이 잘못됐다.
+    #[error("{}: {source}", path.display())]
+    Scene {
+        /// 스냅샷 경로.
+        path: PathBuf,
+        /// 씬 오류.
+        source: Box<engine_scene::SceneError>,
+    },
+}
+
+impl LiveError {
+    fn file(path: &Path, source: std::io::Error) -> Self {
+        Self::File {
+            path: path.to_owned(),
+            source,
+        }
+    }
+
+    fn scene(path: &Path, source: engine_scene::SceneError) -> Self {
+        Self::Scene {
+            path: path.to_owned(),
+            source: Box::new(source),
+        }
+    }
+}
+
 /// 스냅샷 기본 경로.
 pub const DEFAULT_SNAPSHOT: &str = ".engine/live/snapshot.scene.ron";
 
@@ -202,10 +245,10 @@ pub struct SnapshotSummary {
 ///
 /// # Errors
 /// 레지스트리가 없거나 파일을 쓸 수 없으면.
-pub fn write_snapshot(world: &World, path: &Path) -> Result<SnapshotSummary, String> {
+pub fn write_snapshot(world: &World, path: &Path) -> Result<SnapshotSummary, LiveError> {
     let registry = world
         .resource::<TypeRegistry>()
-        .ok_or_else(|| "TypeRegistry가 없습니다".to_owned())?;
+        .ok_or(LiveError::NoRegistry)?;
     let doc = snapshot(world, registry);
     let time = world.resource::<Time>();
     let summary = SnapshotSummary {
@@ -222,10 +265,10 @@ pub fn write_snapshot(world: &World, path: &Path) -> Result<SnapshotSummary, Str
         "schema": schema_fields(registry),
     });
     engine_platform::fs::write_output_file(path, doc.to_ron().as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    let meta_text = serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string())?;
+        .map_err(|e| LiveError::file(path, e))?;
+    let meta_text = serde_json::to_vec_pretty(&meta)?;
     engine_platform::fs::write_output_file(&meta_path(path), &meta_text)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| LiveError::file(path, e))?;
     tracing::info!(target: "live", path = %path.display(), entities = summary.entities, frame = summary.frame, "라이브 스냅샷");
     Ok(summary)
 }
@@ -266,12 +309,11 @@ impl RestoreReport {
 ///
 /// # Errors
 /// 파일을 읽을 수 없거나 씬이 잘못됐으면.
-pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport, String> {
-    let text =
-        engine_platform::fs::read_text(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc = SceneDoc::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport, LiveError> {
+    let text = engine_platform::fs::read_text(path).map_err(|e| LiveError::file(path, e))?;
+    let doc = SceneDoc::parse(&text).map_err(|e| LiveError::scene(path, e))?;
     let expanded = engine_scene::prefab::expand_in_world(world, &doc)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| LiveError::scene(path, e))?;
     let mut meta: Json = engine_platform::fs::read_text(&meta_path(path))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -279,13 +321,13 @@ pub fn restore_snapshot(world: &mut World, path: &Path) -> Result<RestoreReport,
     let before: SchemaFields = serde_json::from_value(meta["schema"].take()).unwrap_or_default();
     let registry = world
         .remove_resource::<TypeRegistry>()
-        .ok_or_else(|| "TypeRegistry가 없습니다".to_owned())?;
+        .ok_or(LiveError::NoRegistry)?;
     let after = schema_fields(&registry);
     let cleared = clear_scene_entities(world, &registry);
     let result = spawn_expanded(world, &registry, &expanded);
     let scripted = scripted_entities(world, &registry);
     world.insert_resource(registry);
-    let mut loaded = result.map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut loaded = result.map_err(|e| LiveError::scene(path, e))?;
     if scripted > 0 {
         loaded.warnings.push(script_state_warning(scripted));
     }

@@ -8,7 +8,7 @@ use engine_graphics::{Color, ScreenFade};
 use engine_reflect::{Reflect, Value};
 use engine_scene::SceneDoc;
 
-use crate::SceneFlow;
+use crate::{FlowError, SceneFlow};
 
 /// 로딩 진행을 받는 컴포넌트 (로딩 화면 씬의 UI가 `{엔티티:SceneProgress.progress}`로 묶는다).
 #[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
@@ -106,7 +106,7 @@ impl LoadPhase {
     }
 }
 
-type Shared = Arc<Mutex<Option<Result<String, String>>>>;
+type Shared = Arc<Mutex<Option<Result<String, FlowError>>>>;
 
 /// 진행 중인 씬 바꾸기.
 #[derive(Debug)]
@@ -209,18 +209,13 @@ fn start_reading(world: &World, loading: &mut Loading) {
         .resource::<engine_app::AppArgs>()
         .is_none_or(|a| a.headless && a.remote.is_none());
     if !loading.change.background || headless {
-        loading.text = Some(
-            engine_platform::fs::read_text(&file)
-                .map_err(|e| format!("{}: {e}", file.display()))
-                .unwrap_or_default(),
-        );
+        loading.text = Some(engine_platform::fs::read_text(&file).unwrap_or_default());
         return;
     }
     let shared: Shared = Arc::new(Mutex::new(None));
     let slot = Arc::clone(&shared);
     let spawned = engine_platform::thread::spawn_named("scene-load", move || {
-        let result =
-            engine_platform::fs::read_text(&file).map_err(|e| format!("{}: {e}", file.display()));
+        let result = engine_platform::fs::read_text(&file).map_err(|e| FlowError::file(&file, e));
         if let Ok(mut slot) = slot.lock() {
             *slot = Some(result);
         }
@@ -234,8 +229,8 @@ fn start_reading(world: &World, loading: &mut Loading) {
     loading.reading = Some(shared);
 }
 
-fn begin_preload(world: &mut World, loading: &mut Loading, text: &str) -> Result<(), String> {
-    let doc = SceneDoc::parse(text).map_err(|e| format!("{}: {e}", loading.change.path))?;
+fn begin_preload(world: &mut World, loading: &mut Loading, text: &str) -> Result<(), FlowError> {
+    let doc = SceneDoc::parse(text).map_err(|e| FlowError::scene(&loading.change.path, e))?;
     let mut refs = Vec::new();
     for entity in &doc.entities {
         for (_, value) in &entity.components {
@@ -354,7 +349,7 @@ pub(crate) fn drive(world: &mut World) {
                 match result {
                     Ok(text) => loading.text = Some(text),
                     Err(error) => {
-                        fail(world, &mut loading, error);
+                        fail(world, &mut loading, &error);
                         done = true;
                     }
                 }
@@ -367,7 +362,7 @@ pub(crate) fn drive(world: &mut World) {
                         loading.elapsed = 0.0;
                     }
                     Err(error) => {
-                        fail(world, &mut loading, error);
+                        fail(world, &mut loading, &error);
                         done = true;
                     }
                 }
@@ -392,7 +387,7 @@ pub(crate) fn drive(world: &mut World) {
                 let path = loading.change.path.clone();
                 let result = crate::replace_scene(world, &path, &text);
                 if let Some(flow) = world.resource_mut::<SceneFlow>() {
-                    flow.error = result.err();
+                    flow.error = result.err().map(|e| e.to_string());
                 }
                 loading.progress = 1.0;
                 loading.phase = LoadPhase::FadeIn;
@@ -417,13 +412,13 @@ pub(crate) fn drive(world: &mut World) {
     }
 }
 
-fn fail(world: &mut World, loading: &mut Loading, error: String) {
+fn fail(world: &mut World, loading: &mut Loading, error: &FlowError) {
     tracing::error!(path = %loading.change.path, %error, "씬 읽기 실패");
     for e in std::mem::take(&mut loading.screen) {
         world.despawn_recursive(e);
     }
     set_fade(world, loading.change.color, 0.0);
     if let Some(flow) = world.resource_mut::<SceneFlow>() {
-        flow.error = Some(error);
+        flow.error = Some(error.to_string());
     }
 }

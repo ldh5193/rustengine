@@ -13,6 +13,20 @@ use crate::chunks::{LayerState, MapState, TileFrames, cell_frame};
 use crate::grid;
 use crate::{CHUNK, EMPTY, Grid, TilemapCache, is_blank};
 
+/// 타일을 바꾸지 못한 까닭.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TilemapError {
+    /// 범례에 없는 글자.
+    #[error("범례에 없는 글자 `{0}`")]
+    UnknownSymbol(char),
+    /// 범례가 타일 번호 범위를 넘는다.
+    #[error("범례가 너무 큽니다")]
+    LegendTooLarge,
+    /// 없는 층 번호.
+    #[error("층 {0}이 없습니다")]
+    NoLayer(usize),
+}
+
 /// 범례 한 줄: 글자 → 타일셋 프레임 (하나, 애니메이션, 또는 자동 타일).
 #[derive(Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
@@ -191,7 +205,7 @@ impl Tilemap {
         x: usize,
         y: usize,
         symbol: char,
-    ) -> Result<(), String> {
+    ) -> Result<(), TilemapError> {
         self.fill(layer, x, y, 1, 1, symbol)
     }
 
@@ -207,7 +221,7 @@ impl Tilemap {
         w: usize,
         h: usize,
         symbol: char,
-    ) -> Result<(), String> {
+    ) -> Result<(), TilemapError> {
         let tile = if is_blank(symbol) {
             EMPTY
         } else {
@@ -215,13 +229,13 @@ impl Tilemap {
                 .legend
                 .iter()
                 .position(|l| l.symbol.chars().eq([symbol]))
-                .ok_or_else(|| format!("범례에 없는 글자 `{symbol}`"))?;
-            u16::try_from(index).map_err(|_| "범례가 너무 큽니다".to_owned())?
+                .ok_or(TilemapError::UnknownSymbol(symbol))?;
+            u16::try_from(index).map_err(|_| TilemapError::LegendTooLarge)?
         };
         let rows = &mut self
             .layers
             .get_mut(layer)
-            .ok_or_else(|| format!("층 {layer}이 없습니다"))?
+            .ok_or(TilemapError::NoLayer(layer))?
             .rows;
         for yy in y..y + h {
             for xx in x..x + w {

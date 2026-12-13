@@ -168,8 +168,8 @@ impl Command for SaveWrite {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let count =
-            crate::save_slot(ctx.world, &self.slot).map_err(|e| CommandError::new(codes::IO, e))?;
+        let count = crate::save_slot(ctx.world, &self.slot)
+            .map_err(|e| CommandError::new(codes::IO, e.to_string()))?;
         Ok(json!({ "slot": self.slot, "entities": count }))
     }
 }
@@ -186,8 +186,9 @@ impl Command for SaveRead {
     const ACCESS: Access = Access::Write;
 
     fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
-        let report = crate::load_slot_report(ctx.world, &self.slot)
-            .map_err(|e| CommandError::new(codes::IO, e).hint("save.list로 슬롯 이름 확인"))?;
+        let report = crate::load_slot_report(ctx.world, &self.slot).map_err(|e| {
+            CommandError::new(codes::IO, e.to_string()).hint("save.list로 슬롯 이름 확인")
+        })?;
         Ok(
             json!({ "slot": self.slot, "entities": report.entities, "version": report.version, "migrated": report.migrated }),
         )

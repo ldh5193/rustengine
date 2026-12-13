@@ -295,7 +295,7 @@ impl Command for UiSet {
             ));
         };
         let changed = crate::controls::set_value_in(ctx.world, Some(ctx.registry), entity, &value)
-            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e))?;
+            .map_err(|e| CommandError::new(codes::INVALID_VALUE, e.to_string()))?;
         Ok(json!({
             "node": self.node,
             "changed": changed,

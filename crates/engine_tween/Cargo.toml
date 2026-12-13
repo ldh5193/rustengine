@@ -18,6 +18,7 @@ engine_script = { workspace = true, optional = true }
 engine_time.workspace = true
 engine_transform.workspace = true
 glam.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [features]

@@ -5,6 +5,8 @@ use engine_graphics::{Color, ImageRect};
 use engine_reflect::{Reflect, ron};
 use glam::Vec2;
 
+use crate::ParticleError;
+
 /// 파티클 효과: 뿜는 방식과 입자 하나의 일생.
 #[derive(Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]
@@ -74,14 +76,14 @@ impl ParticleEffect {
     ///
     /// # Errors
     /// 문법·타입 오류, 또는 [`ParticleEffect::check`]의 문제.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let value = ron::from_str(text).map_err(|e| e.to_string())?;
-        let effect = Self::from_value(&value).map_err(|e| e.to_string())?;
+    pub fn parse(text: &str) -> Result<Self, ParticleError> {
+        let value = ron::from_str(text)?;
+        let effect = Self::from_value(&value)?;
         let problems = effect.check();
         if problems.is_empty() {
             Ok(effect)
         } else {
-            Err(problems.join("; "))
+            Err(ParticleError::Invalid(problems))
         }
     }
 

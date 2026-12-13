@@ -19,6 +19,7 @@ engine_time.workspace = true
 engine_transform.workspace = true
 glam.workspace = true
 kira.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [features]

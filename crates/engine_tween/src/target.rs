@@ -7,6 +7,31 @@ use engine_scene::TypeRegistry;
 use engine_transform::Transform;
 use glam::Quat;
 
+/// 트윈 대상 경로가 잘못된 까닭.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TargetError {
+    /// 성분 이름이 허용 목록에 없다.
+    #[error("`{part}`: {allowed} 중 하나여야 합니다")]
+    UnknownPart {
+        /// 적힌 성분.
+        part: String,
+        /// 허용하는 성분 (`·`로 이음).
+        allowed: String,
+    },
+    /// 성분 뒤에 경로가 더 있다.
+    #[error("경로가 너무 깁니다")]
+    TooLong,
+    /// 등록되지 않은 컴포넌트.
+    #[error("등록되지 않은 컴포넌트 `{0}`")]
+    UnknownComponent(String),
+    /// 수가 아닌 필드.
+    #[error("`{0}`는 수 필드가 아닙니다")]
+    NotNumber(String),
+    /// `컴포넌트.필드` 모양이 아니다.
+    #[error("`컴포넌트.필드` 형식이어야 합니다 (예: Transform.translation.x)")]
+    Format,
+}
+
 /// 풀어 둔 대상 경로.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -29,15 +54,18 @@ pub enum Target {
     },
 }
 
-fn parts(rest: &[&str], names: &[&str]) -> Result<Vec<usize>, String> {
+fn parts(rest: &[&str], names: &[&str]) -> Result<Vec<usize>, TargetError> {
     match rest {
         [] => Ok((0..names.len()).collect()),
         [one] => names
             .iter()
             .position(|n| n == one)
             .map(|i| vec![i])
-            .ok_or_else(|| format!("`{one}`: {} 중 하나여야 합니다", names.join("·"))),
-        _ => Err("경로가 너무 깁니다".to_owned()),
+            .ok_or_else(|| TargetError::UnknownPart {
+                part: (*one).to_owned(),
+                allowed: names.join("·"),
+            }),
+        _ => Err(TargetError::TooLong),
     }
 }
 
@@ -108,7 +136,7 @@ impl Target {
     ///
     /// # Errors
     /// 모르는 컴포넌트·필드거나 수가 아니면 설명.
-    pub fn parse(world: &World, path: &str) -> Result<Self, String> {
+    pub fn parse(world: &World, path: &str) -> Result<Self, TargetError> {
         let split: Vec<&str> = path.split('.').collect();
         match split.as_slice() {
             ["Transform", "translation", rest @ ..] => {
@@ -122,17 +150,17 @@ impl Target {
                 let registration = world
                     .resource::<TypeRegistry>()
                     .and_then(|t| t.get(component))
-                    .ok_or_else(|| format!("등록되지 않은 컴포넌트 `{component}`"))?;
+                    .ok_or_else(|| TargetError::UnknownComponent((*component).to_owned()))?;
                 let path: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
                 field(registration.default_value(), &path)
                     .and_then(numbers)
-                    .ok_or_else(|| format!("`{}`는 수 필드가 아닙니다", rest.join(".")))?;
+                    .ok_or_else(|| TargetError::NotNumber(rest.join(".")))?;
                 Ok(Self::Field {
                     component: (*component).to_owned(),
                     path,
                 })
             }
-            _ => Err("`컴포넌트.필드` 형식이어야 합니다 (예: Transform.translation.x)".to_owned()),
+            _ => Err(TargetError::Format),
         }
     }
 

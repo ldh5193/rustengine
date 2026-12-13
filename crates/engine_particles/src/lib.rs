@@ -2,6 +2,7 @@
 
 mod commands;
 mod effect;
+mod error;
 #[cfg(feature = "script")]
 mod script;
 mod three;
@@ -25,6 +26,7 @@ use glam::{DVec2, DVec3, Vec2};
 
 pub use commands::{ParticleSpawn, ParticleStatsCommand};
 pub use effect::ParticleEffect;
+pub use error::ParticleError;
 pub use three::{Emitter3dCache, ParticleEmitter3d};
 pub use trail::{Trail3d, TrailState};
 
@@ -234,7 +236,7 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 /// 읽은 효과 (에셋 ID별). 오류도 남긴다.
 #[derive(Debug, Default)]
 pub struct ParticleEffects {
-    effects: HashMap<AssetId, Result<Arc<ParticleEffect>, String>>,
+    effects: HashMap<AssetId, Result<Arc<ParticleEffect>, ParticleError>>,
     ids: HashMap<AssetRef, AssetId>,
     generation: u64,
 }
@@ -242,7 +244,7 @@ pub struct ParticleEffects {
 impl ParticleEffects {
     /// 참조로 효과를 찾는다 (아직 안 읽었으면 `None`).
     #[must_use]
-    pub fn get(&self, reference: &AssetRef) -> Option<&Result<Arc<ParticleEffect>, String>> {
+    pub fn get(&self, reference: &AssetRef) -> Option<&Result<Arc<ParticleEffect>, ParticleError>> {
         self.effects.get(self.ids.get(reference)?)
     }
 
@@ -261,6 +263,7 @@ impl ParticleEffects {
         if let Entry::Vacant(slot) = self.effects.entry(id) {
             let loaded = server
                 .read_text(id)
+                .map_err(ParticleError::from)
                 .and_then(|t| ParticleEffect::parse(&t))
                 .map(Arc::new);
             if let Err(error) = &loaded {
@@ -276,7 +279,8 @@ impl ParticleEffects {
             let Some(slot) = self.effects.get_mut(&id) else {
                 continue;
             };
-            match server.read_text(id).and_then(|t| ParticleEffect::parse(&t)) {
+            let read = server.read_text(id).map_err(ParticleError::from);
+            match read.and_then(|t| ParticleEffect::parse(&t)) {
                 Ok(effect) => *slot = Ok(Arc::new(effect)),
                 Err(error) => {
                     tracing::error!(%error, "파티클 효과 다시 읽기 실패 (이전 효과를 계속 씀)");

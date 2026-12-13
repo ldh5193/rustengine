@@ -6,6 +6,8 @@ use engine_asset::AssetServer;
 use engine_ecs::World;
 use engine_reflect::Value;
 
+use crate::UiError;
+
 /// 문자열 표 하나 (`(locale: "ko", name: "한국어", strings: {"title.start": "시작"})`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StringTable {
@@ -24,12 +26,13 @@ impl StringTable {
     ///
     /// # Errors
     /// 모양이 맞지 않으면 이유.
-    pub fn parse(text: &str, path: &str) -> Result<Self, String> {
-        let root = engine_reflect::ron::from_str(text).map_err(|e| format!("{path}: {e}"))?;
+    pub fn parse(text: &str, path: &str) -> Result<Self, UiError> {
+        let root = engine_reflect::ron::from_str(text).map_err(|source| UiError::TableSyntax {
+            path: path.to_owned(),
+            source,
+        })?;
         let Value::Struct(fields) = root else {
-            return Err(format!(
-                "{path}: (locale: .., name: .., strings: {{..}}) 모양이어야 합니다"
-            ));
+            return Err(UiError::TableShape(path.to_owned()));
         };
         let mut table = Self {
             path: path.to_owned(),
@@ -45,19 +48,20 @@ impl StringTable {
                             (Value::String(k), Value::String(v)) => {
                                 table.strings.insert(k, v);
                             }
-                            _ => return Err(format!("{path}: strings는 \"키\": \"글자\"만")),
+                            _ => return Err(UiError::TableStrings(path.to_owned())),
                         }
                     }
                 }
                 (other, _) => {
-                    return Err(format!(
-                        "{path}: 알 수 없는 항목 `{other}` (locale·name·strings)"
-                    ));
+                    return Err(UiError::TableItem {
+                        path: path.to_owned(),
+                        item: other.to_owned(),
+                    });
                 }
             }
         }
         if table.locale.is_empty() {
-            return Err(format!("{path}: locale이 필요합니다"));
+            return Err(UiError::TableLocale(path.to_owned()));
         }
         if table.name.is_empty() {
             table.name.clone_from(&table.locale);
@@ -154,6 +158,7 @@ pub(crate) fn load_tables(world: &mut World) {
                 let path = server.entry(id).map_or_default(|e| e.path.clone());
                 let parsed = server
                     .read_text(id)
+                    .map_err(UiError::from)
                     .and_then(|text| StringTable::parse(&text, &path));
                 match parsed {
                     Ok(table) => {
@@ -163,7 +168,7 @@ pub(crate) fn load_tables(world: &mut World) {
                     }
                     Err(error) => {
                         tracing::warn!(%error, "문자열 표를 읽지 못했습니다");
-                        loc.errors.push(error);
+                        loc.errors.push(error.to_string());
                     }
                 }
             }

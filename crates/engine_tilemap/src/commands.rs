@@ -54,7 +54,8 @@ fn paint(
     let (x, y, w, h) = rect;
     map.fill(index, x, y, w, h, symbol).map_err(|e| {
         let legend: Vec<&str> = map.legend.iter().map(|l| l.symbol.as_str()).collect();
-        CommandError::new(codes::INVALID_VALUE, e).hint(format!("범례: {}", legend.join(" ")))
+        CommandError::new(codes::INVALID_VALUE, e.to_string())
+            .hint(format!("범례: {}", legend.join(" ")))
     })?;
     Ok(
         json!({ "entity": entity.to_string(), "layer": map.layers[index].name, "cells": w * h, "tile": symbol.to_string() }),

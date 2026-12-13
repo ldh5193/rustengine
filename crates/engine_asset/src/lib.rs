@@ -1,6 +1,7 @@
 //! 에셋 시스템: UID + 경로 참조, `.meta` 사이드카, 로딩, 임포트 캐시, 핫 리로드.
 
 mod commands;
+mod error;
 mod image;
 mod index;
 mod meta;
@@ -18,6 +19,7 @@ use engine_reflect::__private::{field, struct_fields};
 use engine_reflect::{FieldInfo, Reflect, ReflectError, TypeInfo, TypeKind, Value};
 
 pub use commands::{AssetList, AssetReload, AssetRescan};
+pub use error::AssetError;
 pub use image::{Image, decode_png};
 pub use index::{
     AssetIndex, GRAPH_SUFFIXES, IndexEntry, IndexIssue, PARTICLE_SUFFIX, PREFAB_SUFFIX,
@@ -187,7 +189,7 @@ struct Job {
     settings: ImageSettings,
 }
 
-type Done = (AssetId, Result<image::Imported, String>);
+type Done = (AssetId, Result<image::Imported, AssetError>);
 
 struct Loader {
     /// 로딩 스레드로 보내는 길 (스레드를 만들 수 없으면 `None` → 바로 읽음)
@@ -344,31 +346,27 @@ impl AssetServer {
     ///
     /// # Errors
     /// 색인에 없거나 파일을 읽을 수 없으면 원인.
-    pub fn read_text(&mut self, id: AssetId) -> Result<String, String> {
-        let entry = self
-            .entry_for(id)
-            .ok_or_else(|| "색인에 없는 에셋".to_owned())?;
+    pub fn read_text(&mut self, id: AssetId) -> Result<String, AssetError> {
+        let entry = self.entry_for(id).ok_or(AssetError::NotIndexed)?;
         let path = self.root.join(&entry.path);
         if let Some(watcher) = &self.watcher {
             watcher.watch(id, path.clone());
         }
-        engine_platform::fs::read_text(&path).map_err(|e| format!("{}: {e}", path.display()))
+        engine_platform::fs::read_text(&path).map_err(|e| AssetError::read(&path, e))
     }
 
     /// 에셋의 원본 바이트를 읽는다 (glTF 등). 감시 중이면 핫 리로드 대상에 넣는다.
     ///
     /// # Errors
     /// 색인에 없거나 파일을 읽을 수 없으면 원인.
-    pub fn read_bytes(&mut self, id: AssetId) -> Result<(Vec<u8>, PathBuf), String> {
-        let entry = self
-            .entry_for(id)
-            .ok_or_else(|| "색인에 없는 에셋".to_owned())?;
+    pub fn read_bytes(&mut self, id: AssetId) -> Result<(Vec<u8>, PathBuf), AssetError> {
+        let entry = self.entry_for(id).ok_or(AssetError::NotIndexed)?;
         let path = self.root.join(&entry.path);
         if let Some(watcher) = &self.watcher {
             watcher.watch(id, path.clone());
         }
-        let bytes = engine_platform::fs::read_bytes(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes =
+            engine_platform::fs::read_bytes(&path).map_err(|e| AssetError::read(&path, e))?;
         Ok((bytes, path))
     }
 
@@ -422,7 +420,7 @@ impl AssetServer {
     fn load(&mut self, id: AssetId, images: &mut Assets<Image>) {
         let Some(entry) = self.entry_for(id).cloned() else {
             self.states
-                .insert(id, LoadState::Failed("색인에 없는 에셋".to_owned()));
+                .insert(id, LoadState::Failed(AssetError::NotIndexed.to_string()));
             return;
         };
         let job = Job {
@@ -456,7 +454,7 @@ impl AssetServer {
     fn finish(
         &mut self,
         id: AssetId,
-        result: Result<image::Imported, String>,
+        result: Result<image::Imported, AssetError>,
         settings: ImageSettings,
         images: &mut Assets<Image>,
     ) {
@@ -491,7 +489,7 @@ impl AssetServer {
             }
             Err(error) => {
                 tracing::warn!(target: "asset", path, %error, "이미지를 불러올 수 없습니다");
-                self.states.insert(id, LoadState::Failed(error));
+                self.states.insert(id, LoadState::Failed(error.to_string()));
             }
         }
     }
