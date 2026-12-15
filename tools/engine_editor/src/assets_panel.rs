@@ -6,8 +6,8 @@ use engine_asset::{AssetRef, AssetServer, Assets, Image};
 use engine_ecs::World;
 use engine_ui::egui;
 
-use crate::EditorState;
 use crate::actions::Action;
+use crate::{AssetKind, Dialog, EditorState};
 
 /// 끌고 다니는 에셋.
 #[derive(Debug, Clone)]
@@ -106,15 +106,49 @@ pub fn show(
     let items = collect_items(world, state);
     let folders = folders_of(&items);
     let ctx = ui.ctx().clone();
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut state.asset_filter)
+                .hint_text("검색 (모든 폴더)")
+                .desired_width(180.0),
+        );
+        let prefix = if state.folder.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", state.folder)
+        };
+        ui.menu_button("+ 새로 만들기", |ui| {
+            if ui.button("씬").clicked() {
+                let path = format!("{prefix}new");
+                state.dialog = Some(Dialog::NewAsset(AssetKind::Scene, path));
+                ui.close();
+            }
+            if ui.button("Luau 스크립트").clicked() {
+                let path = format!("{prefix}new");
+                state.dialog = Some(Dialog::NewAsset(AssetKind::Script, path));
+                ui.close();
+            }
+        });
+        ui.weak("바깥 파일을 창에 끌어 놓으면 이 폴더로 들여옵니다");
+    });
+    let filter = state.asset_filter.to_lowercase();
     ui.horizontal_top(|ui| {
         folder_list(ui, &folders, state);
         ui.separator();
         egui::ScrollArea::vertical()
             .id_salt("asset_items")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    for item in items.iter().filter(|i| folder_of(&i.path) == state.folder) {
-                        item_tile(ui, world, &ctx, item, actions);
+                    for item in &items {
+                        let shown = if filter.is_empty() {
+                            folder_of(&item.path) == state.folder
+                        } else {
+                            item.path.to_lowercase().contains(&filter)
+                        };
+                        if shown {
+                            item_tile(ui, world, &ctx, item, state, actions);
+                        }
                     }
                 });
             });
@@ -202,6 +236,7 @@ fn item_tile(
     world: &mut World,
     ctx: &egui::Context,
     item: &Item,
+    state: &mut EditorState,
     actions: &mut Vec<Action>,
 ) {
     let payload = AssetPayload {
@@ -223,6 +258,57 @@ fn item_tile(
         && matches!(item.importer.as_str(), "particle" | "sheet" | "image")
     {
         actions.push(Action::PreviewAsset(item.path.clone(), None));
+    } else if response.double_clicked() && is_text(&item.importer) {
+        actions.push(Action::OpenCode(item.path.clone().into(), None));
+    }
+    response.context_menu(|ui| item_menu(ui, world, item, state, actions));
+}
+
+/// 코드 편집기로 열 수 있는 글 에셋인지.
+fn is_text(importer: &str) -> bool {
+    !matches!(importer, "image" | "gltf" | "audio" | "font")
+}
+
+/// 오른쪽 클릭 메뉴: 열기, 탐색기, 옮기기, 지우기.
+fn item_menu(
+    ui: &mut egui::Ui,
+    world: &World,
+    item: &Item,
+    state: &mut EditorState,
+    actions: &mut Vec<Action>,
+) {
+    let Some(assets) = world
+        .resource::<crate::project::Project>()
+        .map(|p| p.assets.clone())
+    else {
+        return;
+    };
+    let file = assets.join(&item.path);
+    if is_text(&item.importer) && ui.button("코드 편집기로 열기").clicked() {
+        actions.push(Action::OpenCode(file.clone(), None));
+        ui.close();
+    }
+    if ui.button("외부 편집기로 열기").clicked() {
+        actions.push(Action::OpenExternal(Some(file.clone()), 1));
+        ui.close();
+    }
+    if ui.button("탐색기에서 보기").clicked() {
+        actions.push(Action::Reveal(file));
+        ui.close();
+    }
+    if ui.button("경로 복사").clicked() {
+        ui.ctx().copy_text(item.path.clone());
+        ui.close();
+    }
+    ui.separator();
+    if ui.button("옮기기 · 이름 바꾸기…").clicked() {
+        state.dialog = Some(Dialog::MoveAsset(item.path.clone(), item.path.clone()));
+        ui.close();
+    }
+    if ui.button("지우기…").clicked() {
+        let refs = engine_project::assets::count_refs(&assets, &item.path);
+        state.dialog = Some(Dialog::DeleteAsset(item.path.clone(), refs));
+        ui.close();
     }
 }
 

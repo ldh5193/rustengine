@@ -7,11 +7,12 @@
 )]
 
 mod aseprite;
-mod assets;
 mod graphs;
 mod live;
+mod new;
 mod package;
 
+use engine_project::assets;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -66,8 +67,10 @@ const USAGE_HEAD: &str = "사용법:
   rengine asset diff <a> <b> [--schema <파일>] [--json]
   rengine schema [타입] [--schema <파일>] [--json]
 {GRAPH}
-  rengine live <패키지> [--release] [-- <게임 인자>..]   라이브 코딩: 저장하면 빌드 → 월드 유지한 채 재시작
-  rengine package <게임> [--out <폴더>] [--debug] [--no-zip] [--frames N]   배포 묶음: 실행 파일 + assets + 안내문, 헤드리스 검사, zip";
+  rengine new <이름> [--dir <폴더>] [--3d] [--engine-path <엔진 저장소> | --engine-git <주소>] [--engine-rev <리비전>]   새 게임 프로젝트 (엔진 저장소 밖)
+  rengine live [패키지] [--release] [-- <게임 인자>..]   라이브 코딩: 저장하면 빌드 → 월드 유지한 채 재시작
+  rengine package [게임] [--out <폴더>] [--debug] [--no-zip] [--frames N] [--ship] [--pak] [--web]   배포 묶음: 실행 파일 + assets + 안내문, 헤드리스 검사, zip
+게임·패키지 이름을 빼면 지금 폴더의 프로젝트에서 엔진을 쓰는 실행 패키지 하나를 고른다.";
 
 fn usage() -> String {
     USAGE_HEAD.replace("{GRAPH}", graphs::USAGE)
@@ -97,6 +100,7 @@ fn main() -> ExitCode {
         ["asset", "diff", ..] => parse_options(&args[2..]).and_then(|o| diff_files(&o)),
         ["schema", ..] => parse_options(&args[1..]).and_then(|o| schema_cmd(&o)),
         ["graph", ..] => graphs::run(&args[1..]),
+        ["new", ..] => new::NewOptions::parse(&args[1..]).and_then(|o| new::run(&o)),
         ["package", ..] => {
             package::PackageOptions::parse(&args[1..]).and_then(|o| package::run(&o))
         }

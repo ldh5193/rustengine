@@ -245,6 +245,54 @@ pub struct MoveReport {
     pub applied: bool,
 }
 
+/// 에셋 참조를 담을 수 있는 파일들 (씬·프리팹·시트·파티클, 경로순).
+///
+/// # Errors
+/// 폴더를 읽을 수 없으면.
+pub fn reference_files(root: &Path) -> Result<Vec<PathBuf>> {
+    const SUFFIXES: [&str; 4] = [
+        ".scene.ron",
+        engine_scene::prefab::PREFAB_SUFFIX,
+        engine_asset::SHEET_SUFFIX,
+        engine_asset::PARTICLE_SUFFIX,
+    ];
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .with_context(|| format!("{} 읽기 실패", dir.display()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, out)?;
+            } else if SUFFIXES.iter().any(|s| path.to_string_lossy().ends_with(s)) {
+                out.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, &mut out)?;
+    Ok(out)
+}
+
+/// 이 에셋 경로를 가리키는 참조 수 (씬·프리팹 전체).
+#[must_use]
+pub fn count_refs(root: &Path, path: &str) -> usize {
+    reference_files(root)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .filter_map(|text| SceneDoc::parse(&text).ok())
+        .map(|doc| {
+            find_refs(&doc)
+                .iter()
+                .filter(|r| split_sub(&r.path).0 == path)
+                .count()
+        })
+        .sum()
+}
+
 /// 에셋과 `.meta`를 옮기고 모든 씬의 참조 경로(하위 에셋 포함)를 고친다.
 /// # Errors
 /// 원본이 없거나, 대상이 이미 있거나, 파일을 옮길 수 없으면.

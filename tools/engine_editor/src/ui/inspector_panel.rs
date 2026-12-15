@@ -193,6 +193,20 @@ fn component_menu(
         });
         ui.close();
     }
+    if ui.button("복사").clicked() {
+        actions.push(Action::CopyComponent {
+            key: key.to_owned(),
+            name: name.to_owned(),
+        });
+        ui.close();
+    }
+    if ui.button("기본값으로").clicked() {
+        actions.push(Action::ResetComponent {
+            key: key.to_owned(),
+            name: name.to_owned(),
+        });
+        ui.close();
+    }
     if ui.button("컴포넌트 빼기").clicked() {
         actions.push(Action::Edit {
             label: format!("{key}.{name} 빼기"),
@@ -210,6 +224,13 @@ fn component_menu(
 /// 아직 없는 컴포넌트를 검색해 붙이는 메뉴.
 fn add_component_menu(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, key: &str, entity: &SceneEntityDoc) {
     let (schema, state, actions) = (cx.schema, &mut *cx.state, &mut *cx.actions);
+    if let Some((name, _)) = &state.component_clipboard
+        && ui.button(format!("{name} 붙여넣기")).clicked()
+    {
+        actions.push(Action::PasteComponent {
+            key: key.to_owned(),
+        });
+    }
     ui.menu_button("+ 컴포넌트", |ui| {
         ui.add(egui::TextEdit::singleline(&mut state.add_filter).hint_text("검색"));
         let filter = state.add_filter.to_lowercase();

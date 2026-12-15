@@ -71,6 +71,8 @@ mod m64_smoke;
 mod m65_smoke;
 mod m66_smoke;
 mod m67_smoke;
+mod m68_smoke;
+mod m69_smoke;
 mod m6_smoke;
 mod m7_smoke;
 mod m8_smoke;
@@ -155,6 +157,8 @@ const MILESTONE_SMOKES: &[(&str, SmokeFn)] = &[
     ("smoke-m65", m65_smoke::run),
     ("smoke-m66", m66_smoke::run),
     ("smoke-m67", m67_smoke::run),
+    ("smoke-m68", m68_smoke::run),
+    ("smoke-m69", m69_smoke::run),
 ];
 
 fn milestone(name: &str) -> Option<SmokeFn> {
@@ -178,13 +182,23 @@ fn main() -> Result<()> {
         "dist" => step("dist", || dist::run(&root)),
         "budget" => step("budget", || budget::check(&root)),
         "gen-sounds" => step("gen-sounds", || sounds::run(&root)),
+        "install" => step("install", || install(&root)),
         _ => {
             eprintln!(
-                "사용법: cargo xtask <check|policy|smoke|smoke-m3..smoke-m63|dist|budget|gen-sounds>"
+                "사용법: cargo xtask <check|policy|smoke|smoke-m3..smoke-m69|dist|budget|gen-sounds|install>"
             );
             bail!("알 수 없는 명령: `{task}`")
         }
     }
+}
+
+/// 도구(`rengine`·`rengine-editor`·`rengine-mcp`)를 cargo 실행 파일 폴더에 설치한다.
+fn install(root: &Path) -> Result<()> {
+    for tool in ["engine_cli", "engine_editor", "engine_mcp"] {
+        let path = format!("tools/{tool}");
+        cargo(root, &["install", "--locked", "--path", &path])?;
+    }
+    Ok(())
 }
 
 fn workspace_root() -> Result<PathBuf> {

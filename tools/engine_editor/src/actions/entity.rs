@@ -278,3 +278,63 @@ fn place_prefab(world: &mut World, path: &str, uid: &str, at: DVec3) {
     load_prefabs(world, false);
     apply_one(world, Action::Select(Some(key)));
 }
+
+/// 엔티티 키를 바꾸고 선택·접힘 상태를 새 키로 옮긴다.
+pub(super) fn rename(world: &mut World, key: &str, to: &str) {
+    let to = to.trim();
+    if to.is_empty() || to == key || refuse_part(world, key, "키를 바꿀") {
+        return;
+    }
+    edit(
+        world,
+        &format!("`{key}` → `{to}` 키 바꾸기"),
+        EditOp::RenameEntity {
+            key: key.to_owned(),
+            to: to.to_owned(),
+        },
+    );
+    let renamed = world
+        .resource::<EditorDoc>()
+        .is_some_and(|d| d.entity(key).is_none() && d.entity(to).is_some());
+    if renamed && let Some(s) = world.resource_mut::<EditorState>() {
+        if s.selected.as_deref() == Some(key) {
+            s.selected = Some(to.to_owned());
+        }
+        for extra in &mut s.extra {
+            if extra == key {
+                to.clone_into(extra);
+            }
+        }
+        if s.collapsed.remove(key) {
+            s.collapsed.insert(to.to_owned());
+        }
+    }
+}
+
+/// 엔티티들의 부모를 한 번에 바꾼다 (자기 자신 아래로는 옮기지 않는다).
+pub(super) fn reparent(world: &mut World, keys: &[String], parent: Option<String>) {
+    let ops: Vec<EditOp> = keys
+        .iter()
+        .filter(|k| parent.as_ref() != Some(*k))
+        .map(|k| EditOp::SetParent {
+            key: k.clone(),
+            parent: parent.clone(),
+        })
+        .collect();
+    let place = parent
+        .as_deref()
+        .map_or_else(|| "최상위로".to_owned(), |p| format!("`{p}` 아래로"));
+    let label = match keys {
+        [] => return,
+        [one] => format!("`{one}` {place}"),
+        [first, rest @ ..] => format!("`{first}` 외 {}개 {place}", rest.len()),
+    };
+    apply_one(
+        world,
+        Action::Edit {
+            label,
+            op: EditOp::Batch(ops),
+            gesture: None,
+        },
+    );
+}

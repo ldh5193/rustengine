@@ -5,8 +5,8 @@ use engine_ui::egui;
 use glam::DVec3;
 
 use super::PanelCx;
+use crate::EditorState;
 use crate::actions::{Action, display_name};
-use crate::doc::EditOp;
 use crate::viewport::{EditorCamera, ViewMode};
 
 /// 끌고 다니는 엔티티 키.
@@ -25,20 +25,33 @@ struct Row<'a> {
 /// 계층 패널을 그린다.
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut PanelCx<'_>) {
     header(ui, cx.camera, cx.actions);
+    ui.add(
+        egui::TextEdit::singleline(&mut cx.state.hierarchy_filter)
+            .hint_text("검색 (이름·키)")
+            .desired_width(f32::INFINITY),
+    );
     ui.separator();
     egui::ScrollArea::vertical().show(ui, |ui| {
         let doc = cx.doc;
-        let roots: Vec<String> = doc
+        let filter = cx.state.hierarchy_filter.to_lowercase();
+        let keys: Vec<String> = doc
             .shown()
             .entities
             .iter()
-            .filter(|e| e.parent.as_ref().is_none_or(|p| doc.entity(p).is_none()))
+            .filter(|e| {
+                if filter.is_empty() {
+                    e.parent.as_ref().is_none_or(|p| doc.entity(p).is_none())
+                } else {
+                    e.key.to_lowercase().contains(&filter)
+                        || display_name(e).to_lowercase().contains(&filter)
+                }
+            })
             .map(|e| e.key.clone())
             .collect();
-        for key in roots {
-            tree_row(ui, cx, &key, 0);
+        for key in keys {
+            tree_row(ui, cx, &key, 0, filter.is_empty());
         }
-        root_drop_area(ui, cx.actions);
+        root_drop_area(ui, cx.state, cx.actions);
     });
 }
 
@@ -57,21 +70,23 @@ fn header(ui: &mut egui::Ui, camera: &EditorCamera, actions: &mut Vec<Action>) {
 }
 
 /// 트리 아래 빈 곳: 놓으면 최상위로, 클릭하면 선택 해제.
-fn root_drop_area(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+fn root_drop_area(ui: &mut egui::Ui, state: &EditorState, actions: &mut Vec<Action>) {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), 40.0_f32.max(ui.available_height())),
         egui::Sense::click(),
     );
     if let Some(dragged) = response.dnd_release_payload::<EntityDrag>() {
-        actions.push(Action::Edit {
-            label: format!("`{}` 최상위로", dragged.0),
-            op: EditOp::SetParent {
-                key: dragged.0.clone(),
-                parent: None,
-            },
-            gesture: None,
+        actions.push(Action::Reparent {
+            keys: dragged_keys(state, &dragged.0),
+            parent: None,
         });
     }
+    response.context_menu(|ui| {
+        if ui.button("붙여넣기 (Ctrl+V)").clicked() {
+            actions.push(Action::Paste);
+            ui.close();
+        }
+    });
     if response.dnd_hover_payload::<EntityDrag>().is_some() {
         ui.painter().rect_stroke(
             rect,
@@ -85,8 +100,42 @@ fn root_drop_area(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     }
 }
 
-/// 엔티티 행과 그 자손 행들을 그린다.
-fn tree_row(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, key: &str, depth: usize) {
+/// 끌려 온 엔티티와 함께 옮길 키들: 끈 것이 선택에 들어 있으면 선택 전부.
+fn dragged_keys(state: &EditorState, dragged: &str) -> Vec<String> {
+    if state.is_selected(dragged) {
+        state.selection()
+    } else {
+        vec![dragged.to_owned()]
+    }
+}
+
+/// 키를 고쳐 쓰는 칸 (Enter = 바꾸기, Esc·다른 곳 클릭 = 그만두기).
+fn rename_field(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, key: &str, depth: usize) {
+    let Some((_, text)) = &mut cx.state.renaming else {
+        return;
+    };
+    let response = ui
+        .horizontal(|ui| {
+            #[expect(clippy::cast_precision_loss, reason = "들여쓰기")]
+            ui.add_space(depth as f32 * 14.0 + 16.0);
+            ui.add(egui::TextEdit::singleline(text).desired_width(160.0))
+        })
+        .inner;
+    if response.lost_focus() {
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            cx.actions.push(Action::Rename {
+                key: key.to_owned(),
+                to: text.clone(),
+            });
+        }
+        cx.state.renaming = None;
+    } else if !response.has_focus() {
+        response.request_focus();
+    }
+}
+
+/// 엔티티 행과 (`nested`면) 그 자손 행들을 그린다.
+fn tree_row(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, key: &str, depth: usize, nested: bool) {
     if depth > 64 {
         return;
     }
@@ -101,17 +150,36 @@ fn tree_row(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, key: &str, depth: usize) {
         instance: doc.raw_entity(key).and_then(|e| e.prefab.as_ref()),
         part: doc.is_part(key),
     };
-    let shown = row_widgets(ui, &row, depth);
-    let label = shown.inner;
-    select_on_click(ui, &label, key, cx.actions);
-    drop_on_row(ui, &shown.response, key, cx.actions);
-    label.context_menu(|ui| {
-        entity_menu(ui, key, cx.actions);
-        ui.separator();
-        prefab_menu(ui, &row, cx.actions);
-    });
-    for child in doc.children(key) {
-        tree_row(ui, cx, &child, depth + 1);
+    let children = if nested {
+        doc.children(key)
+    } else {
+        Vec::new()
+    };
+    let open = !cx.state.collapsed.contains(key);
+    if cx.state.renaming.as_ref().is_some_and(|(k, _)| k == key) {
+        rename_field(ui, cx, key, depth);
+    } else {
+        let fold = (!children.is_empty()).then_some(open);
+        let shown = row_widgets(ui, &row, depth, fold);
+        let (label, toggled) = shown.inner;
+        if toggled && !cx.state.collapsed.remove(key) {
+            cx.state.collapsed.insert(key.to_owned());
+        }
+        select_on_click(ui, &label, key, cx.actions);
+        if label.double_clicked() && !row.part {
+            cx.state.renaming = Some((key.to_owned(), key.to_owned()));
+        }
+        drop_on_row(ui, &shown.response, key, cx.state, cx.actions);
+        label.context_menu(|ui| {
+            entity_menu(ui, &row, cx.state, cx.actions);
+            ui.separator();
+            prefab_menu(ui, &row, cx.actions);
+        });
+    }
+    if open {
+        for child in children {
+            tree_row(ui, cx, &child, depth + 1, true);
+        }
     }
 }
 
@@ -129,18 +197,26 @@ fn row_text(row: &Row<'_>) -> egui::RichText {
     }
 }
 
-/// 들여쓴 이름표(끌 수 있음)와 키·프리팹 표시를 그리고 이름표 응답을 돌려준다.
+/// 접기 세모·들여쓴 이름표(끌 수 있음)·키·프리팹 표시를 그리고 (이름표 응답, 접기를 눌렀는지)를 돌려준다.
 fn row_widgets(
     ui: &mut egui::Ui,
     row: &Row<'_>,
     depth: usize,
-) -> egui::InnerResponse<egui::Response> {
+    fold: Option<bool>,
+) -> egui::InnerResponse<(egui::Response, bool)> {
     let (key, name, selected) = (row.key, &row.name, row.selected);
     let (instance, part) = (row.instance, row.part);
     let text = row_text(row);
     ui.horizontal(|ui| {
         #[expect(clippy::cast_precision_loss, reason = "들여쓰기")]
         ui.add_space(depth as f32 * 14.0);
+        let toggled = if let Some(open) = fold {
+            let arrow = egui::Button::new(if open { "▾" } else { "▸" });
+            ui.add(arrow.frame(false).small()).clicked()
+        } else {
+            ui.add_space(16.0);
+            false
+        };
         let label = if part {
             ui.selectable_label(selected, text)
         } else {
@@ -158,7 +234,7 @@ fn row_widgets(
             let file = prefab.source.path.rsplit('/').next().unwrap_or_default();
             ui.weak(format!("[프리팹 {file}]"));
         }
-        label
+        (label, toggled)
     })
 }
 
@@ -177,17 +253,19 @@ fn select_on_click(ui: &egui::Ui, label: &egui::Response, key: &str, actions: &m
 }
 
 /// 다른 엔티티를 이 행에 놓으면 자식으로 만든다.
-fn drop_on_row(ui: &egui::Ui, response: &egui::Response, key: &str, actions: &mut Vec<Action>) {
+fn drop_on_row(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    key: &str,
+    state: &EditorState,
+    actions: &mut Vec<Action>,
+) {
     if let Some(dragged) = response.dnd_release_payload::<EntityDrag>()
         && dragged.0 != key
     {
-        actions.push(Action::Edit {
-            label: format!("`{}` → `{key}` 아래로", dragged.0),
-            op: EditOp::SetParent {
-                key: dragged.0.clone(),
-                parent: Some(key.to_owned()),
-            },
-            gesture: None,
+        actions.push(Action::Reparent {
+            keys: dragged_keys(state, &dragged.0),
+            parent: Some(key.to_owned()),
         });
     }
     if response.dnd_hover_payload::<EntityDrag>().is_some() {
@@ -200,8 +278,44 @@ fn drop_on_row(ui: &egui::Ui, response: &egui::Response, key: &str, actions: &mu
     }
 }
 
-/// 오른쪽 클릭 메뉴: 자식 만들기·복제·지우기.
-fn entity_menu(ui: &mut egui::Ui, key: &str, actions: &mut Vec<Action>) {
+/// 오른쪽 클릭 메뉴: 자식 만들기·키 바꾸기·복사·붙여넣기·복제·지우기.
+fn entity_menu(
+    ui: &mut egui::Ui,
+    row: &Row<'_>,
+    state: &mut EditorState,
+    actions: &mut Vec<Action>,
+) {
+    let key = row.key;
+    let pick = |actions: &mut Vec<Action>| {
+        if !row.selected {
+            actions.push(Action::Select(Some(key.to_owned())));
+        }
+    };
+    if !row.part && ui.button("키 바꾸기 (F2)").clicked() {
+        state.renaming = Some((key.to_owned(), key.to_owned()));
+        ui.close();
+    }
+    if ui.button("복사 (Ctrl+C)").clicked() {
+        pick(actions);
+        actions.push(Action::Copy);
+        ui.close();
+    }
+    if ui.button("잘라내기 (Ctrl+X)").clicked() {
+        pick(actions);
+        actions.push(Action::Cut);
+        ui.close();
+    }
+    if ui
+        .add_enabled(
+            !state.clipboard.is_empty(),
+            egui::Button::new("붙여넣기 (Ctrl+V)"),
+        )
+        .clicked()
+    {
+        actions.push(Action::Paste);
+        ui.close();
+    }
+    ui.separator();
     if ui.button("자식 만들기").clicked() {
         actions.push(Action::CreateEntity {
             parent: Some(key.to_owned()),

@@ -41,6 +41,7 @@ impl EditorDoc {
                 removed,
             } => self.set_override(instance, local, name, value, removed),
             EditOp::ReplaceEntity { entity } => self.replace_entity(entity),
+            EditOp::RenameEntity { key, to } => self.rename_entity(key, to),
             EditOp::Batch(ops) => self.apply_batch(ops),
         }
     }
@@ -154,6 +155,38 @@ impl EditorDoc {
             .ok_or_else(|| error(format!("엔티티 `{}`가 없습니다", entity.key)))?;
         let previous = std::mem::replace(slot, entity);
         Ok(EditOp::ReplaceEntity { entity: previous })
+    }
+
+    /// [`EditOp::RenameEntity`] 적용: 키를 바꾸고 자식(프리팹 안 엔티티의 자식 포함)의 부모 키를 맞춘다.
+    fn rename_entity(&mut self, key: String, to: String) -> Result<EditOp, EditError> {
+        if to.is_empty() || to.contains(char::is_whitespace) {
+            return Err(error(format!("키로 쓸 수 없습니다: `{to}`")));
+        }
+        if self.entity(&to).is_some() {
+            return Err(error(format!("키 `{to}`가 이미 있습니다")));
+        }
+        let index = self
+            .index_of(&key)
+            .ok_or_else(|| error(format!("엔티티 `{key}`가 없습니다")))?;
+        let moved: Vec<(usize, String)> = self
+            .scene
+            .entities
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                let parent = e.parent.as_deref()?;
+                if parent == key {
+                    return Some((i, to.clone()));
+                }
+                let link = self.link(parent).filter(|l| l.instance == key)?;
+                Some((i, engine_scene::prefab::world_key(&to, &link.local)))
+            })
+            .collect();
+        for (i, parent) in moved {
+            self.scene.entities[i].parent = Some(parent);
+        }
+        self.scene.entities[index].key.clone_from(&to);
+        Ok(EditOp::RenameEntity { key: to, to: key })
     }
 
     /// [`EditOp::Batch`] 적용: 차례로 적용하고 역연산은 거꾸로 묶는다.

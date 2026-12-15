@@ -25,6 +25,7 @@ mod prefab;
 mod state;
 mod terrain;
 mod tiles;
+mod tools;
 
 use engine_app::App;
 use engine_command::{CommandAppExt, CommandContext, CommandError, Json, codes, json};
@@ -38,6 +39,11 @@ pub use self::prefab::{EditorPrefabApply, EditorPrefabCreate, EditorPrefabUnpack
 pub use self::state::{EditorLayout, EditorSelect, EditorStateCommand, EditorView};
 pub use self::terrain::EditorTerrain;
 pub use self::tiles::{EditorTileFill, EditorTilePaint};
+pub use self::tools::{
+    EditorAssetCreate, EditorAssetDelete, EditorAssetImport, EditorAssetMove, EditorCode,
+    EditorComponent, EditorConsole, EditorCopy, EditorLog, EditorOpenExternal, EditorPaste,
+    EditorReload, EditorRename, EditorSelectRect, EditorSettings, EditorSnap,
+};
 use crate::EditorState;
 use crate::actions::{Action, apply_now};
 use crate::doc::EditorDoc;
@@ -69,7 +75,23 @@ pub fn register(app: &mut App) {
         .register_command::<EditorTilePaint>()
         .register_command::<EditorTileFill>()
         .register_command::<EditorPreview>()
-        .register_command::<EditorSheetClip>();
+        .register_command::<EditorSheetClip>()
+        .register_command::<EditorRename>()
+        .register_command::<EditorCopy>()
+        .register_command::<EditorPaste>()
+        .register_command::<EditorSelectRect>()
+        .register_command::<EditorSnap>()
+        .register_command::<EditorSettings>()
+        .register_command::<EditorComponent>()
+        .register_command::<EditorAssetCreate>()
+        .register_command::<EditorAssetMove>()
+        .register_command::<EditorAssetDelete>()
+        .register_command::<EditorAssetImport>()
+        .register_command::<EditorCode>()
+        .register_command::<EditorConsole>()
+        .register_command::<EditorReload>()
+        .register_command::<EditorLog>()
+        .register_command::<EditorOpenExternal>();
 }
 
 /// 에디터 리소스가 없을 때의 오류.

@@ -43,6 +43,13 @@ impl Default for WindowSettings {
 #[derive(Debug, Clone)]
 pub struct PrimaryWindow(pub Arc<Window>);
 
+/// 창 닫기를 앱이 직접 처리하게 한다: 이 리소스가 있으면 닫기 요청이 바로 끝내지 않고 `requested`만 켠다.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CloseGuard {
+    /// 닫기 요청이 왔는지 (앱이 처리한 뒤 끈다).
+    pub requested: bool,
+}
+
 /// 주 창의 현재 크기(물리 픽셀).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowSize {
@@ -269,8 +276,12 @@ impl ApplicationHandler for WindowRunner {
         match event {
             WindowEvent::CloseRequested => {
                 tracing::info!("창 닫기 요청");
-                self.exit = Some(AppExit::Success);
-                event_loop.exit();
+                if let Some(guard) = self.world().resource_mut::<CloseGuard>() {
+                    guard.requested = true;
+                } else {
+                    self.exit = Some(AppExit::Success);
+                    event_loop.exit();
+                }
             }
             WindowEvent::Resized(size) => {
                 self.world().insert_resource(WindowSize::from(size));

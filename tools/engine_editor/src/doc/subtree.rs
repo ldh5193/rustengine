@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use engine_scene::SceneEntityDoc;
 use engine_scene::prefab;
 
 use super::{EditOp, EditorDoc};
@@ -30,6 +31,71 @@ impl EditorDoc {
         for child in self.children(key) {
             self.collect_subtree(&child, out);
         }
+    }
+
+    /// 엔티티와 자손의 문서 내용 (부모가 먼저, 프리팹 안 엔티티 제외).
+    #[must_use]
+    pub fn subtree_entities(&self, key: &str) -> Vec<SceneEntityDoc> {
+        let mut order = Vec::new();
+        self.collect_subtree(key, &mut order);
+        order
+            .iter()
+            .filter_map(|k| self.raw_entity(k).cloned())
+            .collect()
+    }
+
+    /// 복사해 둔 엔티티들을 겹치지 않는 키로 넣는 연산. 부모가 이 문서에 없으면 최상위로 넣는다. (연산, 넣은 루트 키들)
+    #[must_use]
+    pub fn paste_op(&self, entities: &[SceneEntityDoc]) -> Option<(EditOp, Vec<String>)> {
+        if entities.is_empty() {
+            return None;
+        }
+        let mut taken: HashSet<String> = self
+            .shown()
+            .entities
+            .iter()
+            .map(|e| e.key.clone())
+            .collect();
+        let mut renamed: Vec<(&str, String)> = Vec::new();
+        for entity in entities {
+            let key = if taken.contains(&entity.key) {
+                (2..100_000)
+                    .map(|n| format!("{}_{n}", entity.key))
+                    .find(|k| !taken.contains(k))
+                    .unwrap_or_else(|| format!("{}_copy", entity.key))
+            } else {
+                entity.key.clone()
+            };
+            taken.insert(key.clone());
+            renamed.push((&entity.key, key));
+        }
+        let inside = |parent: &str| {
+            let exact = renamed.iter().find(|(old, _)| *old == parent);
+            exact.map(|(_, new)| new.clone()).or_else(|| {
+                renamed.iter().find_map(|(old, new)| {
+                    let rest = parent.strip_prefix(old)?;
+                    rest.starts_with('/').then(|| format!("{new}{rest}"))
+                })
+            })
+        };
+        let first = self.scene.entities.len();
+        let mut roots = Vec::new();
+        let mut ops = Vec::new();
+        for (offset, (entity, (_, key))) in entities.iter().zip(&renamed).enumerate() {
+            let mut copy = entity.clone();
+            copy.key.clone_from(key);
+            let parent = entity.parent.as_deref().and_then(inside);
+            if parent.is_none() {
+                roots.push(key.clone());
+            }
+            copy.parent =
+                parent.or_else(|| entity.parent.clone().filter(|p| self.entity(p).is_some()));
+            ops.push(EditOp::InsertEntity {
+                index: first + offset,
+                entity: copy,
+            });
+        }
+        Some((EditOp::Batch(ops), roots))
     }
 
     /// 엔티티(자손 포함)를 복제하는 연산. 새 키는 겹치지 않게 만든다. (연산, 복제된 루트 키)

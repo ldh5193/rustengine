@@ -63,6 +63,13 @@ pub enum EditOp {
         /// 새 내용.
         entity: SceneEntityDoc,
     },
+    /// 엔티티 키를 바꾼다 (자식의 부모 키도 따라 바뀐다).
+    RenameEntity {
+        /// 지금 키.
+        key: String,
+        /// 새 키.
+        to: String,
+    },
     /// 여러 연산을 하나로 (Undo 한 번에 모두 되돌아감).
     Batch(Vec<EditOp>),
 }

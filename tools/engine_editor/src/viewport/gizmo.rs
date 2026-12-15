@@ -5,7 +5,7 @@ use engine_transform::{GlobalTransform, Transform};
 use engine_ui::egui;
 use glam::{DQuat, DVec3};
 
-use super::{GizmoMode, Projection, ViewMode};
+use super::{GizmoMode, Projection, Snap, ViewMode};
 
 /// 기즈모 손잡이.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +211,7 @@ pub fn drag_transform(
     drag: &GizmoDrag,
     proj: &Projection,
     mouse: egui::Pos2,
-    snap: bool,
+    snap: Option<&Snap>,
 ) -> Transform {
     match drag.mode {
         GizmoMode::Move => drag_move(drag, proj, mouse, snap),
@@ -221,7 +221,12 @@ pub fn drag_transform(
 }
 
 /// 이동 드래그: 화면 이동량을 월드 이동으로 바꿔 부모 공간 위치에 더한다.
-fn drag_move(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: bool) -> Transform {
+fn drag_move(
+    drag: &GizmoDrag,
+    proj: &Projection,
+    mouse: egui::Pos2,
+    snap: Option<&Snap>,
+) -> Transform {
     let origin = drag.start_global.translation;
     let delta = mouse - drag.start_mouse;
     let mut local = drag.start_local;
@@ -253,12 +258,13 @@ fn drag_move(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: bool)
         }
     };
     let mut target = origin + world_delta;
-    if snap {
+    if let Some(snap) = snap {
         let step = if proj.mode == ViewMode::TwoD {
-            8.0
+            snap.move_2d
         } else {
-            0.25
-        };
+            snap.move_3d
+        }
+        .max(1e-6);
         target = (target / step).round() * step;
     }
     let world_move = target - origin;
@@ -268,7 +274,12 @@ fn drag_move(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: bool)
 }
 
 /// 회전 드래그: 기즈모 중심 둘레로 마우스가 돈 각만큼 축 둘레로 돌린다.
-fn drag_rotate(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: bool) -> Transform {
+fn drag_rotate(
+    drag: &GizmoDrag,
+    proj: &Projection,
+    mouse: egui::Pos2,
+    snap: Option<&Snap>,
+) -> Transform {
     let origin = drag.start_global.translation;
     let mut local = drag.start_local;
     let parent_rot = drag.parent.rotation.as_dquat();
@@ -296,8 +307,8 @@ fn drag_rotate(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: boo
     if toward_camera {
         angle = -angle;
     }
-    if snap {
-        let step = 15f64.to_radians();
+    if let Some(snap) = snap {
+        let step = snap.angle.max(0.01).to_radians();
         angle = (angle / step).round() * step;
     }
     let spin = DQuat::from_axis_angle(axis.normalize_or(DVec3::Z), angle);
@@ -309,7 +320,12 @@ fn drag_rotate(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: boo
 /// 크기 드래그: 끈 거리에 비례해 전체 또는 한 축의 크기를 바꾼다.
 #[expect(clippy::cast_possible_truncation, reason = "크기는 f32")]
 #[expect(clippy::many_single_char_names, reason = "화면 축 끝점 a, b와 배율 f")]
-fn drag_scale(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: bool) -> Transform {
+fn drag_scale(
+    drag: &GizmoDrag,
+    proj: &Projection,
+    mouse: egui::Pos2,
+    snap: Option<&Snap>,
+) -> Transform {
     let origin = drag.start_global.translation;
     let delta = mouse - drag.start_mouse;
     let mut local = drag.start_local;
@@ -331,8 +347,9 @@ fn drag_scale(drag: &GizmoDrag, proj: &Projection, mouse: egui::Pos2, snap: bool
             local.scale = s;
         }
     }
-    if snap {
-        local.scale = (local.scale * 10.0).round() / 10.0;
+    if let Some(snap) = snap {
+        let step = snap.scale.max(0.001);
+        local.scale = (local.scale / step).round() * step;
     }
     local
 }

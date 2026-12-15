@@ -49,7 +49,11 @@ pub fn resolve_edit(doc: &EditorDoc, schema: &EditorSchema, op: EditOp) -> Resul
                 removed,
             })
         }
-        EditOp::SetParent { key, .. } | EditOp::RemoveEntity { key } if doc.is_part(&key) => {
+        EditOp::SetParent { key, .. }
+        | EditOp::RemoveEntity { key }
+        | EditOp::RenameEntity { key, .. }
+            if doc.is_part(&key) =>
+        {
             Err(format!(
                 "`{key}`는 프리팹 안 엔티티라 옮기거나 지울 수 없습니다 (프리팹 파일을 열어 고치거나, 인스턴스를 풀기)"
             ))

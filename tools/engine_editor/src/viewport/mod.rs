@@ -28,6 +28,36 @@ pub enum ViewMode {
     ThreeD,
 }
 
+/// 기즈모 스냅 간격과 격자 표시.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Snap {
+    /// 늘 스냅 (꺼져 있으면 Ctrl을 누를 때만).
+    pub always: bool,
+    /// 뷰포트 격자를 그린다.
+    pub grid: bool,
+    /// 2D 이동 간격 (월드 단위).
+    pub move_2d: f64,
+    /// 3D 이동 간격 (m).
+    pub move_3d: f64,
+    /// 회전 간격 (도).
+    pub angle: f64,
+    /// 크기 간격.
+    pub scale: f32,
+}
+
+impl Default for Snap {
+    fn default() -> Self {
+        Self {
+            always: false,
+            grid: true,
+            move_2d: 8.0,
+            move_3d: 0.25,
+            angle: 15.0,
+            scale: 0.1,
+        }
+    }
+}
+
 /// 기즈모 종류.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GizmoMode {

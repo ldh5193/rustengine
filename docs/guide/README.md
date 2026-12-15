@@ -20,6 +20,28 @@ cargo run -p shrine -- --title  # 3D 액션: 불씨 셋을 모아 사당으로, 
 
 ## 2. 새 게임 만들기
 
+### 저장소 밖 프로젝트 (권장)
+
+도구를 한 번 설치하면 어느 폴더에서든 쓴다.
+
+```sh
+cargo xtask install                # rengine·rengine-editor·rengine-mcp → cargo 실행 파일 폴더
+rengine new mygame                 # 2D 프로젝트 (3D는 --3d)
+cd mygame
+cargo run                          # WASD로 움직인다
+cargo test                         # 시나리오 테스트 (Rust 이동, Luau 스크립트)
+rengine-editor                     # 에디터 (게임 패키지는 알아서 찾는다)
+rengine live                       # Rust 저장 → 빌드 → 월드 유지한 채 재시작
+rengine package                    # target/dist/mygame/ + zip
+```
+
+- 엔진은 git 의존성으로 들어간다. 엔진을 함께 고치며 만들 때는 `rengine new mygame --engine-path <엔진 저장소 폴더>`(경로 의존성), 특정 리비전에 고정하려면 `--engine-rev <리비전>`.
+- 만들어지는 것: `src/lib.rs`(게임 로직 `GamePlugin`)·`src/main.rs`, `tests/scenario.rs`, `assets/`(씬·Luau 스크립트), `AGENTS.md`, AI용 `.mcp.json`, VS Code 설정(`.vscode/`: Luau 타입 연결·작업·디버그·권장 확장), 엔진과 같은 의존성 판을 쓰는 `Cargo.lock`.
+- 저장소 없이 도구만 설치: `cargo install --locked --git <엔진 저장소 주소> engine_cli engine_editor engine_mcp`.
+- `rengine live`·`rengine package`·에디터는 게임 이름을 주지 않으면 지금 폴더의 프로젝트에서 엔진을 쓰는 실행 패키지를 고른다.
+
+### 엔진 저장소 안 (예제와 같은 방식)
+
 `examples/` 아래에 크레이트를 하나 만든다 (워크스페이스가 `examples/*`를 자동으로 포함).
 
 `examples/mygame/Cargo.toml`
@@ -113,6 +135,10 @@ cargo run -p engine_editor -- --game mygame --scene scenes/mygame.scene.ron
 - 타일맵을 고르고 T = 타일 붓 (왼쪽 끌기로 칠하기, 붓질 하나 = Undo 한 칸).
 - 엔티티를 오른쪽 클릭 → 프리팹으로 만들기. 프리팹 파일을 고치면 실행 중인 게임에도 바로 반영.
 - Play = 새 창에서 게임 실행, Ctrl+S = 저장 (바꾼 엔티티 블록만 다시 써서 주석이 남는다).
+- 계층: 검색, F2 = 키 바꾸기, Ctrl+C/X/V. 뷰포트: 빈 곳 끌기 = 사각형 선택, 툴바 `스냅` = 간격·격자, 3D는 오른쪽 끌기 + WASD·QE로 날아다닌다.
+- 에셋: `+ 새로 만들기`(씬·스크립트), 오른쪽 클릭으로 옮기기·지우기(씬의 참조도 고친다), 바깥 파일은 창에 끌어 놓으면 들어온다.
+- 코드: 스크립트를 더블클릭하면 에디터 안 코드 편집기가 열린다 (Ctrl+S, Luau 문법 오류 표시). Play 중 Rust를 고쳤으면 툴바 `코드 반영`. 본격적인 편집은 오른쪽 클릭 → 외부 편집기로 열기 (기본 VS Code, 파일 → 환경 설정).
+- 로그 탭 아래 입력줄에 엔진 명령을 친다 (`world.query {"with": ["Player"]}`, Play 중에는 게임에서 실행). F1 = 단축키 목록.
 
 ## 4. 스크립트 (Luau)
 
@@ -141,7 +167,8 @@ return Spin
 ```
 
 씬에서 `"Script": (source: (path: "scripts/spin.luau"))`. 저장하면 실행 중에 바로 다시 읽힌다.
-쓸 수 있는 함수·타입은 `.engine/engine.d.luau` (게임을 `--export-schema .engine/schema.json`으로 한 번 실행하면 생김, luau-lsp에 연결).
+쓸 수 있는 함수·타입은 `.engine/engine.d.luau` (게임을 `--export-schema .engine/schema.json`으로 한 번 실행하면 생김).
+VS Code에서는 권장 확장(luau-lsp)을 설치하면 `.vscode/settings.json`이 이 파일을 타입 정의로 연결한다 — 작업 "Luau 타입·스키마 갱신"으로 다시 만든다.
 
 ## 5. 콘텐츠 빠른 참고
 

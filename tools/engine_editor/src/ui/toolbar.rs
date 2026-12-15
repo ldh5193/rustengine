@@ -4,11 +4,11 @@ use engine_ecs::World;
 use engine_ui::egui;
 
 use super::{PanelCx, shortcuts};
-use crate::EditorState;
 use crate::actions::Action;
 use crate::doc::{EditorDoc, History};
 use crate::play::{PlaySession, PlayState};
 use crate::viewport::{GizmoMode, ViewMode};
+use crate::{Dialog, EditorState};
 
 /// 툴바가 보여 주는 Undo·Redo 이름과 Play 상태.
 pub(super) struct Status {
@@ -16,6 +16,8 @@ pub(super) struct Status {
     redo: Option<String>,
     play: PlayState,
     paused: bool,
+    reloading: bool,
+    project: Option<std::path::PathBuf>,
 }
 
 impl Status {
@@ -28,14 +30,20 @@ impl Status {
                 r.last().map(|s| (*s).to_owned()),
             )
         });
-        let (play, paused) = world
+        let (play, paused, reloading) = world
             .resource::<PlaySession>()
-            .map_or((PlayState::Stopped, false), |p| (p.state, p.paused));
+            .map_or((PlayState::Stopped, false, false), |p| {
+                (p.state, p.paused, p.reloading)
+            });
         Self {
             undo,
             redo,
             play,
             paused,
+            reloading,
+            project: world
+                .resource::<crate::project::Project>()
+                .map(|p| p.root.clone()),
         }
     }
 }
@@ -44,11 +52,12 @@ impl Status {
 pub(super) fn show(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, status: &Status) {
     egui::Panel::top("editor_toolbar").show(ui, |ui| {
         ui.horizontal(|ui| {
-            file_menu(ui, cx.state, cx.actions);
+            file_menu(ui, cx.doc, cx.state, status, cx.actions);
             ui.separator();
             history_buttons(ui, status, cx.actions);
             ui.separator();
             gizmo_buttons(ui, cx.state);
+            snap_menu(ui, cx.state, cx.actions);
             ui.separator();
             view_buttons(ui, cx.camera.mode, cx.actions);
             ui.separator();
@@ -60,11 +69,18 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, status: &Status) {
     shortcuts::tools(ui.ctx(), cx.state);
 }
 
-/// 파일 메뉴: 새 씬, 열기(최근·목록), 저장.
-fn file_menu(ui: &mut egui::Ui, state: &EditorState, actions: &mut Vec<Action>) {
+/// 파일 메뉴: 새 씬, 열기(최근·목록), 저장, 외부 편집기, 설정, 끝내기.
+fn file_menu(
+    ui: &mut egui::Ui,
+    doc: &EditorDoc,
+    state: &mut EditorState,
+    status: &Status,
+    actions: &mut Vec<Action>,
+) {
+    let guarded = |action: Action| Action::Guarded(Box::new(action));
     ui.menu_button("파일", |ui| {
-        if ui.button("새 씬").clicked() {
-            actions.push(Action::New);
+        if ui.button("새 씬 (Ctrl+N)").clicked() {
+            actions.push(guarded(Action::New));
             ui.close();
         }
         ui.menu_button("열기", |ui| {
@@ -72,7 +88,7 @@ fn file_menu(ui: &mut egui::Ui, state: &EditorState, actions: &mut Vec<Action>) 
                 ui.weak("최근");
                 for path in &state.recent {
                     if ui.button(path).clicked() {
-                        actions.push(Action::Open(path.into()));
+                        actions.push(guarded(Action::Open(path.into())));
                         ui.close();
                     }
                 }
@@ -80,7 +96,7 @@ fn file_menu(ui: &mut egui::Ui, state: &EditorState, actions: &mut Vec<Action>) 
             }
             for scene in &state.scenes {
                 if ui.button(scene).clicked() {
-                    actions.push(Action::Open(scene.into()));
+                    actions.push(guarded(Action::Open(scene.into())));
                     ui.close();
                 }
             }
@@ -89,7 +105,85 @@ fn file_menu(ui: &mut egui::Ui, state: &EditorState, actions: &mut Vec<Action>) 
             actions.push(Action::Save(None));
             ui.close();
         }
+        if ui.button("다른 이름으로 저장… (Ctrl+Shift+S)").clicked() {
+            state.dialog = Some(Dialog::SaveAs(super::dialogs::save_as_default(doc)));
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add_enabled(
+                status.project.is_some(),
+                egui::Button::new("외부 편집기로 프로젝트 열기"),
+            )
+            .on_hover_text(&state.settings.external_editor)
+            .clicked()
+        {
+            actions.push(Action::OpenExternal(None, 1));
+            ui.close();
+        }
+        if ui.button("환경 설정…").clicked() {
+            state.dialog = Some(Dialog::Settings(state.settings.clone()));
+            ui.close();
+        }
+        if ui.button("단축키 (F1)").clicked() {
+            state.dialog = Some(Dialog::Shortcuts);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("끝내기").clicked() {
+            actions.push(guarded(Action::Quit));
+            ui.close();
+        }
     });
+}
+
+/// 스냅 메뉴: 늘 스냅, 격자 표시, 이동·회전·크기 간격.
+fn snap_menu(ui: &mut egui::Ui, state: &mut EditorState, actions: &mut Vec<Action>) {
+    let mut snap = state.snap;
+    ui.menu_button("스냅", |ui| {
+        ui.checkbox(&mut snap.always, "늘 스냅 (끄면 Ctrl을 누를 때만)");
+        ui.checkbox(&mut snap.grid, "격자 보기");
+        egui::Grid::new("editor_snap")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label("이동 2D (px)");
+                ui.add(
+                    egui::DragValue::new(&mut snap.move_2d)
+                        .speed(0.5)
+                        .range(0.01..=4096.0),
+                );
+                ui.end_row();
+                ui.label("이동 3D (m)");
+                ui.add(
+                    egui::DragValue::new(&mut snap.move_3d)
+                        .speed(0.01)
+                        .range(0.001..=1000.0),
+                );
+                ui.end_row();
+                ui.label("회전 (도)");
+                ui.add(
+                    egui::DragValue::new(&mut snap.angle)
+                        .speed(0.5)
+                        .range(0.1..=180.0),
+                );
+                ui.end_row();
+                ui.label("크기");
+                ui.add(
+                    egui::DragValue::new(&mut snap.scale)
+                        .speed(0.01)
+                        .range(0.001..=10.0),
+                );
+                ui.end_row();
+            });
+    });
+    if snap != state.snap {
+        state.snap = snap;
+        if ui.input(|i| i.pointer.any_down()) {
+            state.layout_dirty = true;
+        } else {
+            actions.push(Action::SetSnap(snap));
+        }
+    }
 }
 
 /// 되돌리기·다시 버튼.
@@ -158,6 +252,16 @@ fn play_buttons(ui: &mut egui::Ui, status: &Status, actions: &mut Vec<Action>) {
             }
             if ui.button("■ Stop").clicked() {
                 actions.push(Action::Stop);
+            }
+            if status.reloading {
+                ui.spinner();
+                ui.label("코드 반영 중");
+            } else if ui
+                .button("코드 반영")
+                .on_hover_text("게임을 다시 빌드하고 월드를 유지한 채 새 코드로 재시작")
+                .clicked()
+            {
+                actions.push(Action::Reload);
             }
         }
     }

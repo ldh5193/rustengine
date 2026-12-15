@@ -12,11 +12,12 @@ use serde_json::{Value as Json, json};
 
 const POLL: Duration = Duration::from_millis(300);
 const SNAPSHOT: &str = ".engine/live/snapshot.scene.ron";
-const WATCH_DIRS: &[&str] = &["crates", "examples"];
+/// 소스 감시에서 건너뛰는 폴더 (빌드 결과·에셋·실행 중 생기는 파일).
+const SKIP_DIRS: &[&str] = &["target", "assets", "saved"];
 
-/// 명령줄: `rengine live <패키지> [--release] [-- <게임 인자>..]`
+/// 명령줄: `rengine live [패키지] [--release] [-- <게임 인자>..]`
 pub struct LiveOptions {
-    package: String,
+    package: Option<String>,
     release: bool,
     game_args: Vec<String>,
 }
@@ -24,7 +25,7 @@ pub struct LiveOptions {
 impl LiveOptions {
     /// 인자를 해석한다.
     /// # Errors
-    /// 패키지 이름이 없으면.
+    /// 모르는 인자가 있으면.
     pub fn parse(args: &[String]) -> Result<Self> {
         let mut package = None;
         let mut release = false;
@@ -43,7 +44,7 @@ impl LiveOptions {
             }
         }
         Ok(Self {
-            package: package.context("패키지 이름이 필요합니다 (예: rengine live dodge)")?,
+            package,
             release,
             game_args,
         })
@@ -108,7 +109,9 @@ fn scan(dir: &Path, out: &mut Stamps) {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|n| n == "target") {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || SKIP_DIRS.contains(&name.as_ref()) {
                 continue;
             }
             scan(&path, out);
@@ -122,10 +125,10 @@ fn scan(dir: &Path, out: &mut Stamps) {
     }
 }
 
-fn sources() -> Stamps {
+fn sources(dirs: &[PathBuf]) -> Stamps {
     let mut stamps = Stamps::new();
-    for dir in WATCH_DIRS {
-        scan(Path::new(dir), &mut stamps);
+    for dir in dirs {
+        scan(dir, &mut stamps);
     }
     stamps
 }
@@ -163,34 +166,23 @@ impl Drop for Game {
 
 struct Supervisor {
     options: LiveOptions,
+    /// 게임 패키지 이름.
+    package: String,
+    /// 빌드된 실행 파일.
+    exe: PathBuf,
+    /// 실행 파일 사본을 두는 폴더.
+    live_dir: PathBuf,
+    /// 감시하는 소스 폴더 (게임과 경로 의존성).
+    dirs: Vec<PathBuf>,
     info: PathBuf,
     generation: u32,
 }
 
 impl Supervisor {
-    fn exe(&self) -> PathBuf {
-        let profile = if self.options.release {
-            "release"
-        } else {
-            "debug"
-        };
-        PathBuf::from("target").join(profile).join(format!(
-            "{}{}",
-            self.options.package,
-            std::env::consts::EXE_SUFFIX
-        ))
-    }
-
     fn build(&self) -> Result<Duration, String> {
         let started = Instant::now();
         let mut command = Command::new("cargo");
-        command.args([
-            "build",
-            "-p",
-            &self.options.package,
-            "--message-format",
-            "short",
-        ]);
+        command.args(["build", "-p", &self.package, "--message-format", "short"]);
         if self.options.release {
             command.arg("--release");
         }
@@ -213,20 +205,19 @@ impl Supervisor {
 
     fn launch(&mut self, restore: bool) -> Result<Game> {
         self.generation += 1;
-        let dir = PathBuf::from("target/live");
+        let dir = self.live_dir.clone();
         std::fs::create_dir_all(&dir)?;
         let copy = dir.join(format!(
             "{}-{}{}",
-            self.options.package,
+            self.package,
             self.generation,
             std::env::consts::EXE_SUFFIX
         ));
-        std::fs::copy(self.exe(), &copy)
-            .with_context(|| format!("{} 복사", self.exe().display()))?;
+        std::fs::copy(&self.exe, &copy).with_context(|| format!("{} 복사", self.exe.display()))?;
         if self.generation > 2 {
             let old = dir.join(format!(
                 "{}-{}{}",
-                self.options.package,
+                self.package,
                 self.generation - 2,
                 std::env::consts::EXE_SUFFIX
             ));
@@ -329,16 +320,24 @@ pub fn run(options: LiveOptions) -> Result<ExitCode> {
         .position(|a| a == "--remote-info")
         .and_then(|i| options.game_args.get(i + 1))
         .map_or_else(|| PathBuf::from(".engine/remote.json"), PathBuf::from);
+    let project = engine_project::CargoProject::discover(&std::env::current_dir()?)?;
+    let game = project.game(options.package.as_deref())?;
+    let bin = game.bins.first().unwrap_or(&game.name);
+    let profile = if options.release { "release" } else { "debug" };
     let mut supervisor = Supervisor {
+        package: game.name.clone(),
+        exe: project.exe(bin, profile),
+        live_dir: project.target_dir.join("live"),
+        dirs: project.source_dirs(&game.name),
         info,
         options,
         generation: 0,
     };
-    println!("[live] {} 빌드 중...", supervisor.options.package);
+    println!("[live] {} 빌드 중...", supervisor.package);
     let took = supervisor.build().map_err(anyhow::Error::msg)?;
     println!("[live] 빌드 {:.1}초 — 실행", took.as_secs_f32());
     let mut child = supervisor.launch(false)?;
-    let mut stamps = sources();
+    let mut stamps = sources(&supervisor.dirs);
     println!(
         "[live] 소스 감시 중 ({} 파일). 저장하면 게임이 도는 동안 빌드하고, 월드를 유지한 채 재시작합니다",
         stamps.len()
@@ -349,13 +348,13 @@ pub fn run(options: LiveOptions) -> Result<ExitCode> {
             println!("[live] 게임이 종료됐습니다 ({status}) — 감독을 끝냅니다");
             return Ok(exit_code(status));
         }
-        let now = sources();
+        let now = sources(&supervisor.dirs);
         let files = changed(&stamps, &now);
         if files.is_empty() {
             continue;
         }
         std::thread::sleep(POLL);
-        stamps = sources();
+        stamps = sources(&supervisor.dirs);
         println!(
             "[live] 변경 감지: {}",
             files

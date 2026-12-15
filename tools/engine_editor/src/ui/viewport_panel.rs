@@ -51,7 +51,9 @@ pub(super) fn show(ui: &mut egui::Ui, world: &mut World, cx: &mut PanelCx<'_>, p
 
     navigate(ui, &frame, cx.camera);
 
-    grid::paint_grid(&painter, proj, cx.camera);
+    if cx.state.snap.grid {
+        grid::paint_grid(&painter, proj, cx.camera);
+    }
     viewport::paint_markers(&painter, world, proj);
 
     let selection = paint_selection(world, &frame, cx.state);
@@ -78,6 +80,8 @@ pub(super) fn show(ui: &mut egui::Ui, world: &mut World, cx: &mut PanelCx<'_>, p
     if hot.is_none() && !tile_mode {
         click_select(ui, world, &frame, cx.actions);
     }
+    rect_select(ui, cx, &frame, hot.is_none() && !tile_mode);
+    brushes::terrain_options(ui, cx.state, rect);
     drop_asset(world, &frame, cx.camera.mode, cx.actions);
     preview_error(world, &painter, rect);
 }
@@ -111,6 +115,7 @@ fn navigate(ui: &egui::Ui, frame: &Frame<'_>, camera: &mut EditorCamera) {
         ViewMode::ThreeD if secondary => {
             camera.yaw -= delta.x * 0.008;
             camera.pitch = (camera.pitch - delta.y * 0.008).clamp(-1.55, 1.55);
+            fly(ui, proj, camera);
         }
         ViewMode::ThreeD if middle => {
             let (right, up) = proj.camera_axes();
@@ -118,6 +123,65 @@ fn navigate(ui: &egui::Ui, frame: &Frame<'_>, camera: &mut EditorCamera) {
             camera.target += (-right * f64::from(delta.x) + up * f64::from(delta.y)) * k;
         }
         _ => {}
+    }
+}
+
+/// 오른쪽 버튼을 누른 채 WASD·QE로 3D 카메라를 날린다 (Shift = 빠르게).
+fn fly(ui: &egui::Ui, proj: &Projection, camera: &mut EditorCamera) {
+    let (right, up) = proj.camera_axes();
+    let forward = (camera.target - camera.eye()).normalize_or_zero();
+    let (step, dt, fast) = ui.ctx().input(|i| {
+        let axis = |plus: egui::Key, minus: egui::Key| {
+            f64::from(u8::from(i.key_down(plus))) - f64::from(u8::from(i.key_down(minus)))
+        };
+        (
+            forward * axis(egui::Key::W, egui::Key::S)
+                + right * axis(egui::Key::D, egui::Key::A)
+                + up * axis(egui::Key::E, egui::Key::Q),
+            f64::from(i.stable_dt.min(0.1)),
+            i.modifiers.shift,
+        )
+    });
+    if step != DVec3::ZERO {
+        let speed = f64::from(camera.distance).max(2.0) * if fast { 3.0 } else { 1.0 };
+        camera.target += step.normalize_or_zero() * speed * dt;
+        ui.ctx().request_repaint();
+    }
+}
+
+/// 빈 곳에서 끌면 사각형을 그리고, 놓으면 그 안의 엔티티를 고른다 (Shift = 더하기).
+fn rect_select(ui: &egui::Ui, cx: &mut PanelCx<'_>, frame: &Frame<'_>, allowed: bool) {
+    let response = frame.response;
+    if allowed
+        && cx.state.drag.is_none()
+        && response.drag_started_by(egui::PointerButton::Primary)
+        && let Some(start) = response.interact_pointer_pos()
+    {
+        cx.state.rect_select = Some((start.x, start.y));
+    }
+    let Some((x, y)) = cx.state.rect_select else {
+        return;
+    };
+    let Some(now) = response.interact_pointer_pos().or(frame.mouse) else {
+        cx.state.rect_select = None;
+        return;
+    };
+    let area = egui::Rect::from_two_pos(egui::pos2(x, y), now);
+    frame.painter.rect(
+        area,
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(110, 170, 255, 30),
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(110, 170, 255)),
+        egui::StrokeKind::Inside,
+    );
+    if response.drag_stopped() || !response.dragged_by(egui::PointerButton::Primary) {
+        cx.state.rect_select = None;
+        if area.width() > 3.0 || area.height() > 3.0 {
+            cx.actions.push(Action::SelectRect {
+                rect: [area.min.x, area.min.y, area.max.x, area.max.y],
+                add: ui.ctx().input(|i| i.modifiers.shift),
+            });
+        }
     }
 }
 
@@ -221,7 +285,8 @@ fn update_drag(
     let Some(drag) = cx.state.drag.clone() else {
         return;
     };
-    let snap = ctx.input(|i| i.modifiers.ctrl);
+    let snap = cx.state.snap;
+    let snap = (snap.always || ctx.input(|i| i.modifiers.ctrl)).then_some(&snap);
     let (Some(m), Some(target)) = (
         frame.response.interact_pointer_pos().or(frame.mouse),
         target,

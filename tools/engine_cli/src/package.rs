@@ -12,6 +12,8 @@ use anyhow::{Context, Result, bail};
 )]
 pub struct PackageOptions {
     game: String,
+    /// 작업 공간의 빌드 폴더 (디버그 묶음이 실행 파일을 가져오는 곳)
+    target_dir: PathBuf,
     out: PathBuf,
     assets: PathBuf,
     /// `debug` 또는 `release`
@@ -24,13 +26,14 @@ pub struct PackageOptions {
 }
 
 impl PackageOptions {
-    /// `<게임> [--out 폴더] [--assets 폴더] [--debug] [--no-zip] [--frames N] [--ship] [--pak] [--web]`.
+    /// `[게임] [--out 폴더] [--assets 폴더] [--debug] [--no-zip] [--frames N] [--ship] [--pak] [--web]`.
     ///
     /// # Errors
-    /// 게임 이름이 없거나 옵션 값이 잘못됐으면.
+    /// 옵션 값이 잘못됐거나 게임 패키지를 정하지 못하면.
     pub fn parse(args: &[String]) -> Result<Self> {
         let mut options = Self {
             game: String::new(),
+            target_dir: PathBuf::from("target"),
             out: PathBuf::from("target/dist"),
             assets: PathBuf::from("assets"),
             profile: "release",
@@ -59,9 +62,11 @@ impl PackageOptions {
                 game => game.clone_into(&mut options.game),
             }
         }
-        if options.game.is_empty() {
-            bail!("묶을 게임 패키지 이름이 필요합니다 (예: rengine package dodge)");
-        }
+        let project = engine_project::CargoProject::discover(&std::env::current_dir()?)?;
+        let named = (!options.game.is_empty()).then_some(options.game.as_str());
+        let found = project.game(named)?.name.clone();
+        options.game = found;
+        options.target_dir = project.target_dir;
         Ok(options)
     }
 }
@@ -147,7 +152,9 @@ fn run_web(options: &PackageOptions) -> Result<bool> {
     if !build.status().context("cargo 실행")?.success() {
         bail!("{krate} 빌드 실패 (wasm32 타깃: rustup target add wasm32-unknown-unknown)");
     }
-    let wasm = PathBuf::from("target/wasm32-unknown-unknown")
+    let wasm = options
+        .target_dir
+        .join("wasm32-unknown-unknown")
         .join(options.profile)
         .join(format!("{krate}.wasm"));
     let dir = options.out.join(format!("{game}-web"));
@@ -219,7 +226,12 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
     }
     let profile = options.profile;
     let exe_name = format!("{game}{}", std::env::consts::EXE_SUFFIX);
-    let exe = PathBuf::from(target).join(profile).join(&exe_name);
+    let from = if target == "target" {
+        options.target_dir.clone()
+    } else {
+        PathBuf::from(target)
+    };
+    let exe = from.join(profile).join(&exe_name);
     let dir = options.out.join(game);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).with_context(|| format!("{} 지우기", dir.display()))?;

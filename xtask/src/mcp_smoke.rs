@@ -146,7 +146,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
 }
 
 pub(crate) fn start_bridge(root: &Path, info: &Path) -> Result<Mcp> {
-    let mut bridge = Command::new(exe(root, "engine_mcp"))
+    let mut bridge = Command::new(exe(root, "rengine-mcp"))
         .args(["--info", path_str(info)?])
         .current_dir(root)
         .stdin(Stdio::piped())

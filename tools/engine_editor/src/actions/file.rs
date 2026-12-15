@@ -154,3 +154,18 @@ pub(super) fn open(world: &mut World, path: &Path) {
     }
     preview::rebuild(world);
 }
+
+/// 저장하지 않은 변경(씬·코드)이 있으면 대화 상자로 묻고, 없으면 바로 이어서 한다.
+pub(super) fn guarded(world: &mut World, next: super::Action) {
+    let dirty = world.resource::<EditorDoc>().is_some_and(EditorDoc::dirty)
+        || world
+            .resource::<crate::code::CodeEditor>()
+            .is_some_and(crate::code::CodeEditor::dirty);
+    if dirty {
+        if let Some(s) = world.resource_mut::<EditorState>() {
+            s.dialog = Some(crate::Dialog::Unsaved(Box::new(next)));
+        }
+    } else {
+        super::apply_one(world, next);
+    }
+}

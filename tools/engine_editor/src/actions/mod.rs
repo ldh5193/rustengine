@@ -1,6 +1,9 @@
 //! 에디터 동작: UI와 `editor.*` 명령이 같은 [`Action`]을 쌓고 [`apply_actions`]가 처리한다.
 
+mod assets;
+mod clipboard;
 mod common;
+mod console;
 mod edit;
 mod entity;
 mod file;
@@ -22,7 +25,7 @@ pub use self::prefabs::load_prefabs;
 use crate::doc::EditOp;
 use crate::schema::EditorSchema;
 use crate::viewport::ViewMode;
-use crate::{play, preview};
+use crate::{code, play, preview};
 
 /// 에디터 동작 하나.
 #[derive(Debug, Clone)]
@@ -148,6 +151,100 @@ pub enum Action {
     },
     /// 프리팹 파일을 다시 읽는다 (밖에서 고쳤을 때).
     ReloadPrefabs,
+    /// 저장하지 않은 변경이 있으면 먼저 묻고(저장·버리기·취소) 이어서 한다.
+    Guarded(Box<Action>),
+    /// 에디터를 끝낸다.
+    Quit,
+    /// 엔티티 키를 바꾼다 (선택도 따라간다).
+    Rename {
+        /// 지금 키.
+        key: String,
+        /// 새 키.
+        to: String,
+    },
+    /// 엔티티들의 부모를 한 번에 바꾼다 (`None` = 최상위). Undo 한 칸.
+    Reparent {
+        /// 옮길 엔티티 키들.
+        keys: Vec<String>,
+        /// 새 부모 키.
+        parent: Option<String>,
+    },
+    /// 컴포넌트 값을 컴포넌트 클립보드에 담는다.
+    CopyComponent {
+        /// 엔티티 키.
+        key: String,
+        /// 컴포넌트 이름.
+        name: String,
+    },
+    /// 컴포넌트 클립보드의 값을 엔티티에 붙인다 (있으면 덮어쓴다).
+    PasteComponent {
+        /// 엔티티 키.
+        key: String,
+    },
+    /// 컴포넌트를 기본값으로 되돌린다.
+    ResetComponent {
+        /// 엔티티 키.
+        key: String,
+        /// 컴포넌트 이름.
+        name: String,
+    },
+    /// 선택한 엔티티들(자손 포함)을 클립보드에 담는다.
+    Copy,
+    /// 선택한 엔티티들을 클립보드에 담고 지운다.
+    Cut,
+    /// 클립보드의 엔티티들을 새 키로 넣고 고른다.
+    Paste,
+    /// 화면 사각형(포인트) 안에 보이는 엔티티를 고른다 (`add`면 지금 선택에 더한다).
+    SelectRect {
+        /// 사각형의 두 모서리 (x0, y0, x1, y1).
+        rect: [f32; 4],
+        /// 지금 선택에 더할지.
+        add: bool,
+    },
+    /// 스냅 간격·격자 표시를 바꾸고 저장한다.
+    SetSnap(crate::viewport::Snap),
+    /// 환경 설정을 바꾸고 저장한다.
+    SetSettings(crate::Settings),
+    /// 새 에셋 파일을 만든다 (에셋 폴더 기준 경로, 확장자는 알아서 붙는다).
+    CreateAsset(crate::AssetKind, String),
+    /// 에셋과 `.meta`를 옮기고 씬들의 참조 경로를 고친다.
+    MoveAsset {
+        /// 지금 경로.
+        from: String,
+        /// 새 경로.
+        to: String,
+    },
+    /// 에셋과 `.meta`를 지운다.
+    DeleteAsset(String),
+    /// 바깥 파일들을 에셋 폴더의 `folder`로 복사해 들여온다.
+    ImportFiles {
+        /// 복사할 파일들.
+        files: Vec<PathBuf>,
+        /// 넣을 폴더 (에셋 폴더 기준, `""` = 맨 위).
+        folder: String,
+    },
+    /// 외부 편집기로 파일을 연다 (`None` = 프로젝트 폴더).
+    OpenExternal(Option<PathBuf>, usize),
+    /// 파일 탐색기에서 보여 준다.
+    Reveal(PathBuf),
+    /// 코드 편집기에 텍스트 파일을 열고 그 줄로 간다.
+    OpenCode(PathBuf, Option<usize>),
+    /// 코드 편집기의 파일 내용을 바꾼다 (저장 전).
+    SetCode(PathBuf, String),
+    /// 코드 편집기의 파일을 저장한다 (`None` = 보고 있는 파일). Luau는 문법을 검사한다.
+    SaveCode(Option<PathBuf>),
+    /// 코드 편집기의 파일을 닫는다 (저장하지 않은 내용은 버린다).
+    CloseCode(PathBuf),
+    /// 코드 편집기에서 바뀐 파일을 모두 저장한다.
+    SaveAllCode,
+    /// 코드 편집기에서 저장하지 않은 내용을 모두 버린다.
+    DiscardCode,
+    /// 명령 한 줄을 실행한다 (`이름 {JSON 인자}`): `editor.*`는 에디터에서, 나머지는 실행 중인 게임에서.
+    Console(String),
+    /// 로그를 비운다.
+    ClearLog,
+    /// 실행 중인 게임을 다시 빌드하고 월드를 유지한 채 재시작한다.
+    Reload,
 }
 
 /// 쌓인 동작.
@@ -241,5 +338,45 @@ fn apply_action(world: &mut World, schema: &EditorSchema, action: Action) {
             overrides::apply_override(world, &key, component);
         }
         Action::ReloadPrefabs => prefabs::reload_prefabs(world),
+        other => apply_tool_action(world, other),
+    }
+}
+
+/// 문서 편집이 아닌 동작(파일·에셋·코드·선택·설정)을 처리 함수로 넘긴다.
+fn apply_tool_action(world: &mut World, action: Action) {
+    match action {
+        Action::Guarded(next) => file::guarded(world, *next),
+        Action::Quit => engine_app::request_exit(world, engine_app::AppExit::Success),
+        Action::Rename { key, to } => entity::rename(world, &key, &to),
+        Action::Reparent { keys, parent } => entity::reparent(world, &keys, parent),
+        Action::CopyComponent { key, name } => clipboard::copy_component(world, &key, &name),
+        Action::PasteComponent { key } => clipboard::paste_component(world, &key),
+        Action::ResetComponent { key, name } => clipboard::reset_component(world, &key, &name),
+        Action::Copy => clipboard::copy_selected(world, false),
+        Action::Cut => clipboard::copy_selected(world, true),
+        Action::Paste => clipboard::paste(world),
+        Action::SelectRect { rect, add } => selection::select_rect(world, rect, add),
+        Action::SetSnap(snap) => view::set_snap(world, snap),
+        Action::SetSettings(settings) => view::set_settings(world, settings),
+        Action::CreateAsset(kind, path) => assets::create(world, kind, &path),
+        Action::MoveAsset { from, to } => assets::move_asset(world, &from, &to),
+        Action::DeleteAsset(path) => assets::delete(world, &path),
+        Action::ImportFiles { files, folder } => assets::import(world, &files, &folder),
+        Action::OpenExternal(path, line) => assets::open_external(world, path, line),
+        Action::Reveal(path) => assets::reveal(world, &path),
+        Action::OpenCode(path, line) => code::open(world, &path, line),
+        Action::SetCode(path, text) => code::set_text(world, &path, text),
+        Action::SaveCode(path) => code::save(world, path.as_deref()),
+        Action::CloseCode(path) => code::close(world, &path),
+        Action::SaveAllCode => code::save_all(world),
+        Action::DiscardCode => code::discard(world),
+        Action::Console(line) => console::run(world, &line),
+        Action::ClearLog => {
+            if let Some(s) = world.resource_mut::<crate::EditorState>() {
+                s.log.clear();
+            }
+        }
+        Action::Reload => play::reload(world),
+        _ => {}
     }
 }

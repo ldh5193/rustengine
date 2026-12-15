@@ -1,5 +1,5 @@
 //! `rengine-editor`: 독립 에디터.
-//! 에디터 전용 인자: `--game`, `--scene`, `--schema`, `--schema-refresh`, `--no-schema-refresh`. 나머지는 엔진 공통 인자.
+//! 에디터 전용 인자: `--game`(없으면 지금 폴더 프로젝트의 게임), `--scene`, `--schema`, `--schema-refresh`, `--no-schema-refresh`. 나머지는 엔진 공통 인자.
 
 use std::path::PathBuf;
 
@@ -35,9 +35,15 @@ fn main() -> anyhow::Result<()> {
     } else {
         root.join(&args.assets)
     };
+    let cargo = engine_project::CargoProject::discover(&root).ok();
+    let game = game.or_else(|| {
+        let found = cargo.as_ref()?.game(None).ok()?;
+        Some(found.name.clone())
+    });
     let project = Project {
         root,
         assets,
+        cargo,
         game,
         schema,
         refresh_schema: refresh,

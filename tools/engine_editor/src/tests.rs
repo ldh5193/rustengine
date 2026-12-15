@@ -257,7 +257,7 @@ mod gizmo {
     fn move_along_x_follows_mouse_in_world_units() {
         let proj = proj_2d(2.0);
         let d = drag(GizmoMode::Move, Handle::Axis(0), GlobalTransform::IDENTITY);
-        let t = drag_transform(&d, &proj, egui::pos2(440.0, 250.0), false);
+        let t = drag_transform(&d, &proj, egui::pos2(440.0, 250.0), None);
         assert!((t.translation.x - 30.0).abs() < 1e-6, "{}", t.translation);
         assert!((t.translation.y - 20.0).abs() < 1e-6);
     }
@@ -271,7 +271,7 @@ mod gizmo {
             scale: Vec3::splat(2.0),
         };
         let d = drag(GizmoMode::Move, Handle::Center, parent);
-        let t = drag_transform(&d, &proj, egui::pos2(410.0, 300.0), false);
+        let t = drag_transform(&d, &proj, egui::pos2(410.0, 300.0), None);
         assert!((t.translation.x - 10.0).abs() < 1e-5, "{}", t.translation);
         assert!((t.translation.y - 15.0).abs() < 1e-5, "{}", t.translation);
     }
@@ -289,7 +289,7 @@ mod gizmo {
         };
         let mut d = d;
         d.start_mouse = center + egui::vec2(50.0, 0.0);
-        let t = drag_transform(&d, &proj, center + egui::vec2(0.0, -50.0), false);
+        let t = drag_transform(&d, &proj, center + egui::vec2(0.0, -50.0), None);
         let x_axis = t.rotation * Vec3::X;
         assert!((x_axis - Vec3::Y).length() < 1e-4, "반시계 90°: {x_axis}");
     }
@@ -298,7 +298,12 @@ mod gizmo {
     fn scale_axis_and_snap() {
         let proj = proj_2d(1.0);
         let d = drag(GizmoMode::Scale, Handle::Axis(0), GlobalTransform::IDENTITY);
-        let t = drag_transform(&d, &proj, egui::pos2(480.0, 300.0), true);
+        let t = drag_transform(
+            &d,
+            &proj,
+            egui::pos2(480.0, 300.0),
+            Some(&crate::viewport::Snap::default()),
+        );
         assert!((t.scale.x - 2.0).abs() < 1e-6, "{}", t.scale);
         assert!((t.scale.y - 1.0).abs() < 1e-6);
     }
@@ -575,6 +580,7 @@ mod prefabs {
         world.insert_resource(crate::Project {
             root: assets.clone(),
             assets: assets.clone(),
+            cargo: None,
             game: None,
             schema: None,
             refresh_schema: crate::project::SchemaRefresh::Never,
@@ -851,4 +857,158 @@ mod tiles {
         apply_now(&mut world, Action::Undo);
         assert_eq!(rows(&world), [".."]);
     }
+}
+
+mod tools {
+    //! 키 바꾸기, 복사·붙여넣기, 한 번에 부모 바꾸기, 구문 조각, 외부 편집기 명령.
+
+    use engine_ecs::World;
+
+    use crate::actions::{Action, apply_now};
+    use crate::code::{Language, Token, tokenize};
+    use crate::doc::EditorDoc;
+
+    fn keys(world: &World) -> Vec<String> {
+        world
+            .resource::<EditorDoc>()
+            .map_or_default(|d| d.scene.entities.iter().map(|e| e.key.clone()).collect())
+    }
+
+    fn parent(world: &World, key: &str) -> Option<String> {
+        world
+            .resource::<EditorDoc>()
+            .and_then(|d| d.entity(key).and_then(|e| e.parent.clone()))
+    }
+
+    fn selection(world: &World) -> Vec<String> {
+        world
+            .resource::<crate::EditorState>()
+            .map_or_default(crate::EditorState::selection)
+    }
+
+    #[test]
+    fn rename_moves_children_and_selection_and_undoes() {
+        let mut world = super::multi_world(&[]);
+        apply_now(&mut world, Action::Select(Some("player".into())));
+        apply_now(
+            &mut world,
+            Action::Rename {
+                key: "player".into(),
+                to: "hero".into(),
+            },
+        );
+        assert_eq!(keys(&world), ["hero", "player/sword", "slime"]);
+        assert_eq!(parent(&world, "player/sword").as_deref(), Some("hero"));
+        assert_eq!(selection(&world), ["hero"]);
+        apply_now(
+            &mut world,
+            Action::Rename {
+                key: "hero".into(),
+                to: "slime".into(),
+            },
+        );
+        assert_eq!(keys(&world)[0], "hero", "이미 있는 키로는 바꾸지 않는다");
+        apply_now(&mut world, Action::Undo);
+        assert_eq!(keys(&world), ["player", "player/sword", "slime"]);
+        assert_eq!(parent(&world, "player/sword").as_deref(), Some("player"));
+    }
+
+    #[test]
+    fn paste_inserts_subtree_with_new_keys_in_one_undo() {
+        let mut world = super::multi_world(&[]);
+        let original = keys(&world);
+        apply_now(&mut world, Action::Select(Some("player".into())));
+        apply_now(&mut world, Action::Copy);
+        apply_now(&mut world, Action::Paste);
+        let now = keys(&world);
+        assert_eq!(now.len(), 5, "{now:?}");
+        let pasted = selection(&world);
+        assert_eq!(pasted.len(), 1, "붙여넣은 루트만 고른다: {pasted:?}");
+        assert!(!original.contains(&pasted[0]));
+        let child = now
+            .iter()
+            .find(|k| !original.contains(k) && **k != pasted[0]);
+        assert_eq!(
+            child.and_then(|c| parent(&world, c)),
+            Some(pasted[0].clone()),
+            "자식은 붙여넣은 부모를 따라간다"
+        );
+        apply_now(&mut world, Action::Undo);
+        assert_eq!(keys(&world), original, "붙여넣기는 Undo 한 번");
+
+        apply_now(&mut world, Action::Select(Some("slime".into())));
+        apply_now(&mut world, Action::Cut);
+        assert_eq!(keys(&world), ["player", "player/sword"]);
+        apply_now(&mut world, Action::Paste);
+        assert_eq!(keys(&world), ["player", "player/sword", "slime"]);
+    }
+
+    #[test]
+    fn reparent_many_is_one_undo() {
+        let mut world = super::multi_world(&[]);
+        apply_now(
+            &mut world,
+            Action::Reparent {
+                keys: vec!["player/sword".into(), "slime".into()],
+                parent: None,
+            },
+        );
+        assert_eq!(parent(&world, "player/sword"), None);
+        apply_now(
+            &mut world,
+            Action::Reparent {
+                keys: vec!["player/sword".into(), "slime".into()],
+                parent: Some("player".into()),
+            },
+        );
+        assert_eq!(parent(&world, "slime").as_deref(), Some("player"));
+        apply_now(&mut world, Action::Undo);
+        assert_eq!(parent(&world, "slime"), None);
+        assert_eq!(parent(&world, "player/sword"), None);
+    }
+
+    #[test]
+    fn tokens_cover_the_text_and_classify_luau() {
+        let text = "local x = 12 -- 수\nprint(\"안녕\") --[[ 여러\n줄 ]] return";
+        let tokens = tokenize(text, Language::Luau);
+        assert_eq!(tokens.iter().map(|(n, _)| n).sum::<usize>(), text.len());
+        let mut at = 0;
+        let mut seen = Vec::new();
+        for (len, token) in tokens {
+            if token != Token::Text {
+                seen.push((&text[at..at + len], token));
+            }
+            at += len;
+        }
+        assert_eq!(
+            seen,
+            [
+                ("local", Token::Keyword),
+                ("12", Token::Number),
+                ("-- 수", Token::Comment),
+                ("\"안녕\"", Token::String),
+                ("--[[ 여러\n줄 ]]", Token::Comment),
+                ("return", Token::Keyword),
+            ]
+        );
+    }
+
+    #[test]
+    fn external_editor_template_fills_file_and_line() {
+        let args = crate::external::editor_args(
+            "code -g {file}:{line}",
+            std::path::Path::new("src/lib.rs"),
+            12,
+        );
+        assert_eq!(args, ["code", "-g", "src/lib.rs:12"]);
+    }
+}
+
+#[test]
+fn luau_syntax_error_reports_its_line() {
+    let text = "local M = {}\nfunction M.on_update(self, dt\nreturn M\n";
+    let error = engine_script::types::compile_check("scripts/spin.luau", text)
+        .err()
+        .map(|e| crate::code::parse_error(&e.to_string()));
+    assert_eq!(error.map(|(line, _)| line), Some(3));
 }

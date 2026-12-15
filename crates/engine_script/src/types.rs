@@ -195,6 +195,6 @@ pub fn compile_check(path: &str, source: &str) -> Result<(), ScriptError> {
         .map_err(|e| {
             let text = e.to_string();
             let text = text.trim().trim_start_matches("syntax error: ");
-            ScriptError::Lua(format!("{path}{text}"))
+            ScriptError::Lua(format!("{path}:{}", text.trim_start_matches(':')))
         })
 }

@@ -1,4 +1,4 @@
-# 로드맵: 게임 제작에 빠진 것 (M19~M67)
+# 로드맵: 게임 제작에 빠진 것 (M19~M70)
 
 2026-12-02 점검 결과, 2D는 작은 게임이 가능하고 3D는 데모 수준이다. 아래는 빠진 기능을 순서대로 채우는 계획이다.
 2026-12-03 M24 뒤 다시 점검: UE·Unity 2D와 비교해 액션 게임의 기본기(게임패드·카메라·캐릭터 물리·트윈·조명·상태 머신·자동 타일·UI 내비게이션)가 빠져 M25~M32로 넣고, 검증 게임과 3D를 M33~M39로 미뤘다.
@@ -66,6 +66,9 @@
 | M65 ✅ | 가림 컬링 (`rendering2.md`) | Occlusion Culling / HZB Occlusion | M54 |
 | M66 ✅ | 라이트 프로브 (`rendering2.md`) | Light Probe / Volumetric Lightmap | M60 |
 | M67 ✅ | 물·체적 안개 (`rendering2.md`) | Water·Volumetric Fog | M47·M60 |
+| M68 ✅ | 저장소 밖 프로젝트 (`workflow.md`) | Unity Hub 새 프로젝트 / UE 프로젝트 브라우저 | M43 |
+| M69 ✅ | 에디터 사람용 기능 (`workflow.md`) | 에디터 기본 조작 | M14·M50 |
+| M70 ✅ | 코드 편집기·코드 반영 (`workflow.md`) | 스크립트 → IDE / Live Coding | M13·M69 |
 | M58 ✅ | 야외 3D: 지형 초목·LOD (`quality.md`) | Terrain Details·LOD / Foliage·Landscape LOD | M48·M49 |
 
 ## 2D

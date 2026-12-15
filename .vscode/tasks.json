@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "전체 검사 (cargo xtask check)", "type": "shell", "command": "cargo xtask check", "group": "test", "problemMatcher": ["$rustc"] },
+    { "label": "게임 실행", "type": "shell", "command": "cargo run -p ${input:game}", "group": { "kind": "build", "isDefault": true }, "problemMatcher": ["$rustc"] },
+    { "label": "게임 실행 (AI 원격 제어)", "type": "shell", "command": "cargo run -p ${input:game} -- --remote 0", "problemMatcher": ["$rustc"] },
+    { "label": "라이브 코딩 (저장하면 다시 빌드, 월드 유지)", "type": "shell", "command": "cargo run -q -p engine_cli -- live ${input:game}", "isBackground": true, "problemMatcher": ["$rustc"] },
+    { "label": "에디터", "type": "shell", "command": "cargo run -p engine_editor -- --game ${input:game}", "isBackground": true, "problemMatcher": ["$rustc"] },
+    { "label": "Luau 타입·스키마 갱신", "type": "shell", "command": "cargo run -p ${input:game} -- --headless --frames 1 --export-schema .engine/schema.json", "problemMatcher": ["$rustc"] },
+    { "label": "에셋 검사", "type": "shell", "command": "cargo run -q -p engine_cli -- asset check assets", "problemMatcher": [] }
+  ],
+  "inputs": [
+    { "id": "game", "type": "pickString", "description": "게임 패키지", "default": "dodge", "options": ["dodge", "lantern", "shrine", "tiles", "swarm", "viewer3d", "third_person", "sandbox3d"] }
+  ]
+}

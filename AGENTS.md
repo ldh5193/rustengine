@@ -53,6 +53,7 @@ Rust로 만드는 AI 에이전트 친화적 2D/3D 게임 엔진. 사람이 UI로
 | 게임 시나리오 테스트 | `cargo test -p dodge` (`engine_test::TestApp`) |
 | 배포 묶음 | `cargo run -q -p engine_cli -- package dodge` (`--ship --pak`, `--web`) |
 | 라이브 코딩 | `cargo run -q -p engine_cli -- live dodge -- --headless` |
+| 도구 설치 / 저장소 밖 새 프로젝트 | `cargo xtask install` / `rengine new mygame` (`--3d`, `--engine-path <엔진 저장소>`) |
 
 엔진 공통 인자: `--headless`, `--frames N`, `--seed N`, `--paused`, `--log FILTER`, `--remote PORT`(0 = 자동), `--offscreen`, `--size WxH`, `--assets DIR`, `--replay PATH`, `--threads N`, `--render-thread` (전체는 `docs/REFERENCE.md`).
 종료 코드: 0 정상, 1 창·이벤트 루프 오류, 2 GPU 초기화 실패, 101 패닉 (크래시 리포트 `saved/crashes/`, 로그 `saved/logs/*.jsonl`).
@@ -62,7 +63,7 @@ Rust로 만드는 AI 에이전트 친화적 2D/3D 게임 엔진. 사람이 UI로
 ```
 crates/engine        파사드 + DefaultPlugins + prelude (게임은 이것만 의존)
 crates/engine_*      기능별 크레이트 — 목록과 역할은 docs/REFERENCE.md "구조"
-tools/engine_cli     rengine (씬·그래프 검사, package, live)
+tools/engine_cli     rengine (씬·그래프 검사, new, package, live)
 tools/engine_mcp     MCP 서버 ↔ 원격 제어 브리지
 tools/engine_editor  독립 에디터 rengine-editor
 examples/            예제·검증 게임 (2D lantern, 3D shrine)
@@ -75,4 +76,4 @@ docs/                설계·규칙·참고서·계획(plans)·조사(research)
 
 ## 현재 단계
 
-M0~M67 완료 (2D·3D 데모 게임 제작 가능, 검증 게임 `lantern`·`shrine`). 마일스톤별 결과는 `docs/plans/`, 남은 것은 `docs/plans/parity.md` §4.
+M0~M70 완료 (2D·3D 데모 게임 제작 가능, 검증 게임 `lantern`·`shrine`). 마일스톤별 결과는 `docs/plans/`, 남은 것은 `docs/plans/parity.md` §4.

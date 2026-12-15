@@ -13,10 +13,12 @@ use crate::schema::{EditorSchema, empty_schema, engine_schema};
 /// 프로젝트 설정 리소스.
 #[derive(Debug, Clone)]
 pub struct Project {
-    /// 작업 폴더 (저장소 루트).
+    /// 작업 폴더 (프로젝트 루트).
     pub root: PathBuf,
     /// 에셋 폴더.
     pub assets: PathBuf,
+    /// cargo 작업 공간 (게임 패키지·빌드 폴더를 찾는다). cargo 프로젝트 밖이면 없음.
+    pub cargo: Option<engine_project::CargoProject>,
     /// 편집할 게임 패키지 (`cargo -p` 이름). 없으면 엔진 컴포넌트만.
     pub game: Option<String>,
     /// 스키마 파일을 직접 줄 때.
@@ -45,6 +47,44 @@ impl Project {
         }
         let game = self.game.as_ref()?;
         Some(self.editor_dir().join(format!("{game}.schema.json")))
+    }
+
+    /// 빌드된 게임 실행 파일 (개발 빌드).
+    #[must_use]
+    pub fn game_exe(&self) -> Option<PathBuf> {
+        let game = self.game.as_ref()?;
+        Some(match &self.cargo {
+            Some(cargo) => {
+                let bin = cargo
+                    .package(game)
+                    .and_then(|p| p.bins.first())
+                    .unwrap_or(game);
+                cargo.exe(bin, "debug")
+            }
+            None => self
+                .root
+                .join("target")
+                .join("debug")
+                .join(format!("{game}{}", std::env::consts::EXE_SUFFIX)),
+        })
+    }
+
+    /// 게임과 그것이 경로로 의존하는 패키지의 소스 파일 (`src` 아래 `.rs`와 `Cargo.toml`).
+    fn game_sources(&self) -> Option<Vec<PathBuf>> {
+        let cargo = self.cargo.as_ref()?;
+        let game = self.game.as_ref()?;
+        cargo.package(game)?;
+        let mut files = vec![cargo.root.join("Cargo.lock")];
+        for dir in cargo.source_dirs(game) {
+            files.push(dir.join("Cargo.toml"));
+            files.extend(
+                engine_platform::fs::list_files(&dir.join("src"))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| p.extension().is_some_and(|e| e == "rs")),
+            );
+        }
+        Some(files)
     }
 
     /// 에디터 작업 파일 폴더 (`.engine/editor`).
@@ -130,38 +170,14 @@ pub fn load_schema(world: &mut World) {
     }
 }
 
-fn package_dir(root: &Path, game: &str) -> Option<PathBuf> {
-    ["examples", "tools", "crates"].iter().find_map(|group| {
-        let dir = root.join(group).join(game);
-        let manifest = engine_platform::fs::read_text(&dir.join("Cargo.toml")).ok()?;
-        manifest
-            .lines()
-            .any(|l| l.replace(' ', "") == format!("name=\"{game}\""))
-            .then_some(dir)
-    })
-}
-
 /// 받아 둔 스키마가 게임·엔진 소스와 `Cargo.lock`보다 새로운지.
 fn schema_is_fresh(project: &Project, schema: &Path) -> bool {
     let Some((_, written)) = engine_platform::fs::stamp(schema) else {
         return false;
     };
-    let Some(dir) = project
-        .game
-        .as_ref()
-        .and_then(|g| package_dir(&project.root, g))
-    else {
+    let Some(sources) = project.game_sources() else {
         return false;
     };
-    let mut sources = vec![project.root.join("Cargo.lock")];
-    for folder in [dir, project.root.join("crates")] {
-        sources.extend(
-            engine_platform::fs::list_files(&folder)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|p| p.extension().is_some_and(|e| e == "rs" || e == "toml")),
-        );
-    }
     sources
         .iter()
         .all(|p| engine_platform::fs::stamp(p).is_none_or(|(_, t)| t <= written))
@@ -266,9 +282,28 @@ pub fn load_settings(world: &mut World) {
     layout.left = size("left", layout.left);
     layout.right = size("right", layout.right);
     layout.bottom = size("bottom", layout.bottom);
+    let number = |section: &str, name: &str| settings[section][name].as_f64();
+    let mut snap = crate::viewport::Snap::default();
+    snap.always = settings["snap"]["always"].as_bool().unwrap_or(snap.always);
+    snap.grid = settings["snap"]["grid"].as_bool().unwrap_or(snap.grid);
+    snap.move_2d = number("snap", "move_2d").unwrap_or(snap.move_2d);
+    snap.move_3d = number("snap", "move_3d").unwrap_or(snap.move_3d);
+    snap.angle = number("snap", "angle").unwrap_or(snap.angle);
+    #[expect(clippy::cast_possible_truncation, reason = "크기 간격·배율은 f32")]
+    let small = |section: &str, name: &str, fallback: f32| {
+        number(section, name).map_or(fallback, |v| v as f32)
+    };
+    snap.scale = small("snap", "scale", snap.scale);
+    let mut prefs = crate::Settings::default();
+    if let Some(command) = settings["external_editor"].as_str() {
+        command.clone_into(&mut prefs.external_editor);
+    }
+    prefs.ui_scale = small("ui", "scale", prefs.ui_scale).clamp(0.5, 3.0);
     if let Some(state) = world.resource_mut::<EditorState>() {
         state.recent = recent;
         state.layout = layout;
+        state.snap = snap;
+        state.settings = prefs;
     }
 }
 
@@ -288,6 +323,16 @@ pub fn write_settings(world: &mut World) {
             "right": state.layout.right,
             "bottom": state.layout.bottom,
         },
+        "snap": {
+            "always": state.snap.always,
+            "grid": state.snap.grid,
+            "move_2d": state.snap.move_2d,
+            "move_3d": state.snap.move_3d,
+            "angle": state.snap.angle,
+            "scale": state.snap.scale,
+        },
+        "external_editor": state.settings.external_editor,
+        "ui": { "scale": state.settings.ui_scale },
     });
     if let Ok(text) = serde_json::to_string_pretty(&settings) {
         let _ = engine_platform::fs::write_output_file(&file, text.as_bytes());

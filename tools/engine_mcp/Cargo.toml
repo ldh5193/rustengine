@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "engine_mcp"
+name = "rengine-mcp"
 path = "src/main.rs"
 
 [dependencies]

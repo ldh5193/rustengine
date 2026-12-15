@@ -140,6 +140,15 @@ pub mod fs {
         }
     }
 
+    /// 파일을 복사한다 (부모 디렉터리는 만들고, 실행 권한을 유지한다).
+    ///
+    /// # Errors
+    /// 원본을 읽거나 대상을 쓸 수 없으면 I/O 에러.
+    pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+        ensure_parent(to)?;
+        fs::copy(from, to).map(|_| ())
+    }
+
     /// 부모 디렉터리를 만든 뒤 바이트를 파일에 통째로 쓴다.
     ///
     /// # Errors

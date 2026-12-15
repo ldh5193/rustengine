@@ -188,6 +188,86 @@ fn primitive(ui: &mut egui::Ui, type_key: &str, value: &mut Value) -> bool {
     }
 }
 
+/// 에셋 참조: 경로 표시, 검색해 고르는 메뉴, 에셋 브라우저에서 끌어 놓기.
+fn asset(ui: &mut egui::Ui, value: &mut Value, id: &str) -> bool {
+    let current = match value {
+        Value::Struct(fields) => fields
+            .iter()
+            .find(|(n, _)| n == "path")
+            .and_then(|(_, v)| match v {
+                Value::String(path) => Some(path.clone()),
+                _ => None,
+            })
+            .unwrap_or_default(),
+        Value::String(path) => path.clone(),
+        _ => String::new(),
+    };
+    let list = ui
+        .ctx()
+        .data(|d| d.get_temp::<crate::ui::AssetList>(egui::Id::unique("editor_asset_list")))
+        .unwrap_or_default();
+    let filter_id = egui::Id::unique(("asset_filter", id));
+    let mut picked: Option<(String, String)> = None;
+    let shown = if current.is_empty() {
+        "(없음)"
+    } else {
+        &current
+    };
+    let menu = ui.menu_button(shown, |ui| {
+        let mut filter = ui
+            .data(|d| d.get_temp::<String>(filter_id))
+            .unwrap_or_default();
+        ui.add(egui::TextEdit::singleline(&mut filter).hint_text("검색"));
+        let needle = filter.to_lowercase();
+        ui.data_mut(|d| d.insert_temp(filter_id, filter));
+        egui::ScrollArea::vertical()
+            .max_height(260.0)
+            .show(ui, |ui| {
+                if ui.button("(없음)").clicked() {
+                    picked = Some((String::new(), String::new()));
+                    ui.close();
+                }
+                for (path, uid, _) in list.0.iter() {
+                    if !needle.is_empty() && !path.to_lowercase().contains(&needle) {
+                        continue;
+                    }
+                    if ui.selectable_label(*path == current, path).clicked() {
+                        picked = Some((path.clone(), uid.clone()));
+                        ui.close();
+                    }
+                }
+            });
+    });
+    let response = menu.response;
+    if let Some(dropped) = response.dnd_release_payload::<crate::assets_panel::AssetPayload>() {
+        picked = Some((dropped.path.clone(), dropped.uid.clone()));
+    }
+    if response
+        .dnd_hover_payload::<crate::assets_panel::AssetPayload>()
+        .is_some()
+    {
+        ui.painter().rect_stroke(
+            response.rect,
+            2.0,
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 200, 60)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let Some((path, uid)) = picked else {
+        return false;
+    };
+    let uid = if uid.is_empty() {
+        Value::Option(None)
+    } else {
+        Value::String(uid)
+    };
+    *value = Value::Struct(vec![
+        ("uid".to_owned(), uid),
+        ("path".to_owned(), Value::String(path)),
+    ]);
+    true
+}
+
 fn labeled(
     ui: &mut egui::Ui,
     name: &str,
@@ -209,7 +289,7 @@ fn labeled(
 fn is_inline(schema: &EditorSchema, type_key: &str) -> bool {
     if matches!(
         type_key,
-        "Vec2" | "Vec3" | "DVec2" | "DVec3" | "Quat" | "Color"
+        "Vec2" | "Vec3" | "DVec2" | "DVec3" | "Quat" | "Color" | "Asset"
     ) {
         return true;
     }
@@ -265,6 +345,7 @@ fn edit_depth(
         "Vec3" | "DVec3" => return vector(ui, value, &["x", "y", "z"], 0.5),
         "Quat" => return rotation(ui, value),
         "Color" => return color(ui, value),
+        "Asset" => return asset(ui, value, id),
         _ => {}
     }
     let Some(t) = schema.type_schema(type_key) else {

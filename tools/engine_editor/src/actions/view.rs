@@ -89,3 +89,19 @@ pub(super) fn frame_key(world: &mut World, key: &str, from_scene_camera: bool) {
         }
     }
 }
+
+/// 스냅 간격·격자 표시를 바꾸고 설정 파일에 쓴다.
+pub(super) fn set_snap(world: &mut World, snap: crate::viewport::Snap) {
+    if let Some(s) = world.resource_mut::<EditorState>() {
+        s.snap = snap;
+    }
+    project::write_settings(world);
+}
+
+/// 환경 설정을 바꾸고 설정 파일에 쓴다.
+pub(super) fn set_settings(world: &mut World, settings: crate::Settings) {
+    if let Some(s) = world.resource_mut::<EditorState>() {
+        s.settings = settings;
+    }
+    project::write_settings(world);
+}

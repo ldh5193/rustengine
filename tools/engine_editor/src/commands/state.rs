@@ -61,22 +61,34 @@ pub(super) fn state_json(world: &World) -> Json {
     let play = world.resource::<PlaySession>();
     json!({
         "path": doc.and_then(|d| d.path.as_ref()).map(|p| p.display().to_string()),
+        "game": world.resource::<crate::Project>().and_then(|p| p.game.clone()),
         "dirty": doc.is_some_and(EditorDoc::dirty),
         "selected": state.and_then(|s| s.selected.clone()),
         "selection": state.map(EditorState::selection),
         "layout": state.map(|s| json!({"left": s.layout.left, "right": s.layout.right, "bottom": s.layout.bottom})),
+        "snap": state.map(|s| json!({
+            "always": s.snap.always, "grid": s.snap.grid, "move_2d": s.snap.move_2d,
+            "move_3d": s.snap.move_3d, "angle": s.snap.angle, "scale": s.snap.scale,
+        })),
+        "settings": state.map(|s| json!({
+            "external_editor": s.settings.external_editor, "ui_scale": s.settings.ui_scale,
+        })),
+        "clipboard": state.map(|s| s.clipboard.iter().map(|e| e.key.clone()).collect::<Vec<_>>()),
+        "dialog": state.and_then(|s| s.dialog.as_ref()).map(|d| format!("{d:?}")),
+        "code": super::tools::code_json(world),
         "entities": entities,
         "undo": undo,
         "redo": redo,
         "schema": world.resource::<EditorSchema>().map(|s| s.source.clone()),
         "mode": world.resource::<EditorCamera>().map(|c| if c.mode == ViewMode::ThreeD { "3d" } else { "2d" }),
         "play": play.map(|p| format!("{:?}", p.state)),
+        "reloading": play.is_some_and(|p| p.reloading),
         "prefab_error": doc.and_then(|d| d.view_error.clone()),
         "log": state.map(|s| s.log.iter().rev().take(10).rev().cloned().collect::<Vec<_>>()),
     })
 }
 
-/// 에디터 상태: 연 파일, 바뀜 여부, 선택, 엔티티 목록(프리팹은 펼친 모양), Undo/Redo 목록, Play 상태, 최근 로그.
+/// 에디터 상태: 게임 패키지, 연 파일, 바뀜 여부, 선택, 엔티티 목록(프리팹은 펼친 모양), Undo/Redo 목록, Play 상태, 최근 로그.
 #[derive(Reflect, Default)]
 pub struct EditorStateCommand {
     /// 이 엔티티의 컴포넌트 값(채운 값, RON)도 돌려준다

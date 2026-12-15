@@ -2,6 +2,8 @@
 
 mod bottom;
 mod brushes;
+mod code_panel;
+mod dialogs;
 mod fonts;
 mod grid;
 mod hierarchy;
@@ -50,11 +52,16 @@ pub fn editor_ui(world: &mut World) {
         fonts::install_fonts(&ctx);
         state.fonts_installed = true;
     }
+    if (ctx.zoom_factor() - state.settings.ui_scale).abs() > 0.001 {
+        ctx.set_zoom_factor(state.settings.ui_scale);
+    }
+    publish_assets(world, &ctx);
     let schema = EditorSchema::of(world);
     let status = toolbar::Status::of(world);
     let mut actions = Vec::new();
 
-    shortcuts::global(&ctx, &state, &mut actions);
+    shortcuts::global(&ctx, &doc, &mut state, &mut actions);
+    import_dropped(&ctx, &state, &mut actions);
     let screen = ctx.content_rect().size();
     let proj = Projection::new(&camera, screen);
     state.screen = (screen.x, screen.y);
@@ -71,6 +78,8 @@ pub fn editor_ui(world: &mut World) {
         viewport_rect = panels(ui, world, &mut cx, &status, &proj);
     });
     place_game_ui(world, &ctx, viewport_rect);
+    dialogs::show(&ctx, &doc, &mut state, &mut actions);
+    code_panel::show(&ctx, world, &mut actions);
 
     let pointer_down = ctx.input(|i| i.pointer.any_down());
     let save_layout = state.layout_dirty && !pointer_down;
@@ -164,6 +173,45 @@ fn docked_panels(
         left,
         right,
         bottom,
+    }
+}
+
+/// 인스펙터의 에셋 고르기 위젯이 읽는 에셋 목록 (경로, UID, 임포터).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AssetList(pub std::sync::Arc<Vec<(String, String, String)>>);
+
+/// 에셋 색인이 바뀌었으면 목록을 UI 데이터에 다시 올린다.
+fn publish_assets(world: &World, ctx: &egui::Context) {
+    let Some(server) = world.resource::<engine_asset::AssetServer>() else {
+        return;
+    };
+    let id = egui::Id::unique("editor_asset_list");
+    let count = server.index().iter().count();
+    let stale = ctx.data(|d| d.get_temp::<AssetList>(id).map(|l| l.0.len())) != Some(count);
+    if stale {
+        let list = server
+            .index()
+            .iter()
+            .map(|e| (e.path.clone(), e.uid.clone(), e.importer.clone()))
+            .collect();
+        ctx.data_mut(|d| d.insert_temp(id, AssetList(std::sync::Arc::new(list))));
+    }
+}
+
+/// 창에 떨어뜨린 바깥 파일들을 보고 있는 에셋 폴더로 들여온다.
+fn import_dropped(ctx: &egui::Context, state: &EditorState, actions: &mut Vec<Action>) {
+    let files: Vec<std::path::PathBuf> = ctx.input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .collect()
+    });
+    if !files.is_empty() {
+        actions.push(Action::ImportFiles {
+            files,
+            folder: state.folder.clone(),
+        });
     }
 }
 

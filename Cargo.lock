@@ -1105,6 +1105,7 @@ dependencies = [
  "engine_graphics",
  "engine_particles",
  "engine_platform",
+ "engine_project",
  "engine_reflect",
  "engine_scene",
  "serde",
@@ -1192,8 +1193,10 @@ dependencies = [
  "engine_graphics",
  "engine_input",
  "engine_platform",
+ "engine_project",
  "engine_reflect",
  "engine_scene",
+ "engine_script",
  "engine_terrain",
  "engine_test",
  "engine_transform",
@@ -1439,6 +1442,19 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "engine_project"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "engine_asset",
+ "engine_reflect",
+ "engine_scene",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

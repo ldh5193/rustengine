@@ -9,6 +9,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/ldh5193/rustengine"
 publish = false
 
 # 의존성 버전은 여기에서만 지정한다.
@@ -37,6 +38,7 @@ engine_physics_2d = { path = "crates/engine_physics_2d" }
 engine_physics_3d = { path = "crates/engine_physics_3d" }
 engine_audio = { path = "crates/engine_audio" }
 engine_platform = { path = "crates/engine_platform" }
+engine_project = { path = "tools/engine_project" }
 engine_reflect = { path = "crates/engine_reflect" }
 engine_remote = { path = "crates/engine_remote" }
 engine_render = { path = "crates/engine_render" }

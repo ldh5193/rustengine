@@ -2,8 +2,10 @@
 
 pub mod actions;
 pub mod assets_panel;
+pub mod code;
 pub mod commands;
 pub mod doc;
+pub mod external;
 pub mod inspector;
 pub mod play;
 pub mod preview;
@@ -14,9 +16,12 @@ pub mod text;
 pub mod ui;
 pub mod viewport;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use engine_app::{App, Plugin, Stage};
+use engine_reflect::Value;
+use engine_scene::SceneEntityDoc;
 
 pub use crate::actions::{Action, apply_actions};
 pub use crate::doc::{EditOp, EditorDoc, History};
@@ -67,6 +72,86 @@ pub struct EditorState {
     pub terrain_edited: Vec<String>,
     /// 마지막 화면 크기 (포인트, 화면 좌표 명령이 쓴다)
     pub screen: (f32, f32),
+    /// 기즈모 스냅 간격과 격자 표시 (설정 파일에 저장).
+    pub snap: viewport::Snap,
+    /// 환경 설정 (설정 파일에 저장).
+    pub settings: Settings,
+    /// 계층 검색어.
+    pub hierarchy_filter: String,
+    /// 계층에서 접은 엔티티 키.
+    pub collapsed: BTreeSet<String>,
+    /// 복사해 둔 엔티티들 (자손 포함, 부모가 먼저).
+    pub clipboard: Vec<SceneEntityDoc>,
+    /// 복사해 둔 컴포넌트 (이름, 저장 값).
+    pub component_clipboard: Option<(String, Value)>,
+    /// 에셋 검색어.
+    pub asset_filter: String,
+    /// 로그 검색어.
+    pub log_filter: String,
+    /// 명령 입력줄에 치고 있는 글.
+    pub console: String,
+    /// 떠 있는 대화 상자.
+    pub dialog: Option<Dialog>,
+    /// 뷰포트 사각형 선택의 시작점 (화면 좌표).
+    pub rect_select: Option<(f32, f32)>,
+}
+
+/// 환경 설정 (`.engine/editor/settings.json`에 저장).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// 외부 편집기 명령 (`{file}`·`{line}` 자리 표시).
+    pub external_editor: String,
+    /// UI 배율.
+    pub ui_scale: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            external_editor: external::DEFAULT_EDITOR.to_owned(),
+            ui_scale: 1.0,
+        }
+    }
+}
+
+/// 에디터가 만들 수 있는 에셋 종류.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetKind {
+    /// 빈 씬 (`.scene.ron`).
+    Scene,
+    /// Luau 스크립트 (`.luau`).
+    Script,
+}
+
+impl AssetKind {
+    /// 이름으로 고른다 (`scene`·`script`).
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "scene" => Some(Self::Scene),
+            "script" => Some(Self::Script),
+            _ => None,
+        }
+    }
+}
+
+/// 대화 상자 (하나만 뜬다).
+#[derive(Debug, Clone)]
+pub enum Dialog {
+    /// 다른 이름으로 저장: 경로 입력.
+    SaveAs(String),
+    /// 저장하지 않은 변경이 있다: 저장·버리기·취소를 고른 뒤 이어서 할 동작.
+    Unsaved(Box<Action>),
+    /// 새 에셋: 종류와 경로 입력.
+    NewAsset(AssetKind, String),
+    /// 에셋 옮기기·이름 바꾸기: 지금 경로와 새 경로 입력.
+    MoveAsset(String, String),
+    /// 에셋 지우기 확인: 경로와 그것을 가리키는 참조 수.
+    DeleteAsset(String, usize),
+    /// 환경 설정 (고치는 중인 값).
+    Settings(Settings),
+    /// 단축키 목록.
+    Shortcuts,
 }
 
 /// 타일 붓: 층과 글자 (`.` = 지우개), 칠하는 방식.
@@ -117,6 +202,17 @@ impl Default for EditorState {
             terrain_brush: None,
             terrain_edited: Vec::new(),
             screen: (1280.0, 720.0),
+            snap: viewport::Snap::default(),
+            settings: Settings::default(),
+            hierarchy_filter: String::new(),
+            collapsed: BTreeSet::new(),
+            clipboard: Vec::new(),
+            component_clipboard: None,
+            asset_filter: String::new(),
+            log_filter: String::new(),
+            console: String::new(),
+            dialog: None,
+            rect_select: None,
         }
     }
 }
@@ -203,6 +299,9 @@ impl Plugin for EditorPlugin {
             .insert_resource(actions::PendingActions::default())
             .insert_resource(assets_panel::Thumbnails::default())
             .insert_resource(play::PlaySession::default())
+            .insert_resource(code::CodeEditor::default())
+            .insert_resource(engine::window::CloseGuard::default())
+            .add_systems(Stage::Update, guard_close)
             .add_startup_system(project::load_schema)
             .add_systems(Stage::Update, project::poll_schema)
             .add_systems(Stage::Update, watch_prefab_files)
@@ -229,6 +328,16 @@ impl Plugin for EditorPlugin {
 
 #[cfg(test)]
 mod tests;
+
+/// 창 닫기 요청을 받으면 저장하지 않은 변경을 확인한 뒤 끝낸다.
+fn guard_close(world: &mut engine_ecs::World) {
+    let requested = world
+        .resource_mut::<engine::window::CloseGuard>()
+        .is_some_and(|g| std::mem::take(&mut g.requested));
+    if requested {
+        actions::push(world, Action::Guarded(Box::new(Action::Quit)));
+    }
+}
 
 /// 마지막으로 본 프리팹 변경 번호.
 #[derive(Debug, Default)]

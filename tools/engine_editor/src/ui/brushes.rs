@@ -227,3 +227,34 @@ pub(crate) fn rect_cells(a: (usize, usize), b: (usize, usize)) -> Vec<(usize, us
         .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
         .collect()
 }
+
+/// 지형 붓이 켜져 있으면 뷰포트 왼쪽 위에 반지름·세기·레이어 칸을 그린다.
+pub(super) fn terrain_options(ui: &egui::Ui, state: &mut EditorState, viewport: egui::Rect) {
+    let Some(brush) = &mut state.terrain_brush else {
+        return;
+    };
+    egui::Area::new(egui::Id::unique("editor_terrain_brush"))
+        .fixed_pos(viewport.left_top() + egui::vec2(8.0, 30.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("지형 붓 (B)");
+                    ui.label("반지름");
+                    ui.add(
+                        egui::DragValue::new(&mut brush.radius)
+                            .speed(0.1)
+                            .range(0.5..=200.0),
+                    );
+                    ui.label("세기");
+                    ui.add(
+                        egui::DragValue::new(&mut brush.amount)
+                            .speed(0.01)
+                            .range(0.01..=10.0),
+                    );
+                    ui.label("레이어");
+                    ui.add(egui::DragValue::new(&mut brush.layer).range(0..=3));
+                });
+                ui.weak("끌기 = 올리기 · Shift = 내리기 · Ctrl = 평평하게 · Alt = 레이어 칠하기");
+            });
+        });
+}
