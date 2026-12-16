@@ -1,13 +1,15 @@
 //! GPU 렌더러: 렌더 그래프 순서로 3D와 2D를 메인 텍스처에 그리고 창 서피스로 복사한다.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use engine_asset::{AssetId, Assets, Image};
 use engine_graphics::{PassReport, RenderGraphReport};
 
 use crate::extract::ExtractedFrame;
 use crate::graph::{Pass, PassContext, Schedule, Step, schedule};
-use crate::output::{MAIN_FORMAT, Opened, Output, RenderError, TargetKind, open_device};
+use crate::output::{MAIN_FORMAT, Opened, Output, RenderError, Selection, TargetKind, open_device};
 use crate::textures::Textures;
 use crate::three::{Renderer3d, frame_uniform};
 use crate::timer::GpuTimer;
@@ -41,20 +43,39 @@ pub(crate) struct Renderer {
     present_wait_ns: u64,
     /// 마지막 프레임의 렌더 그래프.
     pub report: RenderGraphReport,
-    /// 어댑터 이름·백엔드.
-    pub adapter: String,
+    /// 고른 어댑터와 고를 수 있던 어댑터들.
+    pub gpu: engine_graphics::GpuInfo,
+    /// 장치를 잃었는지 (드라이버 재시작·제거).
+    pub lost: Arc<AtomicBool>,
 }
 
+/// 검증 오류를 로그로 남기는 최대 횟수 (매 프레임 반복되는 오류가 로그를 채우지 않게).
+const MAX_GPU_ERRORS: u32 = 16;
+
 impl Renderer {
-    pub(crate) async fn new(kind: TargetKind) -> Result<Self, RenderError> {
+    pub(crate) async fn new(kind: TargetKind, selection: Selection) -> Result<Self, RenderError> {
         let Opened {
             surface,
             adapter,
             device,
             queue,
-            name,
+            report,
+            available,
             timestamps,
-        } = open_device(&kind).await?;
+        } = open_device(&kind, &selection).await?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&lost);
+        device.set_device_lost_callback(move |reason, message| {
+            // 정상 종료로 장치를 닫을 때도 불리므로 오류는 깃발을 읽는 쪽이 남긴다.
+            tracing::debug!(?reason, message, "GPU 장치 닫힘");
+            flag.store(true, Ordering::Relaxed);
+        });
+        let errors = AtomicU32::new(0);
+        device.on_uncaptured_error(Arc::new(move |error| {
+            if errors.fetch_add(1, Ordering::Relaxed) < MAX_GPU_ERRORS {
+                tracing::error!(%error, "GPU 오류");
+            }
+        }));
         let mut output = Output::new(kind, surface, &adapter, &device)?;
         let textures = Textures::new(&device, &queue);
         output.rebind(&device, textures.sampler());
@@ -70,8 +91,17 @@ impl Renderer {
             ui: UiPainter::default(),
             present_wait_ns: 0,
             report: RenderGraphReport::default(),
-            adapter: name,
+            gpu: engine_graphics::GpuInfo {
+                adapter: report,
+                available,
+            },
+            lost,
         })
+    }
+
+    /// 장치 손실을 흉내 낸다 (장치를 없앤다).
+    pub(crate) fn lose_device(&self) {
+        self.device.destroy();
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) {

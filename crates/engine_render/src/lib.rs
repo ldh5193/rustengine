@@ -19,11 +19,11 @@ mod gpu_tests;
 
 use std::path::PathBuf;
 
-use engine_app::{App, AppExit, FrameStats, Plugin, Stage, request_exit};
+use engine_app::{App, AppArgs, AppExit, FrameStats, Plugin, Stage};
 use engine_asset::{Assets, Image};
 use engine_ecs::World;
 pub use engine_graphics::RenderPipeline;
-use engine_graphics::{RendererAvailable, ScreenshotRequest};
+use engine_graphics::{GpuAdapter, LoseDeviceRequest, RendererAvailable, ScreenshotRequest};
 use engine_window::{PrimaryWindow, WindowScaleFactor, WindowSize};
 
 use crate::extract::ExtractedFrame;
@@ -110,6 +110,61 @@ fn sync_viewport(world: &mut World) {
     }
 }
 
+/// 이 컴퓨터의 GPU 어댑터를 엔진이 시도하는 순서대로 (진단용).
+#[must_use]
+pub fn adapters() -> Vec<GpuAdapter> {
+    engine_platform::task::run(output::list_adapters())
+        .take()
+        .unwrap_or_default()
+}
+
+/// 그래픽 시작이 끝났는지 적어 두는 파일: 처음 몇 프레임을 그리면 지운다.
+///
+/// 드라이버가 시작 도중 프로세스를 죽이면 파일이 남아, 다음 실행이 다른 어댑터부터 시도한다.
+struct GpuStartMarker {
+    path: PathBuf,
+    frames: u32,
+}
+
+/// 시작이 끝났다고 보는 프레임 수.
+const START_FRAMES: u32 = 3;
+
+/// 어댑터 고르기 조건: `--gpu`와, 창 모드면 지난 실행의 시작 표시 파일.
+fn selection(world: &World, target: RenderTarget) -> output::Selection {
+    let args = world.resource::<AppArgs>();
+    let marker = args
+        .filter(|_| target == RenderTarget::Window)
+        .and_then(|a| a.log_dir.parent())
+        .map(|dir| dir.join("gpu-start.txt"));
+    output::Selection {
+        want: args.and_then(|a| a.gpu.clone()),
+        avoid: marker
+            .as_ref()
+            .and_then(|path| engine_platform::fs::read_text(path).ok()),
+        marker,
+    }
+}
+
+/// 처음 몇 프레임을 넘겼으면 시작 표시 파일을 지운다.
+fn finish_start(world: &mut World) {
+    let done = world.resource_mut::<GpuStartMarker>().is_some_and(|m| {
+        m.frames += 1;
+        m.frames > START_FRAMES
+    });
+    if done && let Some(marker) = world.remove_resource::<GpuStartMarker>() {
+        let _ = engine_platform::fs::remove_file(&marker.path);
+    }
+}
+
+/// 렌더러가 장치를 잃었는지 알리는 깃발 (렌더 스레드로 옮겨 가도 읽을 수 있게 따로 둔다).
+struct GpuLost(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+/// 그래픽을 시작하지 못했을 때 사용자에게 보이는 안내.
+const GPU_START_FAILED: &str = "그래픽 장치를 시작하지 못했습니다. 그래픽 드라이버를 최신으로 업데이트한 뒤 다시 실행해 주세요.\nCould not start the graphics device. Please update your graphics driver and try again.";
+
+/// 실행 중 그래픽 장치를 잃었을 때 사용자에게 보이는 안내.
+const GPU_LOST: &str = "그래픽 장치와의 연결이 끊어졌습니다 (드라이버 재시작 또는 업데이트). 프로그램을 다시 실행해 주세요.\nThe graphics device was lost (driver restart or update). Please restart the program.";
+
 /// 만드는 중인 렌더러 (웹에서 장치 요청을 기다리는 동안).
 struct PendingRenderer(engine_platform::task::Pending<Result<Renderer, output::RenderError>>);
 
@@ -134,9 +189,14 @@ fn init(world: &mut World, target: RenderTarget) -> bool {
         RenderTarget::Offscreen { width, height } => TargetKind::Offscreen(width, height),
     };
     // 웹은 장치 요청이 비동기라 결과가 올 때까지 프레임마다 다시 본다.
-    let pending = match world.remove_resource::<PendingRenderer>() {
-        Some(p) => p,
-        None => PendingRenderer(engine_platform::task::run(Renderer::new(kind))),
+    let pending = if let Some(pending) = world.remove_resource::<PendingRenderer>() {
+        pending
+    } else {
+        let selection = selection(world, target);
+        if let Some(path) = selection.marker.clone() {
+            world.insert_resource(GpuStartMarker { path, frames: 0 });
+        }
+        PendingRenderer(engine_platform::task::run(Renderer::new(kind, selection)))
     };
     let Some(result) = pending.0.take() else {
         world.insert_resource(pending);
@@ -144,22 +204,42 @@ fn init(world: &mut World, target: RenderTarget) -> bool {
     };
     match result {
         Ok(renderer) => {
+            let adapter = &renderer.gpu.adapter;
             world.insert_resource(RenderInfo {
-                adapter: renderer.adapter.clone(),
+                adapter: format!("{} ({})", adapter.name, adapter.backend),
                 size: renderer.size(),
             });
+            world.insert_resource(renderer.gpu.clone());
+            world.insert_resource(GpuLost(std::sync::Arc::clone(&renderer.lost)));
             world.insert_resource(renderer);
             true
         }
         Err(error) => {
             tracing::error!(%error, "GPU 초기화 실패");
-            request_exit(world, AppExit::Error(2));
+            if let Some(marker) = world.remove_resource::<GpuStartMarker>() {
+                let _ = engine_platform::fs::remove_file(&marker.path);
+            }
+            engine_app::fatal(world, AppExit::Error(2), GPU_START_FAILED);
             false
         }
     }
 }
 
+/// 장치를 잃었으면 종료를 요청한다. 잃었으면 참.
+fn device_lost(world: &mut World) -> bool {
+    let lost = world
+        .resource::<GpuLost>()
+        .is_some_and(|l| l.0.load(std::sync::atomic::Ordering::Relaxed));
+    if lost && !world.contains_resource::<engine_app::ExitRequest>() {
+        engine_app::fatal(world, AppExit::Error(2), GPU_LOST);
+    }
+    lost
+}
+
 fn render_frame(world: &mut World) {
+    if device_lost(world) {
+        return;
+    }
     let target = world
         .resource::<RenderTarget>()
         .copied()
@@ -171,6 +251,7 @@ fn render_frame(world: &mut World) {
         // 렌더러는 메인 스레드에서 만든 뒤 렌더 스레드로 옮긴다 (창 핸들이 메인에 있다).
         if world.contains_resource::<pipeline::RenderThread>() || init(world, target) {
             pipeline::submit(world);
+            finish_start(world);
         }
         return;
     }
@@ -178,6 +259,7 @@ fn render_frame(world: &mut World) {
     if !init(world, target) {
         return;
     }
+    finish_start(world);
     let size = world.resource::<WindowSize>().copied();
     let screenshot: Option<(PathBuf, bool)> = world
         .remove_resource::<ScreenshotRequest>()
@@ -191,7 +273,11 @@ fn render_frame(world: &mut World) {
         .remove_resource::<Assets<engine_graphics::GltfModel>>()
         .unwrap_or_default();
     let mut report = None;
+    let lose = world.remove_resource::<LoseDeviceRequest>().is_some();
     if let Some(renderer) = world.resource_mut::<Renderer>() {
+        if lose {
+            renderer.lose_device();
+        }
         if let Some(size) = size {
             renderer.resize(size.width, size.height);
         }

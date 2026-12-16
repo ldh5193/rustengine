@@ -14,7 +14,10 @@ use crate::two::extract::{FxData, NO_FX, ShaderData, SpriteData};
 const SIZE: u32 = 64;
 
 fn renderer() -> Option<Renderer> {
-    match pollster::block_on(Renderer::new(TargetKind::Offscreen(SIZE, SIZE))) {
+    match pollster::block_on(Renderer::new(
+        TargetKind::Offscreen(SIZE, SIZE),
+        crate::output::Selection::default(),
+    )) {
         Ok(r) => Some(r),
         Err(error) => {
             tracing::warn!(%error, "GPU 없음 — 건너뜀");

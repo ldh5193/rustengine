@@ -49,6 +49,14 @@ pub struct AppArgs {
     pub threads: usize,
     /// 파이프라인 렌더 스레드로 시작한다.
     pub render_thread: bool,
+    /// 전체 화면(테두리 없는 창)으로 시작한다.
+    pub fullscreen: bool,
+    /// 쓸 GPU: 백엔드(`dx12`·`vulkan`·`metal`·`gl`), `software`, 또는 어댑터 이름의 일부.
+    pub gpu: Option<String>,
+    /// 실행 환경 보고서를 출력하고 끝낸다.
+    pub diagnose: bool,
+    /// 로그·크래시·저장 파일을 두는 폴더 (`saved`의 부모). 없으면 작업 폴더, 배포 묶음이면 사용자 데이터 폴더.
+    pub data_dir: Option<PathBuf>,
     /// 엔진이 해석하지 않은 나머지 인자.
     pub rest: Vec<String>,
 }
@@ -76,6 +84,10 @@ impl Default for AppArgs {
             size: (1280, 720),
             threads: 0,
             render_thread: false,
+            fullscreen: false,
+            gpu: None,
+            diagnose: false,
+            data_dir: None,
             rest: Vec::new(),
         }
     }
@@ -112,6 +124,15 @@ impl AppArgs {
     /// 값이 빠졌거나 숫자가 아니거나 에셋 묶음이 깨졌으면 [`ArgsError`].
     pub fn from_env() -> Result<Self, ArgsError> {
         let mut args = Self::parse(std::env::args().skip(1))?;
+        if args.gpu.is_none() {
+            args.gpu = std::env::var("RENGINE_GPU").ok().filter(|v| !v.is_empty());
+        }
+        if args.data_dir.is_none() {
+            args.data_dir = std::env::var_os("RENGINE_DATA_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+        }
+        args.place_saved(packaged_data_dir());
         // 탐색기에서 실행하면 작업 폴더가 실행 파일 폴더가 아닐 수 있다 (배포 묶음).
         if args.assets == Path::new("assets")
             && !engine_platform::fs::is_dir(&args.assets)
@@ -133,6 +154,26 @@ impl AppArgs {
             }
         }
         Ok(args)
+    }
+
+    /// 기본값인 저장 폴더들을 데이터 폴더(`--data-dir`, 없으면 `fallback`) 아래로 옮긴다.
+    fn place_saved(&mut self, fallback: Option<PathBuf>) {
+        if self.data_dir.is_none() {
+            self.data_dir = fallback;
+        }
+        let Some(base) = self.data_dir.clone() else {
+            return;
+        };
+        let defaults = Self::default();
+        for (dir, default) in [
+            (&mut self.log_dir, defaults.log_dir),
+            (&mut self.crash_dir, defaults.crash_dir),
+            (&mut self.journal_dir, defaults.journal_dir),
+        ] {
+            if *dir == default {
+                *dir = base.join(default);
+            }
+        }
     }
 
     /// 주어진 인자 목록을 해석한다 (프로그램 이름 제외).
@@ -181,6 +222,10 @@ impl AppArgs {
                 "--replay" => out.replay = Some(PathBuf::from(value("--replay")?)),
                 "--offscreen" => out.offscreen = true,
                 "--render-thread" => out.render_thread = true,
+                "--fullscreen" => out.fullscreen = true,
+                "--gpu" => out.gpu = Some(value("--gpu")?),
+                "--diagnose" => out.diagnose = true,
+                "--data-dir" => out.data_dir = Some(PathBuf::from(value("--data-dir")?)),
                 "--assets" => out.assets = PathBuf::from(value("--assets")?),
                 "--restore" => out.restore = Some(PathBuf::from(value("--restore")?)),
                 "--size" => out.size = parse_size(value("--size")?)?,
@@ -193,6 +238,19 @@ impl AppArgs {
         }
         Ok(out)
     }
+}
+
+/// 배포 묶음(실행 파일 옆에 에셋)으로 실행 중이면 사용자 데이터 폴더.
+///
+/// 설치 폴더는 쓰기 금지일 수 있고 작업 폴더는 실행 방법마다 달라서, 묶음은 늘 같은 사용자 폴더에 쓴다.
+fn packaged_data_dir() -> Option<PathBuf> {
+    let exe_dir = engine_platform::fs::exe_dir()?;
+    let packaged = exe_dir.join("assets").is_dir() || exe_dir.join("assets.pak").is_file();
+    if !packaged {
+        return None;
+    }
+    let dir = engine_platform::host::user_data_dir(&engine_platform::host::exe_name()?)?;
+    engine_platform::host::writable_dir(&dir).then_some(dir)
 }
 
 fn parse_size(value: String) -> Result<(u32, u32), ArgsError> {
@@ -233,6 +291,20 @@ mod tests {
         assert_eq!(args.frames, Some(120));
         assert_eq!(args.seed, 42);
         assert_eq!(args.rest, vec!["--crash-at-frame", "30"]);
+    }
+
+    #[test]
+    fn data_dir_moves_only_default_saved_folders() {
+        let mut args = AppArgs::parse(["--crash-dir", "elsewhere"]).unwrap();
+        args.place_saved(Some("user/game".into()));
+        assert_eq!(args.log_dir, std::path::Path::new("user/game/saved/logs"));
+        assert_eq!(args.crash_dir, std::path::Path::new("elsewhere"));
+        let mut explicit = AppArgs::parse(["--data-dir", "mine"]).unwrap();
+        explicit.place_saved(Some("user/game".into()));
+        assert_eq!(
+            explicit.journal_dir,
+            std::path::Path::new("mine/saved/journal")
+        );
     }
 
     #[test]

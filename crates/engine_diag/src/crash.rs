@@ -34,7 +34,9 @@ fn panic_message(info: &PanicHookInfo<'_>) -> String {
 }
 
 /// 패닉 훅을 설치한다. 패닉이 나면 `dir/crash-<유닉스ms>.json`을 쓰고, 기존 훅(기본 메시지 출력)도 실행한다.
-pub fn install_crash_handler(dir: PathBuf) {
+///
+/// `notify`면 사용자에게도 메시지 상자로 알린다 (콘솔이 없는 출시용 창 빌드).
+pub fn install_crash_handler(dir: PathBuf, notify: bool) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let report = CrashReport {
@@ -75,6 +77,17 @@ pub fn install_crash_handler(dir: PathBuf) {
             ),
         }
         crate::log::flush_logs();
+        if notify {
+            let title = engine_platform::host::exe_name().unwrap_or_default();
+            engine_platform::host::error_dialog(
+                &title,
+                &format!(
+                    "예기치 않은 오류로 종료합니다.\nThe program has to close because of an unexpected error.\n\n{}\n{}",
+                    report.message,
+                    path.display()
+                ),
+            );
+        }
         previous(info);
     }));
 }

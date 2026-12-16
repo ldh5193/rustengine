@@ -13,6 +13,10 @@ subsecond = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# 치명적 오류 메시지 상자 (이미 의존성 트리에 있는 버전)
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # 웹: 브라우저 시계 (std 시계는 wasm32-unknown-unknown에서 패닉), 비동기 작업은 브라우저 이벤트 루프에
 web-time = "1"

@@ -102,7 +102,12 @@ const README: &str = "{GAME}
 
 실행: {GAME}{EXE} 를 더블클릭하거나 이 폴더에서 실행합니다.
 에셋은 옆의 assets 폴더에서 읽습니다 (텍스트 씬·스크립트라 고쳐서 바로 볼 수 있습니다).
-로그·크래시 리포트·저장: saved 폴더.
+로그·크래시 리포트·저장: 사용자 데이터 폴더의 {GAME}/saved
+  (Windows %LOCALAPPDATA%, macOS ~/Library/Application Support, Linux ~/.local/share. 바꾸려면 --data-dir <폴더>)
+
+실행이 안 되거나 화면이 이상하면:
+  {GAME}{EXE} --diagnose        실행 환경(운영체제·GPU·드라이버)을 saved/diagnose.txt에 적습니다
+  {GAME}{EXE} --gpu dx12        다른 그래픽 백엔드로 실행 (dx12, vulkan, metal, software, 또는 GPU 이름 일부)
 
 rustengine으로 만들었습니다.
 ";
@@ -204,8 +209,14 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
         return run_web(options);
     }
     let game = &options.game;
+    // 출시용 Windows 빌드는 콘솔 창이 뜨지 않게 링크 인자를 주어야 해서 `cargo rustc`로 실행 파일만 따로 빌드한다.
+    let windowed = options.ship && cfg!(windows);
     let mut build = Command::new("cargo");
-    build.args(["build", "-p", game]);
+    if windowed {
+        build.args(["rustc", "-p", game, "--bin", game]);
+    } else {
+        build.args(["build", "-p", game]);
+    }
     if options.profile == "release" {
         build.arg("--release");
     }
@@ -220,6 +231,19 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
     if target != "target" {
         build.args(["--target-dir", target]);
         hide_build_paths(&mut build);
+    }
+    if windowed {
+        build.arg("--");
+        if cfg!(target_env = "msvc") {
+            build.args([
+                "-C",
+                "link-arg=/SUBSYSTEM:WINDOWS",
+                "-C",
+                "link-arg=/ENTRY:mainCRTStartup",
+            ]);
+        } else {
+            build.args(["-C", "link-arg=-mwindows"]);
+        }
     }
     if !build.status().context("cargo 실행")?.success() {
         bail!("{game} 빌드 실패");
@@ -278,9 +302,13 @@ pub fn run(options: &PackageOptions) -> Result<bool> {
     Ok(true)
 }
 
-/// 실행 파일에 빌드한 컴퓨터의 경로(작업 폴더, 사용자 홈 아래 cargo 폴더)가 남지 않게 한다.
+/// 배포용 빌드 설정: 빌드한 컴퓨터의 경로(작업 폴더, 사용자 홈 아래 cargo 폴더)를 실행 파일에 남기지 않고,
+/// Windows에서는 C 런타임을 실행 파일에 넣어 재배포 패키지가 없는 컴퓨터에서도 실행되게 한다.
 fn hide_build_paths(build: &mut Command) {
     let mut rust = std::env::var("RUSTFLAGS").unwrap_or_default();
+    if cfg!(all(windows, target_env = "msvc")) {
+        rust.push_str(" -C target-feature=+crt-static");
+    }
     let mut native = Vec::new();
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
@@ -321,6 +349,7 @@ fn check(dir: &Path, exe_name: &str, frames: u64) -> Result<(i32, usize, Vec<Str
         .arg(&relative)
         .arg("--crash-dir")
         .arg(&relative)
+        .args(["--data-dir", "."])
         .current_dir(dir)
         .output()
         .context("묶은 게임 실행")?;

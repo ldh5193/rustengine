@@ -4,6 +4,7 @@ use std::io::BufWriter;
 use std::path::Path;
 use std::sync::Arc;
 
+use engine_graphics::GpuAdapter as AdapterReport;
 use engine_window::PrimaryWindow;
 
 use crate::gpu;
@@ -23,6 +24,14 @@ pub(crate) enum RenderError {
     Device(#[from] wgpu::RequestDeviceError),
     #[error("이 어댑터는 창 서피스를 지원하지 않음")]
     UnsupportedSurface,
+    #[error("`--gpu {0}`에 맞는 GPU 어댑터가 없음 (있는 것: {1})")]
+    NoMatch(String, String),
+    #[error(
+        "엔진이 쓰는 기능을 갖춘 GPU 어댑터가 없음 (있는 것: {0}). `--gpu`로 직접 고르면 기능이 부족한 것도 시도한다"
+    )]
+    Unsupported(String),
+    #[error("쓸 수 있는 GPU 어댑터가 없음: {0}")]
+    AllFailed(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -75,10 +84,72 @@ pub(crate) struct Opened {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
-    /// 어댑터 이름·백엔드
-    pub name: String,
+    /// 고른 어댑터
+    pub report: AdapterReport,
+    /// 조건에 맞은 어댑터 전부 (시도 순서)
+    pub available: Vec<AdapterReport>,
     /// GPU 시간 측정 가능
     pub timestamps: bool,
+}
+
+fn report_of(adapter: &wgpu::Adapter) -> AdapterReport {
+    let info = adapter.get_info();
+    AdapterReport {
+        backend: format!("{:?}", info.backend),
+        kind: format!("{:?}", info.device_type),
+        driver: format!("{} {}", info.driver, info.driver_info)
+            .trim()
+            .to_owned(),
+        full: is_full(adapter),
+        software: info.device_type == wgpu::DeviceType::Cpu,
+        max_texture: adapter.limits().max_texture_dimension_2d,
+        name: info.name,
+    }
+}
+
+/// `--gpu` 값에 맞는지: 백엔드 이름, `software`, 또는 어댑터 이름의 일부 (대소문자 무시).
+fn matches(report: &AdapterReport, want: &str) -> bool {
+    let want = want.to_ascii_lowercase();
+    let backend = report.backend.to_ascii_lowercase();
+    match want.as_str() {
+        "software" | "cpu" => report.software,
+        "dx12" | "d3d12" => backend == "dx12",
+        "gl" | "opengl" | "gles" => backend == "gl",
+        "vulkan" | "metal" => backend == want,
+        _ => report.name.to_ascii_lowercase().contains(&want),
+    }
+}
+
+/// 먼저 시도할 순서: 기능을 다 갖춘 것, 그 안에서 외장·내장·가상·기타·소프트웨어.
+fn order(report: &AdapterReport) -> (bool, u8) {
+    let kind = match report.kind.as_str() {
+        "DiscreteGpu" => 0,
+        "IntegratedGpu" => 1,
+        "VirtualGpu" => 2,
+        "Cpu" => 4,
+        _ => 3,
+    };
+    (!report.full, kind)
+}
+
+/// 엔진이 쓰는 기능(컴퓨트·큐브 배열 등)과 기본 한도를 모두 갖춘 어댑터인지.
+fn is_full(adapter: &wgpu::Adapter) -> bool {
+    wgpu::Limits::default().check_limits(&adapter.limits())
+        && adapter.get_downlevel_capabilities().is_webgpu_compliant()
+}
+
+/// 이 컴퓨터의 GPU 어댑터를 시도 순서대로.
+pub(crate) async fn list_adapters() -> Vec<AdapterReport> {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let mut reports: Vec<AdapterReport> = instance
+        .enumerate_adapters(wgpu::Backends::all())
+        .await
+        .iter()
+        .map(report_of)
+        .collect();
+    reports.sort_by_key(order);
+    reports
 }
 
 /// 메인 텍스처와 내보내는 곳.
@@ -123,6 +194,7 @@ impl Output {
         if width == 0 || height == 0 {
             return false;
         }
+        let (width, height) = fit(device, width, height);
         let Target::Surface {
             surface, config, ..
         } = &mut self.target
@@ -268,13 +340,20 @@ impl Output {
     }
 }
 
+/// 장치가 만들 수 있는 텍스처 크기 안으로 맞춘다 (최소 1).
+fn fit(device: &wgpu::Device, width: u32, height: u32) -> (u32, u32) {
+    let max = device.limits().max_texture_dimension_2d;
+    (width.clamp(1, max), height.clamp(1, max))
+}
+
 impl MainTexture {
     fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let (width, height) = fit(device, width, height);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("main color"),
             size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -290,8 +369,8 @@ impl MainTexture {
         Self {
             texture,
             view,
-            width: width.max(1),
-            height: height.max(1),
+            width,
+            height,
         }
     }
 
@@ -324,21 +403,11 @@ impl Blit {
     }
 }
 
-pub(crate) async fn open_device(kind: &TargetKind) -> Result<Opened, RenderError> {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let surface = match kind {
-        TargetKind::Window(window, ..) => Some(instance.create_surface(Arc::clone(&window.0))?),
-        TargetKind::Offscreen(..) => None,
-    };
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: surface.as_ref(),
-            ..Default::default()
-        })
-        .await?;
-    let (name, timestamps) = describe_adapter(&adapter);
+/// 어댑터에서 장치를 연다. 반환: (장치, 큐, GPU 시간 측정 가능).
+async fn open(
+    adapter: &wgpu::Adapter,
+) -> Result<(wgpu::Device, wgpu::Queue, bool), wgpu::RequestDeviceError> {
+    let timestamps = adapter.features().contains(TIMER_FEATURES);
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("engine device"),
@@ -347,17 +416,114 @@ pub(crate) async fn open_device(kind: &TargetKind) -> Result<Opened, RenderError
             } else {
                 wgpu::Features::empty()
             },
+            required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
             ..Default::default()
         })
         .await?;
-    Ok(Opened {
-        surface,
-        adapter,
-        device,
-        queue,
-        name,
-        timestamps,
-    })
+    Ok((device, queue, timestamps))
+}
+
+/// 어댑터 고르기 조건.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Selection {
+    /// 쓸 GPU (`--gpu`)
+    pub want: Option<String>,
+    /// 지난 실행이 시작 도중 죽었을 때 쓰던 어댑터 ([`label`]): 맨 뒤로 미룬다
+    pub avoid: Option<String>,
+    /// 시도하는 어댑터를 적어 둘 파일 (시작 도중 죽으면 다음 실행이 읽는다)
+    pub marker: Option<std::path::PathBuf>,
+}
+
+/// 어댑터를 가리키는 이름 (`이름 (백엔드)`).
+fn label(report: &AdapterReport) -> String {
+    format!("{} ({})", report.name, report.backend)
+}
+
+/// 시도 순서: 지난번에 죽은 어댑터는 맨 뒤, 그 밖은 [`order`].
+fn try_order(report: &AdapterReport, avoid: Option<&str>) -> (bool, (bool, u8)) {
+    (avoid == Some(label(report).as_str()), order(report))
+}
+
+/// 어댑터를 고르고 장치를 연다: 조건에 맞는 것을 좋은 순서로 시도하고, 실패하면 다음 것으로 넘어간다.
+pub(crate) async fn open_device(
+    kind: &TargetKind,
+    selection: &Selection,
+) -> Result<Opened, RenderError> {
+    let want = selection.want.as_deref();
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let surface = match kind {
+        TargetKind::Window(window, ..) => Some(instance.create_surface(Arc::clone(&window.0))?),
+        TargetKind::Offscreen(..) => None,
+    };
+    let mut adapters: Vec<(AdapterReport, wgpu::Adapter)> = instance
+        .enumerate_adapters(wgpu::Backends::all())
+        .await
+        .into_iter()
+        .filter(|a| surface.as_ref().is_none_or(|s| a.is_surface_supported(s)))
+        .map(|a| (report_of(&a), a))
+        .collect();
+    let listed = !adapters.is_empty();
+    if !listed {
+        // 어댑터를 나열할 수 없는 환경(웹)은 고르기를 맡긴다.
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: surface.as_ref(),
+                ..Default::default()
+            })
+            .await?;
+        adapters.push((report_of(&adapter), adapter));
+    }
+    let names: Vec<String> = adapters.iter().map(|(r, _)| label(r)).collect();
+    if let Some(want) = want {
+        adapters.retain(|(r, _)| matches(r, want));
+        if adapters.is_empty() {
+            return Err(RenderError::NoMatch(want.to_owned(), names.join(", ")));
+        }
+    } else if listed {
+        // 기능이 부족한 어댑터는 화면이 깨지므로 직접 고를 때만 쓴다.
+        adapters.retain(|(r, _)| r.full);
+        if adapters.is_empty() {
+            return Err(RenderError::Unsupported(names.join(", ")));
+        }
+    }
+    adapters.sort_by_key(|(r, _)| try_order(r, selection.avoid.as_deref()));
+    if let Some(avoid) = &selection.avoid
+        && adapters.len() > 1
+    {
+        tracing::warn!(
+            avoid,
+            "지난 실행이 그래픽 시작 도중 끝나서 이번에는 다른 GPU 어댑터부터 시도합니다"
+        );
+    }
+    let available: Vec<AdapterReport> = adapters.iter().map(|(r, _)| r.clone()).collect();
+    let mut failures = Vec::new();
+    for (report, adapter) in adapters {
+        if let Some(marker) = &selection.marker {
+            // 적지 못해도 실행에는 지장이 없다.
+            let _ = engine_platform::fs::write_output_file(marker, label(&report).as_bytes());
+        }
+        match open(&adapter).await {
+            Ok((device, queue, timestamps)) => {
+                announce(&report, timestamps);
+                return Ok(Opened {
+                    surface,
+                    adapter,
+                    device,
+                    queue,
+                    report,
+                    available,
+                    timestamps,
+                });
+            }
+            Err(error) => {
+                tracing::warn!(adapter = %report.name, backend = %report.backend, %error, "이 GPU 어댑터로는 장치를 열지 못해 다음 것을 시도합니다");
+                failures.push(format!("{}: {error}", label(&report)));
+            }
+        }
+    }
+    Err(RenderError::AllFailed(failures.join("; ")))
 }
 
 fn make_target(
@@ -368,8 +534,9 @@ fn make_target(
 ) -> Result<(Target, u32, u32), RenderError> {
     let made = match (kind, surface) {
         (TargetKind::Window(_, width, height), Some(surface)) => {
+            let (width, height) = fit(device, width, height);
             let mut config = surface
-                .get_default_config(adapter, width.max(1), height.max(1))
+                .get_default_config(adapter, width, height)
                 .ok_or(RenderError::UnsupportedSurface)?;
             config.present_mode = wgpu::PresentMode::AutoVsync;
             // egui는 감마 공간 출력을 기대하므로 sRGB가 아닌 뷰도 허용한다.
@@ -394,18 +561,27 @@ fn make_target(
     Ok(made)
 }
 
-/// 어댑터 이름(백엔드 포함)과 GPU 시간 측정 가능 여부를 알리고 돌려준다.
-fn describe_adapter(adapter: &wgpu::Adapter) -> (String, bool) {
-    let info = adapter.get_info();
-    let timestamps = adapter.features().contains(TIMER_FEATURES);
+/// 고른 어댑터를 로그에 남긴다.
+fn announce(report: &AdapterReport, timestamps: bool) {
     tracing::info!(
-        adapter = %info.name,
-        backend = ?info.backend,
-        device_type = ?info.device_type,
+        adapter = %report.name,
+        backend = %report.backend,
+        device_type = %report.kind,
+        driver = %report.driver,
         gpu_timing = timestamps,
         "GPU 어댑터 선택"
     );
-    (format!("{} ({:?})", info.name, info.backend), timestamps)
+    if report.software {
+        tracing::warn!(
+            "하드웨어 GPU를 쓸 수 없어 소프트웨어(CPU) 렌더링으로 실행합니다. 느릴 수 있습니다 — 그래픽 드라이버를 확인하세요"
+        );
+    }
+    if !report.full {
+        tracing::warn!(
+            max_texture = report.max_texture,
+            "이 GPU는 엔진이 쓰는 기능 일부를 지원하지 않아 화면이 올바르지 않을 수 있습니다"
+        );
+    }
 }
 
 /// 메인 텍스처에 알파로 섞는 색 대상.
@@ -451,4 +627,55 @@ pub(crate) fn line_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AdapterReport, label, matches, try_order};
+
+    fn adapter(name: &str, backend: &str, kind: &str, full: bool) -> AdapterReport {
+        AdapterReport {
+            name: name.to_owned(),
+            backend: backend.to_owned(),
+            kind: kind.to_owned(),
+            full,
+            software: kind == "Cpu",
+            ..AdapterReport::default()
+        }
+    }
+
+    #[test]
+    fn selector_matches_backend_software_or_name_part() {
+        let nvidia = adapter("NVIDIA GeForce RTX", "Dx12", "DiscreteGpu", true);
+        let warp = adapter("Microsoft Basic Render Driver", "Dx12", "Cpu", true);
+        assert!(matches(&nvidia, "DX12") && matches(&nvidia, "geforce"));
+        assert!(!matches(&nvidia, "vulkan") && !matches(&nvidia, "software"));
+        assert!(matches(&warp, "software"));
+    }
+
+    #[test]
+    fn tries_capable_hardware_first_and_last_crashed_adapter_last() {
+        let mut list = [
+            adapter("Soft", "Dx12", "Cpu", true),
+            adapter("Old", "Gl", "Other", false),
+            adapter("Intel", "Vulkan", "IntegratedGpu", true),
+            adapter("Nvidia", "Vulkan", "DiscreteGpu", true),
+            adapter("Nvidia", "Dx12", "DiscreteGpu", true),
+        ];
+        let names = |list: &[AdapterReport]| list.iter().map(label).collect::<Vec<_>>();
+        list.sort_by_key(|r| try_order(r, None));
+        assert_eq!(
+            names(&list),
+            [
+                "Nvidia (Vulkan)",
+                "Nvidia (Dx12)",
+                "Intel (Vulkan)",
+                "Soft (Dx12)",
+                "Old (Gl)"
+            ]
+        );
+        list.sort_by_key(|r| try_order(r, Some("Nvidia (Vulkan)")));
+        assert_eq!(names(&list)[0], "Nvidia (Dx12)");
+        assert_eq!(names(&list)[4], "Nvidia (Vulkan)");
+    }
 }

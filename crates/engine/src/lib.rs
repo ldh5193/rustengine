@@ -68,6 +68,8 @@ pub use engine_widgets as widgets;
 pub use engine_window as window;
 
 mod prefab_reload;
+#[cfg(feature = "window")]
+mod window_mode;
 
 pub use prefab_reload::{PrefabChanges, PrefabReload};
 
@@ -283,7 +285,8 @@ impl Plugin for DefaultPlugins {
                 // 로깅이 실패했으므로 stderr에 직접 쓴다.
                 let _ = writeln!(std::io::stderr(), "[engine] 로깅 초기화 실패: {error}");
             }
-            engine_diag::install_crash_handler(args.crash_dir.clone());
+            let notify = cfg!(all(feature = "ship", feature = "window")) && !args.headless;
+            engine_diag::install_crash_handler(args.crash_dir.clone(), notify);
         }
 
         let threads = app.set_threads(args.threads);
@@ -297,6 +300,20 @@ impl Plugin for DefaultPlugins {
         );
         if engine_platform::pack::is_packed(&args.assets) {
             tracing::info!(assets = %args.assets.display(), "에셋 묶음에서 읽습니다");
+        }
+        if args.diagnose {
+            let report = diagnose(args, threads);
+            let _ = writeln!(std::io::stdout(), "{report}");
+            // 콘솔이 없는 출시용 빌드에서도 볼 수 있게 파일로도 남긴다.
+            let path = args
+                .log_dir
+                .parent()
+                .unwrap_or(&args.log_dir)
+                .join("diagnose.txt");
+            if engine_platform::fs::write_output_file(&path, report.as_bytes()).is_ok() {
+                let _ = writeln!(std::io::stdout(), "  → {}", path.display());
+            }
+            engine_app::request_exit(app.world_mut(), engine_app::AppExit::Success);
         }
 
         #[cfg(feature = "render")]
@@ -331,21 +348,75 @@ impl Plugin for DefaultPlugins {
             );
         }
 
-        let headless = args.headless || !cfg!(feature = "window");
-        if headless && !args.headless {
+        let headless = args.headless || args.diagnose || !cfg!(feature = "window");
+        if headless && !args.headless && !args.diagnose {
             tracing::info!("이 빌드에는 창 기능(`window` feature)이 없어 헤드리스로 실행합니다");
         }
         if headless {
             app.set_clock(ClockMode::Fixed(Time::DEFAULT_FIXED_STEP));
-            if args.offscreen {
+            if args.offscreen && !args.diagnose {
                 Self::add_offscreen(app, args.size);
             }
         }
         #[cfg(feature = "window")]
         if !headless {
+            #[cfg(feature = "ship")]
+            app.insert_resource(engine_app::FatalDialogs);
             self.add_presentation(app);
         }
     }
+}
+
+/// 실행 환경 보고서 (`--diagnose`): 운영체제, 폴더, GPU 어댑터.
+fn diagnose(args: &AppArgs, threads: usize) -> String {
+    let mut rows = vec![
+        "실행 환경".to_owned(),
+        format!("  운영체제: {}", engine_platform::host::describe_os()),
+        format!("  작업 스레드: {threads}"),
+    ];
+    if let Some(dir) = engine_platform::fs::exe_dir() {
+        rows.push(format!("  실행 파일 폴더: {}", dir.display()));
+    }
+    let assets = if engine_platform::pack::is_packed(&args.assets) {
+        "묶음"
+    } else if engine_platform::fs::is_dir(&args.assets) {
+        "폴더"
+    } else {
+        "없음"
+    };
+    rows.push(format!("  에셋: {} ({assets})", args.assets.display()));
+    let saved = args.log_dir.parent().unwrap_or(&args.log_dir);
+    let writable = if engine_platform::host::writable_dir(saved) {
+        "쓰기 가능"
+    } else {
+        "쓸 수 없음"
+    };
+    rows.push(format!("  저장 폴더: {} ({writable})", saved.display()));
+    if let Some(want) = &args.gpu {
+        rows.push(format!("  GPU 조건 (--gpu): {want}"));
+    }
+    #[cfg(feature = "render")]
+    {
+        let adapters = engine_render::adapters();
+        rows.push("  GPU 어댑터 (시도 순서):".to_owned());
+        if adapters.is_empty() {
+            rows.push("    (없음)".to_owned());
+        }
+        for (index, a) in adapters.iter().enumerate() {
+            let software = if a.software { " [소프트웨어]" } else { "" };
+            let lacking = if a.full { "" } else { " [기능 부족]" };
+            rows.push(format!(
+                "    {}. {} — {}, {}, 드라이버 {}, 최대 텍스처 {}{software}{lacking}",
+                index + 1,
+                a.name,
+                a.backend,
+                a.kind,
+                if a.driver.is_empty() { "?" } else { &a.driver },
+                a.max_texture
+            ));
+        }
+    }
+    rows.join("\n")
 }
 
 /// 프리팹 파일 텍스트를 UID로 먼저, 없으면 경로로 찾는다.
@@ -376,8 +447,10 @@ impl DefaultPlugins {
                     width: self.args.size.0,
                     height: self.args.size.1,
                     icon: window_icon(&self.args.assets),
+                    fullscreen: self.args.fullscreen,
                 },
             });
+        engine_command::CommandAppExt::register_command::<window_mode::WindowModeCommand>(app);
         #[cfg(feature = "render")]
         app.add_plugins(engine_render::RenderPlugin::default());
         #[cfg(feature = "ui")]

@@ -13,7 +13,8 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{Fullscreen, Window, WindowId};
 
 /// 창 생성 설정.
 #[derive(Debug, Clone)]
@@ -26,6 +27,8 @@ pub struct WindowSettings {
     pub height: u32,
     /// 창·작업 표시줄 아이콘 (너비, 높이, RGBA)
     pub icon: Option<(u32, u32, Vec<u8>)>,
+    /// 전체 화면으로 시작한다.
+    pub fullscreen: bool,
 }
 
 impl Default for WindowSettings {
@@ -35,9 +38,41 @@ impl Default for WindowSettings {
             width: 1280,
             height: 720,
             icon: None,
+            fullscreen: false,
         }
     }
 }
+
+/// 창 모드 리소스: 값을 바꾸면 다음 프레임에 창에 반영된다 (Alt+Enter도 이 값을 바꾼다).
+///
+/// 전체 화면은 테두리 없는 창을 모니터에 맞추는 방식이다 (화면 해상도를 바꾸지 않는다).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct WindowMode {
+    /// 전체 화면인지.
+    pub fullscreen: bool,
+}
+
+/// 요청한 논리 크기가 모니터보다 크면 비율을 지켜 모니터의 `MONITOR_FILL` 안으로 줄인다.
+fn fit_to_monitor(want: (u32, u32), monitor: Option<(f64, f64)>) -> (u32, u32) {
+    let Some((mw, mh)) = monitor else {
+        return want;
+    };
+    let (w, h) = (f64::from(want.0), f64::from(want.1));
+    let scale = (mw * MONITOR_FILL / w).min(mh * MONITOR_FILL / h);
+    if scale >= 1.0 || scale <= 0.0 {
+        return want;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "모니터 크기 안의 양수"
+    )]
+    let fitted = ((w * scale) as u32, (h * scale) as u32);
+    (fitted.0.max(1), fitted.1.max(1))
+}
+
+/// 창이 모니터에서 차지할 수 있는 최대 비율 (제목 표시줄·작업 표시줄 여유).
+const MONITOR_FILL: f64 = 0.9;
 
 /// 주 창 리소스. 렌더러가 GPU 서피스를 만들 때 쓴다.
 #[derive(Debug, Clone)]
@@ -100,11 +135,43 @@ struct WindowRunner {
     app: App,
     window: Option<Arc<Window>>,
     exit: Option<AppExit>,
+    modifiers: ModifiersState,
     #[cfg(feature = "gamepad")]
     pads: Option<gamepad::GamepadReader>,
 }
 
 impl WindowRunner {
+    /// [`WindowMode`]와 실제 창이 다르면 창을 맞춘다.
+    fn apply_mode(&mut self) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let want = self
+            .world()
+            .resource::<WindowMode>()
+            .is_some_and(|m| m.fullscreen);
+        if want != window.fullscreen().is_some() {
+            window.set_fullscreen(want.then_some(Fullscreen::Borderless(None)));
+            tracing::info!(fullscreen = want, "창 모드 변경");
+        }
+    }
+
+    /// Alt+Enter면 전체 화면을 뒤집는다. 뒤집었으면 참.
+    fn toggle_fullscreen(&mut self, event: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event, .. } = event else {
+            return false;
+        };
+        let pressed = event.state == ElementState::Pressed && !event.repeat;
+        if !pressed || !self.modifiers.alt_key() || event.logical_key != Key::Named(NamedKey::Enter)
+        {
+            return false;
+        }
+        if let Some(mode) = self.world().resource_mut::<WindowMode>() {
+            mode.fullscreen = !mode.fullscreen;
+        }
+        true
+    }
+
     fn world(&mut self) -> &mut World {
         self.app.world_mut()
     }
@@ -233,10 +300,21 @@ impl ApplicationHandler for WindowRunner {
                 .map_err(|e| tracing::warn!(error = %e, "창 아이콘을 쓸 수 없습니다"))
                 .ok()
         });
+        let monitor = event_loop
+            .primary_monitor()
+            .or_else(|| event_loop.available_monitors().next());
+        let (width, height) = fit_to_monitor(
+            (settings.width, settings.height),
+            monitor.as_ref().map(|m| {
+                let size = m.size().to_logical::<f64>(m.scale_factor());
+                (size.width, size.height)
+            }),
+        );
         let attributes = Window::default_attributes()
             .with_title(settings.title)
             .with_window_icon(icon)
-            .with_inner_size(LogicalSize::new(settings.width, settings.height));
+            .with_fullscreen(settings.fullscreen.then_some(Fullscreen::Borderless(None)))
+            .with_inner_size(LogicalSize::new(width, height));
         // 웹: 캔버스를 문서 body에 붙인다.
         #[cfg(target_arch = "wasm32")]
         let attributes = {
@@ -258,11 +336,19 @@ impl ApplicationHandler for WindowRunner {
                 self.world().insert_resource(size);
                 self.world()
                     .insert_resource(WindowScaleFactor(window.scale_factor()));
+                self.world().insert_resource(WindowMode {
+                    fullscreen: settings.fullscreen,
+                });
                 window.request_redraw();
                 self.window = Some(window);
             }
             Err(error) => {
                 tracing::error!(%error, "창 생성 실패");
+                engine_app::fatal(
+                    self.world(),
+                    AppExit::Error(1),
+                    "창을 만들지 못했습니다.\nCould not create the window.",
+                );
                 self.exit = Some(AppExit::Error(1));
                 event_loop.exit();
             }
@@ -270,6 +356,12 @@ impl ApplicationHandler for WindowRunner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        if let WindowEvent::ModifiersChanged(modifiers) = &event {
+            self.modifiers = modifiers.state();
+        }
+        if self.toggle_fullscreen(&event) {
+            return;
+        }
         // 소비는 게임 입력만 막고, 창 자체의 일은 한다.
         let consumed = self.run_hooks(&event);
         self.forward_input(&event, consumed);
@@ -297,6 +389,7 @@ impl ApplicationHandler for WindowRunner {
                 {
                     pads.poll(queue);
                 }
+                self.apply_mode();
                 self.app.update();
                 if let Some(exit) = self.app.exit_status() {
                     tracing::info!(?exit, frame = engine_diag::frame(), "종료");
@@ -327,6 +420,7 @@ pub fn run_windowed(app: App) -> AppExit {
         app,
         window: None,
         exit: None,
+        modifiers: ModifiersState::empty(),
         #[cfg(feature = "gamepad")]
         pads,
     };
@@ -380,5 +474,23 @@ mod tests {
             Some(InputEvent::FocusLost)
         ));
         assert!(to_input(&WindowEvent::Focused(true)).is_none());
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::fit_to_monitor;
+
+    #[test]
+    fn window_larger_than_monitor_shrinks_keeping_aspect() {
+        assert_eq!(
+            fit_to_monitor((1280, 720), Some((1920.0, 1080.0))),
+            (1280, 720)
+        );
+        assert_eq!(
+            fit_to_monitor((1280, 720), Some((1024.0, 768.0))),
+            (921, 518)
+        );
+        assert_eq!(fit_to_monitor((1280, 720), None), (1280, 720));
     }
 }

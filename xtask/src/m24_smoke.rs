@@ -43,7 +43,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     std::fs::create_dir_all(&elsewhere)?;
     let ran = Command::new(&game)
         .args(["--headless", "--frames", "90", "--title"])
-        .args(["--log-dir", "logs"])
+        .args(["--log-dir", "logs", "--data-dir", "."])
         .current_dir(&elsewhere)
         .output()
         .context("푼 게임 실행")?;

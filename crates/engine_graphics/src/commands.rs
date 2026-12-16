@@ -181,6 +181,85 @@ impl Command for RenderPipelineCommand {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RendererAvailable;
 
+/// GPU 어댑터 하나의 정보.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GpuAdapter {
+    /// 이름
+    pub name: String,
+    /// 백엔드 (`Vulkan`·`Dx12`·`Metal`·`Gl`)
+    pub backend: String,
+    /// 종류 (`DiscreteGpu`·`IntegratedGpu`·`VirtualGpu`·`Cpu`·`Other`)
+    pub kind: String,
+    /// 드라이버 이름과 버전
+    pub driver: String,
+    /// 엔진이 쓰는 기능·한도를 모두 갖췄는지
+    pub full: bool,
+    /// CPU로 그리는 소프트웨어 어댑터인지
+    pub software: bool,
+    /// 텍스처 한 변의 최대 크기
+    pub max_texture: u32,
+}
+
+impl GpuAdapter {
+    /// 명령 결과용 JSON.
+    #[must_use]
+    pub fn to_json(&self) -> Json {
+        json!({
+            "name": self.name, "backend": self.backend, "kind": self.kind, "driver": self.driver,
+            "full": self.full, "software": self.software, "max_texture": self.max_texture,
+        })
+    }
+}
+
+/// 렌더러가 고른 GPU와 고를 수 있던 GPU들 (`engine_render`가 넣는다, `render.gpu`가 읽는다).
+#[derive(Debug, Clone, Default)]
+pub struct GpuInfo {
+    /// 쓰는 어댑터
+    pub adapter: GpuAdapter,
+    /// 조건(`--gpu`)에 맞은 어댑터 전부 (시도 순서)
+    pub available: Vec<GpuAdapter>,
+}
+
+/// GPU 장치를 잃은 상황을 흉내 내라는 요청 (`render.lose_device`가 넣고 렌더러가 처리한다).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LoseDeviceRequest;
+
+/// 쓰는 GPU 어댑터(이름·백엔드·드라이버)와 고를 수 있던 어댑터 목록. 다른 것을 쓰려면 `--gpu <백엔드|software|이름 일부>`
+#[derive(Reflect, Default)]
+pub struct RenderGpu {}
+
+impl Command for RenderGpu {
+    const NAME: &'static str = "render.gpu";
+    const ACCESS: Access = Access::Read;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        let Some(info) = ctx.world.resource::<GpuInfo>() else {
+            return Err(CommandError::new(codes::UNSUPPORTED, "렌더러가 없습니다")
+                .hint("창 모드로 실행하거나, 헤드리스라면 --offscreen을 주세요 (첫 프레임을 그린 뒤부터 보입니다)"));
+        };
+        let available: Vec<Json> = info.available.iter().map(GpuAdapter::to_json).collect();
+        Ok(json!({ "adapter": info.adapter.to_json(), "available": available }))
+    }
+}
+
+/// GPU 장치 손실(드라이버 재시작·제거)을 흉내 낸다: 다음 프레임에 오류를 남기고 종료 코드 2로 끝난다 (시험용)
+#[derive(Reflect, Default)]
+pub struct RenderLoseDevice {}
+
+impl Command for RenderLoseDevice {
+    const NAME: &'static str = "render.lose_device";
+    const ACCESS: Access = Access::Write;
+
+    fn run(self, ctx: &mut CommandContext<'_>) -> Result<Json, CommandError> {
+        if !ctx.world.contains_resource::<RendererAvailable>() {
+            return Err(CommandError::new(codes::UNSUPPORTED, "렌더러가 없습니다")
+                .hint("창 모드로 실행하거나, 헤드리스라면 --offscreen을 주세요"));
+        }
+        ctx.world.insert_resource(LoseDeviceRequest);
+        Ok(json!({ "applies": "다음 Render 스테이지" }))
+    }
+}
+
 /// 렌더러가 마지막 프레임에 실행한 패스 그래프 (`engine_render`가 채운다, `render.graph`가 읽는다).
 #[derive(Debug, Clone, Default)]
 pub struct RenderGraphReport {

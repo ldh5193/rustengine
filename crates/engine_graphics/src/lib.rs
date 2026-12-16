@@ -20,9 +20,10 @@ pub use camera::{
     Viewport,
 };
 pub use commands::{
-    DebugDrawCommand, DebugDrawShape, MaterialReport, PassReport, RenderGraph, RenderGraphReport,
-    RenderInterpolation, RenderLayers, RenderMaterials, RenderPipeline, RenderPipelineCommand,
-    RenderProbeBake, RenderScreenshot, RendererAvailable, ScreenshotRequest,
+    DebugDrawCommand, DebugDrawShape, GpuAdapter, GpuInfo, LoseDeviceRequest, MaterialReport,
+    PassReport, RenderGpu, RenderGraph, RenderGraphReport, RenderInterpolation, RenderLayers,
+    RenderLoseDevice, RenderMaterials, RenderPipeline, RenderPipelineCommand, RenderProbeBake,
+    RenderScreenshot, RendererAvailable, ScreenshotRequest,
 };
 pub use debug_draw::{DebugDraw, DebugShape};
 pub use gltf::{
@@ -674,6 +675,8 @@ impl Plugin for GraphicsPlugin {
             .register_command::<DebugDrawCommand>()
             .register_command::<RenderGraph>()
             .register_command::<RenderScreenshot>()
+            .register_command::<RenderGpu>()
+            .register_command::<RenderLoseDevice>()
             .register_command::<RenderProbeBake>()
             .register_command::<RenderPipelineCommand>()
             .add_systems(Stage::Last, age_debug_shapes);

@@ -88,6 +88,7 @@ fn run_ship(game_dir: &Path, out: &Path) -> Result<()> {
             path_str(&info)?,
         ])
         .args(["--log-dir", path_str(&logs)?])
+        .args(["--data-dir", path_str(out)?])
         .current_dir(game_dir)
         .output()
         .context("ship 실행 실패")?;

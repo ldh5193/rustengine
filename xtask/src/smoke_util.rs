@@ -212,6 +212,19 @@ pub(crate) fn shot(mcp: &mut Mcp, path: &Path, frames: u32) -> Result<Shot> {
     rgba(path)
 }
 
+/// 두 RGBA 화면의 평균 밝기 차 (0..255).
+pub(crate) fn mean_diff(a: &[u8], b: &[u8]) -> f64 {
+    let (la, lb) = (gray(a), gray(b));
+    let sum: u64 = la
+        .iter()
+        .zip(&lb)
+        .map(|(x, y)| u64::from(x.abs_diff(*y)))
+        .sum();
+    #[expect(clippy::cast_precision_loss, reason = "픽셀 수")]
+    let mean = sum as f64 / la.len().max(1) as f64;
+    mean
+}
+
 /// PNG를 (너비, RGBA 바이트)로 읽는다.
 pub(crate) fn rgba(path: &Path) -> Result<Shot> {
     let file = std::fs::File::open(path).with_context(|| format!("{} 열기", path.display()))?;
@@ -287,11 +300,12 @@ pub(crate) fn world_pixel(image: &Shot, x: f64, y: f64) -> [u8; 3] {
     [image.1[i], image.1[i + 1], image.1[i + 2]]
 }
 
-/// `rengine package`가 만든 묶음의 실행 파일을 그 폴더에서 도는 명령.
+/// `rengine package`가 만든 묶음의 실행 파일을 그 폴더에서 도는 명령 (저장 폴더도 그 안).
 pub(crate) fn packaged(dist: &Path, name: &str) -> Command {
     let dir = dist.join(name);
     let mut command = Command::new(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)));
     quiet(&mut command, &dir);
+    command.args(["--data-dir", "."]);
     command
 }
 

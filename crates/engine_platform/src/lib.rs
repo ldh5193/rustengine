@@ -159,6 +159,7 @@ pub mod fs {
     }
 }
 
+pub mod host;
 pub mod jobs;
 
 pub mod pack {

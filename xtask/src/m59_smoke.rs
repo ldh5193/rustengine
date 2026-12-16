@@ -2,22 +2,9 @@
 
 use std::path::Path;
 
-use crate::smoke_util::{gray, hard_edges, launch, set_component, shot};
+use crate::smoke_util::{gray, hard_edges, launch, mean_diff, set_component, shot};
 use anyhow::{Result, bail};
 use serde_json::json;
-
-/// 평균 밝기 차 (0..255).
-fn mean_diff(a: &[u8], b: &[u8]) -> f64 {
-    let (la, lb) = (gray(a), gray(b));
-    let sum: u64 = la
-        .iter()
-        .zip(&lb)
-        .map(|(x, y)| u64::from(x.abs_diff(*y)))
-        .sum();
-    #[expect(clippy::cast_precision_loss, reason = "픽셀 수")]
-    let mean = sum as f64 / la.len().max(1) as f64;
-    mean
-}
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(

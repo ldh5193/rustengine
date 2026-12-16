@@ -99,6 +99,21 @@ pub fn request_exit(world: &mut World, exit: AppExit) {
     world.insert_resource(ExitRequest(exit));
 }
 
+/// 있으면 치명적 오류를 사용자에게 메시지 상자로도 알린다 (출시용 창 빌드).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FatalDialogs;
+
+/// 더 실행할 수 없는 오류: 로그를 남기고 ([`FatalDialogs`]가 있으면 사용자에게도 알리고) 종료를 요청한다.
+pub fn fatal(world: &mut World, exit: AppExit, message: &str) {
+    tracing::error!(message, "치명적 오류로 종료합니다");
+    if world.contains_resource::<FatalDialogs>() {
+        engine_diag::flush_logs();
+        let title = engine_platform::host::exe_name().unwrap_or_default();
+        engine_platform::host::error_dialog(&title, message);
+    }
+    request_exit(world, exit);
+}
+
 /// 기능 단위 묶음. 리소스·시스템을 App에 등록한다.
 pub trait Plugin {
     /// App에 기능을 등록한다.

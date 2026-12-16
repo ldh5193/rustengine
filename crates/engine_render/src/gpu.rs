@@ -427,7 +427,7 @@ fn half_mip(level: &[u8], (w, h): (u32, u32)) -> (Vec<u8>, (u32, u32)) {
     (next, (nw, nh))
 }
 
-/// RGBA8 이미지를 밉 체인과 함께 올린다.
+/// RGBA8 이미지를 밉 체인과 함께 올린다 (장치 한도보다 크면 절반씩 줄여서).
 pub(crate) fn upload_mips(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -436,6 +436,12 @@ pub(crate) fn upload_mips(
     rgba: &[u8],
     srgb: bool,
 ) -> (wgpu::TextureView, u32) {
+    let max = device.limits().max_texture_dimension_2d;
+    let mut level: Vec<u8> = rgba.to_vec();
+    let (mut width, mut height) = (width, height);
+    while width > max || height > max {
+        (level, (width, height)) = half_mip(&level, (width, height));
+    }
     let mips = 32 - width.max(height).max(1).leading_zeros();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -451,7 +457,6 @@ pub(crate) fn upload_mips(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let mut level: Vec<u8> = rgba.to_vec();
     let mut size = (width, height);
     for mip in 0..mips {
         write_rgba8(queue, &texture, mip, size, &level);

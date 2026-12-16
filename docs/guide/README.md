@@ -221,6 +221,8 @@ cargo run -p engine_cli -- package mygame        # target/dist/mygame/ + mygame-
 - 릴리스 빌드 → 실행 파일 + `assets` + 안내문 → 묶은 게임을 헤드리스로 돌려 오류가 없는지 검사 → zip.
 - 받은 사람은 zip을 풀고 실행 파일을 더블클릭하면 된다 (에셋은 실행 파일 옆에서 찾는다).
 - 출시 빌드에서는 원격 제어(`remote`)·개발 도구(`devtools`) 기능을 빼는 것을 권한다.
+- 묶음으로 실행하면 로그·크래시 리포트·저장 파일은 사용자 데이터 폴더(`%LOCALAPPDATA%/mygame/saved` 등)에 쓴다. 설치 폴더가 쓰기 금지여도 된다.
+- 받은 사람의 컴퓨터에서 안 뜨면: `mygame --gpu dx12`(또는 `vulkan`, `software`)로 다른 그래픽 백엔드를 시도하고, `mygame --diagnose`가 만든 `saved/diagnose.txt`(운영체제·GPU·드라이버)를 받아 본다. 전체 화면은 `--fullscreen` 또는 Alt+Enter.
 
 ### 웹 (WebGPU)
 
