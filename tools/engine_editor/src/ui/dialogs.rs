@@ -1,11 +1,11 @@
-//! 대화 상자: 다른 이름으로 저장, 저장 확인, 새 에셋, 에셋 옮기기·지우기, 설정, 단축키.
+//! 대화 상자: 다른 이름으로 저장, 저장 확인, 새 에셋, 에셋 옮기기·지우기, 설정, 단축키, 복구, 빠른 열기.
 
 use engine_ui::egui;
 
 use super::shortcuts;
 use crate::actions::Action;
 use crate::doc::EditorDoc;
-use crate::{AssetKind, Dialog, EditorState, Settings};
+use crate::{AssetKind, Dialog, EditorState, Settings, quick};
 
 /// 다른 이름으로 저장의 처음 경로 (지금 문서 경로, 없으면 `scenes/new.scene.ron`).
 pub(super) fn save_as_default(doc: &EditorDoc) -> String {
@@ -44,6 +44,8 @@ pub(super) fn show(
             Dialog::DeleteAsset(path, refs) => delete_asset(ui, path, *refs),
             Dialog::Settings(draft) => settings(ui, draft),
             Dialog::Shortcuts => shortcut_list(ui),
+            Dialog::Recover => recover(ui),
+            Dialog::QuickOpen(query, index) => quick_open(ui, doc, &state.scenes, query, index),
         };
     });
     match outcome {
@@ -186,6 +188,14 @@ fn settings(ui: &mut egui::Ui, edited: &mut Settings) -> Outcome {
             *edited = Settings::default();
         }
     });
+    ui.horizontal(|ui| {
+        ui.label("자동 저장 간격 (초, 0 = 끔)");
+        ui.add(
+            egui::DragValue::new(&mut edited.autosave_secs)
+                .speed(1.0)
+                .range(0.0..=3600.0),
+        );
+    });
     let (ok, cancel) = confirm_row(ui, "적용");
     if ok {
         Outcome::Run(vec![Action::SetSettings(edited.clone())])
@@ -212,5 +222,82 @@ fn shortcut_list(ui: &mut egui::Ui) -> Outcome {
         Outcome::Close
     } else {
         Outcome::Keep
+    }
+}
+
+fn recover(ui: &mut egui::Ui) -> Outcome {
+    ui.heading("저장되지 않은 작업이 남아 있습니다");
+    ui.label("지난번에 저장하지 못한 이 씬의 자동 저장 사본이 있습니다. 복구할까요?");
+    let mut outcome = Outcome::Keep;
+    ui.horizontal(|ui| {
+        if ui.button("복구").clicked() {
+            outcome = Outcome::Run(vec![Action::Recover(true)]);
+        }
+        if ui.button("버리기").clicked() {
+            outcome = Outcome::Run(vec![Action::Recover(false)]);
+        }
+        if ui.button("나중에").clicked() {
+            outcome = Outcome::Close;
+        }
+    });
+    outcome
+}
+
+fn quick_open(
+    ui: &mut egui::Ui,
+    doc: &EditorDoc,
+    scenes: &[String],
+    query: &mut String,
+    index: &mut usize,
+) -> Outcome {
+    ui.heading("빠른 열기");
+    ui.weak("엔티티 · 에셋 · 동작 이름의 일부 (↑↓로 고르고 Enter)");
+    let before = query.clone();
+    let entered = path_field(ui, query);
+    if *query != before {
+        *index = 0;
+    }
+    let assets = ui
+        .ctx()
+        .data(|d| d.get_temp::<super::AssetList>(egui::Id::unique("editor_asset_list")))
+        .unwrap_or_default();
+    let paths = quick::files(assets.0.iter().map(|(path, _, _)| path.as_str()), scenes);
+    let found = quick::search(doc, &paths, query);
+    let (down, up) = ui.input(|i| {
+        (
+            i.key_pressed(egui::Key::ArrowDown),
+            i.key_pressed(egui::Key::ArrowUp),
+        )
+    });
+    if down {
+        *index += 1;
+    }
+    if up {
+        *index = index.saturating_sub(1);
+    }
+    *index = (*index).min(found.len().saturating_sub(1));
+    let mut picked = None;
+    egui::ScrollArea::vertical()
+        .max_height(320.0)
+        .show(ui, |ui| {
+            for (i, item) in found.iter().enumerate() {
+                let row = ui.selectable_label(
+                    i == *index,
+                    format!("[{}] {}", item.kind.label(), item.label),
+                );
+                if (down || up) && i == *index {
+                    row.scroll_to_me(None);
+                }
+                if row.clicked() {
+                    picked = Some(i);
+                }
+            }
+        });
+    if entered {
+        picked = Some(*index);
+    }
+    match picked.and_then(|i| found.get(i)) {
+        Some(item) => Outcome::Run(quick::open(item)),
+        None => Outcome::Keep,
     }
 }

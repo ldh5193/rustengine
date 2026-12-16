@@ -113,6 +113,8 @@ pub struct EditorSettings {
     external_editor: Option<String>,
     /// UI 배율 (0.5~3)
     ui_scale: Option<f32>,
+    /// 자동 저장 간격 (초, 0 = 끔)
+    autosave_secs: Option<f32>,
 }
 
 impl Command for EditorSettings {
@@ -129,6 +131,9 @@ impl Command for EditorSettings {
         }
         if let Some(scale) = self.ui_scale {
             settings.ui_scale = scale.clamp(0.5, 3.0);
+        }
+        if let Some(secs) = self.autosave_secs {
+            settings.autosave_secs = secs.clamp(0.0, 3600.0);
         }
         run_action(ctx, Action::SetSettings(settings))
     }

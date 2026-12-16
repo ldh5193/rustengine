@@ -59,6 +59,7 @@ pub(super) fn state_json(world: &World) -> Json {
             .collect()
     });
     let play = world.resource::<PlaySession>();
+    let packaging = world.resource::<crate::packaging::Packaging>();
     json!({
         "path": doc.and_then(|d| d.path.as_ref()).map(|p| p.display().to_string()),
         "game": world.resource::<crate::Project>().and_then(|p| p.game.clone()),
@@ -72,6 +73,7 @@ pub(super) fn state_json(world: &World) -> Json {
         })),
         "settings": state.map(|s| json!({
             "external_editor": s.settings.external_editor, "ui_scale": s.settings.ui_scale,
+            "autosave_secs": s.settings.autosave_secs,
         })),
         "clipboard": state.map(|s| s.clipboard.iter().map(|e| e.key.clone()).collect::<Vec<_>>()),
         "dialog": state.and_then(|s| s.dialog.as_ref()).map(|d| format!("{d:?}")),
@@ -83,6 +85,13 @@ pub(super) fn state_json(world: &World) -> Json {
         "mode": world.resource::<EditorCamera>().map(|c| if c.mode == ViewMode::ThreeD { "3d" } else { "2d" }),
         "play": play.map(|p| format!("{:?}", p.state)),
         "reloading": play.is_some_and(|p| p.reloading),
+        "gizmo": state.map(|s| json!({
+            "mode": format!("{:?}", s.gizmo).to_lowercase(), "space": s.gizmo_space.name(),
+        })),
+        "helpers": state.map(|s| s.helpers.name()),
+        "problems": world.resource::<crate::problems::Problems>().map(|p| p.list.len()),
+        "packaging": packaging.is_some_and(|p| p.running),
+        "package_ok": packaging.and_then(|p| p.last_ok),
         "prefab_error": doc.and_then(|d| d.view_error.clone()),
         "log": state.map(|s| s.log.iter().rev().take(10).rev().cloned().collect::<Vec<_>>()),
     })

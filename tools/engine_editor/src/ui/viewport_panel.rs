@@ -55,23 +55,40 @@ pub(super) fn show(ui: &mut egui::Ui, world: &mut World, cx: &mut PanelCx<'_>, p
         grid::paint_grid(&painter, proj, cx.camera);
     }
     viewport::paint_markers(&painter, world, proj);
+    let shapes = viewport::collect_helpers(world, cx.doc, cx.schema, &cx.state.helper_keys(cx.doc));
+    viewport::paint_helpers(&painter, proj, &shapes);
 
     let selection = paint_selection(world, &frame, cx.state);
     let tile_mode =
         brushes::tile_brush(world, cx, &frame) || brushes::terrain_brush(world, cx.state, &frame);
     let target = gizmo_target(world, cx, selection.primary, tile_mode);
+    let axes = target.as_ref().map_or([DVec3::X, DVec3::Y, DVec3::Z], |t| {
+        viewport::gizmo_axes(cx.state.gizmo_space, cx.state.gizmo, t.global.rotation)
+    });
     let hot = match (&target, frame.mouse) {
-        (Some(t), Some(m)) => viewport::hit_handle(proj, t.global.translation, cx.state.gizmo, m),
+        (Some(t), Some(m)) => {
+            viewport::hit_handle(proj, t.global.translation, &axes, cx.state.gizmo, m)
+        }
         _ => None,
     };
-    start_drag(world, cx, &frame, target.as_ref(), hot, &selection.extra);
+    start_drag(
+        world,
+        cx,
+        &frame,
+        target.as_ref(),
+        hot.map(|h| (h, axes)),
+        &selection.extra,
+    );
     update_drag(ui.ctx(), world, cx, &frame, target.as_ref());
     if let Some(t) = &target {
-        let showing = cx.state.drag.as_ref().map(|d| d.handle).or(hot);
+        let drag = cx.state.drag.as_ref();
+        let showing = drag.map(|d| d.handle).or(hot);
+        let shown_axes = drag.map_or(axes, |d| d.axes);
         viewport::paint_gizmo(
             &painter,
             proj,
             t.global.translation,
+            &shown_axes,
             cx.state.gizmo,
             showing,
         );
@@ -246,13 +263,14 @@ fn start_drag(
     cx: &mut PanelCx<'_>,
     frame: &Frame<'_>,
     target: Option<&GizmoTarget>,
-    hot: Option<Handle>,
+    hot: Option<(Handle, [DVec3; 3])>,
     extra_entities: &[(String, Entity)],
 ) {
     let (doc, state, response) = (cx.doc, &mut *cx.state, frame.response);
     let primary_started = response.drag_started_by(egui::PointerButton::Primary);
     if primary_started
-        && let (Some(target), Some(handle), Some(key)) = (target, hot, state.selected.clone())
+        && let (Some(target), Some((handle, axes)), Some(key)) =
+            (target, hot, state.selected.clone())
     {
         let others = extra_entities
             .iter()
@@ -269,6 +287,7 @@ fn start_drag(
             start_local: target.local,
             start_global: target.global,
             parent: target.parent,
+            axes,
             others,
         });
     }

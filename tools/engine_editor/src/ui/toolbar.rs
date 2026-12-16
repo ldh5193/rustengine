@@ -7,7 +7,7 @@ use super::{PanelCx, shortcuts};
 use crate::actions::Action;
 use crate::doc::{EditorDoc, History};
 use crate::play::{PlaySession, PlayState};
-use crate::viewport::{GizmoMode, ViewMode};
+use crate::viewport::{GizmoMode, GizmoSpace, HelperMode, ViewMode};
 use crate::{Dialog, EditorState};
 
 /// 툴바가 보여 주는 Undo·Redo 이름과 Play 상태.
@@ -18,6 +18,8 @@ pub(super) struct Status {
     paused: bool,
     reloading: bool,
     project: Option<std::path::PathBuf>,
+    /// 배포 묶음을 만드는 중인지 (게임이 없으면 `None`).
+    packaging: Option<bool>,
 }
 
 impl Status {
@@ -44,6 +46,14 @@ impl Status {
             project: world
                 .resource::<crate::project::Project>()
                 .map(|p| p.root.clone()),
+            packaging: world
+                .resource::<crate::project::Project>()
+                .is_some_and(|p| p.game.is_some())
+                .then(|| {
+                    world
+                        .resource::<crate::packaging::Packaging>()
+                        .is_some_and(|p| p.running)
+                }),
         }
     }
 }
@@ -60,10 +70,15 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &mut PanelCx<'_>, status: &Status) {
             snap_menu(ui, cx.state, cx.actions);
             ui.separator();
             view_buttons(ui, cx.camera.mode, cx.actions);
+            helper_menu(ui, cx.state.helpers, cx.actions);
             ui.separator();
             play_buttons(ui, status, cx.actions);
             ui.separator();
             title(ui, cx.doc);
+            if status.packaging == Some(true) {
+                ui.spinner();
+                ui.label("배포 묶음 만드는 중");
+            }
         });
     });
     shortcuts::tools(ui.ctx(), cx.state);
@@ -121,6 +136,27 @@ fn file_menu(
             actions.push(Action::OpenExternal(None, 1));
             ui.close();
         }
+        if ui.button("빠른 열기… (Ctrl+P)").clicked() {
+            state.dialog = Some(Dialog::QuickOpen(String::new(), 0));
+            ui.close();
+        }
+        ui.add_enabled_ui(status.packaging == Some(false), |ui| {
+            ui.menu_button("배포 묶음 만들기", |ui| {
+                for (label, hint, ship) in [
+                    ("개발용", "콘솔 창이 뜨고 에셋은 폴더 그대로", false),
+                    (
+                        "출시용",
+                        "콘솔 창 없음 + 에셋 묶음 파일 (--ship --pak)",
+                        true,
+                    ),
+                ] {
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        actions.push(Action::Package { ship, debug: false });
+                        ui.close();
+                    }
+                }
+            });
+        });
         if ui.button("환경 설정…").clicked() {
             state.dialog = Some(Dialog::Settings(state.settings.clone()));
             ui.close();
@@ -214,6 +250,32 @@ fn gizmo_buttons(ui: &mut egui::Ui, state: &mut EditorState) {
     ] {
         ui.selectable_value(&mut state.gizmo, mode, label)
             .on_hover_text(key);
+    }
+    let local = state.gizmo_space == GizmoSpace::Local;
+    if ui
+        .button(if local { "로컬" } else { "월드" })
+        .on_hover_text("기즈모 기준 축 (X): 월드 축 ↔ 엔티티가 돌아간 방향")
+        .clicked()
+    {
+        state.gizmo_space = if local {
+            GizmoSpace::World
+        } else {
+            GizmoSpace::Local
+        };
+    }
+}
+
+/// 모양 표시(콜라이더·빛·카메라) 범위 고르기.
+fn helper_menu(ui: &mut egui::Ui, current: HelperMode, actions: &mut Vec<Action>) {
+    let mut mode = current;
+    ui.menu_button("모양", |ui| {
+        ui.weak("콜라이더 · 빛 범위 · 카메라 영역");
+        ui.radio_value(&mut mode, HelperMode::Selected, "선택한 것만");
+        ui.radio_value(&mut mode, HelperMode::All, "모두");
+        ui.radio_value(&mut mode, HelperMode::Off, "끄기");
+    });
+    if mode != current {
+        actions.push(Action::SetHelpers(mode));
     }
 }
 

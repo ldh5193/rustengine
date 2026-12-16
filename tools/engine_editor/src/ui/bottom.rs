@@ -1,4 +1,4 @@
-//! 아래 패널: 에셋 브라우저와 로그 탭.
+//! 아래 패널: 에셋 브라우저, 로그, 문제 목록, 실행 중 보기 탭.
 
 use engine_ecs::World;
 use engine_ui::egui;
@@ -13,11 +13,23 @@ pub(super) fn show(ui: &mut egui::Ui, world: &mut World, cx: &mut PanelCx<'_>) {
     ui.horizontal(|ui| {
         ui.selectable_value(&mut state.bottom_tab, BottomTab::Assets, "에셋");
         ui.selectable_value(&mut state.bottom_tab, BottomTab::Log, "로그");
+        let problems = world
+            .resource::<crate::problems::Problems>()
+            .map_or(0, |p| p.list.len());
+        let label = if problems == 0 {
+            "문제".to_owned()
+        } else {
+            format!("문제 ({problems})")
+        };
+        ui.selectable_value(&mut state.bottom_tab, BottomTab::Problems, label);
+        ui.selectable_value(&mut state.bottom_tab, BottomTab::Live, "실행 중");
     });
     ui.separator();
     match state.bottom_tab {
         BottomTab::Assets => assets_panel::show(ui, world, state, cx.actions),
         BottomTab::Log => log_tab(ui, state, cx.actions),
+        BottomTab::Problems => super::tabs::problems_tab(ui, world, cx.actions),
+        BottomTab::Live => super::tabs::live_tab(ui, world, cx.actions),
     }
 }
 

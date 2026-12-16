@@ -2,14 +2,19 @@
 
 pub mod actions;
 pub mod assets_panel;
+pub mod autosave;
 pub mod code;
 pub mod commands;
 pub mod doc;
 pub mod external;
 pub mod inspector;
+pub mod live;
+pub mod packaging;
 pub mod play;
 pub mod preview;
+pub mod problems;
 pub mod project;
+pub mod quick;
 pub mod schema;
 pub mod terrain_tool;
 pub mod text;
@@ -27,7 +32,7 @@ pub use crate::actions::{Action, apply_actions};
 pub use crate::doc::{EditOp, EditorDoc, History};
 pub use crate::project::Project;
 pub use crate::schema::EditorSchema;
-pub use crate::viewport::{EditorCamera, GizmoMode, ViewMode};
+pub use crate::viewport::{EditorCamera, GizmoMode, GizmoSpace, HelperMode, ViewMode};
 
 /// 에디터 UI 상태 (문서에 저장되지 않음).
 #[derive(Debug)]
@@ -44,6 +49,10 @@ pub struct EditorState {
     pub layout_dirty: bool,
     /// 기즈모 종류.
     pub gizmo: GizmoMode,
+    /// 기즈모 기준 축 (월드·로컬, X 키).
+    pub gizmo_space: GizmoSpace,
+    /// 그림 없는 것의 모양 표시 범위 (설정 파일에 저장).
+    pub helpers: HelperMode,
     /// 진행 중인 기즈모 드래그.
     pub drag: Option<viewport::GizmoDrag>,
     /// 에디터 로그 (최근 것이 끝).
@@ -103,6 +112,8 @@ pub struct Settings {
     pub external_editor: String,
     /// UI 배율.
     pub ui_scale: f32,
+    /// 자동 저장 간격 (초, 0 = 끔).
+    pub autosave_secs: f32,
 }
 
 impl Default for Settings {
@@ -110,6 +121,7 @@ impl Default for Settings {
         Self {
             external_editor: external::DEFAULT_EDITOR.to_owned(),
             ui_scale: 1.0,
+            autosave_secs: 60.0,
         }
     }
 }
@@ -152,6 +164,10 @@ pub enum Dialog {
     Settings(Settings),
     /// 단축키 목록.
     Shortcuts,
+    /// 저장되지 않은 자동 저장 사본이 있다: 복구·버리기를 고른다.
+    Recover,
+    /// 빠른 열기: 검색어와 고른 줄.
+    QuickOpen(String, usize),
 }
 
 /// 타일 붓: 층과 글자 (`.` = 지우개), 칠하는 방식.
@@ -188,6 +204,8 @@ impl Default for EditorState {
             force_layout: false,
             layout_dirty: false,
             gizmo: GizmoMode::Move,
+            gizmo_space: GizmoSpace::World,
+            helpers: HelperMode::Selected,
             drag: None,
             log: Vec::new(),
             folder: String::new(),
@@ -238,6 +256,16 @@ impl EditorState {
         self.selected.as_deref() == Some(key) || self.extra.iter().any(|k| k == key)
     }
 
+    /// 모양 표시 범위에 든 엔티티 키.
+    #[must_use]
+    pub fn helper_keys(&self, doc: &EditorDoc) -> Vec<String> {
+        match self.helpers {
+            HelperMode::Off => Vec::new(),
+            HelperMode::Selected => self.selection(),
+            HelperMode::All => doc.shown().entities.iter().map(|e| e.key.clone()).collect(),
+        }
+    }
+
     /// 로그 한 줄 (에디터 패널 + tracing).
     pub fn log(&mut self, line: impl Into<String>) {
         let line = line.into();
@@ -277,6 +305,10 @@ pub enum BottomTab {
     Assets,
     /// 로그.
     Log,
+    /// 열린 씬의 문제 목록.
+    Problems,
+    /// 실행 중인 게임의 엔티티와 값.
+    Live,
 }
 
 /// 에디터 기능: 문서·Undo·미리 보기·UI·명령.
@@ -300,6 +332,10 @@ impl Plugin for EditorPlugin {
             .insert_resource(assets_panel::Thumbnails::default())
             .insert_resource(play::PlaySession::default())
             .insert_resource(code::CodeEditor::default())
+            .insert_resource(autosave::Autosave::default())
+            .insert_resource(problems::Problems::default())
+            .insert_resource(live::LiveView::default())
+            .insert_resource(packaging::Packaging::default())
             .insert_resource(engine::window::CloseGuard::default())
             .add_systems(Stage::Update, guard_close)
             .add_startup_system(project::load_schema)
@@ -309,7 +345,11 @@ impl Plugin for EditorPlugin {
             .add_systems(Stage::Update, apply_actions)
             .add_systems(Stage::Update, viewport::drive_camera)
             .add_systems(Stage::Update, preview::sync_preview)
-            .add_systems(Stage::Update, play::poll_play);
+            .add_systems(Stage::Update, play::poll_play)
+            .add_systems(Stage::Update, autosave::tick)
+            .add_systems(Stage::Update, problems::refresh)
+            .add_systems(Stage::Update, live::tick)
+            .add_systems(Stage::Update, packaging::poll);
         commands::register(app);
         let open = self.open.clone();
         app.add_startup_system(move |world: &mut engine_ecs::World| {

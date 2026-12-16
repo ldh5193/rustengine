@@ -20,6 +20,7 @@ macro_rules! action_command {
 
 mod assets;
 mod entity;
+mod extras;
 mod file;
 mod prefab;
 mod state;
@@ -33,6 +34,10 @@ use engine_command::{CommandAppExt, CommandContext, CommandError, Json, codes, j
 pub use self::assets::{EditorPreview, EditorSheetClip};
 pub use self::entity::{
     EditorCreate, EditorDelete, EditorDuplicate, EditorPick, EditorPlace, EditorReparent, EditorSet,
+};
+pub use self::extras::{
+    EditorAutosave, EditorGizmo, EditorHelpers, EditorLive, EditorPackage, EditorProblems,
+    EditorQuickOpen,
 };
 pub use self::file::{EditorOpen, EditorPlay, EditorRedo, EditorSave, EditorStop, EditorUndo};
 pub use self::prefab::{EditorPrefabApply, EditorPrefabCreate, EditorPrefabUnpack, EditorRevert};
@@ -91,7 +96,14 @@ pub fn register(app: &mut App) {
         .register_command::<EditorConsole>()
         .register_command::<EditorReload>()
         .register_command::<EditorLog>()
-        .register_command::<EditorOpenExternal>();
+        .register_command::<EditorOpenExternal>()
+        .register_command::<EditorHelpers>()
+        .register_command::<EditorGizmo>()
+        .register_command::<EditorAutosave>()
+        .register_command::<EditorProblems>()
+        .register_command::<EditorLive>()
+        .register_command::<EditorPackage>()
+        .register_command::<EditorQuickOpen>();
 }
 
 /// 에디터 리소스가 없을 때의 오류.

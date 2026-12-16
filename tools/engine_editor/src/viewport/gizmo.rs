@@ -5,7 +5,7 @@ use engine_transform::{GlobalTransform, Transform};
 use engine_ui::egui;
 use glam::{DQuat, DVec3};
 
-use super::{GizmoMode, Projection, Snap, ViewMode};
+use super::{GizmoMode, GizmoSpace, Projection, Snap, ViewMode};
 
 /// 기즈모 손잡이.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub struct GizmoDrag {
     pub start_global: GlobalTransform,
     /// 부모 월드 트랜스폼 (없으면 원점).
     pub parent: GlobalTransform,
+    /// 손잡이 축 (월드 방향).
+    pub axes: [DVec3; 3],
     /// 함께 선택해 같이 움직이는 것: (키, 미리 보기 엔티티, 시작 로컬 트랜스폼).
     pub others: Vec<(String, engine_ecs::Entity, Transform)>,
 }
@@ -53,15 +55,27 @@ pub fn follow(from: &Transform, to: &Transform, start: &Transform) -> Transform 
     }
 }
 
+/// 손잡이 축의 월드 방향: 로컬 기준이거나 크기 기즈모면 엔티티 회전을 따른다.
+#[must_use]
+pub fn gizmo_axes(space: GizmoSpace, mode: GizmoMode, rotation: glam::Quat) -> [DVec3; 3] {
+    let world = [DVec3::X, DVec3::Y, DVec3::Z];
+    if space == GizmoSpace::Local || mode == GizmoMode::Scale {
+        let rotation = rotation.as_dquat();
+        world.map(|axis| (rotation * axis).normalize_or(axis))
+    } else {
+        world
+    }
+}
+
 /// 손잡이를 그릴 위치 (화면): (축 끝 3개, 가운데).
 #[must_use]
 pub fn handle_points(
     proj: &Projection,
     origin: DVec3,
+    axes: &[DVec3; 3],
 ) -> Option<([Option<egui::Pos2>; 3], egui::Pos2)> {
     let center = proj.to_screen(origin)?;
     let length = 70.0 * proj.units_per_point(origin);
-    let axes = [DVec3::X, DVec3::Y, DVec3::Z];
     let mut ends = [None; 3];
     for (i, axis) in axes.iter().enumerate() {
         if proj.mode == ViewMode::TwoD && i == 2 {
@@ -93,15 +107,11 @@ fn distance_to_segment(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
     p.distance(a + ab * t)
 }
 
-/// 회전 고리 (월드 축 둘레 원) 화면 점들.
+/// 회전 고리 (축 둘레 원) 화면 점들.
 #[must_use]
-pub fn ring(proj: &Projection, origin: DVec3, axis: usize) -> Vec<egui::Pos2> {
+pub fn ring(proj: &Projection, origin: DVec3, axes: &[DVec3; 3], around: usize) -> Vec<egui::Pos2> {
     let radius = 60.0 * proj.units_per_point(origin);
-    let (u, v) = match axis {
-        0 => (DVec3::Y, DVec3::Z),
-        1 => (DVec3::Z, DVec3::X),
-        _ => (DVec3::X, DVec3::Y),
-    };
+    let (u, v) = (axes[(around + 1) % 3], axes[(around + 2) % 3]);
     (0..=48)
         .filter_map(|i| {
             let a = f64::from(i) / 48.0 * std::f64::consts::TAU;
@@ -115,21 +125,22 @@ pub fn ring(proj: &Projection, origin: DVec3, axis: usize) -> Vec<egui::Pos2> {
 pub fn hit_handle(
     proj: &Projection,
     origin: DVec3,
+    axes: &[DVec3; 3],
     mode: GizmoMode,
     mouse: egui::Pos2,
 ) -> Option<Handle> {
-    let (ends, center) = handle_points(proj, origin)?;
+    let (ends, center) = handle_points(proj, origin, axes)?;
     if mouse.distance(center) < 9.0 {
         return Some(Handle::Center);
     }
     if mode == GizmoMode::Rotate {
-        let axes: &[usize] = if proj.mode == ViewMode::TwoD {
+        let shown: &[usize] = if proj.mode == ViewMode::TwoD {
             &[2]
         } else {
             &[0, 1, 2]
         };
-        for &axis in axes {
-            let points = ring(proj, origin, axis);
+        for &axis in shown {
+            let points = ring(proj, origin, axes, axis);
             if points
                 .windows(2)
                 .any(|w| distance_to_segment(mouse, w[0], w[1]) < 6.0)
@@ -154,21 +165,22 @@ pub fn paint_gizmo(
     painter: &egui::Painter,
     proj: &Projection,
     origin: DVec3,
+    axes: &[DVec3; 3],
     mode: GizmoMode,
     hot: Option<Handle>,
 ) {
-    let Some((ends, center)) = handle_points(proj, origin) else {
+    let Some((ends, center)) = handle_points(proj, origin, axes) else {
         return;
     };
     match mode {
         GizmoMode::Rotate => {
-            let axes: &[usize] = if proj.mode == ViewMode::TwoD {
+            let shown: &[usize] = if proj.mode == ViewMode::TwoD {
                 &[2]
             } else {
                 &[0, 1, 2]
             };
-            for &axis in axes {
-                let points = ring(proj, origin, axis);
+            for &axis in shown {
+                let points = ring(proj, origin, axes, axis);
                 let color = axis_color(axis, hot == Some(Handle::Axis(axis)));
                 painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, color)));
             }
@@ -229,9 +241,7 @@ fn drag_move(
 ) -> Transform {
     let origin = drag.start_global.translation;
     let delta = mouse - drag.start_mouse;
-    let mut local = drag.start_local;
-    let parent_rot = drag.parent.rotation.as_dquat();
-    let parent_scale = drag.parent.scale.as_dvec3().max(DVec3::splat(1e-9));
+    let local = drag.start_local;
     let world_delta = match drag.handle {
         Handle::Center => match proj.mode {
             ViewMode::TwoD => {
@@ -244,7 +254,7 @@ fn drag_move(
             }
         },
         Handle::Axis(i) => {
-            let axis = [DVec3::X, DVec3::Y, DVec3::Z][i];
+            let axis = drag.axes[i];
             let (Some(a), Some(b)) = (proj.to_screen(origin), proj.to_screen(origin + axis)) else {
                 return local;
             };
@@ -267,10 +277,56 @@ fn drag_move(
         .max(1e-6);
         target = (target / step).round() * step;
     }
-    let world_move = target - origin;
+    moved(&drag.start_local, &drag.parent, target - origin)
+}
+
+/// 월드에서 `world_move`만큼 옮긴 로컬 트랜스폼.
+fn moved(start: &Transform, parent: &GlobalTransform, world_move: DVec3) -> Transform {
+    let parent_scale = parent.scale.as_dvec3().max(DVec3::splat(1e-9));
+    let mut local = *start;
     local.translation =
-        drag.start_local.translation + (parent_rot.inverse() * world_move) / parent_scale;
+        start.translation + (parent.rotation.as_dquat().inverse() * world_move) / parent_scale;
     local
+}
+
+/// 월드 축 `axis` 둘레로 `angle`(라디안)만큼 돌린 로컬 트랜스폼.
+fn spun(
+    start: &Transform,
+    global: &GlobalTransform,
+    parent: &GlobalTransform,
+    axis: DVec3,
+    angle: f64,
+) -> Transform {
+    let spin = DQuat::from_axis_angle(axis.normalize_or(DVec3::Z), angle);
+    let world_rot = spin * global.rotation.as_dquat();
+    let mut local = *start;
+    local.rotation = (parent.rotation.as_dquat().inverse() * world_rot)
+        .normalize()
+        .as_quat();
+    local
+}
+
+/// 기즈모 축으로 `amount`만큼 움직인 로컬 트랜스폼 (이동 = 거리, 회전 = 도, 크기 = 배율).
+#[must_use]
+pub fn nudge(
+    mode: GizmoMode,
+    axes: &[DVec3; 3],
+    index: usize,
+    amount: f64,
+    (local, global, parent): (&Transform, &GlobalTransform, &GlobalTransform),
+) -> Transform {
+    let index = index.min(2);
+    match mode {
+        GizmoMode::Move => moved(local, parent, axes[index] * amount),
+        GizmoMode::Rotate => spun(local, global, parent, axes[index], amount.to_radians()),
+        GizmoMode::Scale => {
+            let mut scaled = *local;
+            #[expect(clippy::cast_possible_truncation, reason = "크기는 f32")]
+            let factor = amount as f32;
+            scaled.scale[index] *= factor;
+            scaled
+        }
+    }
 }
 
 /// 회전 드래그: 기즈모 중심 둘레로 마우스가 돈 각만큼 축 둘레로 돌린다.
@@ -281,16 +337,14 @@ fn drag_rotate(
     snap: Option<&Snap>,
 ) -> Transform {
     let origin = drag.start_global.translation;
-    let mut local = drag.start_local;
-    let parent_rot = drag.parent.rotation.as_dquat();
     let Some(center) = proj.to_screen(origin) else {
-        return local;
+        return drag.start_local;
     };
     let a0 = (drag.start_mouse - center).angle();
     let a1 = (mouse - center).angle();
     let mut angle = f64::from(a1 - a0);
     let axis = match drag.handle {
-        Handle::Axis(i) => [DVec3::X, DVec3::Y, DVec3::Z][i],
+        Handle::Axis(i) => drag.axes[i],
         Handle::Center => match proj.mode {
             ViewMode::TwoD => DVec3::Z,
             ViewMode::ThreeD => -(proj.camera_axes().0.cross(proj.camera_axes().1)),
@@ -311,10 +365,13 @@ fn drag_rotate(
         let step = snap.angle.max(0.01).to_radians();
         angle = (angle / step).round() * step;
     }
-    let spin = DQuat::from_axis_angle(axis.normalize_or(DVec3::Z), angle);
-    let world_rot = spin * drag.start_global.rotation.as_dquat();
-    local.rotation = (parent_rot.inverse() * world_rot).normalize().as_quat();
-    local
+    spun(
+        &drag.start_local,
+        &drag.start_global,
+        &drag.parent,
+        axis,
+        angle,
+    )
 }
 
 /// 크기 드래그: 끈 거리에 비례해 전체 또는 한 축의 크기를 바꾼다.
@@ -336,7 +393,7 @@ fn drag_scale(
             local.scale = (drag.start_local.scale.as_dvec3() * f).as_vec3();
         }
         Handle::Axis(i) => {
-            let axis = [DVec3::X, DVec3::Y, DVec3::Z][i];
+            let axis = drag.axes[i];
             let (Some(a), Some(b)) = (proj.to_screen(origin), proj.to_screen(origin + axis)) else {
                 return local;
             };
@@ -370,4 +427,28 @@ pub fn transforms_of(
         .and_then(|p| world.get::<GlobalTransform>(p).copied())
         .unwrap_or_default();
     Some((local, global, parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Quat;
+
+    use super::*;
+
+    #[test]
+    fn local_move_follows_entity_rotation_and_world_move_does_not() {
+        let local = Transform {
+            translation: DVec3::new(5.0, 0.0, 0.0),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            scale: glam::Vec3::ONE,
+        };
+        let parent = GlobalTransform::IDENTITY;
+        let global = parent.mul_transform(&local);
+        let along = |space: GizmoSpace| {
+            let axes = gizmo_axes(space, GizmoMode::Move, global.rotation);
+            nudge(GizmoMode::Move, &axes, 0, 2.0, (&local, &global, &parent)).translation
+        };
+        assert!((along(GizmoSpace::Local) - DVec3::new(5.0, 2.0, 0.0)).length() < 1e-5);
+        assert!((along(GizmoSpace::World) - DVec3::new(7.0, 0.0, 0.0)).length() < 1e-5);
+    }
 }

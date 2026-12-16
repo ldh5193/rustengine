@@ -6,6 +6,7 @@ mod common;
 mod console;
 mod edit;
 mod entity;
+mod extras;
 mod file;
 mod overrides;
 mod prefabs;
@@ -245,6 +246,48 @@ pub enum Action {
     ClearLog,
     /// 실행 중인 게임을 다시 빌드하고 월드를 유지한 채 재시작한다.
     Reload,
+    /// 그림 없는 것의 모양 표시 범위를 바꾸고 저장한다.
+    SetHelpers(crate::viewport::HelperMode),
+    /// 기즈모 종류·기준 축을 바꾼다 (준 것만).
+    SetGizmo {
+        /// 종류.
+        mode: Option<crate::viewport::GizmoMode>,
+        /// 기준 축.
+        space: Option<crate::viewport::GizmoSpace>,
+    },
+    /// 주 선택을 기즈모 축으로 움직인다 (이동 = 거리, 회전 = 도, 크기 = 배율). Undo 한 칸.
+    Nudge {
+        /// 축 (0 = X, 1 = Y, 2 = Z).
+        axis: usize,
+        /// 양.
+        amount: f64,
+    },
+    /// 지금 자동 저장 사본을 쓴다.
+    AutosaveNow,
+    /// 남아 있던 자동 저장 사본을 복구하거나(`true`) 버린다.
+    Recover(bool),
+    /// 실행 중인 게임의 엔티티를 고르고(`None` = 해제) 목록·값을 다시 읽는다.
+    LiveSelect(Option<String>),
+    /// 실행 중인 게임의 컴포넌트 필드를 바꾼다 (씬 파일은 그대로).
+    LiveSet {
+        /// 게임 엔티티 (이름, 씬 키, 또는 ID).
+        entity: String,
+        /// 컴포넌트 이름.
+        component: String,
+        /// 필드 경로 (빈 문자열 = 컴포넌트 전체).
+        path: String,
+        /// 새 값.
+        value: serde_json::Value,
+    },
+    /// 배포 묶음을 뒤에서 만든다.
+    Package {
+        /// 출시용 (콘솔 창 없음 + 에셋 묶음 파일).
+        ship: bool,
+        /// 개발 빌드로 빠르게.
+        debug: bool,
+    },
+    /// 에셋 브라우저에서 그 에셋이 있는 폴더를 보여 준다.
+    ShowAsset(String),
 }
 
 /// 쌓인 동작.
@@ -377,6 +420,6 @@ fn apply_tool_action(world: &mut World, action: Action) {
             }
         }
         Action::Reload => play::reload(world),
-        _ => {}
+        other => extras::apply(world, other),
     }
 }

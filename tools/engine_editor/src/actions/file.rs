@@ -153,6 +153,9 @@ pub(super) fn open(world: &mut World, path: &Path) {
         frame_key(world, &key, true);
     }
     preview::rebuild(world);
+    if opened {
+        crate::autosave::offer(world);
+    }
 }
 
 /// 저장하지 않은 변경(씬·코드)이 있으면 대화 상자로 묻고, 없으면 바로 이어서 한다.

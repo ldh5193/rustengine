@@ -4,7 +4,7 @@ use engine_ui::egui;
 
 use crate::actions::Action;
 use crate::doc::EditorDoc;
-use crate::viewport::GizmoMode;
+use crate::viewport::{GizmoMode, GizmoSpace};
 use crate::{Dialog, EditorState};
 
 /// 단축키 목록 (키, 하는 일).
@@ -20,6 +20,8 @@ pub(super) const HELP: &[(&str, &str)] = &[
     ("F2", "엔티티 키 바꾸기"),
     ("F", "선택한 엔티티에 카메라 맞추기"),
     ("W / E / R", "이동 / 회전 / 크기 기즈모"),
+    ("X", "기즈모 기준 축: 월드 ↔ 로컬"),
+    ("Ctrl+P", "빠른 열기 (엔티티·에셋·동작 찾기)"),
     ("Ctrl+끌기", "기즈모 스냅 (스냅 메뉴에서 늘 켜기)"),
     ("빈 곳 끌기", "사각형 선택 (Shift = 더하기)"),
     ("오른쪽 끌기 + WASD·QE", "3D 날아다니기 (Shift = 빠르게)"),
@@ -50,6 +52,9 @@ pub(super) fn global(
         }
         if input.consume_key(ctrl | egui::Modifiers::SHIFT, egui::Key::S) {
             state.dialog = Some(Dialog::SaveAs(super::dialogs::save_as_default(doc)));
+        }
+        if input.consume_key(ctrl, egui::Key::P) {
+            state.dialog = Some(Dialog::QuickOpen(String::new(), 0));
         }
         if input.consume_key(ctrl, egui::Key::N) {
             actions.push(Action::Guarded(Box::new(Action::New)));
@@ -115,6 +120,12 @@ pub(super) fn tools(ctx: &egui::Context, state: &mut EditorState) {
             }
             if i.key_pressed(egui::Key::R) {
                 state.gizmo = GizmoMode::Scale;
+            }
+            if i.key_pressed(egui::Key::X) && !i.modifiers.command {
+                state.gizmo_space = match state.gizmo_space {
+                    GizmoSpace::World => GizmoSpace::Local,
+                    GizmoSpace::Local => GizmoSpace::World,
+                };
             }
         });
     }

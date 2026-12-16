@@ -1,6 +1,7 @@
 //! 뷰포트: 에디터 카메라, 화면 ↔ 월드 변환(egui 포인트 기준), 클릭 선택, 기즈모.
 
 mod gizmo;
+mod helpers;
 mod paint;
 mod pick;
 mod projection;
@@ -12,9 +13,10 @@ use engine_transform::Transform;
 use glam::{DVec2, DVec3, Quat, Vec3};
 
 pub use self::gizmo::{
-    GizmoDrag, Handle, axis_color, drag_transform, follow, handle_points, hit_handle, paint_gizmo,
-    ring, transforms_of,
+    GizmoDrag, Handle, axis_color, drag_transform, follow, gizmo_axes, handle_points, hit_handle,
+    nudge, paint_gizmo, ring, transforms_of,
 };
+pub use self::helpers::{Helper, HelperMode, collect_helpers, helpers_of, paint_helpers};
 pub use self::paint::{paint_markers, paint_selection};
 pub use self::pick::{pick, surface};
 pub use self::projection::Projection;
@@ -67,6 +69,37 @@ pub enum GizmoMode {
     Rotate,
     /// 크기 (R).
     Scale,
+}
+
+/// 기즈모 기준 축.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GizmoSpace {
+    /// 월드 축.
+    #[default]
+    World,
+    /// 엔티티가 돌아간 방향의 축.
+    Local,
+}
+
+impl GizmoSpace {
+    /// 이름으로 고른다 (`world`·`local`).
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "world" => Some(Self::World),
+            "local" => Some(Self::Local),
+            _ => None,
+        }
+    }
+
+    /// 명령 결과에 쓰는 이름.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::World => "world",
+            Self::Local => "local",
+        }
+    }
 }
 
 /// 에디터 카메라 상태 (씬 카메라와 별개, 문서에 저장되지 않음).

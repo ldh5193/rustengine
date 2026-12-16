@@ -235,6 +235,7 @@ mod gizmo {
             start_local: local,
             start_global: parent.mul_transform(&local),
             parent,
+            axes: [DVec3::X, DVec3::Y, DVec3::Z],
             others: Vec::new(),
         }
     }

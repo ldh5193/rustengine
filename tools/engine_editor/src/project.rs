@@ -299,11 +299,17 @@ pub fn load_settings(world: &mut World) {
         command.clone_into(&mut prefs.external_editor);
     }
     prefs.ui_scale = small("ui", "scale", prefs.ui_scale).clamp(0.5, 3.0);
+    prefs.autosave_secs = small("autosave", "secs", prefs.autosave_secs).clamp(0.0, 3600.0);
+    let helpers = settings["view"]["helpers"]
+        .as_str()
+        .and_then(crate::viewport::HelperMode::parse)
+        .unwrap_or_default();
     if let Some(state) = world.resource_mut::<EditorState>() {
         state.recent = recent;
         state.layout = layout;
         state.snap = snap;
         state.settings = prefs;
+        state.helpers = helpers;
     }
 }
 
@@ -333,6 +339,8 @@ pub fn write_settings(world: &mut World) {
         },
         "external_editor": state.settings.external_editor,
         "ui": { "scale": state.settings.ui_scale },
+        "autosave": { "secs": state.settings.autosave_secs },
+        "view": { "helpers": state.helpers.name() },
     });
     if let Ok(text) = serde_json::to_string_pretty(&settings) {
         let _ = engine_platform::fs::write_output_file(&file, text.as_bytes());

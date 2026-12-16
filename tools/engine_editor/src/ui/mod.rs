@@ -9,6 +9,7 @@ mod grid;
 mod hierarchy;
 mod inspector_panel;
 mod shortcuts;
+mod tabs;
 mod toolbar;
 mod viewport_panel;
 
