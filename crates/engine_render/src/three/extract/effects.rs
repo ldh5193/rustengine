@@ -3,13 +3,13 @@
 use engine_asset::{AssetServer, Assets, Image};
 use engine_ecs::{Entity, World};
 use engine_graphics::{
-    AlphaMode3d, Billboards3d, Color, Decal3d, GltfModel, GpuParticles3d, Material3d,
-    ReflectionProbe3d,
+    AlphaMode3d, Billboards3d, Color, Decal3d, GltfModel, GpuParticles3d, LightProbeGrid3d,
+    Material3d, ReflectionProbe3d,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
 
-use super::{Decal3dData, Frame3d, GpuEmitterData, MeshKey, Probe3dData};
+use super::{Decal3dData, Frame3d, GpuEmitterData, Grid3dData, MeshKey, Probe3dData};
 use crate::three::extract::lights::fill_lights;
 use crate::three::extract::mesh::generated_mesh;
 use crate::three::extract::mesh::image_id;
@@ -30,6 +30,7 @@ pub(super) fn fill_effects(
     fill_mesh_particles(world, three, (server, images, models), origin);
     fill_decals(world, three, (server, images), origin);
     fill_probes(world, three, origin);
+    three.grid = fill_grid(world, origin);
     three.gpu_emitters = world
         .query::<(Entity, &GpuParticles3d, &GlobalTransform)>()
         .map(|(e, p, g)| GpuEmitterData {
@@ -52,6 +53,47 @@ pub(super) fn fill_effects(
             playing: p.playing,
         })
         .collect();
+}
+
+/// 축마다 격자점 수 상한.
+const GRID_MAX: f32 = 16.0;
+
+fn fill_grid(world: &mut World, origin: DVec3) -> Option<Grid3dData> {
+    let (entity, grid, global) = world
+        .query::<(Entity, &LightProbeGrid3d, &GlobalTransform)>()
+        .map(|(e, g, t)| (e, g.clone(), *t))
+        .next()?;
+    let extent = grid.extent.max(Vec3::splat(0.01));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "1..=16으로 자른 값이다"
+    )]
+    let counts = (extent * 2.0 / grid.spacing.max(0.01))
+        .ceil()
+        .clamp(Vec3::ONE, Vec3::splat(GRID_MAX))
+        .to_array()
+        .map(|c| c as u32);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hash::hash(
+        &(
+            entity.to_bits(),
+            grid.revision,
+            grid.bounces,
+            global.translation.to_array().map(f64::to_bits),
+            extent.to_array().map(f32::to_bits),
+            counts,
+        ),
+        &mut h,
+    );
+    Some(Grid3dData {
+        center: relative3(global.translation, origin),
+        extent,
+        counts,
+        intensity: grid.intensity.max(0.0),
+        bounces: grid.bounces.clamp(1, 8),
+        key: std::hash::Hasher::finish(&h),
+    })
 }
 
 fn fill_probes(world: &mut World, three: &mut Frame3d, origin: DVec3) {

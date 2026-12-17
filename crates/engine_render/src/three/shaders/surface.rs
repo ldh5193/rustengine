@@ -271,6 +271,28 @@ fn screen_reflection(world: vec3<f32>, n: vec3<f32>, r: vec3<f32>) -> vec4<f32> 
     return vec4(seen.rgb, seen.a * toward * near);
 }
 
+/// 프로브 격자에서 법선 쪽 주변색을 읽는다 (a = 상자 안쪽일수록 1). 여섯 방향 색이 x로 나란히 들어 있다.
+fn grid_light(world: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    if (frame.grid_extent.w < 0.5) {
+        return vec4(0.0);
+    }
+    let ext = frame.grid_extent.xyz;
+    let counts = frame.grid_counts.xyz;
+    // 벽 안쪽 격자점의 어둠이 새지 않게 표면에서 조금 띄워 읽는다
+    let local = world + n * (0.25 * ext.x * 2.0 / counts.x) - frame.grid_center.xyz;
+    let edge = min(min(ext.x - abs(local.x), ext.y - abs(local.y)), ext.z - abs(local.z));
+    if (edge <= 0.0) {
+        return vec4(0.0);
+    }
+    let uvw = clamp(local / (2.0 * ext) + 0.5, 0.5 / counts, vec3(1.0) - 0.5 / counts);
+    let weight = n * n;
+    let side = vec3(select(1.0, 0.0, n.x > 0.0), select(3.0, 2.0, n.y > 0.0), select(5.0, 4.0, n.z > 0.0));
+    var color = weight.x * textureSampleLevel(grid_tex, sky_samp, vec3((side.x + uvw.x) / 6.0, uvw.yz), 0.0).rgb;
+    color += weight.y * textureSampleLevel(grid_tex, sky_samp, vec3((side.y + uvw.x) / 6.0, uvw.yz), 0.0).rgb;
+    color += weight.z * textureSampleLevel(grid_tex, sky_samp, vec3((side.z + uvw.x) / 6.0, uvw.yz), 0.0).rgb;
+    return vec4(color, clamp(edge, 0.0, 1.0));
+}
+
 /// 표면 하나의 빛 (해·로컬 빛·환경광·하늘빛). 발광·안개·노출은 부르는 쪽에서.
 fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, mr: vec2<f32>, occlusion: f32, ssao: f32) -> vec3<f32> {
     let metallic = mr.x;
@@ -340,6 +362,10 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
         covered += w;
         lit += share;
     }
+    let grid = grid_light(world, n);
+    let grid_share = grid.a * (1.0 - lit);
+    probe_light += diffuse * grid.rgb * (grid_share * env * frame.grid_center.w);
+    lit += grid_share;
     color += (probe_light + mirror.rgb * env_brdf(f0, roughness, nov) * mirror.a) * occlusion;
     color += frame.ambient.rgb * (diffuse * (1.0 - lit) + f0 * (1.0 - roughness) * 0.5 * open) * occlusion;
     if (frame.sky_info.w > 0.0) {

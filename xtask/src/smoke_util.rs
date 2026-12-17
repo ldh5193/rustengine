@@ -268,6 +268,26 @@ pub(crate) fn hard_edges(width: usize, gray: &[u32]) -> usize {
     count
 }
 
+/// 화면 영역(x0, y0, x1, y1)의 평균 (빨강, 초록, 파랑).
+pub(crate) fn region_mean(
+    image: &Shot,
+    (x0, y0, x1, y1): (usize, usize, usize, usize),
+) -> [f64; 3] {
+    let width = image.0 as usize;
+    let mut sum = [0.0; 3];
+    let mut n = 0.0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y * width + x) * 4;
+            for (c, s) in sum.iter_mut().enumerate() {
+                *s += f64::from(image.1[i + c]);
+            }
+            n += 1.0;
+        }
+    }
+    sum.map(|s| s / n)
+}
+
 /// 어느 채널이든 `threshold` 넘게 달라진 픽셀 수.
 pub(crate) fn changed(a: &Shot, b: &Shot, threshold: u8) -> usize {
     a.1.chunks(4)

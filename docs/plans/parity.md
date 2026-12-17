@@ -31,7 +31,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 2D 사용자 셰이더 | Shader Graph (2D) | Material Editor | ✅ M36 | WGSL `material()` 함수 하나, 핫 리로드 |
 | PBR (금속·거칠기·노멀·차폐·발광·알파) | URP Lit | Default Lit | ✅ M9·M47 | |
 | 해 그림자 캐스케이드·스폿·점 그림자 | URP Shadows | CSM, Virtual Shadow Maps | ✅ M47 | 1024² × 12층 고정 예산 |
-| 하늘·IBL·안개·반사 프로브 | Skybox, Reflection Probe, Fog | Sky Atmosphere, Reflection Capture, Lumen | 🟡 M47·M60 | 반사 프로브(상자 투영)·프로브 확산 간접광(M66) 있음, 실시간 GI·라이트맵 굽기 없음 |
+| 하늘·IBL·안개·반사 프로브 | Skybox, Reflection Probe, Fog | Sky Atmosphere, Reflection Capture, Lumen | 🟡 M47·M60 | 반사 프로브(상자 투영)·프로브 확산 간접광(M66)·라이트 프로브 격자(M74, 구운 간접광) 있음, 실시간 GI·라이트맵 굽기 없음 |
 | HDR·톤매핑·블룸·자동 노출·색 보정·비네트 | URP Volume | Post Process Volume | ✅ M9·M48 | 볼륨(상자·섞기·우선순위) 포함 |
 | 안티에일리어싱 | MSAA·FXAA·TAA | TAA·TSR | ✅ M53·M54·M59 | FXAA(기본 켬)·MSAA 4×·TAA(`Camera3d.taa`, 카메라 재투영). 업스케일(TSR) 없음 |
 | SSAO | URP SSAO | SSAO | ✅ M54 | 깊이 프리패스 + 반구 16표본, 볼륨으로 섞임, 직접광 비율 |
@@ -40,7 +40,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 파티클 (2D·3D) | Particle System, VFX Graph, Trail | Niagara (CPU·GPU·Ribbon) | ✅ M21·M48·M56·M61 | CPU 빌보드·메시 입자, GPU 입자(컴퓨트, 수만 개), 궤적 리본. 입자 충돌·노드 그래프 편집 없음 |
 | 렌더 그래프·렌더 스레드 | SRP | RDG, Render Thread | ✅ M9·M13 | `render.graph`로 패스·자원 조사 |
 | 데칼 | Decal Projector | Deferred Decal | ✅ M56 | 깊이 프리패스 투영 + PBR 조명, 반투명 앞 |
-| 라이트맵 굽기 | Progressive Lightmapper | Lightmass | ❌ | |
+| 라이트맵 굽기 | Progressive Lightmapper | Lightmass | ❌ | 표면별 라이트맵은 없음. 위치별 간접광은 라이트 프로브 격자(M74)로 굽는다 |
 
 ### 애니메이션
 
@@ -132,6 +132,6 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 M64~M67 (`rendering2.md`)에서 패스별 GPU 시간, 가림 컬링, 프로브 확산 간접광, 물·체적 안개를 넣었다. 남은 것 (우선순위):
 
 1. 제작 도구: 3D 에디터 초목·프리팹 붓, 애니메이션 상태 머신 그래프 편집기. (스냅, 코드 편집 패널, 사람용 편집 기능은 M68~M70 `workflow.md`, 모양 표시·로컬 기즈모·자동 저장·문제 목록·실행 중 보기·빠른 열기는 M72 `editor-tools.md`에서 넣었다.)
-2. 렌더링: 라이트맵 굽기·실시간 GI, SSR, 물 굴절, 업스케일, 3D 사용자 셰이더·셰이더 그래프.
+2. 렌더링: 라이트맵 굽기·실시간 GI, 업스케일, 3D 사용자 셰이더·셰이더 그래프 (SSR·물 굴절은 M73, 구운 간접광 격자는 M74에서 넣었다).
 3. 애니메이션·물리: 리타기팅, 2D 뼈 메시 변형, 타임라인, 랙돌·천·차량, 입자 충돌.
 4. 플랫폼: 웹 실행 확인·wasm 크기, 모바일·콘솔.

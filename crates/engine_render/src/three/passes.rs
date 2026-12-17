@@ -18,7 +18,7 @@ impl Renderer3d {
         steps
     }
 
-    /// 색을 그리기 전: 그림자, 프로브 굽기, 파티클, 깊이 프리패스, SSAO.
+    /// 색을 그리기 전: 그림자, 프로브 굽기, 프로브 격자 굽기, 파티클, 깊이 프리패스, SSAO.
     fn depth_passes(&self, objects: u32) -> Vec<Step<Self>> {
         let some = |draws| some(objects, draws);
         let shadows = self.shadows.count() > 0 && objects > 0;
@@ -35,13 +35,16 @@ impl Renderer3d {
                     .writes(&["probe"])
                     .draws(some(self.probes.draws(&self.geometry)))
                     .optional(),
+                |r, cx| r.probes.draw(cx.encoder, &r.capture_scene()),
+            ),
+            Step::new(
+                Pass::new("probe_grid3d")
+                    .writes(&["probe"])
+                    .draws(some(self.grid.draws(&self.capture_scene())))
+                    .optional(),
                 |r, cx| {
-                    let scene = CaptureScene {
-                        geometry: &r.geometry,
-                        materials: &r.materials,
-                        sky: r.sky.on(),
-                    };
-                    r.probes.draw(cx.encoder, &scene);
+                    r.grid
+                        .draw(cx.encoder, &r.capture_scene(), r.probes.pipelines());
                 },
             ),
             Step::new(
@@ -86,7 +89,7 @@ impl Renderer3d {
         if some(self.ssao.draws()) > 0 {
             opaque = opaque.reads(&["ao"]);
         }
-        if some(self.probes.draws(&self.geometry)) > 0 {
+        if some(self.probes.draws(&self.geometry) + self.grid.draws(&self.capture_scene())) > 0 {
             opaque = opaque.reads(&["probe"]);
         }
         if some(self.occlusion.draws() + self.water.count() + self.scene.draws()) > 0 {
@@ -229,6 +232,15 @@ impl Renderer3d {
                 Self::draw_lines,
             ),
         ]
+    }
+
+    /// 프로브가 굽는 장면 (불투명 전부와 하늘).
+    fn capture_scene(&self) -> CaptureScene<'_> {
+        CaptureScene {
+            geometry: &self.geometry,
+            materials: &self.materials,
+            sky: self.sky.on(),
+        }
     }
 
     /// 반투명 패스 그리기 수 (나뉘지 않으면 0, 나뉘면 해상 때문에 최소 1).

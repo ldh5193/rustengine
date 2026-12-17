@@ -35,6 +35,9 @@ struct Frame {
     probes: array<vec4<f32>, 8>,   // 프로브마다 (가운데 xyz, 밝기), (반 크기 xyz, 켬)
     prev_view_proj: mat4x4<f32>,   // 지금 카메라 기준 위치 → 지난 프레임 화면
     scene_params: vec4<f32>,       // x = 지난 프레임 색 있음, y = 1 / 지난 프레임 노출, z = 화면 공간 반사 세기
+    grid_center: vec4<f32>,        // 프로브 격자 가운데 xyz, 밝기
+    grid_extent: vec4<f32>,        // 반 크기 xyz, 켬
+    grid_counts: vec4<f32>,        // 축마다 격자점 수
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
@@ -45,6 +48,7 @@ struct Frame {
 @group(0) @binding(6) var probe_tex: texture_cube_array<f32>;
 @group(0) @binding(7) var scene_tex: texture_2d<f32>;
 @group(0) @binding(8) var frame_depth: texture_depth_2d;
+@group(0) @binding(9) var grid_tex: texture_3d<f32>;
 
 fn sky_color(dir: vec3<f32>, lod: f32) -> vec3<f32> {
     let d = normalize(dir);

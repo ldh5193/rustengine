@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use serde_json::json;
 
-use crate::smoke_util::{Shot, changed, launch, set_component, shot};
+use crate::smoke_util::{Shot, changed, launch, region_mean, set_component, shot};
 
 /// 물이 놓이는 화면 영역 (960×540 픽셀: x0, y0, x1, y1).
 const POND: (usize, usize, usize, usize) = (300, 230, 700, 300);
@@ -14,25 +14,8 @@ const FAR: (usize, usize, usize, usize) = (0, 90, 960, 160);
 /// 발밑 땅.
 const NEAR: (usize, usize, usize, usize) = (0, 420, 960, 540);
 
-/// 영역의 평균 (빨강, 초록, 파랑).
-fn mean(image: &Shot, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> [f64; 3] {
-    let width = image.0 as usize;
-    let mut sum = [0.0; 3];
-    let mut n = 0.0;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let i = (y * width + x) * 4;
-            for (c, s) in sum.iter_mut().enumerate() {
-                *s += f64::from(image.1[i + c]);
-            }
-            n += 1.0;
-        }
-    }
-    sum.map(|s| s / n)
-}
-
 fn brightness(image: &Shot, region: (usize, usize, usize, usize)) -> f64 {
-    mean(image, region).iter().sum::<f64>() / 3.0
+    region_mean(image, region).iter().sum::<f64>() / 3.0
 }
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
@@ -85,7 +68,7 @@ pub fn run(root: &Path, out: &Path) -> Result<()> {
     mcp.tool("engine_exit", &json!({}))?;
     let _ = child.0.wait();
 
-    let (before, after) = (mean(&dry, POND), mean(&wet, POND));
+    let (before, after) = (region_mean(&dry, POND), region_mean(&wet, POND));
     let blue = (after[2] - after[0]) - (before[2] - before[0]);
     let moving = changed(&wet, &later, 6);
     let lit = brightness(&hazy, FAR) - brightness(&later, FAR);

@@ -32,6 +32,7 @@ mod pipelines;
 mod post;
 mod prepass;
 pub(crate) mod probe;
+mod probe_grid;
 mod scene_color;
 mod shaders;
 pub(crate) mod shadow;
@@ -63,8 +64,11 @@ enum Phase {
 pub(crate) struct Renderer3d {
     targets: Targets,
     frame: Frame,
-    /// 프레임 그룹이 묶은 텍스처 (차폐 켬, 프리패스 깊이 크기, 장면 색 세대)
-    frame_key: (bool, Option<(u32, u32)>, u32),
+    /// 프레임 그룹이 묶은 텍스처 (차폐 켬, 프리패스 깊이 크기, 장면 색 세대, 프로브 격자 세대)
+    frame_key: (bool, Option<(u32, u32)>, u32, u32),
+    grid: probe_grid::ProbeGrid,
+    /// 이번 프레임 격자 (자원 설명용)
+    grid_data: Option<extract::Grid3dData>,
     scene: scene_color::SceneColor,
     geometry: Geometry,
     materials: Materials,
@@ -96,6 +100,7 @@ impl Renderer3d {
             gpu::solid_texture(device, queue, "ssao none", [255; 4]),
         );
         let scene = scene_color::SceneColor::new(device, queue);
+        let grid = probe_grid::ProbeGrid::new(device);
         let layouts = [&frame_layout, geometry.layout(), materials.layout()];
         let probes = Probes::new(device, &layouts);
         let pipelines = ScenePipelines::new(device, &layouts, 1);
@@ -108,6 +113,7 @@ impl Renderer3d {
             probes: probes.array(),
             scene: scene.view(),
             depth: scene.no_depth(),
+            grid: grid.view(),
         };
         let decals = decal::Decals::new(device, &frame_layout);
         let fog = water::Volumetric::new(device, &frame_layout);
@@ -115,8 +121,10 @@ impl Renderer3d {
         Self {
             targets: Targets::new(),
             frame,
-            frame_key: (false, None, 0),
+            frame_key: (false, None, 0, 0),
             scene,
+            grid,
+            grid_data: None,
             prepass: Prepass::new(device, &shadows, &geometry),
             geometry,
             materials,
@@ -176,6 +184,9 @@ impl Renderer3d {
         self.ensure_targets(device, size, frame.options.msaa.max(1));
         self.prepare_depth_readers(device, queue, frame, uniform, size);
         self.probes.choose(queue, &frame.probes, uniform);
+        self.grid
+            .prepare(device, queue, frame.grid.as_ref(), uniform);
+        self.grid_data = frame.grid;
         let to_world = frame.view.inverse();
         let view = gpu_particles::ParticleView {
             eye: frame.eye,
@@ -203,7 +214,7 @@ impl Renderer3d {
                     .tiles
                     .as_ref()
                     .filter(|_| frame.options.occlusion),
-                capture: self.probes.baking(),
+                capture: self.probes.baking() || self.grid.baking(),
                 shadow_layers: self.shadows.count(),
             },
         );
@@ -288,7 +299,12 @@ impl Renderer3d {
             },
         );
         self.fog.prepare(device, queue, frame.volumetric, depth);
-        let key = (self.ssao.on, self.ssao.size(), self.scene.generation());
+        let key = (
+            self.ssao.on,
+            self.ssao.size(),
+            self.scene.generation(),
+            self.grid.generation(),
+        );
         if key != self.frame_key {
             self.frame_key = key;
             self.rebind_frame(device);
@@ -347,10 +363,13 @@ impl Renderer3d {
             probes: self.probes.array(),
             scene: self.scene.view(),
             depth: self.ssao.depth().unwrap_or(self.scene.no_depth()),
+            grid: self.grid.view(),
         };
         self.frame.rebind(device, &textures);
         let faces = self.probes.face_groups(device, &self.frame, &textures);
+        let grid_faces = self.grid.face_groups(device, &self.frame, &textures);
         self.probes.set_face_groups(faces);
+        self.grid.set_face_groups(grid_faces);
     }
 
     /// 이번 프레임이 쓰는 이미지 번호를 `keys`에 넣는다 (머티리얼·데칼).
@@ -385,6 +404,8 @@ impl Renderer3d {
 
     /// 지난 프레임 카메라를 프레임 값에 넣고, TAA가 켜져 있으면 이번 프레임 투영을 흔든다 (`prepare` 전에).
     pub(crate) fn jitter(&mut self, frame: &Frame3d, uniform: &mut FrameUniform, size: (u32, u32)) {
+        self.grid
+            .begin(frame.grid.as_ref().filter(|_| frame.active), uniform);
         let reflections = frame.post.screen_reflections;
         self.scene.begin(
             reflections > 0.0 && frame.active,
@@ -503,6 +524,9 @@ impl Renderer3d {
             ));
             out.push(("gpu_particles".to_owned(), self.particles.describe()));
             out.push(("probes".to_owned(), self.probes.describe()));
+            if let Some(grid) = self.grid.describe(self.grid_data.as_ref()) {
+                out.push(("probe_grid".to_owned(), grid));
+            }
             if let Some(scene) = self.scene.describe() {
                 out.push(("scene_color".to_owned(), scene));
             }

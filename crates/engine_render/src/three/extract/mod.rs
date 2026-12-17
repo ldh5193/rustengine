@@ -192,6 +192,19 @@ pub(crate) struct Frame3d {
     pub waters: Vec<Water3dData>,
     /// 체적 안개 (꺼져 있으면 `None`)
     pub volumetric: Option<Volumetric3dData>,
+    /// 라이트 프로브 격자
+    pub grid: Option<Grid3dData>,
+}
+
+/// 라이트 프로브 격자: 카메라 기준 가운데, 상자 반 크기, 축마다 격자점 수, 밝기, 굽는 바퀴 수, 다시 구울지 가리는 열쇠.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Grid3dData {
+    pub center: Vec3,
+    pub extent: Vec3,
+    pub counts: [u32; 3],
+    pub intensity: f32,
+    pub bounces: u32,
+    pub key: u64,
 }
 
 /// 물 하나: 단위 사각형(XZ ±0.5) → 카메라 기준 월드 행렬, 색, (물결 세기, 파장, 빠르기, 물가 깊이), 굴절 세기.

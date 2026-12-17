@@ -438,7 +438,7 @@ impl Command for RenderMaterials {
     }
 }
 
-/// 반사 프로브를 다시 굽는다 (`entity`를 빼면 모두). 결과는 `render.graph` 자원 `probes`의 구운 수.
+/// 반사 프로브와 라이트 프로브 격자를 다시 굽는다 (`entity`를 빼면 모두). 결과는 `render.graph` 자원 `probes`의 구운 수, `probe_grid`의 바퀴 수.
 #[derive(Reflect, Default)]
 pub struct RenderProbeBake {
     /// 프로브 엔티티 (이름, 씬 키, 또는 ID)
@@ -465,6 +465,16 @@ impl Command for RenderProbeBake {
                 baked.push(entity.to_string());
             }
         }
-        Ok(json!({ "probes": baked }))
+        let mut grids = Vec::new();
+        for (entity, grid) in ctx
+            .world
+            .query::<(engine_ecs::Entity, &mut crate::LightProbeGrid3d)>()
+        {
+            if only.is_none_or(|o| o == entity) {
+                grid.revision = grid.revision.wrapping_add(1);
+                grids.push(entity.to_string());
+            }
+        }
+        Ok(json!({ "probes": baked, "grids": grids }))
     }
 }

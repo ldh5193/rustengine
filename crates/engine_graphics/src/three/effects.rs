@@ -138,6 +138,34 @@ impl Default for ReflectionProbe3d {
     }
 }
 
+/// 라이트 프로브 격자: 엔티티 둘레 상자(`extent` 반 크기, 월드 축 정렬)를 `spacing` 간격 격자로 나눠 점마다 주변색을 굽고, 상자 안 물체의 확산 환경광을 위치별로 보간해 준다 (하나만, 축마다 16점까지).
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(default)]
+pub struct LightProbeGrid3d {
+    /// 상자 반 크기 (m)
+    pub extent: Vec3,
+    /// 격자점 간격 (m)
+    pub spacing: f32,
+    /// 밝기 배율
+    pub intensity: f32,
+    /// 빛이 튀는 횟수 (굽는 바퀴 수, 1 = 직접광이 한 번 튄 것까지)
+    pub bounces: u32,
+    /// 올리면 다시 굽는다
+    pub revision: u32,
+}
+
+impl Default for LightProbeGrid3d {
+    fn default() -> Self {
+        Self {
+            extent: Vec3::new(8.0, 3.0, 8.0),
+            spacing: 2.0,
+            intensity: 1.0,
+            bounces: 2,
+            revision: 0,
+        }
+    }
+}
+
 /// 데칼: 엔티티의 -Z 쪽으로 상자(`size`, m, 가운데 = 엔티티) 안 불투명 표면에 이미지를 투영한다. 표면처럼 조명을 받는다.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(default)]

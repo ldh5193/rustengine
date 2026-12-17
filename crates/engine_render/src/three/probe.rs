@@ -15,8 +15,6 @@ use crate::three::extract::Probe3dData;
 pub(crate) const PROBES: usize = 4;
 /// 큐브 면 수.
 pub(crate) const CUBE_FACES: usize = 6;
-/// 큐브 배열 층 수 (칸 × 6면).
-const LAYERS: u32 = 24;
 /// 면 한 변 (텍셀).
 pub(crate) const PROBE_SIZE: u32 = 128;
 /// 밉 수.
@@ -44,6 +42,8 @@ pub(crate) fn face_view_proj(face: usize, probe: Vec3) -> Mat4 {
 
 /// 큐브 배열 텍스처, 면·밉별 뷰, 캡처 깊이, 밉 만들기 파이프라인.
 pub(crate) struct ProbeTargets {
+    texture: wgpu::Texture,
+    mips: u32,
     /// PBR이 읽는 큐브 배열 뷰
     pub array: wgpu::TextureView,
     /// 캡처 때 프레임 그룹에 묶는 1×1 빈 큐브 배열 (그리는 텍스처를 읽지 않게)
@@ -56,19 +56,25 @@ pub(crate) struct ProbeTargets {
     mip_pipeline: wgpu::RenderPipeline,
 }
 
-fn cube_array(device: &wgpu::Device, label: &str, size: u32, mips: u32) -> wgpu::Texture {
+fn cube_array(
+    device: &wgpu::Device,
+    label: &str,
+    (size, mips, layers): (u32, u32, u32),
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d {
             width: size,
             height: size,
-            depth_or_array_layers: LAYERS,
+            depth_or_array_layers: layers,
         },
         mip_level_count: mips,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: HDR_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
 }
@@ -81,14 +87,16 @@ fn cube_view(texture: &wgpu::Texture) -> wgpu::TextureView {
 }
 
 impl ProbeTargets {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let texture = cube_array(device, "probe3d", PROBE_SIZE, PROBE_MIPS);
-        let dummy = cube_view(&cube_array(device, "probe3d none", 1, 1));
+    /// `slots`칸, 면 한 변 `size` 텍셀, 밉 `mips`단.
+    pub(crate) fn new(device: &wgpu::Device, slots: usize, size: u32, mips: u32) -> Self {
+        let layers = u32::try_from(slots * CUBE_FACES).unwrap_or(u32::MAX);
+        let texture = cube_array(device, "probe3d", (size, mips, layers));
+        let dummy = cube_view(&cube_array(device, "probe3d none", (1, 1, 24)));
         let layout = gpu::texture_layout(device, "probe3d mip");
         let sampler = gpu::linear_sampler(device, "probe3d mip");
-        let faces: Vec<Vec<wgpu::TextureView>> = (0..LAYERS)
+        let faces: Vec<Vec<wgpu::TextureView>> = (0..layers)
             .map(|layer| {
-                (0..PROBE_MIPS)
+                (0..mips)
                     .map(|mip| {
                         texture.create_view(&wgpu::TextureViewDescriptor {
                             dimension: Some(wgpu::TextureViewDimension::D2),
@@ -106,7 +114,7 @@ impl ProbeTargets {
             .iter()
             .map(|mips| {
                 mips.iter()
-                    .take(PROBE_MIPS as usize - 1)
+                    .take(mips.len() - 1)
                     .map(|view| {
                         gpu::bind_group(
                             device,
@@ -137,7 +145,7 @@ impl ProbeTargets {
         let depth = gpu::texture(
             device,
             "probe3d depth",
-            (PROBE_SIZE, PROBE_SIZE),
+            (size, size),
             1,
             DEPTH_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -145,6 +153,8 @@ impl ProbeTargets {
         .create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             array: cube_view(&texture),
+            texture,
+            mips,
             dummy,
             faces,
             reads,
@@ -162,7 +172,7 @@ impl ProbeTargets {
     pub(crate) fn build_mips(&self, encoder: &mut wgpu::CommandEncoder, slot: usize) {
         for face in 0..CUBE_FACES {
             let layer = slot * CUBE_FACES + face;
-            for mip in 1..PROBE_MIPS as usize {
+            for mip in 1..self.mips as usize {
                 gpu::fullscreen_pass(
                     encoder,
                     "probe3d mip pass",
@@ -172,6 +182,95 @@ impl ProbeTargets {
                     &self.reads[layer][mip - 1],
                 );
             }
+        }
+    }
+}
+
+impl ProbeTargets {
+    /// 칸 `slot` 면 `face`의 평균색(마지막 밉, 1텍셀)을 3D 텍스처 `to`의 `at` 칸에 복사한다.
+    pub(crate) fn copy_average(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        slot: usize,
+        face: usize,
+        to: &wgpu::Texture,
+        at: [u32; 3],
+    ) {
+        let layer = u32::try_from(slot * CUBE_FACES + face).unwrap_or(u32::MAX);
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: self.mips - 1,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: to,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+/// 칸 `slot`의 면 여섯에 불투명·하늘을 그린다. `groups` = 면마다의 프레임 묶음, `pipelines` = (PBR, 하늘).
+pub(crate) fn capture_faces(
+    encoder: &mut wgpu::CommandEncoder,
+    targets: &ProbeTargets,
+    slot: usize,
+    groups: &[wgpu::BindGroup],
+    (pbr, sky): (&wgpu::RenderPipeline, &wgpu::RenderPipeline),
+    scene: &CaptureScene<'_>,
+) {
+    for (face, group) in groups.iter().enumerate().take(CUBE_FACES) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("probe3d pass"),
+            color_attachments: &[Some(gpu::color_attachment(
+                targets.face(slot, face),
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            ))],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &targets.depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_bind_group(0, group, &[]);
+        pass.set_bind_group(1, scene.geometry.group(), &[]);
+        pass.set_pipeline(pbr);
+        for batch in &scene.geometry.capture_batches {
+            let Some(material) = scene
+                .materials
+                .get(&batch.material)
+                .filter(|_| scene.geometry.has_mesh(&batch.mesh))
+            else {
+                continue;
+            };
+            pass.set_bind_group(2, material, &[]);
+            scene.geometry.draw(&mut pass, batch);
+        }
+        if scene.sky {
+            pass.set_pipeline(sky);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
         }
     }
 }
@@ -201,7 +300,7 @@ impl Probes {
     /// `layouts` = 프레임·물체·머티리얼.
     pub(crate) fn new(device: &wgpu::Device, layouts: &[&wgpu::BindGroupLayout; 3]) -> Self {
         Self {
-            targets: ProbeTargets::new(device),
+            targets: ProbeTargets::new(device, PROBES, PROBE_SIZE, PROBE_MIPS),
             buffers: (0..CUBE_FACES)
                 .map(|_| gpu::uniform_for::<FrameUniform>(device, "probe3d frame"))
                 .collect(),
@@ -222,6 +321,11 @@ impl Probes {
     /// 이번 프레임에 굽는지.
     pub(crate) fn baking(&self) -> bool {
         self.slot.is_some()
+    }
+
+    /// 캡처 파이프라인 (PBR, 하늘).
+    pub(crate) fn pipelines(&self) -> (&wgpu::RenderPipeline, &wgpu::RenderPipeline) {
+        (&self.pbr, &self.sky)
     }
 
     /// 면 여섯의 프레임 묶음을 만든다 (굽는 중에는 빈 프로브를 읽는다).
@@ -289,46 +393,14 @@ impl Probes {
         let Some(slot) = self.slot else {
             return;
         };
-        for face in 0..CUBE_FACES {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("probe3d pass"),
-                color_attachments: &[Some(gpu::color_attachment(
-                    self.targets.face(slot, face),
-                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                ))],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.targets.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            let Some(group) = self.groups.get(face) else {
-                continue;
-            };
-            pass.set_bind_group(0, group, &[]);
-            pass.set_bind_group(1, scene.geometry.group(), &[]);
-            pass.set_pipeline(&self.pbr);
-            for batch in &scene.geometry.capture_batches {
-                let Some(material) = scene
-                    .materials
-                    .get(&batch.material)
-                    .filter(|_| scene.geometry.has_mesh(&batch.mesh))
-                else {
-                    continue;
-                };
-                pass.set_bind_group(2, material, &[]);
-                scene.geometry.draw(&mut pass, batch);
-            }
-            if scene.sky {
-                pass.set_pipeline(&self.sky);
-                pass.set_bind_group(0, group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-        }
+        capture_faces(
+            encoder,
+            &self.targets,
+            slot,
+            &self.groups,
+            (&self.pbr, &self.sky),
+            scene,
+        );
         self.targets.build_mips(encoder, slot);
     }
 
