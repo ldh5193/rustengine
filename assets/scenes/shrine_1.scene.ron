@@ -28,13 +28,13 @@
             components: {
                 "Name": ("Pond"),
                 "Transform": (translation: (x: 0.0, y: 2.75, z: 19.0)),
-                "Water3d": (size: (x: 14.0, y: 10.0)),
+                "Water3d": (size: (x: 14.0, y: 10.0), refraction: 1.0),
             },
         ),
         "post": (
             components: {
                 "Name": ("Post"),
-                "PostProcess3d": (ambient_occlusion: 1.0, ao_radius: 0.8),
+                "PostProcess3d": (ambient_occlusion: 1.0, ao_radius: 0.8, screen_reflections: 1.0),
             },
         ),
         "terrain": (

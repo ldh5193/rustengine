@@ -73,7 +73,7 @@ impl Renderer3d {
         ]
     }
 
-    /// HDR 색: 불투명(+하늘), 데칼, 반투명(+물·파티클), 체적 안개.
+    /// HDR 색: 불투명(+하늘), 데칼, 불투명 색 복사, 반투명(+물·파티클), 체적 안개.
     fn color_passes(&self, objects: u32) -> Vec<Step<Self>> {
         let some = |draws| some(objects, draws);
         let mut opaque = Pass::new("opaque3d")
@@ -89,7 +89,7 @@ impl Renderer3d {
         if some(self.probes.draws(&self.geometry)) > 0 {
             opaque = opaque.reads(&["probe"]);
         }
-        if some(self.occlusion.draws()) > 0 || some(self.water.count()) > 0 {
+        if some(self.occlusion.draws() + self.water.count() + self.scene.draws()) > 0 {
             opaque = opaque.reads(&["scene_depth"]);
         }
         if some(self.particles.draws()) > 0 {
@@ -108,13 +108,34 @@ impl Renderer3d {
                     .optional(),
                 |r, cx| {
                     if let Some(target) = r.targets.color().filter(|_| r.split()) {
-                        r.decals.draw(cx.encoder, target, r.frame.group());
+                        // 굴절이 읽을 색에 데칼이 들어가도록 MSAA면 여기서 해상한다
+                        let resolve = r
+                            .targets
+                            .hdr()
+                            .filter(|_| r.targets.msaa().is_some() && r.scene.refracting());
+                        r.decals.draw(cx.encoder, target, resolve, r.frame.group());
+                    }
+                },
+            ),
+            Step::new(
+                Pass::new("opaque_color3d")
+                    .reads(&["hdr"])
+                    .writes(&["opaque_color"])
+                    .draws(some(u32::from(self.scene.refracting())))
+                    .optional(),
+                |r, cx| {
+                    if let Some(hdr) = r.targets.texture() {
+                        r.scene.copy_opaque(cx.encoder, hdr);
                     }
                 },
             ),
             Step::new(
                 Pass::new("transparent3d")
-                    .reads(&["hdr", "depth"])
+                    .reads(if self.scene.refracting() {
+                        &["hdr", "depth", "opaque_color"]
+                    } else {
+                        &["hdr", "depth"]
+                    })
                     .writes(&["hdr"])
                     .draws(some(self.transparent_draws()))
                     .optional(),
@@ -139,7 +160,7 @@ impl Renderer3d {
         ]
     }
 
-    /// 후처리: TAA, 블룸, 자동 노출, 톤매핑, 디버그 선.
+    /// 후처리: TAA, 장면 색 복사, 블룸, 자동 노출, 톤매핑, 디버그 선.
     fn post_passes(&self, objects: u32) -> Vec<Step<Self>> {
         let some = |draws| some(objects, draws);
         let exposure = some(self.post.exposure_draws());
@@ -153,6 +174,18 @@ impl Renderer3d {
                 |r, cx| {
                     if let Some(hdr) = r.targets.texture() {
                         r.taa.draw(cx.encoder, hdr);
+                    }
+                },
+            ),
+            Step::new(
+                Pass::new("scene_color3d")
+                    .reads(&["hdr"])
+                    .writes(&["scene_color"])
+                    .draws(some(self.scene.draws()))
+                    .optional(),
+                |r, cx| {
+                    if let Some(hdr) = r.targets.texture() {
+                        r.scene.copy(cx.encoder, hdr);
                     }
                 },
             ),

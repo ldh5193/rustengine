@@ -76,7 +76,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 }
 ";
 
-/// PBR 조명 함수 (GGX·그림자·안개·`surface_light`). `FRAME3D` 뒤에 붙인다.
+/// PBR 조명 함수 (GGX·그림자·안개·화면 공간 반사·`surface_light`). `FRAME3D` 뒤에 붙인다.
 pub const PBR_LIGHT: &str = r"
 fn d_ggx(noh: f32, a: f32) -> f32 {
     let a2 = a * a;
@@ -192,6 +192,85 @@ fn fog_amount(world: vec3<f32>) -> f32 {
     return 1.0 - exp(-density * dist);
 }
 
+/// 카메라 기준 위치 `p`가 지난 프레임 화면에서 보인 색 (a = 화면 안쪽일수록 1)
+fn scene_color_at(p: vec3<f32>) -> vec4<f32> {
+    let clip = frame.prev_view_proj * vec4(p, 1.0);
+    if (clip.w <= 0.0) {
+        return vec4(0.0);
+    }
+    let ndc = clip.xy / clip.w;
+    let edge = 1.0 - max(abs(ndc.x), abs(ndc.y));
+    if (edge <= 0.0) {
+        return vec4(0.0);
+    }
+    let texel = 0.5 / vec2<f32>(textureDimensions(scene_tex));
+    let uv = clamp(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5), texel, vec2(1.0) - texel);
+    let color = textureSampleLevel(scene_tex, sky_samp, uv, 0.0).rgb * frame.scene_params.y;
+    return vec4(color, smoothstep(0.0, 0.15, edge));
+}
+
+/// 카메라 기준 위치 `p`가 깊이 프리패스의 표면보다 얼마나 뒤에 있는지 (m, 화면 밖·하늘 앞이면 큰 음수)
+fn depth_gap(p: vec3<f32>) -> f32 {
+    let clip = frame.view_proj * vec4(p, 1.0);
+    if (clip.w <= 0.0) {
+        return -1e9;
+    }
+    let ndc = clip.xy / clip.w;
+    if (any(abs(ndc) >= vec2(1.0))) {
+        return -1e9;
+    }
+    let size = vec2<f32>(textureDimensions(frame_depth));
+    let at = vec2<i32>(vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * size);
+    let d = textureLoad(frame_depth, clamp(at, vec2(0), vec2<i32>(size) - 1), 0);
+    if (d <= 0.0) {
+        return -1e9;
+    }
+    return clip.w - clip.z / d;
+}
+
+/// 화면 공간 반사: `r` 쪽으로 깊이 프리패스를 따라 걸어 맞은 점의 지난 프레임 색 (a = 믿을 만한 정도)
+fn screen_reflection(world: vec3<f32>, n: vec3<f32>, r: vec3<f32>) -> vec4<f32> {
+    let toward = smoothstep(-0.5, 0.0, dot(r, frame.forward.xyz));
+    if (toward <= 0.0) {
+        return vec4(0.0);
+    }
+    let dist = length(world);
+    let screen = frame.view_proj * vec4(world, 1.0);
+    let pixel = (screen.xy / max(screen.w, 1e-6)) * vec2<f32>(textureDimensions(frame_depth));
+    let noise = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+    let origin = world + n * (0.02 + dist * 0.004);
+    var step = max(dist * 0.02, 0.02);
+    var t = step * (0.5 + noise);
+    var before = 0.0;
+    var found = false;
+    var near = 1.0;
+    for (var i = 0; i < 32; i++) {
+        let gap = depth_gap(origin + r * t);
+        if (gap > 0.0 && gap < step * 2.0 + 0.05) {
+            found = true;
+            // 멀리서 맞은 것은 서서히 환경 반사로 돌아간다
+            near = 1.0 - smoothstep(16.0, 31.0, f32(i));
+            break;
+        }
+        before = t;
+        step *= 1.15;
+        t += step;
+    }
+    if (!found) {
+        return vec4(0.0);
+    }
+    for (var i = 0; i < 5; i++) {
+        let mid = (before + t) * 0.5;
+        if (depth_gap(origin + r * mid) > 0.0) {
+            t = mid;
+        } else {
+            before = mid;
+        }
+    }
+    let seen = scene_color_at(origin + r * t);
+    return vec4(seen.rgb, seen.a * toward * near);
+}
+
 /// 표면 하나의 빛 (해·로컬 빛·환경광·하늘빛). 발광·안개·노출은 부르는 쪽에서.
 fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, mr: vec2<f32>, occlusion: f32, ssao: f32) -> vec3<f32> {
     let metallic = mr.x;
@@ -232,6 +311,14 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
     let r = reflect(-v, n);
     // 프로브 확산광도 하늘빛 세기 설정을 따른다 (하늘이 없으면 그대로)
     let env = select(1.0, frame.sky_info.w, frame.sky_info.w > 0.0);
+    // 매끈한 표면은 환경 반사 대신 화면 안에서 맞은 것을 비춘다
+    var mirror = vec4(0.0);
+    let gloss = (1.0 - smoothstep(0.25, 0.6, roughness)) * min(frame.scene_params.z, 1.0) * frame.scene_params.x;
+    if (gloss > 0.01) {
+        mirror = screen_reflection(world, n, r);
+        mirror.a *= gloss;
+    }
+    let open = 1.0 - mirror.a;
     var covered = 0.0;
     var lit = 0.0;
     var probe_light = vec3(0.0);
@@ -249,18 +336,18 @@ fn surface_light(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, 
         let spec = textureSampleLevel(probe_tex, sky_samp, dir, i32(i), roughness * 7.0).rgb;
         let around = textureSampleLevel(probe_tex, sky_samp, n, i32(i), 7.0).rgb;
         let share = (ext.w - 1.0) * w;
-        probe_light += (spec * env_brdf(f0, roughness, nov) * w + diffuse * around * share * env) * info.w;
+        probe_light += (spec * env_brdf(f0, roughness, nov) * w * open + diffuse * around * share * env) * info.w;
         covered += w;
         lit += share;
     }
-    color += probe_light * occlusion;
-    color += frame.ambient.rgb * (diffuse * (1.0 - lit) + f0 * (1.0 - roughness) * 0.5) * occlusion;
+    color += (probe_light + mirror.rgb * env_brdf(f0, roughness, nov) * mirror.a) * occlusion;
+    color += frame.ambient.rgb * (diffuse * (1.0 - lit) + f0 * (1.0 - roughness) * 0.5 * open) * occlusion;
     if (frame.sky_info.w > 0.0) {
         let mips = max(frame.sky_info.z - 1.0, 0.0);
         let irradiance = sky_color(n, mips);
         let prefiltered = sky_color(r, roughness * mips);
         color += (diffuse * irradiance * (1.0 - lit)
-            + prefiltered * env_brdf(f0, roughness, nov) * (1.0 - covered))
+            + prefiltered * env_brdf(f0, roughness, nov) * (1.0 - covered) * open)
             * frame.sky_info.w * occlusion;
     }
     return color;
@@ -370,16 +457,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 ";
 
-/// 물 표면: 물결 법선·프레넬 하늘 반사·해 반짝임·물가 옅어짐. [`FRAME3D`]·[`PBR_LIGHT`]와 함께 쓴다.
+/// 물 표면: 물결 법선·프레넬 반사(하늘·화면 공간)·굴절·해 반짝임·물가 옅어짐. [`FRAME3D`]·[`PBR_LIGHT`]와 함께 쓴다.
 pub const WATER: &str = r"
 struct Water {
     model: mat4x4<f32>,
     color: vec4<f32>,      // rgb = 물색, a = 정면에서 본 불투명도
     waves: vec4<f32>,      // x = 물결 세기, y = 파장 (m), z = 빠르기, w = 물가 옅어짐 깊이 (m)
-    clock: vec4<f32>,      // x = 시간 (초), y·z = 물결 기준 x·z
+    clock: vec4<f32>,      // x = 시간 (초), y·z = 물결 기준 x·z, w = 굴절 세기
 };
 @group(1) @binding(0) var<storage, read> waters: array<Water>;
 @group(1) @binding(1) var scene_depth: texture_depth_2d;
+@group(1) @binding(2) var opaque_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -436,8 +524,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     if (frame.sky_info.w > 0.0) {
         reflection = sky_color(r, 0.0);
     }
+    if (frame.scene_params.x > 0.5 && frame.scene_params.z > 0.0) {
+        // 물결마다 맞고 빗나가 얼룩지지 않게, 잔잔한 쪽으로 눕힌 법선으로 걷는다
+        let calm = normalize(vec3(n.x * 0.3, n.y, n.z * 0.3));
+        let mirror = screen_reflection(in.world, calm, reflect(-v, calm));
+        reflection = mix(reflection, mirror.rgb, mirror.a * min(frame.scene_params.z, 1.0));
+    }
     let body = surface_light(in.world, n, v, water.color.rgb, vec2(0.0, 0.6), 1.0, 1.0);
-    var color = mix(body, reflection, fresnel);
+    var below = body;
+    var alpha = mix(water.color.a, 1.0, fresnel);
+    if (water.clock.w > 0.0) {
+        // 물결 기울기만큼 밀린 자리의 뒤 표면을 반투명 전의 장면 색에서 읽는다 (물보다 앞이면 밀지 않는다)
+        let size = vec2<f32>(dims + 1);
+        let straight = in.clip.xy / size;
+        var uv = straight + n.xz * (water.clock.w * 0.1 * shore / max(view_depth, 1.0));
+        var d = textureLoad(scene_depth, clamp(vec2<i32>(uv * size), vec2(0), dims), 0);
+        if (d >= in.clip.z) {
+            uv = straight;
+            d = behind;
+        }
+        let texel = 0.5 / size;
+        let seen = textureSampleLevel(opaque_tex, sky_samp, clamp(uv, texel, vec2(1.0) - texel), 0.0).rgb
+            / max(frame.params.x, 1e-12);
+        let depth = select(1e6, near / max(d, 1e-7) - view_depth, d > 0.0);
+        below = mix(body, seen, pow(1.0 - clamp(water.color.a, 0.0, 0.99), max(depth, 0.0)));
+        alpha = 1.0;
+    }
+    var color = mix(below, reflection, fresnel);
     if (frame.params.y > 0.5) {
         let l = frame.dir_dirs[0].xyz;
         let h = normalize(l + v);
@@ -445,7 +558,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         color += frame.dir_colors[0].rgb * glint * sun_visibility(in.world, n);
     }
     color = mix(color, frame.fog.rgb, fog_amount(in.world));
-    let alpha = mix(water.color.a, 1.0, fresnel) * shore;
-    return vec4(color * frame.params.x, alpha);
+    return vec4(color * frame.params.x, alpha * shore);
 }
 ";

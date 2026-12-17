@@ -40,6 +40,8 @@ pub struct Water3d {
     pub wave_speed: f32,
     /// 물가에서 이 깊이(m)까지 서서히 옅어진다
     pub shore_fade: f32,
+    /// 굴절 세기 (0 = 끔): 물속이 물결을 따라 일그러져 비쳐 보이고, 깊을수록 물색에 묻힌다
+    pub refraction: f32,
 }
 
 impl Default for Water3d {
@@ -51,6 +53,7 @@ impl Default for Water3d {
             wave_length: 6.0,
             wave_speed: 1.0,
             shore_fade: 0.6,
+            refraction: 0.0,
         }
     }
 }

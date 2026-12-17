@@ -92,6 +92,7 @@ pub(super) fn fill_lights(
             ),
             color: w.color.to_array(),
             waves: [w.wave_strength, w.wave_length, w.wave_speed, w.shore_fade],
+            refraction: w.refraction.max(0.0),
         })
         .collect();
     three.fog = world.query::<&Fog3d>().next().map(|f| Fog3dData {
@@ -171,6 +172,7 @@ pub(super) fn blend_post(world: &mut World, camera: DVec3) -> PostProcess3d {
         out.ambient_occlusion = mix(out.ambient_occlusion, v.ambient_occlusion);
         out.ao_radius = mix(out.ao_radius, v.ao_radius);
         out.ao_direct = mix(out.ao_direct, v.ao_direct);
+        out.screen_reflections = mix(out.screen_reflections, v.screen_reflections);
         if w >= 0.5 {
             out.auto_exposure = v.auto_exposure;
         }

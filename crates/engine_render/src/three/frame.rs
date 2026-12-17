@@ -41,6 +41,8 @@ pub(crate) struct FrameUniform {
     pub fog_params: [f32; 4],
     pub ao_params: [f32; 4],
     pub probes: [[f32; 4]; 8],
+    pub prev_view_proj: [[f32; 4]; 4],
+    pub scene_params: [f32; 4],
 }
 
 /// 프로브 유니폼의 "켬" 표시 (그 위 소수 부분 = 확산 세기).
@@ -56,6 +58,10 @@ pub(crate) struct FrameTextures<'a> {
     pub sampler: &'a wgpu::Sampler,
     pub ao: &'a wgpu::TextureView,
     pub probes: &'a wgpu::TextureView,
+    /// 지난 프레임 장면 색
+    pub scene: &'a wgpu::TextureView,
+    /// 깊이 프리패스 (없으면 빈 깊이)
+    pub depth: &'a wgpu::TextureView,
 }
 
 /// 프레임 바인드 그룹의 레이아웃.
@@ -76,6 +82,8 @@ pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             gpu::sampler_entry(4, wgpu::SamplerBindingType::Filtering),
             gpu::texture_entry(5, float),
             gpu::texture_entry_of(6, float, wgpu::TextureViewDimension::CubeArray),
+            gpu::texture_entry(7, float),
+            gpu::texture_entry(8, wgpu::TextureSampleType::Depth),
         ],
     )
 }
@@ -148,6 +156,8 @@ fn group(
             wgpu::BindingResource::Sampler(t.sampler),
             wgpu::BindingResource::TextureView(t.ao),
             wgpu::BindingResource::TextureView(t.probes),
+            wgpu::BindingResource::TextureView(t.scene),
+            wgpu::BindingResource::TextureView(t.depth),
         ],
     )
 }

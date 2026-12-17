@@ -60,8 +60,10 @@ impl Targets {
             gpu::texture(device, label, size, sample_count, format, attachment)
                 .create_view(&wgpu::TextureViewDescriptor::default())
         };
-        let hdr_usage =
-            attachment | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let hdr_usage = attachment
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC;
         let texture = gpu::texture(device, "hdr color", size, 1, HDR_FORMAT, hdr_usage);
         self.views = Some(Views {
             hdr: texture.create_view(&wgpu::TextureViewDescriptor::default()),

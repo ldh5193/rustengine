@@ -123,6 +123,11 @@ impl Ssao {
         self.targets.as_ref().map(|t| &t.depth)
     }
 
+    /// 프리패스 깊이의 크기 (만들어져 있으면).
+    pub(crate) fn size(&self) -> Option<(u32, u32)> {
+        self.targets.as_ref().map(|t| t.size)
+    }
+
     /// PBR이 읽을 차폐 텍스처 (꺼져 있으면 1×1 흰색).
     pub(crate) fn view(&self) -> &wgpu::TextureView {
         match &self.targets {

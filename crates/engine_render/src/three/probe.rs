@@ -265,6 +265,7 @@ impl Probes {
                 u.inv_view_proj = m.inverse().to_cols_array_2d();
                 u.params[0] = 1.0;
                 u.probes = [[0.0; 4]; 8];
+                u.scene_params = [0.0; 4];
                 queue.write_buffer(buffer, 0, bytemuck::bytes_of(&u));
             }
             self.baked[slot] = Some(probe.key);

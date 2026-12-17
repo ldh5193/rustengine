@@ -33,6 +33,8 @@ struct Frame {
     fog_params: vec4<f32>,         // x = 높이 옅어짐, y = 시작 거리, z = 카메라 높이, w = 켬
     ao_params: vec4<f32>,          // x = 차폐를 직접광에 곱하는 비율
     probes: array<vec4<f32>, 8>,   // 프로브마다 (가운데 xyz, 밝기), (반 크기 xyz, 켬)
+    prev_view_proj: mat4x4<f32>,   // 지금 카메라 기준 위치 → 지난 프레임 화면
+    scene_params: vec4<f32>,       // x = 지난 프레임 색 있음, y = 1 / 지난 프레임 노출, z = 화면 공간 반사 세기
 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var shadow_map: texture_depth_2d_array;
@@ -41,6 +43,8 @@ struct Frame {
 @group(0) @binding(4) var sky_samp: sampler;
 @group(0) @binding(5) var ao_tex: texture_2d<f32>;
 @group(0) @binding(6) var probe_tex: texture_cube_array<f32>;
+@group(0) @binding(7) var scene_tex: texture_2d<f32>;
+@group(0) @binding(8) var frame_depth: texture_depth_2d;
 
 fn sky_color(dir: vec3<f32>, lod: f32) -> vec3<f32> {
     let d = normalize(dir);

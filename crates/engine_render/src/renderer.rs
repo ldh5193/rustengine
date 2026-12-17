@@ -211,9 +211,9 @@ impl Renderer {
             has_blit,
         );
         let outputs: &[&str] = if has_blit {
-            &["surface", "readback"]
+            &["surface", "readback", "scene_color"]
         } else {
-            &["main", "readback"]
+            &["main", "readback", "scene_color"]
         };
         let plan = schedule(&passes, &[], outputs);
         let clear = wgpu::Color {

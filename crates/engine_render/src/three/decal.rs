@@ -228,13 +228,20 @@ impl Decals {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
+        resolve: Option<&wgpu::TextureView>,
         frame_group: &wgpu::BindGroup,
     ) {
         let Some(data) = &self.data_group else {
             return;
         };
-        let load = wgpu::LoadOp::Load;
-        let mut pass = gpu::color_pass(encoder, "decal3d pass", target, load);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("decal3d pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                resolve_target: resolve,
+                ..gpu::color_attachment(target, wgpu::LoadOp::Load)
+            })],
+            ..Default::default()
+        });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, frame_group, &[]);
         pass.set_bind_group(1, data, &[]);

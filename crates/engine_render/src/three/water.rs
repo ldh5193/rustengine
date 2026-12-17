@@ -17,7 +17,7 @@ struct WaterUniform {
     color: [f32; 4],
     /// 물결 세기, 파장 (m), 빠르기, 물가 옅어짐 깊이 (m)
     waves: [f32; 4],
-    /// 시간 (초), 물결 기준 x·z (카메라 월드 위치의 소수 부분)
+    /// 시간 (초), 물결 기준 x·z (카메라 월드 위치의 소수 부분), 굴절 세기
     clock: [f32; 4],
 }
 
@@ -45,6 +45,7 @@ impl Water {
             &[
                 gpu::storage_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, true),
                 gpu::texture_entry(1, wgpu::TextureSampleType::Depth),
+                gpu::texture_entry(2, gpu::FILTERABLE),
             ],
         );
         Self {
@@ -96,7 +97,7 @@ impl Water {
                 model: w.model.to_cols_array_2d(),
                 color: w.color,
                 waves: w.waves,
-                clock: [target.time, target.anchor.0, target.anchor.1, 0.0],
+                clock: [target.time, target.anchor.0, target.anchor.1, w.refraction],
             })
             .collect();
         let bytes: &[u8] = bytemuck::cast_slice(&data);
@@ -115,6 +116,7 @@ impl Water {
             &[
                 self.buffer.as_entire_binding(),
                 wgpu::BindingResource::TextureView(depth),
+                wgpu::BindingResource::TextureView(target.opaque),
             ],
         ));
         self.count = u32::try_from(waters.len()).unwrap_or(u32::MAX);
@@ -135,6 +137,8 @@ impl Water {
 /// 물을 그릴 대상의 설정.
 pub(crate) struct WaterTarget<'a> {
     pub frame_layout: &'a wgpu::BindGroupLayout,
+    /// 반투명을 그리기 전의 장면 색 (굴절)
+    pub opaque: &'a wgpu::TextureView,
     pub samples: u32,
     /// 지난 시간 (초)
     pub time: f32,

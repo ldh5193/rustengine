@@ -1,5 +1,5 @@
 //! 3D 렌더러: 구성요소(렌더 대상·기하·그림자·하늘·후처리 등)를 프레임마다 준비시키고 패스 목록을 낸다.
-//! 패스 순서: 그림자 → 프로브 → 파티클 → 깊이 프리패스 → SSAO → 불투명 → 데칼 → 반투명 → 체적 안개 → TAA → 블룸 → 노출 → 톤매핑 → 디버그 선.
+//! 패스 순서: 그림자 → 프로브 → 파티클 → 깊이 프리패스 → SSAO → 불투명 → 데칼 → 불투명 색 복사 → 반투명 → 체적 안개 → TAA → 장면 색 복사 → 블룸 → 노출 → 톤매핑 → 디버그 선.
 
 use engine_asset::Assets;
 use engine_graphics::GltfModel;
@@ -32,6 +32,7 @@ mod pipelines;
 mod post;
 mod prepass;
 pub(crate) mod probe;
+mod scene_color;
 mod shaders;
 pub(crate) mod shadow;
 mod sky;
@@ -62,8 +63,9 @@ enum Phase {
 pub(crate) struct Renderer3d {
     targets: Targets,
     frame: Frame,
-    /// 프레임 그룹이 묶은 차폐 텍스처 (켬, 크기)
-    frame_ao: (bool, (u32, u32)),
+    /// 프레임 그룹이 묶은 텍스처 (차폐 켬, 프리패스 깊이 크기, 장면 색 세대)
+    frame_key: (bool, Option<(u32, u32)>, u32),
+    scene: scene_color::SceneColor,
     geometry: Geometry,
     materials: Materials,
     pipelines: ScenePipelines,
@@ -93,6 +95,7 @@ impl Renderer3d {
             device,
             gpu::solid_texture(device, queue, "ssao none", [255; 4]),
         );
+        let scene = scene_color::SceneColor::new(device, queue);
         let layouts = [&frame_layout, geometry.layout(), materials.layout()];
         let probes = Probes::new(device, &layouts);
         let pipelines = ScenePipelines::new(device, &layouts, 1);
@@ -103,6 +106,8 @@ impl Renderer3d {
             sampler: materials.sampler(),
             ao: ssao.view(),
             probes: probes.array(),
+            scene: scene.view(),
+            depth: scene.no_depth(),
         };
         let decals = decal::Decals::new(device, &frame_layout);
         let fog = water::Volumetric::new(device, &frame_layout);
@@ -110,7 +115,8 @@ impl Renderer3d {
         Self {
             targets: Targets::new(),
             frame,
-            frame_ao: (false, (0, 0)),
+            frame_key: (false, None, 0),
+            scene,
             prepass: Prepass::new(device, &shadows, &geometry),
             geometry,
             materials,
@@ -231,9 +237,12 @@ impl Renderer3d {
         size: (u32, u32),
     ) {
         let samples = self.targets.samples();
+        let refracting = frame.waters.iter().any(|w| w.refraction > 0.0);
+        self.scene.ensure(device, size, refracting);
         self.ssao.on = frame.post.ambient_occlusion > 0.0;
         self.prepass.set(
             self.ssao.on
+                || frame.post.screen_reflections > 0.0
                 || frame.options.taa
                 || frame.options.occlusion
                 || !frame.waters.is_empty()
@@ -272,15 +281,16 @@ impl Renderer3d {
             depth,
             &water::WaterTarget {
                 frame_layout: self.frame.layout(),
+                opaque: self.scene.opaque(),
                 samples,
                 time: frame.time,
                 anchor,
             },
         );
         self.fog.prepare(device, queue, frame.volumetric, depth);
-        let key = (self.ssao.on, size);
-        if key != self.frame_ao {
-            self.frame_ao = key;
+        let key = (self.ssao.on, self.ssao.size(), self.scene.generation());
+        if key != self.frame_key {
+            self.frame_key = key;
             self.rebind_frame(device);
         }
         self.decals.prepare(
@@ -335,6 +345,8 @@ impl Renderer3d {
             sampler: self.materials.sampler(),
             ao: self.ssao.view(),
             probes: self.probes.array(),
+            scene: self.scene.view(),
+            depth: self.ssao.depth().unwrap_or(self.scene.no_depth()),
         };
         self.frame.rebind(device, &textures);
         let faces = self.probes.face_groups(device, &self.frame, &textures);
@@ -371,8 +383,16 @@ impl Renderer3d {
         self.occlusion.after_submit();
     }
 
-    /// TAA가 켜져 있으면 이번 프레임 투영을 흔든다 (`prepare` 전에).
+    /// 지난 프레임 카메라를 프레임 값에 넣고, TAA가 켜져 있으면 이번 프레임 투영을 흔든다 (`prepare` 전에).
     pub(crate) fn jitter(&mut self, frame: &Frame3d, uniform: &mut FrameUniform, size: (u32, u32)) {
+        let reflections = frame.post.screen_reflections;
+        self.scene.begin(
+            reflections > 0.0 && frame.active,
+            frame.eye,
+            size,
+            reflections,
+            uniform,
+        );
         self.taa.jitter(
             frame.options.taa && frame.active,
             frame.eye,
@@ -382,9 +402,9 @@ impl Renderer3d {
         );
     }
 
-    /// 데칼이 있으면 불투명 → 데칼 → 반투명 세 패스로 나눈다.
+    /// 데칼이나 굴절이 있으면 불투명 → 데칼 → 반투명 패스로 나눈다.
     fn split(&self) -> bool {
-        self.decals.count() > 0
+        self.decals.count() > 0 || self.scene.refracting()
     }
 
     fn color_pass(&self, encoder: &mut wgpu::CommandEncoder, phase: Phase) {
@@ -392,7 +412,9 @@ impl Renderer3d {
             return;
         };
         let msaa = self.targets.msaa();
-        let resolve = phase != Phase::Opaque && msaa.is_some();
+        // 굴절이 읽을 불투명 색은 MSAA여도 한 번 해상한다 (데칼이 있으면 데칼 패스에서)
+        let early = self.scene.refracting() && self.decals.count() == 0;
+        let resolve = msaa.is_some() && (phase != Phase::Opaque || early);
         let load = phase == Phase::Transparent;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(match phase {
@@ -409,7 +431,7 @@ impl Renderer3d {
                     } else {
                         wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
                     },
-                    store: if resolve {
+                    store: if resolve && phase != Phase::Opaque {
                         wgpu::StoreOp::Discard
                     } else {
                         wgpu::StoreOp::Store
@@ -481,6 +503,9 @@ impl Renderer3d {
             ));
             out.push(("gpu_particles".to_owned(), self.particles.describe()));
             out.push(("probes".to_owned(), self.probes.describe()));
+            if let Some(scene) = self.scene.describe() {
+                out.push(("scene_color".to_owned(), scene));
+            }
             if self.prepass.on() {
                 out.push((
                     "ao".to_owned(),

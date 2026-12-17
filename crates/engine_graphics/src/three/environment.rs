@@ -44,6 +44,8 @@ pub struct PostProcess3d {
     pub ao_radius: f32,
     /// 차폐를 직접광(해·점·스폿)에도 곱하는 비율 (0 = 환경광만)
     pub ao_direct: f32,
+    /// 화면 공간 반사 세기 (SSR, 0 = 끔, 1 = 보통): 매끈한 표면·물에 화면 안의 주변이 비친다
+    pub screen_reflections: f32,
 }
 
 impl Default for PostProcess3d {
@@ -65,6 +67,7 @@ impl Default for PostProcess3d {
             ambient_occlusion: 0.0,
             ao_radius: 0.6,
             ao_direct: 0.25,
+            screen_reflections: 0.0,
         }
     }
 }

@@ -194,12 +194,13 @@ pub(crate) struct Frame3d {
     pub volumetric: Option<Volumetric3dData>,
 }
 
-/// 물 하나: 단위 사각형(XZ ±0.5) → 카메라 기준 월드 행렬, 색, (물결 세기, 파장, 빠르기, 물가 깊이).
+/// 물 하나: 단위 사각형(XZ ±0.5) → 카메라 기준 월드 행렬, 색, (물결 세기, 파장, 빠르기, 물가 깊이), 굴절 세기.
 #[derive(Debug, Clone)]
 pub(crate) struct Water3dData {
     pub model: Mat4,
     pub color: [f32; 4],
     pub waves: [f32; 4],
+    pub refraction: f32,
 }
 
 /// 체적 안개 설정.
