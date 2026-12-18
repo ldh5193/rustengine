@@ -15,6 +15,7 @@ use engine_graphics::{
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 
 use crate::extract::ExtractedFrame;
+use crate::shader_source::ShaderCache;
 
 /// 렌더 스레드로 넘길 스프라이트 하나 (모두 f32, 카메라 기준).
 #[derive(Debug, Clone, Copy)]
@@ -63,39 +64,6 @@ pub(crate) struct FxData {
     pub mask: u8,
     /// 마스크 모양으로만 쓴다 (그리지 않음)
     pub is_mask: bool,
-}
-
-/// 사용자 셰이더 (바뀔 때마다 `revision`이 오른다).
-#[derive(Debug, Clone)]
-pub(crate) struct ShaderData {
-    pub id: u64,
-    pub revision: u64,
-    pub path: String,
-    pub source: Result<Arc<str>, String>,
-}
-
-/// 읽은 셰이더 글자 캐시 (파일이 바뀌면 다시 읽는다).
-impl ShaderData {
-    fn read(
-        server: &mut AssetServer,
-        id: engine_asset::AssetId,
-        revision: u64,
-        path: &str,
-    ) -> Self {
-        let source = server.read_text(id).map(Arc::from);
-        Self {
-            id: id.0,
-            revision,
-            path: path.to_owned(),
-            source: source.map_err(|e| e.to_string()),
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct ShaderCache {
-    entries: std::collections::HashMap<u64, ShaderData>,
-    next: u64,
 }
 
 /// 2D 점광원 (카메라 기준).
@@ -245,7 +213,7 @@ pub(crate) fn extract_fx(world: &mut World) {
     let mut server = world.remove_resource::<AssetServer>();
     if let Some(server) = server.as_mut() {
         for id in server.take_changed("shader") {
-            cache.entries.remove(&id.0);
+            cache.forget(id);
         }
     }
     let mut used: Vec<u64> = Vec::new();
@@ -291,11 +259,7 @@ pub(crate) fn extract_fx(world: &mut World) {
             }
             if let Some(id) = server.resolve(&m.shader) {
                 fx.shader = id.0;
-                if !cache.entries.contains_key(&id.0) {
-                    cache.next += 1;
-                    let data = ShaderData::read(server, id, cache.next, &m.shader.path);
-                    cache.entries.insert(id.0, data);
-                }
+                cache.load(server, id, &m.shader.path);
                 if !used.contains(&id.0) {
                     used.push(id.0);
                 }
@@ -305,7 +269,7 @@ pub(crate) fn extract_fx(world: &mut World) {
         frame.fx.push(fx);
     }
     for id in used {
-        if let Some(shader) = cache.entries.get(&id) {
+        if let Some(shader) = cache.get(id) {
             frame.shaders.push(shader.clone());
         }
     }

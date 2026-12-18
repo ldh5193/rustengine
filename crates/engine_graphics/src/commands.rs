@@ -412,7 +412,7 @@ impl Command for RenderInterpolation {
     }
 }
 
-/// 스프라이트 사용자 셰이더(`SpriteMaterial`)의 컴파일 결과: 파일·성공·오류 (저장하면 다시 컴파일된다).
+/// 사용자 셰이더(`SpriteMaterial`·`SurfaceShader3d`)의 컴파일 결과: 파일·성공·오류 (저장하면 다시 컴파일된다).
 #[derive(Reflect, Default)]
 pub struct RenderMaterials {}
 

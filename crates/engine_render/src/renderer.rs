@@ -242,6 +242,8 @@ impl Renderer {
         self.ui.finish_game(game);
         self.report = self.graph_report(&passes, &plan);
         self.report.materials = self.two.material_reports();
+        self.report.materials.extend(self.three.material_reports());
+        self.report.materials.sort_by(|a, b| a.path.cmp(&b.path));
         if ui_shot && let Some(ui) = ui.take() {
             let target = UiTarget {
                 texture: &self.output.main.texture,

@@ -72,10 +72,10 @@ struct Object {
     emissive: vec4<f32>,
     params: vec4<f32>,            // x = 금속성, y = 거칠기, z = unlit, w = 알파 기준 (0 = 없음)
     extra: vec4<f32>,             // x = 노멀 세기, y = 차폐 세기, z = 노멀 맵, w = 양면
-    pad0: vec4<f32>,
-    pad1: vec4<f32>,
-    pad2: vec4<f32>,
-    pad3: vec4<f32>,
+    custom0: vec4<f32>,           // 사용자 셰이더 매개변수 앞 넷
+    custom1: vec4<f32>,           // 사용자 셰이더 매개변수 뒤 넷
+    custom2: vec4<f32>,           // x = 시간 (초)
+    pad: vec4<f32>,
 };
 @group(1) @binding(0) var<storage, read> objects: array<Object>;
 @group(1) @binding(1) var<storage, read> instances: array<u32>;

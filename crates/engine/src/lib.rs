@@ -116,7 +116,8 @@ pub mod prelude {
         GpuParticles3d, ImageRect, Light2d, LightOccluder2d, LightProbeGrid3d, Lighting2d, Lod3d,
         LodLevel, MaskInteraction, Material3d, Mesh3d, MeshSource, NineSlice, PointLight,
         PostProcess3d, ReflectionProbe3d, Sky3d, SortingLayer, SortingLayers, SpotLight, Sprite,
-        SpriteEffects, SpriteMask, SpriteMaterial, SpriteNormalMap, Viewport, Water3d,
+        SpriteEffects, SpriteMask, SpriteMaterial, SpriteNormalMap, SurfaceShader3d, Viewport,
+        Water3d,
     };
     pub use engine_input::{
         ActionMap, Actions, GamepadAxis, GamepadButton, Gamepads, InputCapture, KeyCode, Keys,

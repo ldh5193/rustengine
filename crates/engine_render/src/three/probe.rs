@@ -305,7 +305,7 @@ impl Probes {
                 .map(|_| gpu::uniform_for::<FrameUniform>(device, "probe3d frame"))
                 .collect(),
             groups: Vec::new(),
-            pbr: pbr_pipeline(device, layouts, PbrKind::DoubleSided, 1),
+            pbr: pbr_pipeline(device, layouts, PbrKind::DoubleSided, 1, None),
             sky: sky_pipeline(device, layouts[0], 1),
             baked: [None; PROBES],
             slot: None,

@@ -32,7 +32,8 @@ pub(crate) struct ObjectUniform {
     pub emissive: [f32; 4],
     pub params: [f32; 4],
     pub extra: [f32; 4],
-    pub _pad: [[f32; 4]; 4],
+    /// 사용자 셰이더 매개변수 여덟, 시간
+    pub custom: [[f32; 4]; 4],
 }
 
 struct GpuMesh {
@@ -49,6 +50,8 @@ pub(crate) struct Draw {
     pub material: MaterialKey,
     pub blend: bool,
     pub double_sided: bool,
+    /// 사용자 표면 셰이더 (0 = 내장)
+    pub shader: u64,
 }
 
 /// 한 번에 그리는 묶음: 같은 메시·머티리얼·파이프라인의 인스턴스 범위 (인스턴스 목록 안).
@@ -57,6 +60,8 @@ pub(crate) struct Batch {
     pub mesh: MeshKey,
     pub material: MaterialKey,
     pub kind: PbrKind,
+    /// 사용자 표면 셰이더 (0 = 내장)
+    pub shader: u64,
     pub first: u32,
     pub count: u32,
 }
@@ -323,6 +328,7 @@ impl Geometry {
                 material: object.textures,
                 blend: object.blend,
                 double_sided: object.double_sided,
+                shader: object.shader,
             });
         }
         self.order = order;
@@ -397,7 +403,7 @@ impl Geometry {
                 PbrKind::Opaque
             }
         };
-        let keys: Vec<(bool, u8, u64, MaterialKey, usize)> = self
+        let keys: Vec<(bool, u8, u64, MaterialKey, u64, usize)> = self
             .draws
             .iter()
             .enumerate()
@@ -408,6 +414,7 @@ impl Geometry {
                     kind(d) as u8,
                     mesh_hash(&d.mesh),
                     d.material,
+                    d.shader,
                     order,
                 )
             })
@@ -424,7 +431,7 @@ impl Geometry {
             push_instance(
                 &mut batches,
                 &mut self.instance_data,
-                (d.mesh.clone(), d.material, kind(d)),
+                (d.mesh.clone(), d.material, kind(d), d.shader),
                 i,
             );
         }
@@ -441,7 +448,7 @@ impl Geometry {
                 push_instance(
                     &mut batches,
                     &mut self.instance_data,
-                    (d.mesh.clone(), d.material, PbrKind::DoubleSided),
+                    (d.mesh.clone(), d.material, PbrKind::DoubleSided, 0),
                     i,
                 );
             }
@@ -461,7 +468,7 @@ impl Geometry {
                 push_instance(
                     &mut batches,
                     &mut self.instance_data,
-                    (self.draws[i].mesh.clone(), [0; 5], PbrKind::Opaque),
+                    (self.draws[i].mesh.clone(), [0; 5], PbrKind::Opaque, 0),
                     i,
                 );
             }
@@ -507,7 +514,7 @@ fn mesh_hash(mesh: &MeshKey) -> u64 {
 fn push_instance(
     batches: &mut Vec<Batch>,
     instances: &mut Vec<u32>,
-    (mesh, material, kind): (MeshKey, MaterialKey, PbrKind),
+    (mesh, material, kind, shader): (MeshKey, MaterialKey, PbrKind, u64),
     object: usize,
 ) {
     let at = u32::try_from(instances.len()).unwrap_or(u32::MAX);
@@ -517,6 +524,7 @@ fn push_instance(
             if b.mesh == mesh
                 && b.material == material
                 && b.kind == kind
+                && b.shader == shader
                 && b.first + b.count == at =>
         {
             b.count += 1;
@@ -525,6 +533,7 @@ fn push_instance(
             mesh,
             material,
             kind,
+            shader,
             first: at,
             count: 1,
         }),

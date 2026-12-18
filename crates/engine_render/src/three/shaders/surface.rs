@@ -1,7 +1,7 @@
 //! 표면을 칠하는 셰이더: PBR 조명, 하늘, 그림자 깊이, 데칼, 물.
 
-/// 3D 물체를 PBR로 칠한다 (출력은 노출을 곱한 선형 HDR). `FRAME3D`·`PBR_LIGHT`·`OBJECT3D` 뒤에 붙인다.
-pub const PBR: &str = r"
+/// 3D 물체 셰이더의 앞부분: 머티리얼 텍스처, 정점 형식, 표면 함수가 주고받는 값. `FRAME3D`·`PBR_LIGHT`·`OBJECT3D` 뒤에 붙인다.
+pub const PBR_HEAD: &str = r"
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var mr_tex: texture_2d<f32>;
 @group(2) @binding(2) var normal_tex: texture_2d<f32>;
@@ -22,17 +22,76 @@ struct VsOut {
     @location(2) uv: vec2<f32>,
     @location(3) tangent: vec4<f32>,
     @location(4) @interpolate(flat) index: u32,
+    @location(5) local: vec3<f32>,
 };
 
+/// 표면 값 (머티리얼과 텍스처로 채운 뒤 `surface`가 바꾼다).
+struct Surface {
+    /// 기본색 (선형)과 알파
+    base_color: vec4<f32>,
+    /// 발광 (cd/m²)
+    emissive: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    /// 월드 법선
+    normal: vec3<f32>,
+    /// 환경광 차폐 (1 = 안 가림)
+    occlusion: f32,
+};
+
+/// `surface`가 받는 값.
+struct SurfaceInput {
+    /// 물체 공간 위치
+    local: vec3<f32>,
+    /// 카메라 기준 월드 위치
+    world: vec3<f32>,
+    uv: vec2<f32>,
+    /// 매개변수 앞 넷 (`SurfaceShader3d.params[0..4]`)
+    params0: vec4<f32>,
+    /// 매개변수 뒤 넷 (`SurfaceShader3d.params[4..8]`)
+    params1: vec4<f32>,
+    /// 게임 시간 (초, 한 시간마다 0으로 돌아간다)
+    time: f32,
+};
+
+/// `vertex`가 받는 값.
+struct VertexInput {
+    /// 물체 공간 법선
+    normal: vec3<f32>,
+    uv: vec2<f32>,
+    params0: vec4<f32>,
+    params1: vec4<f32>,
+    time: f32,
+};
+";
+
+/// 내장 표면 함수: 머티리얼 값을 그대로 쓴다.
+pub const SURFACE_DEFAULT: &str = r"
+fn surface(s: Surface, in: SurfaceInput) -> Surface {
+    return s;
+}
+";
+
+/// 내장 정점 함수: 정점을 옮기지 않는다.
+pub const VERTEX_DEFAULT: &str = r"
+fn vertex(position: vec3<f32>, in: VertexInput) -> vec3<f32> {
+    return position;
+}
+";
+
+/// 3D 물체를 PBR로 칠한다 (출력은 노출을 곱한 선형 HDR). `PBR_HEAD`와 `surface`·`vertex` 함수 뒤에 붙인다.
+pub const PBR_TAIL: &str = r"
 @vertex
 fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
     let index = instances[instance];
     let object = objects[index];
-    let world = object.model * vec4(in.position, 1.0);
+    let local = vertex(in.position, VertexInput(in.normal, in.uv, object.custom0, object.custom1, object.custom2.x));
+    let world = object.model * vec4(local, 1.0);
     var out: VsOut;
     out.index = index;
     out.clip = frame.view_proj * world;
     out.world = world.xyz;
+    out.local = local;
     out.normal = (object.normal * vec4(in.normal, 0.0)).xyz;
     out.uv = in.uv;
     out.tangent = vec4((object.model * vec4(in.tangent.xyz, 0.0)).xyz, in.tangent.w);
@@ -42,37 +101,43 @@ fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let object = objects[in.index];
-    let base = object.base_color * textureSample(base_tex, mat_samp, in.uv);
-    if (object.params.w > 0.0 && base.a < object.params.w) {
-        discard;
-    }
-    let emissive = object.emissive.rgb * textureSample(emissive_tex, mat_samp, in.uv).rgb;
-    if (object.params.z > 0.5) {
-        return vec4((base.rgb + emissive) * frame.params.x, base.a);
-    }
-    let mr = textureSample(mr_tex, mat_samp, in.uv);
-    let metallic = clamp(object.params.x * mr.b, 0.0, 1.0);
-    let roughness = clamp(object.params.y * mr.g, 0.045, 1.0);
     var n = normalize(in.normal);
     if (!front && object.extra.w > 0.5) {
         n = -n;
     }
+    let tn_raw = textureSample(normal_tex, mat_samp, in.uv).xyz * 2.0 - 1.0;
     if (object.extra.z > 0.5) {
         let t = normalize(in.tangent.xyz - n * dot(n, in.tangent.xyz));
         let b = cross(n, t) * in.tangent.w;
-        var tn = textureSample(normal_tex, mat_samp, in.uv).xyz * 2.0 - 1.0;
-        tn = vec3(tn.xy * object.extra.x, tn.z);
+        let tn = vec3(tn_raw.xy * object.extra.x, tn_raw.z);
         n = normalize(t * tn.x + b * tn.y + n * tn.z);
     }
+    let mr = textureSample(mr_tex, mat_samp, in.uv);
+    var s: Surface;
+    s.base_color = object.base_color * textureSample(base_tex, mat_samp, in.uv);
+    s.emissive = object.emissive.rgb * textureSample(emissive_tex, mat_samp, in.uv).rgb;
+    s.metallic = object.params.x * mr.b;
+    s.roughness = object.params.y * mr.g;
+    s.normal = n;
+    s.occlusion = mix(1.0, textureSample(occlusion_tex, mat_samp, in.uv).r, object.extra.y);
+    s = surface(s, SurfaceInput(in.local, in.world, in.uv, object.custom0, object.custom1, object.custom2.x));
+    if (object.params.w > 0.0 && s.base_color.a < object.params.w) {
+        discard;
+    }
+    if (object.params.z > 0.5) {
+        return vec4((s.base_color.rgb + s.emissive) * frame.params.x, s.base_color.a);
+    }
+    let metallic = clamp(s.metallic, 0.0, 1.0);
+    let roughness = clamp(s.roughness, 0.045, 1.0);
     let v = normalize(-in.world);
     let ao_max = vec2<i32>(textureDimensions(ao_tex)) - 1;
     let ssao = textureLoad(ao_tex, clamp(vec2<i32>(in.clip.xy), vec2(0), ao_max), 0).r;
-    let occlusion = mix(1.0, textureSample(occlusion_tex, mat_samp, in.uv).r, object.extra.y) * ssao;
+    let occlusion = s.occlusion * ssao;
 
-    var color = surface_light(in.world, n, v, base.rgb, vec2(metallic, roughness), occlusion, ssao);
-    color += emissive;
+    var color = surface_light(in.world, normalize(s.normal), v, s.base_color.rgb, vec2(metallic, roughness), occlusion, ssao);
+    color += s.emissive;
     color = mix(color, frame.fog.rgb, fog_amount(in.world));
-    return vec4(color * frame.params.x, base.a);
+    return vec4(color * frame.params.x, s.base_color.a);
 }
 ";
 

@@ -7,6 +7,7 @@ mod graph;
 mod output;
 mod pipeline;
 mod renderer;
+mod shader_source;
 mod shaders;
 mod textures;
 mod three;

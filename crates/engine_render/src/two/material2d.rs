@@ -9,7 +9,8 @@ use super::sprite::{INSTANCE_FLOATS, SPRITE_ATTRIBUTES};
 use crate::extract::ExtractedFrame;
 use crate::gpu;
 use crate::output::alpha_target;
-use crate::two::extract::{FxData, ShaderData};
+use crate::shader_source::ShaderData;
+use crate::two::extract::FxData;
 
 /// 효과 인스턴스 하나의 f32 수 (기본 16 + 효과 24).
 pub(crate) const FX_FLOATS: usize = INSTANCE_FLOATS + 24;

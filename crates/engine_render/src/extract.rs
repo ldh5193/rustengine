@@ -2,8 +2,9 @@
 
 use engine_graphics::Color;
 
+use crate::shader_source::ShaderData;
 use crate::three::extract::Frame3d;
-use crate::two::extract::{BatchData, FxData, Light2dData, ShaderData, SpriteData};
+use crate::two::extract::{BatchData, FxData, Light2dData, SpriteData};
 
 /// 한 프레임의 렌더 데이터. 프레임마다 내용만 바꾸고 할당은 재사용한다.
 #[derive(Debug, Default)]

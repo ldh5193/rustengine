@@ -85,6 +85,8 @@ pub(crate) struct Object3d {
     pub skinned: Option<Arc<MeshData>>,
     /// 코드로 만든 메시 데이터 (`MeshKey::Generated`일 때, 처음 올릴 때만 씀)
     pub generated: Option<Arc<MeshData>>,
+    /// 사용자 표면 셰이더 에셋 번호 (0 = 내장)
+    pub shader: u64,
 }
 
 /// 점·스폿 빛 하나 (카메라 기준).
@@ -161,6 +163,8 @@ pub(crate) struct Frame3d {
     /// 카메라 월드 위치
     pub eye: DVec3,
     pub objects: Vec<Object3d>,
+    /// 이번 프레임에 쓰는 사용자 표면 셰이더
+    pub shaders: Vec<crate::shader_source::ShaderData>,
     /// (빛이 오는 쪽, 색 × lux, 그림자)
     pub suns: Vec<(Vec3, Vec3, bool)>,
     /// 점·스폿 빛

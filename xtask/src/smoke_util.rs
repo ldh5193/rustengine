@@ -268,6 +268,16 @@ pub(crate) fn hard_edges(width: usize, gray: &[u32]) -> usize {
     count
 }
 
+/// 화면에서 영역(x0, y0, x1, y1)만 잘라 낸다.
+pub(crate) fn crop(image: &Shot, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> Shot {
+    let width = image.0 as usize;
+    let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
+    for y in y0..y1 {
+        out.extend_from_slice(&image.1[(y * width + x0) * 4..(y * width + x1) * 4]);
+    }
+    (u32::try_from(x1 - x0).unwrap_or(0), out)
+}
+
 /// 화면 영역(x0, y0, x1, y1)의 평균 (빨강, 초록, 파랑).
 pub(crate) fn region_mean(
     image: &Shot,

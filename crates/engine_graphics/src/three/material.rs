@@ -89,3 +89,12 @@ impl Material3d {
         }
     }
 }
+
+/// 사용자 표면 셰이더: WGSL 파일의 `fn surface(s: Surface, in: SurfaceInput) -> Surface`로 표면 값을, `fn vertex(position: vec3<f32>, in: VertexInput) -> vec3<f32>`로 정점 위치를 바꾼다 (둘 중 하나만 써도 된다). `Mesh3d`와 같은 엔티티에 붙인다.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Default)]
+pub struct SurfaceShader3d {
+    /// 셰이더 (`*.wgsl`)
+    pub shader: AssetRef,
+    /// 셰이더에 넘길 값 8개 (`in.params0`, `in.params1`)
+    pub params: Vec<f32>,
+}

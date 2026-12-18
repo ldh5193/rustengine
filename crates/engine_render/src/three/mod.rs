@@ -182,6 +182,13 @@ impl Renderer3d {
         self.lines
             .prepare(device, queue, &frame.lines, &uniform.view_proj);
         self.ensure_targets(device, size, frame.options.msaa.max(1));
+        let layouts = [
+            self.frame.layout(),
+            self.geometry.layout(),
+            self.materials.layout(),
+        ];
+        self.pipelines
+            .prepare_shaders(device, &layouts, &frame.shaders);
         self.prepare_depth_readers(device, queue, frame, uniform, size);
         self.probes.choose(queue, &frame.probes, uniform);
         self.grid
@@ -501,7 +508,7 @@ impl Renderer3d {
                 pass.set_bind_group(1, self.geometry.group(), &[]);
                 sky_drawn = true;
             }
-            pass.set_pipeline(self.pipelines.get(batch.kind));
+            pass.set_pipeline(self.pipelines.get(batch.kind, batch.shader));
             pass.set_bind_group(2, material, &[]);
             self.geometry.draw(&mut pass, batch);
         }
@@ -515,6 +522,11 @@ impl Renderer3d {
     }
 
     /// 렌더 그래프 보고에 넣을 자원 설명.
+    /// 사용자 표면 셰이더의 컴파일 결과.
+    pub(crate) fn material_reports(&self) -> Vec<engine_graphics::MaterialReport> {
+        self.pipelines.reports()
+    }
+
     pub(crate) fn describe(&self) -> Vec<(String, String)> {
         let mut out = vec![("shadow_map".to_owned(), self.shadows.describe())];
         if let Some((w, h)) = self.targets.size() {

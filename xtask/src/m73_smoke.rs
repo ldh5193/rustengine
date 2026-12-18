@@ -5,22 +5,12 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use serde_json::json;
 
-use crate::smoke_util::{Shot, changed, launch, set_component, shot};
+use crate::smoke_util::{Shot, changed, crop, launch, set_component, shot};
 
 /// 캐릭터 발밑 바닥 (960×540 픽셀: x0, y0, x1, y1) — 캐릭터가 비치는 자리.
 const MIRROR: (usize, usize, usize, usize) = (440, 415, 520, 520);
 /// 물에 잠긴 상자 둘레.
 const POOL: (usize, usize, usize, usize) = (560, 330, 760, 450);
-
-/// 영역만 잘라 낸 화면.
-fn crop(image: &Shot, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> Shot {
-    let width = image.0 as usize;
-    let mut out = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
-    for y in y0..y1 {
-        out.extend_from_slice(&image.1[(y * width + x0) * 4..(y * width + x1) * 4]);
-    }
-    (u32::try_from(x1 - x0).unwrap_or(0), out)
-}
 
 pub fn run(root: &Path, out: &Path) -> Result<()> {
     crate::cargo(

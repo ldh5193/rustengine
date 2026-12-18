@@ -8,7 +8,7 @@ use engine_ecs::{Entity, World};
 use engine_graphics::SkinnedMesh;
 use engine_graphics::{
     AlphaMode3d, DebugDraw, GeneratedMesh, GeneratedMeshes, GltfModel, Lod3d, Material3d, Mesh3d,
-    MeshData, MeshSource,
+    MeshData, MeshSource, SurfaceShader3d,
 };
 use engine_transform::{DVec3, GlobalTransform, Vec3};
 use glam::Mat4;
@@ -16,6 +16,7 @@ use glam::Mat4;
 use crate::three::ObjectUniform;
 
 use super::{Frame3d, MeshKey, Object3d};
+use crate::shader_source::{ShaderCache, ShaderData};
 use crate::three::extract::effects::fill_effects;
 use crate::three::extract::lights::blend_post;
 use crate::three::extract::lights::fill_camera;
@@ -198,7 +199,7 @@ pub(super) fn object_3d(
                 flag(textures[2] != 0),
                 flag(m.double_sided),
             ],
-            _pad: [[0.0; 4]; 4],
+            custom: [[0.0; 4]; 4],
         },
         textures,
         blend: m.alpha_mode == AlphaMode3d::Blend,
@@ -207,6 +208,46 @@ pub(super) fn object_3d(
         bounds: [0.0, 0.0, 0.0, -1.0],
         skinned,
         generated: None,
+        shader: 0,
+    }
+}
+
+/// 물체에 붙은 사용자 표면 셰이더를 읽어 번호와 매개변수를 물체에 넣는다.
+fn apply_shader(
+    world: &mut World,
+    entity: Entity,
+    server: &mut AssetServer,
+    (object, shaders): (&mut Object3d, &mut Vec<ShaderData>),
+) {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "셰이더 위상용: 한 시간 주기로 접어 f32 정밀도를 지킨다"
+    )]
+    let time = world
+        .resource::<engine_time::Time>()
+        .map_or(0.0, |t| t.elapsed_secs().rem_euclid(3600.0)) as f32;
+    let Some(custom) = world.get::<SurfaceShader3d>(entity) else {
+        return;
+    };
+    let Some(id) = server.resolve(&custom.shader) else {
+        return;
+    };
+    for (slot, v) in object
+        .uniform
+        .custom
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(custom.params.iter().take(8))
+    {
+        *slot = *v;
+    }
+    object.uniform.custom[2][0] = time;
+    object.shader = id.0;
+    if shaders.iter().all(|s| s.id != id.0) {
+        let path = custom.shader.path.clone();
+        let mut cache = world.remove_resource::<ShaderCache>().unwrap_or_default();
+        shaders.push(cache.load(server, id, &path).clone());
+        world.insert_resource(cache);
     }
 }
 
@@ -218,6 +259,7 @@ pub(super) fn fill_3d(
     models: &Assets<GltfModel>,
 ) {
     three.objects.clear();
+    three.shaders.clear();
     three.suns.clear();
     three.locals.clear();
     three.lines.clear();
@@ -279,6 +321,7 @@ pub(super) fn fill_3d(
         let center = model.transform_point3(Vec3::new(local[0], local[1], local[2]));
         let scale = global.scale.abs().max_element();
         object.bounds = [center.x, center.y, center.z, local[3] * scale];
+        apply_shader(world, entity, server, (&mut object, &mut three.shaders));
         three.objects.push(object);
     }
     fill_effects(

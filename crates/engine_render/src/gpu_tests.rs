@@ -7,9 +7,10 @@ use glam::{Mat4, Quat, Vec3};
 use crate::extract::ExtractedFrame;
 use crate::output::TargetKind;
 use crate::renderer::Renderer;
+use crate::shader_source::ShaderData;
 use crate::three::ObjectUniform;
 use crate::three::extract::{MeshKey, Object3d};
-use crate::two::extract::{FxData, NO_FX, ShaderData, SpriteData};
+use crate::two::extract::{FxData, NO_FX, SpriteData};
 
 const SIZE: u32 = 64;
 
@@ -36,7 +37,7 @@ fn plane(model: Mat4, base: f32, metallic: f32, roughness: f32) -> Object3d {
             emissive: [0.0; 4],
             params: [metallic, roughness, 0.0, 0.0],
             extra: [1.0, 0.0, 0.0, 0.0],
-            _pad: [[0.0; 4]; 4],
+            custom: [[0.0; 4]; 4],
         },
         textures: [0; 5],
         blend: false,
@@ -45,6 +46,7 @@ fn plane(model: Mat4, base: f32, metallic: f32, roughness: f32) -> Object3d {
         bounds: [0.0, 0.0, 0.0, -1.0],
         skinned: None,
         generated: None,
+        shader: 0,
     }
 }
 
