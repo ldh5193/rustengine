@@ -6,7 +6,7 @@ use crate::gpu;
 use crate::three::extract::Frame3d;
 
 /// 톤매핑 설정 유니폼의 f32 수.
-const POST_FLOATS: usize = 12;
+const POST_FLOATS: usize = 16;
 /// 자동 노출이 평균 휘도를 줄여 가는 단계의 한 변 (텍셀).
 const EXPOSURE_LEVELS: [u32; 4] = [64, 16, 4, 1];
 
@@ -119,14 +119,14 @@ impl Post {
         self.size = size;
     }
 
-    /// 블룸·자동 노출·톤매핑 설정을 이번 프레임 값으로.
-    /// 블룸·자동 노출·톤매핑 설정을 이번 프레임 값으로.
+    /// 블룸·자동 노출·톤매핑 설정을 이번 프레임 값으로 (`output` = 톤매핑이 그리는 화면 크기).
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         frame: &Frame3d,
         hdr: Option<&wgpu::TextureView>,
+        output: (u32, u32),
     ) {
         let p = &frame.post;
         let ev = |e: f32| 2f32.powf(e);
@@ -134,7 +134,11 @@ impl Post {
             clippy::cast_precision_loss,
             reason = "화면 픽셀 수는 f32로 정확히 표현된다"
         )]
-        let size = [self.size.0 as f32, self.size.1 as f32];
+        let (size, out) = (
+            [self.size.0 as f32, self.size.1 as f32],
+            [output.0 as f32, output.1 as f32],
+        );
+        let scaled = output != self.size;
         let settings: [f32; POST_FLOATS] = [
             ev(p.exposure_compensation),
             if p.auto_exposure { 1.0 } else { 0.0 },
@@ -146,11 +150,15 @@ impl Post {
             p.vignette,
             size[0],
             size[1],
-            if frame.options.antialias && !frame.options.taa {
+            if frame.options.antialias && !frame.options.taa && !scaled {
                 1.0
             } else {
                 0.0
             },
+            frame.options.sharpen,
+            out[0],
+            out[1],
+            if scaled { 1.0 } else { 0.0 },
             0.0,
         ];
         queue.write_buffer(&self.settings, 0, bytemuck::cast_slice(&settings));

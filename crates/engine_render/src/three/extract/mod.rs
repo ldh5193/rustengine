@@ -146,6 +146,30 @@ pub(crate) struct CameraOptions {
     pub taa: bool,
     /// 가림 컬링
     pub occlusion: bool,
+    /// 그리는 크기의 화면 대비 비율 (0이면 화면 크기)
+    pub scale: f32,
+    /// 키울 때 또렷하게 하는 세기
+    pub sharpen: f32,
+}
+
+/// 그리는 크기의 화면 대비 비율 범위.
+const SCALE_RANGE: (f32, f32) = (0.25, 1.0);
+
+impl CameraOptions {
+    /// 화면 크기 `size`일 때 3D 장면을 그리는 크기.
+    pub(crate) fn render_size(&self, (width, height): (u32, u32)) -> (u32, u32) {
+        if self.scale <= 0.0 || self.scale >= SCALE_RANGE.1 {
+            return (width, height);
+        }
+        let scale = f64::from(self.scale.max(SCALE_RANGE.0));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "화면 크기에 1 이하 양수를 곱한 값"
+        )]
+        let scaled = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
+        (scaled(width), scaled(height))
+    }
 }
 
 /// 3D 프레임 데이터 (카메라 기준 상대 좌표, f32).
@@ -323,5 +347,20 @@ mod tests {
         let far = relative_at(1.0e7);
         assert_eq!(near, [0.5, -0.75, -3.25, 1.0]);
         assert_eq!(far, near, "1e7 m 밖에서도 같은 상대 위치");
+    }
+
+    #[test]
+    fn render_size_scales_only_between_a_quarter_and_full() {
+        let at = |scale| {
+            super::CameraOptions {
+                scale,
+                ..Default::default()
+            }
+            .render_size((960, 540))
+        };
+        assert_eq!(at(0.5), (480, 270));
+        assert_eq!(at(0.1), (240, 135));
+        assert_eq!(at(0.0), (960, 540));
+        assert_eq!(at(2.0), (960, 540));
     }
 }

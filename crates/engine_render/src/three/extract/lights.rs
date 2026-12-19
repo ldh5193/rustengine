@@ -121,6 +121,8 @@ pub(super) fn fill_camera(world: &mut World, three: &mut Frame3d) -> Option<Glob
         msaa: if camera.msaa > 1 { 4 } else { 1 },
         taa: camera.taa,
         occlusion: camera.occlusion_culling,
+        scale: camera.render_scale,
+        sharpen: camera.sharpen.clamp(0.0, 1.0),
     };
     three.eye = eye.translation;
     Some(eye)

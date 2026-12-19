@@ -143,8 +143,8 @@ impl Renderer {
         #[expect(clippy::cast_precision_loss, reason = "화면 크기(픽셀)는 f32로 정확")]
         let aspect = width as f32 / height.max(1) as f32;
         let mut uniform = frame_uniform(&frame.three, aspect);
-        self.three
-            .jitter(&frame.three, &mut uniform, (width, height));
+        let scaled = frame.three.options.render_size((width, height));
+        self.three.jitter(&frame.three, &mut uniform, scaled);
         let sky_image = frame
             .three
             .sky
@@ -164,7 +164,7 @@ impl Renderer {
             &frame.three,
             models,
             &uniform,
-            (width, height),
+            (scaled, (width, height)),
         );
         let mut keys = std::mem::take(&mut self.texture_keys);
         keys.clear();

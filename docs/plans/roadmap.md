@@ -1,4 +1,4 @@
-# 로드맵: 게임 제작에 빠진 것 (M19~M75)
+# 로드맵: 게임 제작에 빠진 것 (M19~M76)
 
 2026-12-02 점검 결과, 2D는 작은 게임이 가능하고 3D는 데모 수준이다. 아래는 빠진 기능을 순서대로 채우는 계획이다.
 2026-12-03 M24 뒤 다시 점검: UE·Unity 2D와 비교해 액션 게임의 기본기(게임패드·카메라·캐릭터 물리·트윈·조명·상태 머신·자동 타일·UI 내비게이션)가 빠져 M25~M32로 넣고, 검증 게임과 3D를 M33~M39로 미뤘다.
@@ -74,6 +74,7 @@
 | M73 ✅ | 화면 공간 반사·물 굴절 (`rendering3.md`) | SSR, Opaque Texture·Scene Color 굴절 | M54·M67 |
 | M74 ✅ | 라이트 프로브 격자 — 구운 간접광 (`rendering3.md`) | Light Probe Group·Adaptive Probe Volumes, Volumetric Lightmap | M60·M66 |
 | M75 ✅ | 3D 사용자 표면 셰이더 (`rendering3.md`) | Surface Shader·Custom Function, Material Custom 노드 | M36·M46 |
+| M76 ✅ | 렌더 배율·업스케일 (`rendering3.md`) | URP Render Scale, r.ScreenPercentage (공간 업스케일) | M59 |
 | M58 ✅ | 야외 3D: 지형 초목·LOD (`quality.md`) | Terrain Details·LOD / Foliage·Landscape LOD | M48·M49 |
 
 ## 2D

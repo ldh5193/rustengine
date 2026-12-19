@@ -96,7 +96,7 @@ impl Renderer2d {
                 shaders::LINES,
                 &camera_layout,
                 &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
-                material2d::stencil_state(0, false),
+                Some(material2d::stencil_state(0, false)),
             ),
             lights: light2d::Lights2d::new(device, &camera_layout, texture_layout),
             materials: material2d::Materials2d::new(device, &camera_layout, texture_layout),

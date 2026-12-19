@@ -22,6 +22,10 @@ pub struct Camera3d {
     pub taa: bool,
     /// 가림 컬링: 불투명 물체 뒤에 완전히 숨은 물체를 그리지 않는다 (몇 프레임 전 깊이 기준)
     pub occlusion_culling: bool,
+    /// 3D 장면을 그리는 크기의 화면 대비 비율 (0.25..1, 1 = 화면 크기). 작으면 화면 크기로 키워 보여 준다
+    pub render_scale: f32,
+    /// 키울 때 가장자리를 또렷하게 하는 세기 (0..1, `render_scale`이 1보다 작을 때만)
+    pub sharpen: f32,
 }
 
 impl Default for Camera3d {
@@ -35,6 +39,8 @@ impl Default for Camera3d {
             msaa: 1,
             taa: false,
             occlusion_culling: false,
+            render_scale: 1.0,
+            sharpen: 0.5,
         }
     }
 }

@@ -596,7 +596,7 @@ pub(crate) fn line_pipeline(
     source: &str,
     camera: &wgpu::BindGroupLayout,
     attributes: &[wgpu::VertexAttribute],
-    depth_stencil: wgpu::DepthStencilState,
+    depth_stencil: Option<wgpu::DepthStencilState>,
 ) -> wgpu::RenderPipeline {
     let module = gpu::shader(device, label, &[source]);
     let layout = gpu::pipeline_layout(device, label, &[camera]);
@@ -616,7 +616,7 @@ pub(crate) fn line_pipeline(
             topology: wgpu::PrimitiveTopology::LineList,
             ..Default::default()
         },
-        depth_stencil: Some(depth_stencil),
+        depth_stencil,
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
             module: &module,

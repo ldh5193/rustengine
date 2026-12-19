@@ -7,7 +7,8 @@ pub const TONEMAP: &str = r"
 struct Post {
     exposure: vec4<f32>,   // x = 노출 배율, y = 자동 노출, z = 자동 최소 배율, w = 자동 최대 배율
     grade: vec4<f32>,      // x = 대비, y = 채도, z = 색온도 (-1 차갑게 .. 1 따뜻하게), w = 비네트
-    size: vec4<f32>,       // xy = 화면 크기, z = FXAA
+    size: vec4<f32>,       // xy = HDR 크기, z = FXAA, w = 키울 때 또렷하게 하는 세기
+    out: vec4<f32>,        // xy = 화면 크기, z = HDR을 화면 크기로 키움
 };
 @group(0) @binding(2) var<uniform> post: Post;
 
@@ -74,16 +75,43 @@ fn fxaa(p: vec2<i32>, s: f32, center: vec3<f32>) -> vec3<f32> {
     return mix(center, other, max(blend, 0.35));
 }
 
+/// 화면 픽셀 → HDR 텍셀 네 개를 섞은 색에, 둘레 평균과의 차를 더해 또렷하게 한다 (네 텍셀 범위 안에서).
+fn upscaled(position: vec2<f32>, s: f32) -> vec3<f32> {
+    let at = position / max(post.out.xy, vec2(1.0)) * post.size.xy - 0.5;
+    let base = vec2<i32>(floor(at));
+    let f = fract(at);
+    let a = graded(base, s);
+    let b = graded(base + vec2(1, 0), s);
+    let c = graded(base + vec2(0, 1), s);
+    let d = graded(base + vec2(1, 1), s);
+    let color = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    if (post.size.w <= 0.0) {
+        return color;
+    }
+    let near = base + vec2<i32>(round(f));
+    let around = (graded(near + vec2(0, -1), s) + graded(near + vec2(0, 1), s)
+        + graded(near + vec2(-1, 0), s) + graded(near + vec2(1, 0), s)) * 0.25;
+    let low = min(min(a, b), min(c, d));
+    let high = max(max(a, b), max(c, d));
+    return clamp(color + (color - around) * post.size.w, low, high);
+}
+
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let p = vec2<i32>(position.xy);
+    var p = vec2<i32>(position.xy);
     let s = scale();
-    var mapped = graded(p, s);
+    var mapped: vec3<f32>;
+    if (post.out.z > 0.5) {
+        mapped = upscaled(position.xy, s);
+        p = vec2<i32>(position.xy / max(post.out.xy, vec2(1.0)) * post.size.xy);
+    } else {
+        mapped = graded(p, s);
+    }
     if (post.size.z > 0.5) {
         mapped = fxaa(p, s, mapped);
     }
     if (post.grade.w > 0.0) {
-        let uv = position.xy / max(post.size.xy, vec2(1.0));
+        let uv = position.xy / max(post.out.xy, vec2(1.0));
         let d = distance(uv, vec2(0.5)) * 1.4142;
         mapped *= 1.0 - post.grade.w * smoothstep(0.4, 1.0, d);
     }

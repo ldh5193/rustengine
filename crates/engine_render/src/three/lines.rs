@@ -11,6 +11,8 @@ const MAT4_BYTES: u64 = 64;
 /// 디버그 선 파이프라인과 정점 버퍼.
 pub(crate) struct DebugLines {
     pipeline: wgpu::RenderPipeline,
+    /// 깊이 없이 그리는 파이프라인
+    overlay: wgpu::RenderPipeline,
     camera: wgpu::Buffer,
     group: wgpu::BindGroup,
     buffer: wgpu::Buffer,
@@ -32,22 +34,25 @@ impl DebugLines {
             &layout,
             &[camera.as_entire_binding()],
         );
-        let pipeline = crate::output::line_pipeline(
-            device,
-            "debug3d",
-            shaders::LINES3D,
-            &layout,
-            &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
-            wgpu::DepthStencilState {
+        let make = |depth_stencil| {
+            crate::output::line_pipeline(
+                device,
+                "debug3d",
+                shaders::LINES3D,
+                &layout,
+                &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+                depth_stencil,
+            )
+        };
+        Self {
+            pipeline: make(Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
                 depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
-            },
-        );
-        Self {
-            pipeline,
+            })),
+            overlay: make(None),
             camera,
             group,
             buffer: gpu::buffer(
@@ -103,12 +108,12 @@ impl DebugLines {
         queue.write_buffer(&self.camera, 0, bytemuck::bytes_of(view_proj));
     }
 
-    /// `main`에 장면 깊이(`depth`)로 가려 그린다.
+    /// `main`에 그린다 (`depth`가 있으면 그 장면 깊이로 가린다).
     pub(crate) fn draw(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         main: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
+        depth: Option<&wgpu::TextureView>,
     ) {
         if self.vertices == 0 {
             return;
@@ -116,8 +121,8 @@ impl DebugLines {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("debug3d pass"),
             color_attachments: &[Some(gpu::color_attachment(main, wgpu::LoadOp::Load))],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth,
+            depth_stencil_attachment: depth.map(|view| wgpu::RenderPassDepthStencilAttachment {
+                view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Load,
                     store: wgpu::StoreOp::Discard,
@@ -127,7 +132,11 @@ impl DebugLines {
             timestamp_writes: None,
             ..Default::default()
         });
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(if depth.is_some() {
+            &self.pipeline
+        } else {
+            &self.overlay
+        });
         pass.set_bind_group(0, &self.group, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..self.vertices, 0..1);

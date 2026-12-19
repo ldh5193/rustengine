@@ -269,15 +269,22 @@ impl Renderer3d {
         self.occlusion.draw(cx.encoder);
     }
 
-    /// 디버그 선: MSAA면 장면 깊이가 여러 표본이라 프리패스 깊이로 가린다.
+    /// 디버그 선: MSAA면 장면 깊이가 여러 표본이라 프리패스 깊이로 가리고, 그리는 크기가 화면과 다르면 가리지 않는다.
     fn draw_lines(&self, cx: &mut PassContext<'_>) {
+        if self.targets.hdr().is_none() {
+            return;
+        }
+        if self.targets.size() != Some(self.output) {
+            self.lines.draw(cx.encoder, cx.main, None);
+            return;
+        }
         let depth = if self.targets.samples() > 1 {
             self.ssao.depth()
         } else {
             self.targets.depth()
         };
-        if let Some(depth) = depth.filter(|_| self.targets.hdr().is_some()) {
-            self.lines.draw(cx.encoder, cx.main, depth);
+        if let Some(depth) = depth {
+            self.lines.draw(cx.encoder, cx.main, Some(depth));
         }
     }
 }

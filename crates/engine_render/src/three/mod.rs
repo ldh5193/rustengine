@@ -86,6 +86,8 @@ pub(crate) struct Renderer3d {
     taa: taa::Taa,
     probes: Probes,
     particles: gpu_particles::GpuParticles,
+    /// 화면 크기 (톤매핑이 쓰는 크기)
+    output: (u32, u32),
 }
 
 impl Renderer3d {
@@ -141,6 +143,7 @@ impl Renderer3d {
             taa: taa::Taa::new(device),
             probes,
             particles: gpu_particles::GpuParticles::new(device),
+            output: (0, 0),
         }
     }
 
@@ -164,7 +167,7 @@ impl Renderer3d {
         }
     }
 
-    /// 한 프레임을 준비한다. 반환: 그릴 물체 수.
+    /// 한 프레임을 준비한다 (`size` = 그리는 크기, `output` = 화면 크기). 반환: 그릴 물체 수.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -172,7 +175,7 @@ impl Renderer3d {
         frame: &Frame3d,
         models: &Assets<GltfModel>,
         uniform: &FrameUniform,
-        size: (u32, u32),
+        (size, output): ((u32, u32), (u32, u32)),
     ) -> u32 {
         self.geometry.begin();
         self.lines.clear();
@@ -227,7 +230,9 @@ impl Renderer3d {
         );
         self.geometry.upload(device, queue);
         self.frame.write(queue, uniform);
-        self.post.prepare(device, queue, frame, self.targets.hdr());
+        self.output = output;
+        self.post
+            .prepare(device, queue, frame, self.targets.hdr(), output);
         self.sky.set_on(uniform.sky_top[3] > 0.5);
         self.geometry.count()
     }
@@ -521,12 +526,12 @@ impl Renderer3d {
         }
     }
 
-    /// 렌더 그래프 보고에 넣을 자원 설명.
     /// 사용자 표면 셰이더의 컴파일 결과.
     pub(crate) fn material_reports(&self) -> Vec<engine_graphics::MaterialReport> {
         self.pipelines.reports()
     }
 
+    /// 렌더 그래프 보고에 넣을 자원 설명.
     pub(crate) fn describe(&self) -> Vec<(String, String)> {
         let mut out = vec![("shadow_map".to_owned(), self.shadows.describe())];
         if let Some((w, h)) = self.targets.size() {
@@ -534,6 +539,13 @@ impl Renderer3d {
                 "hdr".to_owned(),
                 format!("Rgba16Float {w}×{h} (MSAA {}×)", self.targets.samples()),
             ));
+            if (w, h) != self.output {
+                let (ow, oh) = self.output;
+                out.push((
+                    "upscale".to_owned(),
+                    format!("{w}×{h} → {ow}×{oh} (톤매핑에서 키움)"),
+                ));
+            }
             out.push(("gpu_particles".to_owned(), self.particles.describe()));
             out.push(("probes".to_owned(), self.probes.describe()));
             if let Some(grid) = self.grid.describe(self.grid_data.as_ref()) {
