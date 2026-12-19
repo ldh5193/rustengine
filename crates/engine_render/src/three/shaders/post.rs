@@ -253,7 +253,9 @@ pub const TAA: &str = r"
 struct Taa {
     inv_view_proj: mat4x4<f32>,
     prev_view_proj: mat4x4<f32>,
-    params: vec4<f32>,          // x = 지금 비율, y = 이력 유효
+    params: vec4<f32>,          // x = 지금 비율, y = 이력 유효, z = 이력이 더 큼 (키움), w = 키울 때 지금 비율
+    sizes: vec4<f32>,           // xy = 지금 색 크기, zw = 이력 크기
+    jitter: vec4<f32>,          // xy = 이번 프레임 흔들기 (지금 색 텍셀)
 };
 @group(0) @binding(0) var<uniform> taa: Taa;
 @group(0) @binding(1) var current: texture_2d<f32>;
@@ -269,8 +271,45 @@ fn weight(c: vec3<f32>) -> f32 {
     return 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)));
 }
 
+/// 이력 픽셀마다 가장 가까운 지금 색 표본을, 표본이 픽셀 한가운데에 가까울수록 많이 섞어 이력 크기로 모은다.
+fn upscale(frag: vec2<f32>) -> vec4<f32> {
+    let uv = frag / taa.sizes.zw;
+    let at = uv * taa.sizes.xy + taa.jitter.xy;
+    let dims = vec2<i32>(taa.sizes.xy) - 1;
+    let p = clamp(vec2<i32>(floor(at)), vec2(0), dims);
+    let smooth_now = textureSampleLevel(current, samp, at / taa.sizes.xy, 0.0);
+    if (taa.params.y < 0.5) {
+        return smooth_now;
+    }
+    let center = textureLoad(current, p, 0);
+    var lo = center.rgb;
+    var hi = center.rgb;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let c = textureLoad(current, clamp(p + vec2(x, y), vec2(0), dims), 0).rgb;
+            lo = min(lo, c);
+            hi = max(hi, c);
+        }
+    }
+    let off = at - (vec2<f32>(p) + 0.5);
+    let seen = (vec2<f32>(p) + 0.5 - taa.jitter.xy) / taa.sizes.xy;
+    let prev = taa.prev_view_proj * vec4(position_at(p), 1.0);
+    let prev_uv = vec2(prev.x / prev.w * 0.5 + 0.5, 0.5 - prev.y / prev.w * 0.5) + (uv - seen);
+    if (prev.w <= 0.0 || any(prev_uv < vec2(0.0)) || any(prev_uv > vec2(1.0))) {
+        return smooth_now;
+    }
+    let old = clamp(textureSampleLevel(history, samp, prev_uv, 0.0).rgb, lo, hi);
+    let a = max(taa.params.w * exp(-8.0 * dot(off, off)), 0.02);
+    let wc = weight(center.rgb) * a;
+    let wo = weight(old) * (1.0 - a);
+    return vec4((center.rgb * wc + old * wo) / max(wc + wo, 1e-5), smooth_now.a);
+}
+
 @fragment
 fn fs_main(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (taa.params.z > 0.5) {
+        return upscale(frag.xy);
+    }
     let p = vec2<i32>(frag.xy);
     let dims = vec2<i32>(textureDimensions(current)) - 1;
     let center = textureLoad(current, p, 0);

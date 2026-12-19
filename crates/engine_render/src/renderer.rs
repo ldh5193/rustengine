@@ -144,7 +144,8 @@ impl Renderer {
         let aspect = width as f32 / height.max(1) as f32;
         let mut uniform = frame_uniform(&frame.three, aspect);
         let scaled = frame.three.options.render_size((width, height));
-        self.three.jitter(&frame.three, &mut uniform, scaled);
+        self.three
+            .jitter(&frame.three, &mut uniform, (scaled, (width, height)));
         let sky_image = frame
             .three
             .sky

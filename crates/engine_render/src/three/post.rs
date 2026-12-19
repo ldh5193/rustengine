@@ -117,6 +117,7 @@ impl Post {
         ));
         self.hdr_read = Some(self.read_group(device, hdr));
         self.size = size;
+        self.bloom.reset();
     }
 
     /// 블룸·자동 노출·톤매핑 설정을 이번 프레임 값으로 (`output` = 톤매핑이 그리는 화면 크기).

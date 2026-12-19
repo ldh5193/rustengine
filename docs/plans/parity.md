@@ -33,7 +33,7 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 | 해 그림자 캐스케이드·스폿·점 그림자 | URP Shadows | CSM, Virtual Shadow Maps | ✅ M47 | 1024² × 12층 고정 예산 |
 | 하늘·IBL·안개·반사 프로브 | Skybox, Reflection Probe, Fog | Sky Atmosphere, Reflection Capture, Lumen | 🟡 M47·M60 | 반사 프로브(상자 투영)·프로브 확산 간접광(M66)·라이트 프로브 격자(M74, 구운 간접광) 있음, 실시간 GI·라이트맵 굽기 없음 |
 | HDR·톤매핑·블룸·자동 노출·색 보정·비네트 | URP Volume | Post Process Volume | ✅ M9·M48 | 볼륨(상자·섞기·우선순위) 포함 |
-| 안티에일리어싱 | MSAA·FXAA·TAA | TAA·TSR | ✅ M53·M54·M59 | FXAA(기본 켬)·MSAA 4×·TAA(`Camera3d.taa`, 카메라 재투영). 렌더 배율 + 공간 업스케일(`Camera3d.render_scale`, M76). 시간 업스케일(TSR·FSR2류) 없음 |
+| 안티에일리어싱 | MSAA·FXAA·TAA | TAA·TSR | ✅ M53·M54·M59 | FXAA(기본 켬)·MSAA 4×·TAA(`Camera3d.taa`, 카메라 재투영). 렌더 배율 + 공간 업스케일(`Camera3d.render_scale`, M76), TAA와 함께 켜면 시간 업스케일(M78, 카메라 재투영만 — 물체별 움직임 벡터 없음) |
 | SSAO | URP SSAO | SSAO | ✅ M54 | 깊이 프리패스 + 반구 16표본, 볼륨으로 섞임, 직접광 비율 |
 | SSR | HDRP SSR | SSR | ✅ M73 | 포워드 셰이더 안에서 깊이 프리패스를 걷고 지난 프레임 색을 읽음. 물에도 비침. 거친 반사 흐림 없음 |
 | 인스턴싱·절두체 컬링·LOD·가림 컬링 | GPU Instancing, LOD Group, Occlusion Culling | ISM, HLOD, HZB Occlusion | ✅ M48·M65 | 가림 컬링은 실행 중 깊이 타일 (굽기 없음, 2~3프레임 늦음) |
@@ -132,6 +132,6 @@ M0~M53을 마친 뒤 "Unity 수준의 2D·3D 데모 게임을 만들 수 있는�
 M64~M67 (`rendering2.md`)에서 패스별 GPU 시간, 가림 컬링, 프로브 확산 간접광, 물·체적 안개를 넣었다. 남은 것 (우선순위):
 
 1. 제작 도구: 3D 에디터 초목·프리팹 붓, 애니메이션 상태 머신 그래프 편집기. (스냅, 코드 편집 패널, 사람용 편집 기능은 M68~M70 `workflow.md`, 모양 표시·로컬 기즈모·자동 저장·문제 목록·실행 중 보기·빠른 열기는 M72 `editor-tools.md`에서 넣었다.)
-2. 렌더링: 라이트맵 굽기·실시간 GI, 시간 업스케일, 셰이더 그래프 (SSR·물 굴절은 M73, 구운 간접광 격자는 M74, 3D 사용자 표면 셰이더는 M75, 렌더 배율·공간 업스케일은 M76에서 넣었다. 다음 계획은 `rendering4.md`).
+2. 렌더링: 라이트맵 굽기·실시간 GI, 움직임 벡터, 셰이더 그래프 (SSR·물 굴절은 M73, 구운 간접광 격자는 M74, 3D 사용자 표면 셰이더는 M75, 렌더 배율·공간 업스케일은 M76에서 넣었다. 다음 계획은 `rendering4.md`).
 3. 애니메이션·물리: 리타기팅, 2D 뼈 메시 변형, 타임라인, 랙돌·천·차량, 입자 충돌.
 4. 플랫폼: 웹 실행 확인·wasm 크기, 모바일·콘솔.

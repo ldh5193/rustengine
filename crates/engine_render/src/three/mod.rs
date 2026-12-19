@@ -147,9 +147,16 @@ impl Renderer3d {
         }
     }
 
-    /// 화면 크기·표본 수에 맞는 대상을 준비하고, 바뀐 것에 딸린 자원을 다시 만든다.
-    fn ensure_targets(&mut self, device: &wgpu::Device, size: (u32, u32), samples: u32) {
+    /// 그리는 크기·표본 수에 맞는 대상을 준비하고(`upscaled` = 화면 크기로 키운 색이 필요하면 그 크기), 바뀐 것에 딸린 자원을 다시 만든다.
+    fn ensure_targets(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        samples: u32,
+        upscaled: Option<(u32, u32)>,
+    ) {
         let changed = self.targets.ensure(device, size, samples);
+        let grown = self.targets.ensure_upscaled(device, upscaled);
         if changed.samples {
             let layouts = [
                 self.frame.layout(),
@@ -159,9 +166,9 @@ impl Renderer3d {
             self.pipelines = ScenePipelines::new(device, &layouts, samples);
             self.sky.rebuild(device, self.frame.layout(), samples);
         }
-        if changed.views {
+        if changed.views || grown {
             self.taa.reset();
-            if let Some(hdr) = self.targets.hdr() {
+            if let Some((hdr, size)) = self.targets.post() {
                 self.post.bind(device, hdr, size);
             }
         }
@@ -184,7 +191,9 @@ impl Renderer3d {
         }
         self.lines
             .prepare(device, queue, &frame.lines, &uniform.view_proj);
-        self.ensure_targets(device, size, frame.options.msaa.max(1));
+        let upscaled = (frame.options.taa && size != output).then_some(output);
+        self.ensure_targets(device, size, frame.options.msaa.max(1), upscaled);
+        self.output = output;
         let layouts = [
             self.frame.layout(),
             self.geometry.layout(),
@@ -230,9 +239,13 @@ impl Renderer3d {
         );
         self.geometry.upload(device, queue);
         self.frame.write(queue, uniform);
-        self.output = output;
-        self.post
-            .prepare(device, queue, frame, self.targets.hdr(), output);
+        self.post.prepare(
+            device,
+            queue,
+            frame,
+            self.targets.post().map(|(hdr, _)| hdr),
+            output,
+        );
         self.sky.set_on(uniform.sky_top[3] > 0.5);
         self.geometry.count()
     }
@@ -329,8 +342,14 @@ impl Renderer3d {
             samples,
         );
         if let (Some(hdr), Some(depth)) = (self.targets.hdr(), self.ssao.depth()) {
-            self.taa
-                .prepare(device, queue, hdr, depth, uniform.inv_view_proj, size);
+            let history = self.targets.post().map_or(size, |(_, size)| size);
+            self.taa.prepare(
+                device,
+                queue,
+                (hdr, depth),
+                uniform.inv_view_proj,
+                (size, history),
+            );
         }
     }
 
@@ -414,8 +433,13 @@ impl Renderer3d {
         self.occlusion.after_submit();
     }
 
-    /// 지난 프레임 카메라를 프레임 값에 넣고, TAA가 켜져 있으면 이번 프레임 투영을 흔든다 (`prepare` 전에).
-    pub(crate) fn jitter(&mut self, frame: &Frame3d, uniform: &mut FrameUniform, size: (u32, u32)) {
+    /// 지난 프레임 카메라를 프레임 값에 넣고, TAA가 켜져 있으면 이번 프레임 투영을 흔든다 (`prepare` 전에, `size` = 그리는 크기, `output` = 화면 크기).
+    pub(crate) fn jitter(
+        &mut self,
+        frame: &Frame3d,
+        uniform: &mut FrameUniform,
+        (size, output): ((u32, u32), (u32, u32)),
+    ) {
         self.grid
             .begin(frame.grid.as_ref().filter(|_| frame.active), uniform);
         let reflections = frame.post.screen_reflections;
@@ -432,6 +456,7 @@ impl Renderer3d {
             &mut uniform.view_proj,
             &mut uniform.inv_view_proj,
             size,
+            size != output,
         );
     }
 
@@ -543,7 +568,11 @@ impl Renderer3d {
                 let (ow, oh) = self.output;
                 out.push((
                     "upscale".to_owned(),
-                    format!("{w}×{h} → {ow}×{oh} (톤매핑에서 키움)"),
+                    if self.targets.post().is_some_and(|(_, s)| s == self.output) {
+                        format!("{w}×{h} → {ow}×{oh} (TAA 이력에 모아 키움)")
+                    } else {
+                        format!("{w}×{h} → {ow}×{oh} (톤매핑에서 키움)")
+                    },
                 ));
             }
             out.push(("gpu_particles".to_owned(), self.particles.describe()));

@@ -9,8 +9,12 @@ use crate::three::HDR_FORMAT;
 
 /// 섞을 때 지금 프레임 색의 비율.
 const CURRENT_WEIGHT: f32 = 0.1;
+/// 이력이 지금 색보다 클 때(키울 때) 표본이 픽셀 한가운데에 떨어진 경우의 지금 색 비율.
+const UPSCALE_WEIGHT: f32 = 0.25;
 /// 흔들기 주기 (프레임).
 const JITTER_PERIOD: u32 = 8;
+/// 모으면서 키울 때의 흔들기 주기 (이력 픽셀마다 표본이 여러 번 떨어지도록 길게).
+const UPSCALE_PERIOD: u32 = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -18,6 +22,10 @@ struct TaaUniform {
     inv_view_proj: [[f32; 4]; 4],
     prev_view_proj: [[f32; 4]; 4],
     params: [f32; 4],
+    /// xy = 지금 색 크기, zw = 이력 크기
+    sizes: [f32; 4],
+    /// xy = 이번 프레임 흔들기 (지금 색 텍셀 단위)
+    jitter: [f32; 4],
 }
 
 /// Halton 수열 (밑 `base`, `index`번째, 0..1).
@@ -36,10 +44,10 @@ fn halton(mut index: u32, base: u32) -> f32 {
     r
 }
 
-/// `frame`번째 흔들기 (NDC 단위, 8프레임 주기).
+/// `frame`번째 흔들기 (NDC 단위, `period`프레임 주기).
 #[must_use]
-pub(crate) fn jitter(frame: u32, (width, height): (u32, u32)) -> (f32, f32) {
-    let i = frame % JITTER_PERIOD + 1;
+pub(crate) fn jitter(frame: u32, (width, height): (u32, u32), period: u32) -> (f32, f32) {
+    let i = frame % period + 1;
     #[expect(
         clippy::cast_precision_loss,
         reason = "화면 픽셀 수는 f32로 정확히 표현된다"
@@ -81,6 +89,8 @@ pub(crate) struct Taa {
     previous: Option<(Mat4, DVec3)>,
     /// 흔들기 번호
     frame: u32,
+    /// 이번 프레임 흔들기 (NDC)
+    shake: (f32, f32),
 }
 
 impl Taa {
@@ -127,10 +137,11 @@ impl Taa {
             pending: None,
             previous: None,
             frame: 0,
+            shake: (0.0, 0.0),
         }
     }
 
-    /// 켜져 있으면 투영(`view_proj`·`inv_view_proj`)을 흔들고 흔들지 않은 것을 기억한다.
+    /// 켜져 있으면 투영(`view_proj`·`inv_view_proj`)을 흔들고 흔들지 않은 것을 기억한다 (`upscale` = 이력이 그리는 크기보다 크다).
     pub(crate) fn jitter(
         &mut self,
         on: bool,
@@ -138,6 +149,7 @@ impl Taa {
         view_proj: &mut [[f32; 4]; 4],
         inv_view_proj: &mut [[f32; 4]; 4],
         size: (u32, u32),
+        upscale: bool,
     ) {
         if !on {
             self.on = false;
@@ -147,8 +159,14 @@ impl Taa {
             return;
         }
         let plain = Mat4::from_cols_array_2d(view_proj);
-        let (dx, dy) = jitter(self.frame, size);
+        let period = if upscale {
+            UPSCALE_PERIOD
+        } else {
+            JITTER_PERIOD
+        };
+        let (dx, dy) = jitter(self.frame, size, period);
         self.frame = self.frame.wrapping_add(1);
+        self.shake = (dx, dy);
         let shaken = Mat4::from_translation(Vec3::new(dx, dy, 0.0)) * plain;
         *view_proj = shaken.to_cols_array_2d();
         *inv_view_proj = shaken.inverse().to_cols_array_2d();
@@ -199,15 +217,14 @@ impl Taa {
         })
     }
 
-    /// 이력 텍스처와 이번 프레임 값을 맞춘다. `hdr` = 섞을 지금 색, `depth` = 깊이 프리패스.
+    /// 이력 텍스처와 이번 프레임 값을 맞춘다. `hdr` = 섞을 지금 색, `depth` = 깊이 프리패스, `size` = 지금 색 크기, `history` = 이력 크기 (더 크면 모으면서 키운다).
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        hdr: &wgpu::TextureView,
-        depth: &wgpu::TextureView,
+        (hdr, depth): (&wgpu::TextureView, &wgpu::TextureView),
         inv_view_proj: [[f32; 4]; 4],
-        size: (u32, u32),
+        (size, history): ((u32, u32), (u32, u32)),
     ) {
         if std::mem::take(&mut self.drawing) {
             self.current = 1 - self.current;
@@ -216,8 +233,8 @@ impl Taa {
         let Some((plain, eye)) = self.pending.take().filter(|_| self.on) else {
             return;
         };
-        if self.history.as_ref().is_none_or(|h| h.size != size) {
-            self.history = Some(Self::history(device, size));
+        if self.history.as_ref().is_none_or(|h| h.size != history) {
+            self.history = Some(Self::history(device, history));
             self.groups = None;
             self.valid = false;
         }
@@ -229,10 +246,26 @@ impl Taa {
             m * Mat4::from_translation((eye - at).as_vec3())
         });
         let usable = self.valid && previous.is_some();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "화면 픽셀 수는 f32로 정확히 표현된다"
+        )]
         let uniform = TaaUniform {
             inv_view_proj,
             prev_view_proj: prev_view_proj.to_cols_array_2d(),
-            params: [CURRENT_WEIGHT, if usable { 1.0 } else { 0.0 }, 0.0, 0.0],
+            params: [
+                CURRENT_WEIGHT,
+                if usable { 1.0 } else { 0.0 },
+                if history == size { 0.0 } else { 1.0 },
+                UPSCALE_WEIGHT,
+            ],
+            sizes: [size.0, size.1, history.0, history.1].map(|v| v as f32),
+            jitter: [
+                self.shake.0 * 0.5 * size.0 as f32,
+                -self.shake.1 * 0.5 * size.1 as f32,
+                0.0,
+                0.0,
+            ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         self.drawing = true;
@@ -243,7 +276,7 @@ impl Taa {
         if self.drawing { 2 } else { 0 }
     }
 
-    /// 섞은 결과를 이력에 쓰고 HDR 텍스처로 복사한다.
+    /// 섞은 결과를 이력에 쓰고 이력과 같은 크기의 HDR 텍스처(`hdr`)로 복사한다.
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, hdr: &wgpu::Texture) {
         let (Some(history), Some(groups), true) = (&self.history, &self.groups, self.drawing)
         else {
@@ -275,7 +308,7 @@ mod tests {
 
     #[test]
     fn jitter_stays_inside_one_pixel_and_covers_both_sides() {
-        let offsets: Vec<(f32, f32)> = (0..8).map(|i| jitter(i, (100, 50))).collect();
+        let offsets: Vec<(f32, f32)> = (0..8).map(|i| jitter(i, (100, 50), 8)).collect();
         assert!(
             offsets
                 .iter()
@@ -283,6 +316,10 @@ mod tests {
             "픽셀 하나 안"
         );
         assert!(offsets.iter().any(|o| o.0 > 0.0) && offsets.iter().any(|o| o.0 < 0.0));
-        assert_eq!(jitter(3, (100, 50)), jitter(11, (100, 50)), "8프레임 주기");
+        assert_eq!(
+            jitter(3, (100, 50), 8),
+            jitter(11, (100, 50), 8),
+            "8프레임 주기"
+        );
     }
 }

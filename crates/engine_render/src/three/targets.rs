@@ -26,6 +26,14 @@ struct Views {
 pub(crate) struct Targets {
     samples: u32,
     views: Option<Views>,
+    upscaled: Option<Upscaled>,
+}
+
+/// 화면 크기로 키운 HDR 색.
+struct Upscaled {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: (u32, u32),
 }
 
 impl Targets {
@@ -33,6 +41,46 @@ impl Targets {
         Self {
             samples: 1,
             views: None,
+            upscaled: None,
+        }
+    }
+
+    /// 화면 크기로 키운 HDR 색을 `size`에 맞춘다 (`None`이면 없앤다). 반환: 바뀌었는지.
+    pub(crate) fn ensure_upscaled(
+        &mut self,
+        device: &wgpu::Device,
+        size: Option<(u32, u32)>,
+    ) -> bool {
+        if self.upscaled.as_ref().map(|u| u.size) == size {
+            return false;
+        }
+        self.upscaled = size.map(|size| {
+            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST;
+            let texture = gpu::texture(device, "hdr upscaled", size, 1, HDR_FORMAT, usage);
+            Upscaled {
+                view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                texture,
+                size,
+            }
+        });
+        true
+    }
+
+    /// 후처리가 읽는 HDR 색과 그 크기: 키운 색이 있으면 그것, 없으면 해상된 색.
+    pub(crate) fn post(&self) -> Option<(&wgpu::TextureView, (u32, u32))> {
+        match &self.upscaled {
+            Some(u) => Some((&u.view, u.size)),
+            None => self.views.as_ref().map(|v| (&v.hdr, v.size)),
+        }
+    }
+
+    /// TAA 결과를 복사해 넣을 텍스처: 키운 색이 있으면 그것, 없으면 해상된 색.
+    pub(crate) fn resolved(&self) -> Option<&wgpu::Texture> {
+        match &self.upscaled {
+            Some(u) => Some(&u.texture),
+            None => self.texture(),
         }
     }
 

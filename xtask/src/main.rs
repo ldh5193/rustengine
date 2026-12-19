@@ -81,6 +81,7 @@ mod m74_smoke;
 mod m75_smoke;
 mod m76_smoke;
 mod m77_smoke;
+mod m78_smoke;
 mod m7_smoke;
 mod m8_smoke;
 mod m9_smoke;
@@ -173,6 +174,7 @@ const MILESTONE_SMOKES: &[(&str, SmokeFn)] = &[
     ("smoke-m75", m75_smoke::run),
     ("smoke-m76", m76_smoke::run),
     ("smoke-m77", m77_smoke::run),
+    ("smoke-m78", m78_smoke::run),
 ];
 
 fn milestone(name: &str) -> Option<SmokeFn> {
@@ -199,7 +201,7 @@ fn main() -> Result<()> {
         "install" => step("install", || install(&root)),
         _ => {
             eprintln!(
-                "사용법: cargo xtask <check|policy|smoke|smoke-m3..smoke-m77|dist|budget|gen-sounds|install>"
+                "사용법: cargo xtask <check|policy|smoke|smoke-m3..smoke-m78|dist|budget|gen-sounds|install>"
             );
             bail!("알 수 없는 명령: `{task}`")
         }

@@ -73,6 +73,11 @@ impl Bloom {
         )
     }
 
+    /// 대상 텍스처가 새로 만들어졌으면 부른다 (다음 `prepare`가 다시 묶는다).
+    pub(crate) fn reset(&mut self) {
+        self.main_read = None;
+    }
+
     /// 이번 프레임 설정 (없으면 끔). 크기가 바뀌면 단계 텍스처를 다시 만든다.
     pub(crate) fn prepare(
         &mut self,

@@ -175,7 +175,7 @@ impl Renderer3d {
                     .draws(some(self.taa.draws()))
                     .optional(),
                 |r, cx| {
-                    if let Some(hdr) = r.targets.texture() {
+                    if let Some(hdr) = r.targets.resolved() {
                         r.taa.draw(cx.encoder, hdr);
                     }
                 },
@@ -199,7 +199,7 @@ impl Renderer3d {
                     .draws(some(self.post.bloom_draws()))
                     .optional(),
                 |r, cx| {
-                    if let Some(hdr) = r.targets.hdr() {
+                    if let Some((hdr, _)) = r.targets.post() {
                         r.post.draw_bloom(cx.encoder, hdr);
                     }
                 },
