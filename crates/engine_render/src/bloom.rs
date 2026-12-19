@@ -25,6 +25,8 @@ pub(crate) struct Bloom {
     main_read: Option<(wgpu::BindGroup, (u32, u32))>,
     /// (세기, 문턱)
     settings: Option<(f32, f32)>,
+    /// 대상이 HDR이라 아주 밝은 점을 눌러 뽑는다
+    calm: bool,
 }
 
 impl Bloom {
@@ -54,6 +56,7 @@ impl Bloom {
             levels: Vec::new(),
             main_read: None,
             settings: None,
+            calm: target == BLOOM_FORMAT,
         }
     }
 
@@ -86,7 +89,7 @@ impl Bloom {
         queue.write_buffer(
             &self.uniform,
             0,
-            bytemuck::cast_slice(&[intensity, threshold, 0.0, 0.0]),
+            bytemuck::cast_slice(&[intensity, threshold, f32::from(u8::from(self.calm)), 0.0]),
         );
         if self.main_read.as_ref().is_some_and(|(_, s)| *s == size) {
             return;

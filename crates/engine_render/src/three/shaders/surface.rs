@@ -98,10 +98,24 @@ fn vs_main(in: VsIn, @builtin(instance_index) instance: u32) -> VsOut {
     return out;
 }
 
+/// 한 픽셀 안에서 법선이 도는 정도 (작은 곡면·먼 물체일수록 크다).
+fn normal_spread(n: vec3<f32>) -> f32 {
+    let dx = dpdx(n);
+    let dy = dpdy(n);
+    return min(dot(dx, dx) + dot(dy, dy), 0.18);
+}
+
+/// 법선이 도는 만큼 거칠기를 올려 정반사가 한 점에 몰리지 않게 한다.
+fn steady_roughness(roughness: f32, spread: f32) -> f32 {
+    let a = roughness * roughness;
+    return sqrt(sqrt(clamp(a * a + spread, 0.0, 1.0)));
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let object = objects[in.index];
     var n = normalize(in.normal);
+    let spread = normal_spread(n);
     if (!front && object.extra.w > 0.5) {
         n = -n;
     }
@@ -128,7 +142,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         return vec4((s.base_color.rgb + s.emissive) * frame.params.x, s.base_color.a);
     }
     let metallic = clamp(s.metallic, 0.0, 1.0);
-    let roughness = clamp(s.roughness, 0.045, 1.0);
+    let roughness = steady_roughness(clamp(s.roughness, 0.045, 1.0), spread);
     let v = normalize(-in.world);
     let ao_max = vec2<i32>(textureDimensions(ao_tex)) - 1;
     let ssao = textureLoad(ao_tex, clamp(vec2<i32>(in.clip.xy), vec2(0), ao_max), 0).r;

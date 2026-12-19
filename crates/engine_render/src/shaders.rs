@@ -42,7 +42,7 @@ pub const BLOOM: &str = r"
 struct Settings {
     intensity: f32,
     threshold: f32,
-    _pad0: f32,
+    calm: f32,          // 1 = 뽑을 때 아주 밝은 점 하나가 평균을 끌고 가지 않게 한다
     _pad1: f32,
 };
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -78,7 +78,20 @@ fn box4(uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_prefilter(in: VsOut) -> @location(0) vec4<f32> {
-    let c = box4(in.uv);
+    var c = box4(in.uv);
+    if (settings.calm > 0.5) {
+        let t = texel();
+        var sum = vec3(0.0);
+        var weight = 0.0;
+        for (var i = 0; i < 4; i++) {
+            let o = vec2(f32(i & 1) * 2.0 - 1.0, f32(i >> 1) * 2.0 - 1.0) * t;
+            let tap = at(in.uv + o);
+            let w = 1.0 / (1.0 + max(tap.r, max(tap.g, tap.b)));
+            sum += tap * w;
+            weight += w;
+        }
+        c = sum / weight;
+    }
     let l = max(c.r, max(c.g, c.b));
     let knee = 0.1;
     var soft = clamp(l - settings.threshold + knee, 0.0, 2.0 * knee);
